@@ -28,3 +28,19 @@ build/libweave_scene.so: $(SCENE_SRC) scene/weave_scene.h build/gen/weave_contra
 
 build/gen/weave_contract.h: contract/capabilities.toml contract/gen.py contract/types.py
 	$(PY) contract/gen.py
+
+# ---- app 執行器：Lua 5.4（vendored）＋ weave 模組
+LUA_SRCS = $(wildcard deps/lua/src/*.c)
+LUA_OBJS = $(patsubst deps/lua/src/%.c,build/lua/%.o,$(LUA_SRCS))
+RT_LUA = runtime/lua/weave.lua runtime/lua/layout.lua
+
+build/lua/%.o: deps/lua/src/%.c
+	@mkdir -p build/lua
+	$(CC) -std=gnu99 -O2 -DLUA_USE_POSIX -c $< -o $@
+
+build/rt_embed.c: runtime/embed.py $(RT_LUA)
+	@mkdir -p build
+	$(PY) runtime/embed.py $@ $(RT_LUA)
+
+build/weave-rt: runtime/weave_rt.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/weave_rt.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@

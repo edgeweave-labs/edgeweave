@@ -1,0 +1,309 @@
+"""app 執行器的 Hub 端：讀 app.toml、把 needs 綁到能力、啟動 weave-rt 行程、代 app 對 Hub 說話。
+
+app 在 Hub 眼中是一個端點（AppEndpoint）：訂閱、RPC 都走和真節點一樣的 broker／權限檢查點／trace，
+只是不經過網路。app 出錯（Lua 錯誤、場景被拒、行程掛掉）都只進 trace，不影響 Hub。
+"""
+import asyncio
+import tomllib
+from collections import deque
+from pathlib import Path
+
+import contract
+from contract import cbor
+from hub import ids
+from hub.hub import Endpoint
+from link import message as M
+from scene.binding import lib as scene_lib
+
+ROOT = Path(__file__).resolve().parent.parent
+RT_PATH = ROOT / "build" / "weave-rt"
+NEED_KEYS = {"kind", "count", "optional", "where"}
+
+
+class AppError(Exception):
+    pass
+
+
+def load_app(app_dir):
+    """讀 app.toml 並檢查。回傳 {id, dir, needs:{name: {kind,count,optional,where}}}。"""
+    app_dir = Path(app_dir)
+    toml_path = app_dir / "app.toml"
+    if not toml_path.exists():
+        raise AppError("%s 不存在" % toml_path)
+    if not (app_dir / "main.lua").exists():
+        raise AppError("%s 沒有 main.lua" % app_dir)
+    with open(toml_path, "rb") as f:
+        raw = tomllib.load(f)
+    c = contract.load()
+    app_id = raw.get("id")
+    if not isinstance(app_id, str) or not app_id.replace("_", "").replace("-", "").isalnum():
+        raise AppError("app.toml 的 id 要是英數字（可含 - _）")
+    needs = {}
+    for name, n in raw.get("needs", {}).items():
+        extra = set(n) - NEED_KEYS
+        if extra:
+            raise AppError("needs.%s 有不認得的欄位：%s" % (name, ", ".join(sorted(extra))))
+        kind = n.get("kind")
+        if kind not in c["capabilities"]:
+            raise AppError("needs.%s 的 kind %r 不在契約裡" % (name, kind))
+        count = n.get("count", "one")
+        if count not in ("one", "all"):
+            raise AppError("needs.%s 的 count 只能是 one 或 all" % name)
+        needs[name] = {"kind": kind, "count": count, "optional": bool(n.get("optional", False)),
+                       "where": n.get("where", {})}
+    return {"id": app_id, "dir": app_dir, "needs": needs}
+
+
+class AppEndpoint(Endpoint):
+    kind = "app"
+
+    def __init__(self, host, app_id):
+        super().__init__(ids.node_id_for("app:" + app_id), "app:" + app_id)
+        self.host = host
+
+    def send_deliver(self, did, source_id, topic, payload):
+        self.host.on_deliver(self, did, source_id, topic, payload)
+
+
+class AppHost:
+    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None):
+        self.hub = hub
+        self.spec = load_app(app_dir)
+        self.rt_path = Path(rt_path)
+        self.budget = budget
+        self.ep = AppEndpoint(self, self.spec["id"])
+        self.ck = contract.checker(lenient=True)
+        self.T = hub.T
+        self.handles = {}          # handle -> CapRef
+        self.sub_map = {}          # (source node_id, topic) -> [(handle, data name)]
+        self.lost = set()
+        self.proc = None
+        self.stderr_tail = deque(maxlen=40)
+        self._tasks = []
+        self.exited = asyncio.Event()
+        self.exit_code = None
+
+    # ------------------------------------------------------------ 綁定
+
+    def bind(self):
+        t = self.hub.trace
+        result, handle = {}, 0
+        for name, n in self.spec["needs"].items():
+            try:
+                found = self.hub.directory.query(n["kind"], n["where"])
+            except ValueError as e:
+                raise AppError("needs.%s 的 where 不合法：%s" % (name, e)) from None
+            found.sort(key=lambda c: (c.node_id, c.id))
+            if not found and not n["optional"]:
+                t.emit("bind_failed", node_id=self.ep.node_id, app=self.spec["id"], need=name, kind=n["kind"],
+                       reason="能力池裡沒有符合的能力")
+                raise AppError("需要 %s（%s），但能力池裡沒有符合的" % (name, n["kind"]))
+            chosen = found if n["count"] == "all" else found[:1]
+            multiple = n["count"] == "one" and len(found) > 1
+            caps = []
+            for c in chosen:
+                handle += 1
+                self.handles[handle] = c
+                caps.append((handle, c))
+            result[name] = caps
+            t.emit("bind", node_id=self.ep.node_id, app=self.spec["id"], need=name, kind=n["kind"], count=n["count"],
+                   optional=n["optional"], bound=["%s/%s" % (c.node_name, c.id) for _, c in caps],
+                   multiple_candidates=multiple,
+                   candidates=["%s/%s" % (c.node_name, c.id) for c in found] if multiple else None,
+                   rule="多個符合時取 node_id 最小的" if multiple else None)
+        return result
+
+    def _init_message(self, bound):
+        c = contract.load()
+        needs = {}
+        for name, caps in bound.items():
+            lst = []
+            for handle, cap in caps:
+                cdef = c["capabilities"][cap.kind]
+                lst.append({"handle": handle, "node": cap.node_name, "id": cap.id, "kind": cap.kind, "spec": cap.spec,
+                            "data": list(cap.data), "methods": {m: list(cdef["methods"][m]["args"]) for m in cap.methods}})
+            needs[name] = {"count": self.spec["needs"][name]["count"], "optional": self.spec["needs"][name]["optional"],
+                           "caps": lst}
+        return {"op": "init", "app": self.spec["id"], "needs": needs, "metrics": scene_lib().all_metrics()}
+
+    # ------------------------------------------------------------ 啟動／結束
+
+    async def start(self):
+        if not self.rt_path.exists():
+            raise AppError("找不到 %s（先 make build/weave-rt）" % self.rt_path)
+        bound = self.bind()
+        self.hub.register_app(self.ep)
+        self.hub.listeners.append(self._on_directory_change)
+        args = [str(self.rt_path), str(self.spec["dir"] / "main.lua")]
+        if self.budget:
+            args += ["--budget", str(self.budget)]
+        self.proc = await asyncio.create_subprocess_exec(
+            *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            limit=64 * 1024 * 1024)
+        self._tasks = [asyncio.ensure_future(self._read_loop()), asyncio.ensure_future(self._drain_stderr())]
+        self.hub.trace.emit("app_start", node_id=self.ep.node_id, app=self.spec["id"], pid=self.proc.pid)
+        self._send(self._init_message(bound))
+
+    async def stop(self):
+        if self.proc and self.proc.returncode is None:
+            self._send({"op": "quit"})
+            try:
+                await asyncio.wait_for(self.proc.wait(), 1.5)
+            except asyncio.TimeoutError:
+                self.proc.terminate()
+                try:
+                    await asyncio.wait_for(self.proc.wait(), 1.5)
+                except asyncio.TimeoutError:
+                    self.proc.kill()
+                    await self.proc.wait()
+        for t in self._tasks:
+            t.cancel()
+        if self._on_directory_change in self.hub.listeners:
+            self.hub.listeners.remove(self._on_directory_change)
+        self._finish()
+
+    def _finish(self):
+        if self.ep.online:
+            self.hub.unregister_app(self.ep)
+        self.exited.set()
+
+    # ------------------------------------------------------------ 和 weave-rt 的行式訊息
+
+    def _send(self, msg):
+        if self.proc is None or self.proc.stdin is None or self.proc.returncode is not None:
+            return
+        try:
+            self.proc.stdin.write(cbor.dumps(msg).hex().encode() + b"\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    async def _drain_stderr(self):
+        try:
+            while True:
+                line = await self.proc.stderr.readline()
+                if not line:
+                    return
+                self.stderr_tail.append(line.decode("utf-8", "replace").rstrip())
+        except asyncio.CancelledError:
+            pass
+
+    async def _read_loop(self):
+        t = self.hub.trace
+        try:
+            while True:
+                line = await self.proc.stdout.readline()
+                if not line:
+                    break
+                try:
+                    msg = _strkeys(cbor.loads(bytes.fromhex(line.decode().strip())))
+                    self._handle(msg)
+                except Exception as e:  # noqa: BLE001  app 送來的東西再怪，Hub 也不能掛
+                    t.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub",
+                           msg="處理 app 訊息失敗：%s: %s" % (type(e).__name__, e))
+        except asyncio.CancelledError:
+            return
+        code = await self.proc.wait()
+        self.exit_code = code
+        t.emit("app_exit", node_id=self.ep.node_id, app=self.spec["id"], code=code,
+               stderr=list(self.stderr_tail)[-5:])
+        self._finish()
+
+    def _handle(self, msg):
+        op = _s(msg.get("op"))
+        t = self.hub.trace
+        if op == "log":
+            t.emit("app_log", node_id=self.ep.node_id, app=self.spec["id"], msg=_s(msg.get("msg")))
+        elif op == "error":
+            t.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where=_s(msg.get("where")),
+                   msg=_s(msg.get("msg")))
+        elif op == "subscribe":
+            self._subscribe(msg)
+        elif op == "call":
+            self._call(msg)
+        else:
+            t.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub", msg="不認得的 op：%r" % (op,))
+
+    def _subscribe(self, msg):
+        cap = self.handles.get(msg.get("handle"))
+        name = _s(msg.get("name"))
+        if cap is None or name not in cap.data:
+            self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="subscribe",
+                                msg="沒有這個數據點：%s" % name)
+            return
+        key = (cap.node_id, cap.data[name])
+        self.sub_map.setdefault(key, []).append((msg["handle"], name))
+        st = self.hub.subscribe(self.ep, cap.node_id, cap.data[name], 0, M.QUEUE_LATEST)
+        if st != M.ACK_ACCEPTED:
+            self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="subscribe",
+                                msg="訂閱 %s/%s 被拒絕：%s" % (cap.node_name, name, M.ACK_NAMES[st]))
+
+    def _call(self, msg):
+        rid = msg.get("id")
+        cap = self.handles.get(msg.get("handle"))
+
+        def fail(text):
+            self._send({"op": "reply", "id": rid, "ok": False, "error": text})
+
+        method = _s(msg.get("method"))
+        if cap is None or method not in cap.methods:
+            fail("no_such_method: %s" % method)
+            return
+        mdef = contract.load()["capabilities"][cap.kind]["methods"][method]
+        try:
+            args = self.ck.fields(mdef["args"], msg.get("args") or {}, "args")
+        except ValueError as e:
+            self.hub.trace.emit("rpc_request", node_id=self.ep.node_id, status="failed", caller=self.ep.name,
+                                target=cap.node_name, cap=cap.id, method=method, rpc=rid, error="bad_args: %s" % e)
+            fail("bad_args: %s" % e)
+            return
+        req = {"id": rid, "to": cap.node_id, "cap": cap.id, "method": method, "args": args}
+        st = self.hub.publish(self.ep, self.T["rpc_request"], cbor.dumps(req))
+        if st != M.ACK_ACCEPTED:
+            fail("rejected: Hub 拒絕了請求（%s）" % M.ACK_NAMES[st])
+
+    # ------------------------------------------------------------ Hub 送來的
+
+    def on_deliver(self, ep, did, source_id, topic, payload):
+        self.hub.ack(ep, did)          # app 端點自己收下，不需要重送
+        try:
+            if topic == self.T["rpc_reply"]:
+                rep = cbor.loads(payload)
+                out = {"op": "reply", "id": rep["id"], "ok": rep["ok"]}
+                if rep["ok"]:
+                    out["result"] = rep.get("result") or {}
+                else:
+                    out["error"] = rep.get("error", "unknown")
+                self._send(out)
+            else:
+                value = cbor.loads(payload)
+                for handle, name in self.sub_map.get((source_id, topic), []):
+                    self._send({"op": "data", "handle": handle, "name": name, "value": value})
+        except Exception as e:  # noqa: BLE001
+            self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub",
+                                msg="轉交 Hub 訊息失敗：%s" % e)
+
+    def _on_directory_change(self):
+        for handle, cap in self.handles.items():
+            if handle in self.lost:
+                continue
+            node = self.hub.directory.nodes.get(cap.node_id)
+            if node is None or not any(d["id"] == cap.id for d in node["caps"]):
+                self.lost.add(handle)
+                self.hub.trace.emit("app_cap_lost", node_id=self.ep.node_id, app=self.spec["id"],
+                                    cap="%s/%s" % (cap.node_name, cap.id))
+                self._send({"op": "lost", "handle": handle})
+
+
+def _s(v):
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    return v if isinstance(v, str) else repr(v)
+
+
+def _strkeys(v):
+    """Lua 的字串都是 bytes；map 的 key 一律轉成 str（值留著，之後依契約型別再轉）。"""
+    if isinstance(v, dict):
+        return {(k.decode("utf-8", "replace") if isinstance(k, bytes) else k): _strkeys(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_strkeys(x) for x in v]
+    return v

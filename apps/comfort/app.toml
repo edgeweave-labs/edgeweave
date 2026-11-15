@@ -1,0 +1,24 @@
+id = "comfort"
+
+[needs.screen]            # 所有螢幕
+kind  = "display.scene"
+count = "all"
+
+[needs.temp]              # 任一個溫度計
+kind  = "sense.temperature"
+count = "one"
+
+[needs.humidity]
+kind     = "sense.humidity"
+count    = "one"
+optional = true
+
+[needs.buttons]           # 所有按鈕：按任何一個都換頁
+kind     = "input.button"
+count    = "all"
+optional = true
+
+[needs.text]              # 有 raster.text 就用中文標題，沒有就退回英文
+kind     = "raster.text"
+count    = "one"
+optional = true
