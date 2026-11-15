@@ -84,6 +84,16 @@ def parser():
     p.add_argument("-o", "--output", required=True)
     p.add_argument("--cap", default=None)
 
+    p = sub.add_parser("ui", help="網頁工作台：看每台裝置的畫面、按它、看小專案和除錯。沒有 Hub 就自己起一個，有就接上去")
+    p.add_argument("--host", default="127.0.0.1", help="聽哪個位址（預設 127.0.0.1；沒有登入，不要放到公開網路）")
+    p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
+    p.add_argument("--allow-host", action="append", default=[], metavar="名稱", help="除了 IP 位址之外，允許用這個名稱開（Host 標頭）")
+    p.add_argument("--app", action="append", default=None, metavar="名稱", help="自己起 Hub 時要啟動的小專案（預設 comfort；可重複）")
+    p.add_argument("--no-app", action="store_true", help="自己起 Hub 時不啟動任何小專案")
+    p.add_argument("--no-watch", action="store_true", help="不要預設開「存檔就重跑」")
+    p.add_argument("--no-seed", action="store_true", help="不要灌示範用的溫濕度")
+    p.add_argument("--empty", action="store_true", help="自己起 Hub 時不要預設的假板子")
+
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
     return ap
 
@@ -182,6 +192,8 @@ async def _hub_main(apps, trace_path, port, as_json):
     trace = Trace(trace_path)
     hub = Hub(token, trace=trace, port=port)
     await hub.start()
+    from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
+    control = HubControl(hub, ROOT / "apps")
     hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}, a_hubfile[0])
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -198,11 +210,13 @@ async def _hub_main(apps, trace_path, port, as_json):
                 print("app %s 載入失敗：%s" % (d, e), flush=True)
                 continue
             host.start_when_ready()
+            control.adopt(host.spec["id"], host)
             hosts.append(host)
             print("app %s 已載入：所有必要的能力都出現在能力池後才會啟動（目前缺的話，請用 `bin/weave sim <board>` 補上）。"
                   % host.spec["id"], flush=True)
         await stop.wait()
     finally:
+        await control.shutdown()
         for h in hosts:
             await h.stop()
         await hub.stop()
@@ -410,6 +424,15 @@ def cmd_demo(a):
     return rep.finish()
 
 
+def cmd_ui(a):
+    ensure_built("build/libweave_scene.so", "build/weave-rt")
+    from workbench import session
+    apps = [] if a.no_app else (a.app or ["comfort"])
+    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, apps=apps, watch=not a.no_watch,
+                                   seed=not a.no_seed, defaults=not a.empty, allow_hosts=a.allow_host,
+                                   say=lambda m: print(m, flush=True)))
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     a_hubfile[0] = a.hub_file
@@ -417,6 +440,6 @@ def main(argv=None):
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
-                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor}[a.cmd](a)
+                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui}[a.cmd](a)
     except KeyboardInterrupt:
         return 130

@@ -1,0 +1,248 @@
+"""很小的 asyncio HTTP 伺服器：路由、JSON、靜態檔、Server-Sent Events。只用標準函式庫。
+
+安全：
+- 預設只聽 127.0.0.1（由呼叫端決定）；不做登入，所以另外擋兩件事：
+  1. Host 標頭必須是 IP 位址、localhost，或明確允許的名稱（擋 DNS rebinding：別人的網頁把網域指到 127.0.0.1）。
+  2. 會改東西的請求（POST）必須帶自訂標頭 X-Weave-Wb，而且 Origin（如果有）要和 Host 一致（擋跨站請求）。
+"""
+import asyncio
+import ipaddress
+import json
+import mimetypes
+import re
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+MAX_HEADER = 16 * 1024
+MAX_BODY = 2 * 1024 * 1024
+WB_HEADER = "x-weave-wb"
+
+
+class HttpError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class Request:
+    def __init__(self, method, path, query, headers, body):
+        self.method, self.path, self.query, self.headers, self.body = method, path, query, headers, body
+
+    def json(self):
+        try:
+            return json.loads(self.body.decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            raise HttpError(400, "內容不是合法的 JSON") from None
+
+    def arg(self, name, default=None):
+        v = self.query.get(name)
+        return v[0] if v else default
+
+
+class Response:
+    def __init__(self, body=b"", status=200, ctype="application/octet-stream", headers=None):
+        self.body, self.status, self.ctype, self.headers = body, status, ctype, headers or {}
+
+
+def json_response(obj, status=200):
+    return Response(json.dumps(obj, ensure_ascii=False, default=_default).encode("utf-8"), status,
+                    "application/json; charset=utf-8")
+
+
+def _default(o):
+    if isinstance(o, (bytes, bytearray)):
+        return {"bytes": len(o)}
+    return str(o)
+
+
+class Stream:
+    """Server-Sent Events 的回應：路由回傳它，伺服器就一直開著連線，直到 close()。"""
+
+    def __init__(self):
+        self.q = asyncio.Queue(2000)
+        self.closed = False
+
+    def send(self, obj, event=None):
+        if self.closed:
+            return
+        try:
+            self.q.put_nowait((event, obj))
+        except asyncio.QueueFull:
+            self.close()                 # 跟不上就斷線；瀏覽器會自己重連並重新取得完整狀態
+
+    def close(self):
+        self.closed = True
+        try:
+            self.q.put_nowait((None, None))
+        except asyncio.QueueFull:
+            pass
+
+
+STATUS = {200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
+          405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large", 500: "Internal Server Error",
+          503: "Service Unavailable"}
+
+
+class Server:
+    def __init__(self, host="127.0.0.1", port=0, allow_hosts=(), static_dir=None):
+        self.host, self.port = host, port
+        self.allow_hosts = {h.lower() for h in allow_hosts}
+        self.static_dir = Path(static_dir) if static_dir else None
+        self.routes = []             # (method, regex, fn)
+        self._server = None
+        self._conns = set()
+        self.streams = set()
+
+    def route(self, method, pattern):
+        rx = re.compile("^" + pattern + "$")
+
+        def deco(fn):
+            self.routes.append((method, rx, fn))
+            return fn
+        return deco
+
+    async def start(self):
+        self._server = await asyncio.start_server(self._conn, self.host, self.port)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self.port
+
+    async def stop(self):
+        if self._server:
+            self._server.close()
+        for s in list(self.streams):
+            s.close()
+        for t in list(self._conns):
+            t.cancel()
+        if self._server:
+            self._server.close_clients()
+            await self._server.wait_closed()
+
+    # ------------------------------------------------------------
+
+    def host_ok(self, host_header):
+        if not host_header:
+            return False
+        h = host_header.strip().lower()
+        m = re.match(r"^\[([^\]]+)\](?::\d+)?$", h)        # [::1]:8080
+        name = m.group(1) if m else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+        if name in ("localhost", "127.0.0.1") or name in self.allow_hosts:
+            return True
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            return False
+
+    async def _conn(self, reader, writer):
+        task = asyncio.current_task()
+        self._conns.add(task)
+        try:
+            await self._serve_one(reader, writer)
+        except (asyncio.CancelledError, ConnectionError, asyncio.IncompleteReadError, TimeoutError):
+            pass
+        except Exception:  # noqa: BLE001  一個連線出事不能影響別人
+            pass
+        finally:
+            self._conns.discard(task)
+            try:
+                writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _serve_one(self, reader, writer):
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 15)
+        except asyncio.LimitOverrunError:
+            return await self._send(writer, Response(b"header too large", 413, "text/plain"))
+        if len(head) > MAX_HEADER:
+            return await self._send(writer, Response(b"header too large", 413, "text/plain"))
+        lines = head.decode("latin-1").split("\r\n")
+        try:
+            method, target, _ = lines[0].split(" ", 2)
+        except ValueError:
+            return await self._send(writer, Response(b"bad request", 400, "text/plain"))
+        headers = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        u = urlsplit(target)
+        n = int(headers.get("content-length", "0") or 0) if headers.get("content-length", "0").isdigit() else -1
+        if n < 0 or n > MAX_BODY:
+            return await self._send(writer, Response(b"body too large", 413, "text/plain"))
+        body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
+        req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)
+        if not self.host_ok(headers.get("host")):
+            return await self._send(writer, Response("不認得的 Host 標頭（擋 DNS rebinding）".encode(), 403, "text/plain; charset=utf-8"))
+        if req.method == "POST":
+            origin = headers.get("origin")
+            if WB_HEADER not in headers or (origin and urlsplit(origin).netloc.lower() != headers.get("host", "").lower()):
+                return await self._send(writer, Response("缺少 X-Weave-Wb 標頭，或來源不符".encode(), 403, "text/plain; charset=utf-8"))
+        try:
+            res = await self._dispatch(req)
+        except HttpError as e:
+            res = json_response({"ok": False, "error": e.message}, e.status)
+        except Exception as e:  # noqa: BLE001
+            res = json_response({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}, 500)
+        if isinstance(res, Stream):
+            return await self._stream(writer, res)
+        await self._send(writer, res)
+
+    async def _dispatch(self, req):
+        allowed = []
+        for method, rx, fn in self.routes:
+            m = rx.match(req.path)
+            if m:
+                if method == req.method or (method == "GET" and req.method == "HEAD"):
+                    return await fn(req, *m.groups())
+                allowed.append(method)
+        if allowed:
+            raise HttpError(405, "這個網址不接受 %s" % req.method)
+        if req.method in ("GET", "HEAD") and self.static_dir is not None:
+            return self._static(req.path)
+        raise HttpError(404, "找不到 %s" % req.path)
+
+    def _static(self, path):
+        if path in ("", "/"):
+            path = "/index.html"
+        rel = path.lstrip("/")
+        p = (self.static_dir / rel).resolve()
+        if self.static_dir.resolve() not in p.parents or not p.is_file():
+            raise HttpError(404, "找不到 %s" % path)
+        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
+            ctype += "; charset=utf-8"
+        return Response(p.read_bytes(), 200, ctype)
+
+    async def _send(self, writer, res):
+        data = res.body
+        head = ["HTTP/1.1 %d %s" % (res.status, STATUS.get(res.status, "OK")), "Content-Type: " + res.ctype,
+                "Content-Length: %d" % len(data), "Cache-Control: no-store", "Connection: close",
+                "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer"]
+        for k, v in res.headers.items():
+            head.append("%s: %s" % (k, v))
+        writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + data)
+        await writer.drain()
+
+    async def _stream(self, writer, stream):
+        self.streams.add(stream)
+        try:
+            writer.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n"
+                          "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n").encode())
+            writer.write(b"retry: 2000\n\n")
+            await writer.drain()
+            while not stream.closed:
+                try:
+                    event, obj = await asyncio.wait_for(stream.q.get(), 15)
+                except asyncio.TimeoutError:
+                    writer.write(b": keepalive\n\n")
+                    await writer.drain()
+                    continue
+                if event is None and obj is None:
+                    break
+                payload = json.dumps(obj, ensure_ascii=False, default=_default)
+                writer.write(("event: %s\ndata: %s\n\n" % (event, payload)).encode("utf-8"))
+                await writer.drain()
+        finally:
+            stream.closed = True
+            self.streams.discard(stream)

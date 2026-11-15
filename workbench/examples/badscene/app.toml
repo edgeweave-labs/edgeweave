@@ -1,0 +1,6 @@
+id = "badscene"
+summary = "（除錯示範，放在 workbench/examples，不在 apps/）故意送出超出邊界的畫面，用來看工作台怎麼顯示錯誤；要玩就複製到 apps/。"
+
+[needs.screen]
+kind  = "display.scene"
+count = "all"

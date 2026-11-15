@@ -140,7 +140,11 @@ class Client:
             self._acks[mid] = fut
         await self.sess.send_message(M.encode_publish(mid, topic, payload))
         if fut:
-            return await asyncio.wait_for(fut, timeout)
+            try:
+                return await asyncio.wait_for(fut, timeout)
+            except BaseException:       # 逾時或被取消：等待表裡不留沒人接的 future
+                self._acks.pop(mid, None)
+                raise
         return None
 
     async def subscribe(self, source_id, topic, callback=None, lease=0, policy=M.QUEUE_LATEST, timeout=5.0):
@@ -168,7 +172,11 @@ class Client:
         if st != M.ACK_ACCEPTED:
             self._rpcs.pop(rid, None)
             raise RpcError("Hub 拒絕了請求：%s" % M.ACK_NAMES[st])
-        rep = await asyncio.wait_for(fut, timeout)
+        try:
+            rep = await asyncio.wait_for(fut, timeout)
+        except BaseException:           # 逾時或被取消：不要把等不到的 future 留在表裡（長時間執行的工作台會一直累積）
+            self._rpcs.pop(rid, None)
+            raise
         if not rep["ok"]:
             raise RpcError(rep.get("error", "unknown"))
         return rep.get("result")
