@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/fw/edgeweave-node-host
 
 gen:
 	$(PY) contract/gen.py
@@ -51,3 +51,19 @@ build/rt_embed.c: runtime/embed.py $(RT_LUA)
 
 build/weave-rt: runtime/weave_rt.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/weave_rt.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@
+
+# ---- 節點韌體的 Linux 平台層（firmware/host）：節點核心（firmware/node_core）＋場景＋BorrowLink 的 C 端。
+# 板子資料由 boards/*.toml 產生標頭（firmware/tools/gen_board.py）；這裡的 host 版用電子紙那塊。
+FW_BOARD = waveshare-esp32-s3-epaper-1.54g
+BL = deps/borrowlink
+FW_CORE_SRC = $(wildcard firmware/node_core/*.c)
+FW_BL_SRC = $(BL)/src/wire.c $(BL)/src/session.c $(BL)/src/binding.c $(BL)/profiles/message.c $(BL)/adapters/common/bl_driver.c
+FW_INC = -Ifirmware/node_core -Iscene -Ibuild/gen -I$(BL)/include -I$(BL)/adapters/common
+
+build/gen/board_epd154g.h: boards/$(FW_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
+	$(PY) firmware/tools/gen_board.py $(FW_BOARD) $@
+
+build/fw/edgeweave-node-host: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_epd154g.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_epd154g.h"' $(FW_INC) \
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@

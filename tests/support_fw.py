@@ -1,0 +1,124 @@
+"""C 節點（build/fw/edgeweave-node-host，firmware/node_core 的 Linux 平台層）當成 Hub 的一個節點來測。
+
+FwNode 包一個子行程；只管自己起的行程（結束時收乾淨）。節點只連 127.0.0.1。
+"""
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+from types import SimpleNamespace
+
+from hub import ids
+from tests.support import ROOT, build
+from tests.support_aiq import TOKEN, AiqEnv, EPAPER
+
+HOST_BIN = "build/fw/edgeweave-node-host"
+
+
+def host_binary():
+    """EDGEWEAVE_FW_HOST 可以換成別的建置（例如加了 -fsanitize 的版本）。"""
+    return os.environ.get("EDGEWEAVE_FW_HOST") or build(HOST_BIN)
+
+
+class FwNode:
+    """一個在跑的 C 節點。awake 模式（預設）等同 SimNode；deep 模式一次一次醒來（cycle）。"""
+
+    def __init__(self, name, port, *, deep=False, token=TOKEN, key_hex=None, host="127.0.0.1", temp=None, humidity=None,
+                 battery=None, wake="first_boot", wait_ms=None, linger_ms=0, state_dir=None, extra=()):
+        self.name, self.port, self.deep = name, port, deep
+        self.proc = None
+        self.client = SimpleNamespace(node_id=ids.node_id_for(name), close=self._noop)
+        self._tmp = None
+        if state_dir is None:
+            self._tmp = tempfile.mkdtemp(prefix="edgeweave-fw-", dir="/var/tmp")
+            state_dir = self._tmp
+        self.state_dir = state_dir
+        args = [str(host_binary()), "--host", host, "--port", str(port), "--name", name, "--state-dir", state_dir,
+                "--wake", wake, "--linger-ms", str(linger_ms)]
+        args += ["--key-hex", key_hex] if key_hex else ["--token", token]
+        if deep:
+            args.append("--deep")
+        for flag, v in (("--temp", temp), ("--humidity", humidity), ("--battery", battery), ("--wait-ms", wait_ms)):
+            if v is not None:
+                args += [flag, str(v)]
+        self.args = args + list(extra)
+
+    async def _noop(self):
+        pass
+
+    async def start(self):
+        self.proc = await asyncio.create_subprocess_exec(
+            *self.args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        return self
+
+    async def wait_in_pool(self, hub, timeout=8.0):
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while loop.time() < end:
+            if ids.node_id_for(self.name) in hub.directory.nodes:
+                return
+            if self.proc.returncode is not None:
+                raise RuntimeError("C 節點提早結束（%s）：%s" % (self.proc.returncode, (await self.proc.stderr.read()).decode()[-300:]))
+            await asyncio.sleep(0.02)
+        raise TimeoutError("C 節點 %s 沒有在 %.0f 秒內出現在能力池" % (self.name, timeout))
+
+    async def send(self, line):
+        self.proc.stdin.write((line + "\n").encode())
+        await self.proc.stdin.drain()
+
+    async def read_cycle(self, timeout=30.0):
+        """deep 模式：讀下一行 cycle 結果。"""
+        line = await asyncio.wait_for(self.proc.stdout.readline(), timeout)
+        if not line:
+            raise RuntimeError("C 節點結束了（%s）：%s" % (self.proc.returncode, (await self.proc.stderr.read()).decode()[-300:]))
+        r = json.loads(line)
+        assert r["event"] == "cycle", r
+        return r
+
+    async def cycle(self, reason="timer", timeout=30.0):
+        await self.send("wake " + reason)
+        return await self.read_cycle(timeout)
+
+    async def press(self, how="click"):
+        await self.send("press " + how)
+
+    async def close(self):
+        if self.proc is not None and self.proc.returncode is None:
+            try:
+                await self.send("quit")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            try:
+                await asyncio.wait_for(self.proc.wait(), 3.0)
+            except asyncio.TimeoutError:
+                self.proc.kill()
+                await self.proc.wait()
+        if self._tmp:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+            self._tmp = None
+
+
+class FwEnv(AiqEnv):
+    """AiqEnv，但 screen0 是 C 節點。deep 內的名稱用 --deep（由醒了驅動）。"""
+
+    def __init__(self, fixture, c_screens=("screen0",), fw_opts=None, **kw):
+        super().__init__(fixture, **kw)
+        self.c_screens = set(c_screens)
+        self.fw_opts = fw_opts or {}
+
+    async def make_screen(self, name, board):
+        if name not in self.c_screens:
+            return await super().make_screen(name, board)
+        n = FwNode(name, self.hub.port, deep=name in self.deep, **self.fw_opts)
+        await n.start()
+        await n.wait_in_pool(self.hub)
+        return n
+
+    async def cycle(self, name="screen0", reason="timer", wait=3.0):
+        n = self.nodes[name]
+        if isinstance(n, FwNode):
+            r = await n.cycle(reason)
+            await self.settle()
+            return r
+        return await super().cycle(name, reason, wait)
