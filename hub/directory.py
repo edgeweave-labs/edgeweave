@@ -1,0 +1,84 @@
+"""能力池目錄：合併各節點的宣告，可用種類＋規格條件查詢。"""
+
+
+class CapRef:
+    """池子裡的一個能力。app 的 weave.need() 拿到的就是這個的包裝。"""
+
+    def __init__(self, node_id, node_name, board, decl):
+        self.node_id, self.node_name, self.board = node_id, node_name, board
+        self.id, self.kind = decl["id"], decl["kind"]
+        self.spec, self.data, self.methods = decl["spec"], decl["data"], decl["methods"]
+
+    def to_dict(self):
+        return {"node_id": self.node_id, "node": self.node_name, "board": self.board, "id": self.id,
+                "kind": self.kind, "spec": self.spec, "data": self.data, "methods": self.methods}
+
+
+def match_where(spec, where):
+    """where：欄位 → 值；值是 dict 時支援 min／max／has。全部符合才算。"""
+    for field, cond in (where or {}).items():
+        if field not in spec:
+            return False
+        v = spec[field]
+        if isinstance(cond, dict):
+            for op, arg in cond.items():
+                if op == "min" and not (isinstance(v, (int, float)) and v >= arg):
+                    return False
+                elif op == "max" and not (isinstance(v, (int, float)) and v <= arg):
+                    return False
+                elif op == "has" and not (isinstance(v, list) and arg in v):
+                    return False
+                elif op not in ("min", "max", "has"):
+                    raise ValueError("不認得的條件 %s（只有 min／max／has）" % op)
+        elif v != cond:
+            return False
+    return True
+
+
+class Directory:
+    def __init__(self):
+        self.nodes = {}      # node_id -> {"name", "board", "caps": [decl]}
+        self.rev = 0
+
+    def set_node(self, node_id, name, board, caps, boot_id=""):
+        self.nodes[node_id] = {"name": name, "board": board, "caps": caps, "boot_id": boot_id}
+        self.rev += 1
+
+    def remove_node(self, node_id):
+        if node_id in self.nodes:
+            del self.nodes[node_id]
+            self.rev += 1
+            return True
+        return False
+
+    def query(self, kind=None, where=None, node=None):
+        out = []
+        for node_id in sorted(self.nodes):
+            n = self.nodes[node_id]
+            if node is not None and node not in (n["name"], node_id):
+                continue
+            for decl in n["caps"]:
+                if kind is not None and decl["kind"] != kind:
+                    continue
+                if not match_where(decl["spec"], where):
+                    continue
+                out.append(CapRef(node_id, n["name"], n["board"], decl))
+        return out
+
+    def find_node(self, ref):
+        """ref 是名稱或 node_id（整數或 0x 開頭字串）。"""
+        if isinstance(ref, str) and ref.startswith("0x"):
+            try:
+                ref = int(ref, 16)
+            except ValueError:
+                pass
+        for node_id, n in self.nodes.items():
+            if ref == node_id or ref == n["name"]:
+                return node_id
+        return None
+
+    def snapshot(self):
+        return {"rev": self.rev,
+                "nodes": [{"node_id": i, "name": n["name"], "board": n["board"], "boot_id": n["boot_id"],
+                           "caps": n["caps"]}
+                          for i, n in sorted(self.nodes.items())]}

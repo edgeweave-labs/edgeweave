@@ -1,0 +1,577 @@
+"""Hub：BorrowLink Host 端 broker、能力池目錄、RPC 路由、權限檢查點、trace。
+
+核心（Hub 類別）是同步的：端點（Endpoint）有 send_deliver()，Hub 只呼叫它，不管對方是
+TCP 上的真節點（ConnEndpoint）還是 Hub 內的 app 代理（apphost.AppEndpoint）。
+網路這一層（serve／_handle_conn）只負責 stream binding、session、驗證，然後把指令交給核心。
+"""
+import asyncio
+import hmac
+import time
+
+import contract
+from contract import cbor
+from hub import ids
+from hub.broker import Broker
+from hub.directory import Directory
+from hub.perms import Policy
+from hub.trace import Trace
+from link import message as M
+from link import session, wire
+
+FIRST_MESSAGE_TIMEOUT = 5.0     # 測試會改小
+OUTQ_MAX = 4096
+RPC_TIMEOUT = 10.0
+
+
+class Endpoint:
+    """Hub 眼中的一個通訊對象。"""
+    kind = "node"
+
+    def __init__(self, node_id, name):
+        self.node_id, self.name = node_id, name
+        self.online = True
+        self._did = 0
+        self.inflight = {}          # delivery id -> (sub key, item seq)
+
+    def alloc_id(self):
+        self._did = (self._did + 1) & 0xFFFF
+        return self._did
+
+    def send_deliver(self, did, source_id, topic, payload):
+        raise NotImplementedError
+
+    def send_ack(self, request_id, status):
+        pass
+
+    def close(self, reason=None):
+        pass
+
+
+class ConnEndpoint(Endpoint):
+    def __init__(self, node_id, name, sess):
+        super().__init__(node_id, name)
+        self.session = sess
+        self.outq = asyncio.Queue(OUTQ_MAX)
+        self.writer_task = None
+
+    def _enqueue(self, raw):
+        try:
+            self.outq.put_nowait(raw)
+        except asyncio.QueueFull:
+            # 不得靜默丟棄 RELIABLE 訊息：對方跟不上就結束 session
+            asyncio.ensure_future(self.session.reset(wire.RESET_LIMIT_EXCEEDED))
+
+    def send_deliver(self, did, source_id, topic, payload):
+        self._enqueue(M.encode_deliver(did, source_id, topic, payload))
+
+    def send_ack(self, request_id, status):
+        self._enqueue(M.encode_ack(request_id, status))
+
+    async def pump(self):
+        try:
+            while True:
+                raw = await self.outq.get()
+                await self.session.send_message(raw)
+        except (session.LinkClosed, session.LinkReset, ConnectionError, OSError):
+            pass
+
+    def close(self, reason=None):
+        self.online = False
+        if self.writer_task:
+            self.writer_task.cancel()
+        asyncio.ensure_future(self.session.close() if reason is None else self.session.reset(reason))
+
+
+class Rec:
+    """registry 裡的一個節點（可能目前離線；離線時仍記得它的 topic，訂閱的 lease 才有意義）。"""
+
+    def __init__(self, node_id, name, board, kind="node"):
+        self.node_id, self.name, self.board, self.kind = node_id, name, board, kind
+        self.boot_id = ""
+        self.caps = []
+        self.ep = None
+
+
+class Pending:
+    def __init__(self, caller_id, caller_rpc, target_id, cap, method, timer):
+        self.caller_id, self.caller_rpc, self.target_id = caller_id, caller_rpc, target_id
+        self.cap, self.method, self.timer = cap, method, timer
+
+
+class Hub:
+    def __init__(self, token, trace=None, policy=None, clock=time.monotonic, host="127.0.0.1", port=0,
+                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX):
+        self.c = contract.load()
+        self.ck = contract.checker()
+        self.token = token
+        self.hub_id = ids.node_id_for(ids.HUB_NAME)
+        self.trace = trace or Trace(node_id=self.hub_id)
+        if self.trace.node_id is None:
+            self.trace.node_id = self.hub_id
+        self.policy = policy or Policy(self.c["permissions"])
+        self.clock = clock
+        self.host, self.port = host, port
+        self.rpc_timeout = rpc_timeout
+        self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
+        self.max_rx = max_rx
+        self.broker = Broker()
+        self.directory = Directory()
+        self.registry = {}                 # node_id -> Rec
+        self.pending = {}                  # hub rpc id -> Pending
+        self._rpc_seq = 0
+        self._mid = 0
+        self._server = None
+        self._tasks = set()
+        self.listeners = []                # 目錄變動的 callback（apphost 用）
+        self.T = self.c["topics"]
+
+    # ================================================================ 網路
+
+    async def start(self):
+        self._server = await asyncio.start_server(self._handle_conn, self.host, self.port)
+        self.port = self._server.sockets[0].getsockname()[1]
+        self.trace.emit("hub_listen", host=self.host, port=self.port)
+        self._after_directory_change()        # 先發布一次（空的）目錄，晚到的訂閱者才有東西可拿
+        return self.port
+
+    async def stop(self):
+        if self._server:
+            self._server.close()
+        for rec in list(self.registry.values()):
+            if rec.ep is not None and rec.kind == "node":
+                rec.ep.close()
+        for p in list(self.pending.values()):
+            p.timer.cancel()
+        self.pending.clear()
+        for t in list(self._tasks):
+            t.cancel()
+        if self._server:
+            self._server.close_clients()
+            await self._server.wait_closed()
+        self.trace.emit("hub_stop")
+
+    async def _handle_conn(self, reader, writer):
+        task = asyncio.current_task()
+        self._tasks.add(task)
+        peer = None
+        try:
+            try:
+                sess = await session.respond(reader, writer, self.hub_id, max_rx=self.max_rx)
+            except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, wire.WireError) as e:
+                self.trace.emit("link_rejected", reason=str(e) or type(e).__name__)
+                writer.close()
+                return
+            self.trace.emit("link_up", node_id=sess.peer_node_id, xid=sess.xid, profile="message",
+                            delivery="reliable", max_rx_payload=sess.peer_max_rx)
+            ep = await self._first_message(sess)
+            if ep is None:
+                return
+            peer = ep
+            await self._serve(ep)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if peer is not None:
+                self.node_down(peer)
+            self._tasks.discard(task)
+            try:
+                writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _first_message(self, sess):
+        """session 建立後的第一則訊息必須是帶 token 的宣告（docs/stream-binding.md §4）。"""
+        async def deny(reason, why):
+            self.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=why)
+            await sess.reset(reason)
+            return None
+        try:
+            raw = await asyncio.wait_for(sess.recv_message(), self.first_message_timeout)
+        except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError):
+            self.trace.emit("link_rejected", node_id=sess.peer_node_id, reason="沒有在時限內送出宣告")
+            await sess.close()
+            return None
+        try:
+            cmd = M.decode(raw)
+        except M.MessageError as e:
+            return await deny(wire.RESET_SECURITY_ERROR, "第一則訊息不合格式：%s" % e)
+        if cmd["cmd"] != "PUBLISH" or cmd["topic"] != self.T["manifest"]:
+            return await deny(wire.RESET_SECURITY_ERROR, "第一則訊息不是能力宣告")
+        try:
+            manifest = self.ck.check("Manifest", cbor.loads(cmd["payload"]))
+        except (cbor.CborError, ValueError) as e:
+            return await deny(wire.RESET_REJECTED, "宣告不合契約：%s" % e)
+        if not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
+            return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
+        if manifest["node_id"] != sess.peer_node_id:
+            return await deny(wire.RESET_SECURITY_ERROR, "宣告的 node_id 和 HELLO 不同")
+        rec = self.registry.get(sess.peer_node_id)
+        for r in self.registry.values():
+            if r.name == manifest["name"] and r.node_id != sess.peer_node_id:
+                return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
+        ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
+        if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
+            self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
+            old = rec.ep
+            self.node_down(old)
+            old.close(wire.RESET_BUSY)
+        ep.send_ack(cmd["message_id"], M.ACK_ACCEPTED)
+        ep.writer_task = asyncio.ensure_future(ep.pump())
+        self.node_up(ep, manifest)
+        self._flush_mailboxes(ep)
+        return ep
+
+    async def _serve(self, ep):
+        sess = ep.session
+        while True:
+            try:
+                raw = await sess.recv_message()
+            except session.LinkClosed:
+                self.trace.emit("link_down", node_id=ep.node_id, name=ep.name, how="closed")
+                return
+            except session.LinkReset as e:
+                self.trace.emit("link_down", node_id=ep.node_id, name=ep.name, how="reset", detail=str(e))
+                return
+            try:
+                cmd = M.decode(raw)
+            except M.MessageError as e:
+                self.trace.emit("protocol_error", node_id=ep.node_id, name=ep.name, detail=str(e))
+                await sess.reset(wire.RESET_PROTOCOL_ERROR)
+                return
+            self.handle_command(ep, cmd)
+
+    # ================================================================ 指令分派（核心入口）
+
+    def handle_command(self, ep, cmd):
+        c = cmd["cmd"]
+        if c == "SUBSCRIBE":
+            st = self.subscribe(ep, cmd["source_node_id"], cmd["topic"], cmd["lease_seconds"], cmd["queue_policy"])
+            ep.send_ack(cmd["request_id"], st)
+        elif c == "UNSUBSCRIBE":
+            ok = self.broker.unsubscribe(ep.node_id, cmd["source_node_id"], cmd["topic"])
+            self.trace.emit("unsubscribe", node_id=ep.node_id, name=ep.name, source=self._name_of(cmd["source_node_id"]),
+                            topic=cmd["topic"], status="ACCEPTED" if ok else "REJECTED")
+            ep.send_ack(cmd["request_id"], M.ACK_ACCEPTED if ok else M.ACK_REJECTED)
+        elif c == "PUBLISH":
+            st = self.publish(ep, cmd["topic"], cmd["payload"])
+            ep.send_ack(cmd["message_id"], st)
+        elif c == "ACK":
+            self.ack(ep, cmd["request_id"])
+        else:   # DELIVER 只有 Host 會送
+            self.trace.emit("protocol_error", node_id=ep.node_id, name=ep.name, detail="節點不該送 DELIVER")
+            if isinstance(ep, ConnEndpoint):
+                asyncio.ensure_future(ep.session.reset(wire.RESET_PROTOCOL_ERROR))
+
+    # ================================================================ 節點上線／下線
+
+    def _name_of(self, node_id):
+        if node_id == self.hub_id:
+            return ids.HUB_NAME
+        r = self.registry.get(node_id)
+        return r.name if r else ids.fmt_id(node_id)
+
+    def check_manifest(self, manifest):
+        """逐項檢查能力宣告；回傳 (通過的 caps, [(cap id, 原因)])。"""
+        good, bad, seen, topics = [], [], set(), set()
+        for d in manifest["caps"]:
+            cid = d["id"]
+            why = None
+            cdef = self.c["capabilities"].get(d["kind"])
+            if cid in seen:
+                why = "能力 id 重複"
+            elif cdef is None:
+                why = "契約裡沒有這種能力 %s" % d["kind"]
+            else:
+                try:
+                    spec = self.ck.fields(cdef["spec"], d["spec"], "spec")
+                except ValueError as e:
+                    why = "規格不合契約：%s" % e
+                if why is None:
+                    extra = [m for m in d["methods"] if m not in cdef["methods"]]
+                    if extra:
+                        why = "宣告了契約沒有的方法 %s" % extra
+                if why is None:
+                    for dn, topic in d["data"].items():
+                        if dn not in cdef["data"]:
+                            why = "宣告了契約沒有的數據點 %s" % dn
+                        elif topic < self.T["data_first"] or topic > 0xFFFF:
+                            why = "數據點 %s 的 topic 不在 0x0100–0xFFFF" % dn
+                        elif topic in topics:
+                            why = "topic 0x%04x 重複" % topic
+                        else:
+                            topics.add(topic)
+                        if why:
+                            break
+            seen.add(cid)
+            if why:
+                bad.append((cid, why))
+            else:
+                good.append({"id": cid, "kind": d["kind"], "spec": spec, "data": d["data"], "methods": d["methods"]})
+        return good, bad
+
+    def node_up(self, ep, manifest):
+        good, bad = self.check_manifest(manifest)
+        for cid, why in bad:
+            self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=cid, reason=why)
+        rec = self.registry.get(ep.node_id) or Rec(ep.node_id, ep.name, manifest["board"])
+        rec.name, rec.board, rec.boot_id, rec.caps, rec.ep = ep.name, manifest["board"], manifest["boot_id"], good, ep
+        self.registry[ep.node_id] = rec
+        changed = True
+        if good:
+            self.directory.set_node(ep.node_id, ep.name, rec.board, good, rec.boot_id)
+        else:                            # 沒有任何能力的節點（CLI 之類的工具）不進能力池
+            changed = self.directory.remove_node(ep.node_id)
+        self.trace.emit("manifest", node_id=ep.node_id, name=ep.name, board=rec.board, boot_id=rec.boot_id,
+                        caps=[{"id": g["id"], "kind": g["kind"]} for g in good])
+        if changed:
+            self._after_directory_change()
+
+    def register_app(self, ep):
+        rec = Rec(ep.node_id, ep.name, "app", kind="app")
+        rec.ep = ep
+        self.registry[ep.node_id] = rec
+        self.trace.emit("app_up", node_id=ep.node_id, name=ep.name)
+
+    def unregister_app(self, ep):
+        self.broker.link_down(ep.node_id)
+        for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
+            self.pending.pop(hid).timer.cancel()
+        r = self.registry.get(ep.node_id)
+        if r and r.ep is ep:
+            r.ep = None
+        ep.online = False
+        self.trace.emit("app_down", node_id=ep.node_id, name=ep.name)
+
+    def node_down(self, ep):
+        rec = self.registry.get(ep.node_id)
+        if rec is None or rec.ep is not ep:
+            return
+        rec.ep = None
+        ep.online = False
+        self.broker.link_down(ep.node_id)
+        if self.directory.remove_node(ep.node_id):
+            self.trace.emit("node_down", node_id=ep.node_id, name=ep.name)
+            self._after_directory_change()
+        # 還在等這個節點回覆的 RPC：回報「離線」
+        for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
+            self._finish_pending(hid, ok=False, error="offline: 節點在回覆前離線了")
+        for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
+            self.pending.pop(hid).timer.cancel()
+
+    def _after_directory_change(self):
+        snap = self.directory.snapshot()
+        self.trace.emit("directory", rev=snap["rev"],
+                        nodes=[{"name": n["name"], "caps": [c["kind"] for c in n["caps"]]} for n in snap["nodes"]])
+        self._publish_from(self.hub_id, self.T["directory"], cbor.dumps(snap))
+        for cb in list(self.listeners):
+            cb()
+
+    def _flush_mailboxes(self, ep):
+        for sub, item in self.broker.pending(ep.node_id, self.clock()):
+            self._deliver(ep, sub, item)
+
+    # ================================================================ 訂閱
+
+    def _topic_info(self, source_id, topic):
+        """(cap decl, 數據點名) 或 None。"""
+        rec = self.registry.get(source_id)
+        if rec is None:
+            return None
+        for d in rec.caps:
+            for dn, t in d["data"].items():
+                if t == topic:
+                    return d, dn
+        return None
+
+    def _permit(self, subject, category, cap, action, target):
+        decision, mode = self.policy.decide(category)
+        self.trace.emit("perm", subject=subject, category=category, cap=cap, action=action, target=target,
+                        mode=mode, decision=decision)
+        return decision == "allow"
+
+    def subscribe(self, ep, source_id, topic, lease, policy):
+        src = self._name_of(source_id)
+        status = M.ACK_ACCEPTED
+        why = ""
+        if source_id == self.hub_id:
+            if topic != self.T["directory"]:
+                status, why = M.ACK_REJECTED, "Hub 只發布目錄"
+            elif not self._permit(ep.name, "read", "directory", "subscribe", "hub"):
+                status, why = M.ACK_NOT_AUTHORIZED, "權限"
+        elif source_id not in self.registry:
+            status, why = M.ACK_UNKNOWN_SOURCE, "沒有這個節點"
+        else:
+            info = self._topic_info(source_id, topic)
+            if info is None:
+                status, why = M.ACK_REJECTED, "這個節點沒有宣告 topic 0x%04x" % topic
+            else:
+                decl, dn = info
+                cat = self.c["capabilities"][decl["kind"]]["permission"]
+                if not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
+                    status, why = M.ACK_NOT_AUTHORIZED, "權限"
+        first = []
+        if status == M.ACK_ACCEPTED:
+            status, first = self.broker.subscribe(ep.node_id, source_id, topic, lease, policy, self.clock())
+        self.trace.emit("subscribe", node_id=ep.node_id, name=ep.name, source=src, topic=topic,
+                        lease=lease, policy=M.QUEUE_NAMES.get(policy), status=M.ACK_NAMES[status], why=why)
+        if status == M.ACK_ACCEPTED and first:
+            # ACK 要先於第一筆 DELIVER 到達：呼叫端會先 send_ack，所以這裡延後一個 loop 週期
+            sub = self.broker.subs[(ep.node_id, source_id, topic)]
+            asyncio.get_event_loop().call_soon(lambda: [self._deliver(ep, sub, it) for it in first if ep.online])
+        return status
+
+    # ================================================================ 發布
+
+    def publish(self, ep, topic, payload):
+        T = self.T
+        if topic == T["manifest"]:
+            return self._republish_manifest(ep, payload)
+        if topic == T["rpc_request"]:
+            return self._rpc_request(ep, payload)
+        if topic == T["rpc_reply"]:
+            return self._rpc_reply(ep, payload)
+        if topic < T["data_first"]:
+            self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, status="REJECTED", why="保留 topic 不能發布")
+            return M.ACK_REJECTED
+        info = self._topic_info(ep.node_id, topic)
+        if info is None:
+            self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, status="REJECTED", why="沒宣告的數據點")
+            return M.ACK_REJECTED
+        decl, dn = info
+        dtype = self.c["capabilities"][decl["kind"]]["data"][dn]["type"]
+        try:
+            value = self.ck.check(dtype, cbor.loads(payload))
+        except (cbor.CborError, ValueError) as e:
+            self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, cap=decl["id"], data=dn,
+                            status="REJECTED", why="數據不合契約：%s" % e)
+            return M.ACK_REJECTED
+        st = self._publish_from(ep.node_id, topic, payload)
+        self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, cap=decl["id"], data=dn,
+                        value=value, status=M.ACK_NAMES[st])
+        return st
+
+    def _publish_from(self, source_id, topic, payload):
+        def online(n):
+            r = self.registry.get(n)
+            return r is not None and r.ep is not None and r.ep.online
+        st, outs = self.broker.publish(source_id, topic, payload, self.clock(), online)
+        for sub, item, now in outs:
+            if now:
+                self._deliver(self.registry[sub.subscriber].ep, sub, item)
+        return st
+
+    def _deliver(self, ep, sub, item):
+        did = ep.alloc_id()
+        if sub.policy != M.QUEUE_ONLINE_ONLY:
+            ep.inflight[did] = (sub.key, item.seq)
+        ep.send_deliver(did, sub.source, sub.topic, item.payload)
+        if sub.topic >= self.T["data_first"]:
+            self.trace.emit("deliver", node_id=ep.node_id, name=ep.name, source=self._name_of(sub.source), topic=sub.topic)
+
+    def ack(self, ep, did):
+        ent = ep.inflight.pop(did, None)
+        if ent:
+            self.broker.ack(*ent)
+
+    def _republish_manifest(self, ep, payload):
+        try:
+            manifest = self.ck.check("Manifest", cbor.loads(payload))
+        except (cbor.CborError, ValueError) as e:
+            self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
+            return M.ACK_REJECTED
+        if manifest["node_id"] != ep.node_id or manifest["name"] != ep.name:
+            self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason="身分與連線不符")
+            return M.ACK_NOT_AUTHORIZED
+        self.node_up(ep, manifest)
+        return M.ACK_ACCEPTED
+
+    # ================================================================ RPC
+
+    def _send_reply(self, caller_id, caller_rpc, source_id, ok, result=None, error=None):
+        rec = self.registry.get(caller_id)
+        if rec is None or rec.ep is None or not rec.ep.online:
+            return
+        rep = {"id": caller_rpc, "ok": ok}
+        if ok:
+            rep["result"] = result
+        else:
+            rep["error"] = error
+        rec.ep.send_deliver(rec.ep.alloc_id(), source_id, self.T["rpc_reply"], cbor.dumps(rep))
+
+    def _rpc_request(self, ep, payload):
+        try:
+            req = self.ck.check("RpcRequest", cbor.loads(payload))
+        except (cbor.CborError, ValueError) as e:
+            self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
+            return M.ACK_REJECTED
+        base = dict(node_id=ep.node_id, name=ep.name, caller=ep.name, target=self._name_of(req["to"]),
+                    cap=req["cap"], method=req["method"], rpc=req["id"])
+
+        def fail(msg):
+            self.trace.emit("rpc_request", status="failed", error=msg, **base)
+            self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=msg)
+            return M.ACK_ACCEPTED
+
+        rec = self.registry.get(req["to"])
+        if rec is None or rec.kind != "node" or rec.ep is None or not rec.ep.online:
+            return fail("offline: 沒有這個節點，或它目前離線")
+        decl = next((d for d in rec.caps if d["id"] == req["cap"]), None)
+        if decl is None:
+            return fail("no_such_capability: 節點 %s 沒有能力 %s" % (rec.name, req["cap"]))
+        if req["method"] not in decl["methods"]:
+            return fail("no_such_method: %s 沒宣告方法 %s" % (decl["kind"], req["method"]))
+        mdef = self.c["capabilities"][decl["kind"]]["methods"][req["method"]]
+        try:
+            args = self.ck.fields(mdef["args"], req["args"], "args")
+        except ValueError as e:
+            return fail("bad_args: %s" % e)
+        cat = self.c["capabilities"][decl["kind"]]["permission"]
+        if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
+            return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
+        self._rpc_seq += 1
+        hid = self._rpc_seq
+        loop = asyncio.get_event_loop()
+        timer = loop.call_later(self.rpc_timeout, self._rpc_timeout, hid)
+        self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer)
+        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base)
+        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
+        rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
+        return M.ACK_ACCEPTED
+
+    def _rpc_timeout(self, hid):
+        if hid in self.pending:
+            self._finish_pending(hid, ok=False, error="timeout: 節點在 %.1f 秒內沒有回覆" % self.rpc_timeout)
+
+    def _finish_pending(self, hid, ok, result=None, error=None):
+        p = self.pending.pop(hid, None)
+        if p is None:
+            return
+        p.timer.cancel()
+        self.trace.emit("rpc_reply", node_id=p.target_id, caller=self._name_of(p.caller_id),
+                        target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
+                        hub_rpc=hid, ok=ok, result=result if ok else None, error=error)
+        self._send_reply(p.caller_id, p.caller_rpc, p.target_id, ok, result, error)
+
+    def _rpc_reply(self, ep, payload):
+        try:
+            rep = self.ck.check("RpcReply", cbor.loads(payload))
+        except (cbor.CborError, ValueError) as e:
+            self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason="回覆不合契約：%s" % e)
+            return M.ACK_REJECTED
+        p = self.pending.get(rep["id"])
+        if p is None or p.target_id != ep.node_id:
+            self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason="沒有人在等這個回覆（或不是你的）")
+            return M.ACK_REJECTED
+        if not rep["ok"]:
+            self._finish_pending(rep["id"], False, error=rep.get("error") or "unknown_error")
+            return M.ACK_ACCEPTED
+        rec = self.registry[ep.node_id]
+        decl = next(d for d in rec.caps if d["id"] == p.cap)
+        mdef = self.c["capabilities"][decl["kind"]]["methods"][p.method]
+        try:
+            result = self.ck.fields(mdef["result"], rep.get("result") or {}, "result")
+        except ValueError as e:
+            self._finish_pending(rep["id"], False, error="bad_result: 節點回的結果不合契約：%s" % e)
+            return M.ACK_ACCEPTED
+        self._finish_pending(rep["id"], True, result=result)
+        return M.ACK_ACCEPTED

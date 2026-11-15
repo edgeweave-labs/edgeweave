@@ -1,0 +1,180 @@
+"""連到 Hub 的客戶端：假節點、CLI 工具都用它。走和真節點一樣的路（TCP＋stream binding＋BorrowLink session）。"""
+import asyncio
+import os
+import secrets
+
+import contract
+from contract import cbor
+from hub import ids
+from link import message as M
+from link import session
+
+RPC_TIMEOUT = 10.0
+
+
+class RpcError(Exception):
+    pass
+
+
+class Client:
+    def __init__(self, name, board, caps=None, token="", node_id=None, boot_id=None):
+        self.c = contract.load()
+        self.T = self.c["topics"]
+        self.name, self.board, self.caps = name, board, caps or []
+        self.token = token
+        self.node_id = node_id or ids.node_id_for(name)
+        self.boot_id = boot_id or secrets.token_hex(8)       # 每次啟動都不同
+        self.sess = None
+        self.hub_id = None
+        self.directory = None
+        self._ids = 0
+        self._acks = {}
+        self._rpcs = {}
+        self._subs = {}                  # (source, topic) -> callback(value_bytes)
+        self._reader = None
+        self.rpc_handler = None          # async fn(source_id, req) -> result dict；丟 RpcError 表示失敗
+        self.closed = asyncio.Event()
+        self.dir_event = asyncio.Event()
+
+    # ------------------------------------------------------------ 連線
+
+    async def connect(self, host, port, timeout=5.0):
+        reader, writer = await asyncio.open_connection(host, port)
+        self.sess = await session.initiate(reader, writer, self.node_id)
+        self.hub_id = self.sess.peer_node_id
+        manifest = {"auth": self.token, "name": self.name, "node_id": self.node_id, "boot_id": self.boot_id,
+                    "board": self.board, "caps": self.caps}
+        mid = self._next()
+        fut = asyncio.get_running_loop().create_future()
+        self._acks[mid] = fut
+        await self.sess.send_message(M.encode_publish(mid, self.T["manifest"], cbor.dumps(manifest)))
+        self._reader = asyncio.ensure_future(self._read_loop())
+        try:
+            status = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            await self.close()
+            raise ConnectionError("Hub 沒有回應宣告") from None
+        if status != M.ACK_ACCEPTED:
+            await self.close()
+            raise ConnectionError("Hub 拒絕了宣告：%s" % M.ACK_NAMES[status])
+        return self
+
+    async def close(self):
+        if self._reader:
+            self._reader.cancel()
+        if self.sess:
+            await self.sess.close()
+        self.closed.set()
+
+    def _next(self):
+        self._ids = (self._ids % 0xFFFF) + 1
+        return self._ids
+
+    async def _read_loop(self):
+        try:
+            while True:
+                try:
+                    raw = await self.sess.recv_message()
+                except (session.LinkClosed, session.LinkReset):
+                    break
+                cmd = M.decode(raw)
+                if cmd["cmd"] == "ACK":
+                    f = self._acks.pop(cmd["request_id"], None)
+                    if f and not f.done():
+                        f.set_result(cmd["status"])
+                elif cmd["cmd"] == "DELIVER":
+                    await self.sess.send_message(M.encode_ack(cmd["message_id"], M.ACK_ACCEPTED))
+                    if cmd["topic"] == self.T["rpc_request"]:
+                        asyncio.ensure_future(self._on_deliver(cmd))     # RPC 可能要等一下，不擋住其他訊息
+                    else:
+                        await self._on_deliver(cmd)                      # 數據點要保持順序
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.closed.set()
+            for f in list(self._acks.values()) + list(self._rpcs.values()):
+                if not f.done():
+                    f.set_exception(ConnectionError("連線結束"))
+
+    async def _on_deliver(self, cmd):
+        topic, src = cmd["topic"], cmd["source_node_id"]
+        if topic == self.T["rpc_request"]:
+            await self._serve_rpc(src, cmd["payload"])
+        elif topic == self.T["rpc_reply"]:
+            rep = cbor.loads(cmd["payload"])
+            f = self._rpcs.pop(rep["id"], None)
+            if f and not f.done():
+                f.set_result(rep)
+        elif topic == self.T["directory"] and src == self.hub_id:
+            self.directory = cbor.loads(cmd["payload"])
+            self.dir_event.set()
+        else:
+            cb = self._subs.get((src, topic))
+            if cb:
+                r = cb(cbor.loads(cmd["payload"]))
+                if asyncio.iscoroutine(r):
+                    await r
+
+    async def _serve_rpc(self, source_id, payload):
+        req = cbor.loads(payload)
+        try:
+            if self.rpc_handler is None:
+                raise RpcError("no_handler: 這個節點不處理 RPC")
+            result = self.rpc_handler(source_id, req)
+            if asyncio.iscoroutine(result):
+                result = await result
+            rep = {"id": req["id"], "ok": True, "result": result}
+        except RpcError as e:
+            rep = {"id": req["id"], "ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001
+            rep = {"id": req["id"], "ok": False, "error": "internal: %s: %s" % (type(e).__name__, e)}
+        await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)
+
+    # ------------------------------------------------------------ 發布／訂閱／RPC
+
+    async def publish(self, topic, payload, wait=True, timeout=5.0):
+        mid = self._next()
+        fut = None
+        if wait:
+            fut = asyncio.get_running_loop().create_future()
+            self._acks[mid] = fut
+        await self.sess.send_message(M.encode_publish(mid, topic, payload))
+        if fut:
+            return await asyncio.wait_for(fut, timeout)
+        return None
+
+    async def subscribe(self, source_id, topic, callback=None, lease=0, policy=M.QUEUE_LATEST, timeout=5.0):
+        rid = self._next()
+        fut = asyncio.get_running_loop().create_future()
+        self._acks[rid] = fut
+        if callback:
+            self._subs[(source_id, topic)] = callback
+        await self.sess.send_message(M.encode_subscribe(rid, source_id, topic, lease, policy))
+        return await asyncio.wait_for(fut, timeout)
+
+    async def watch_directory(self, timeout=5.0):
+        st = await self.subscribe(self.hub_id, self.T["directory"], None, 0, M.QUEUE_LATEST, timeout)
+        if st != M.ACK_ACCEPTED:
+            raise ConnectionError("不能訂閱目錄：%s" % M.ACK_NAMES[st])
+        await asyncio.wait_for(self.dir_event.wait(), timeout)
+        return self.directory
+
+    async def rpc(self, to_id, cap, method, args=None, timeout=RPC_TIMEOUT):
+        rid = self._next()
+        fut = asyncio.get_running_loop().create_future()
+        self._rpcs[rid] = fut
+        req = {"id": rid, "to": to_id, "cap": cap, "method": method, "args": args or {}}
+        st = await self.publish(self.T["rpc_request"], cbor.dumps(req), timeout=timeout)
+        if st != M.ACK_ACCEPTED:
+            self._rpcs.pop(rid, None)
+            raise RpcError("Hub 拒絕了請求：%s" % M.ACK_NAMES[st])
+        rep = await asyncio.wait_for(fut, timeout)
+        if not rep["ok"]:
+            raise RpcError(rep.get("error", "unknown"))
+        return rep.get("result")
+
+    def find_node(self, ref):
+        for n in (self.directory or {}).get("nodes", []):
+            if ref in (n["name"], n["node_id"]) or ref == "0x%016x" % n["node_id"]:
+                return n
+        return None
