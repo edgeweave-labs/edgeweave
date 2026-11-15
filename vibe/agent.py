@@ -23,11 +23,14 @@ def settings_for(root, code_root, app):
     """Claude Code 的 --settings 內容：權限規則＋PreToolUse hook。"""
     root = str(Path(root).resolve())
     guard = str(Path(code_root).resolve() / "vibe" / "guard.py")
-    app_dir = "//%s/apps/%s/**" % (root.lstrip("/"), app)       # //＝從檔案系統根目錄起算的絕對路徑
+    # 規則只放行讀取類工具（檔案工具本來就被 --restricted 限制在工作目錄內）。Write／Edit／Bash 不在允許清單裡：
+    # 只有 hook 檢查過、明確回 allow 的呼叫才會執行；hook 壞了或沒跑起來時這幾個工具一律被拒（dontAsk），不會變成放行。
+    # （實測：Claude Code 的 Bash 前綴規則 `Bash(bin/weave *)` 擋不住 `bin/weave pool; echo hacked`，所以不拿它當邊界。）
+    r = root.lstrip("/")
     return {
         "permissions": {
-            "allow": ["Read", "Glob", "Grep", "Write(%s)" % app_dir, "Edit(%s)" % app_dir, "Bash(bin/weave *)"],
-            "deny": ["Read(//%s/**/hub.json)" % root.lstrip("/"), "Write(//%s/apps/%s/.vibe/**)" % (root.lstrip("/"), app),
+            "allow": ["Read", "Glob", "Grep"],
+            "deny": ["Read(//%s/**/hub.json)" % r, "Write(//%s/apps/%s/.vibe/**)" % (r, app), "Edit(//%s/apps/%s/.vibe/**)" % (r, app),
                      "WebFetch", "WebSearch", "Task", "Agent"],
         },
         "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "%s %s" % (PY, guard), "timeout": 10}]}]},

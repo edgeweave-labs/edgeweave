@@ -194,14 +194,19 @@ class AgentCommandTests(unittest.TestCase):
         argv, _ = self.build()
         s = json.loads(self.flag(argv, "--settings"))
         allow = s["permissions"]["allow"]
-        self.assertIn("Bash(bin/weave *)", allow)
-        self.assertTrue(any(a.startswith("Write(//") and a.endswith("/apps/foo/**)") for a in allow))
-        self.assertFalse(any(a in ("Write", "Edit", "Bash") for a in allow), "不能有沒有限定範圍的 Write／Edit／Bash")
+        # 實測（Claude Code 2.1.x）：`Bash(bin/weave *)` 擋不住 `bin/weave pool; echo hacked`，所以 Write／Edit／Bash 不放進允許清單，
+        # 只有 hook 檢查過回 allow 的呼叫才會執行；hook 壞了這幾個工具就一律被 dontAsk 拒絕。
+        self.assertEqual(allow, ["Read", "Glob", "Grep"])
+        deny = s["permissions"]["deny"]
+        self.assertTrue(any(d.startswith("Write(//") and d.endswith("/apps/foo/.vibe/**)") for d in deny))
+        self.assertTrue(any(d.startswith("Read(//") and d.endswith("/hub.json)") for d in deny))
+        for tool in ("WebFetch", "WebSearch", "Task", "Agent"):
+            self.assertIn(tool, deny)
         hook = s["hooks"]["PreToolUse"][0]["hooks"][0]
         self.assertEqual(hook["type"], "command")
+        self.assertEqual(s["hooks"]["PreToolUse"][0]["matcher"], "*")
         self.assertTrue(hook["command"].startswith("/usr/bin/python3 ") and hook["command"].endswith("vibe/guard.py"))
         self.assertTrue(Path(hook["command"].split(" ", 1)[1]).is_file())
-        self.assertIn("WebFetch", s["permissions"]["deny"])
 
     def test_prompt_by_arg_and_other_agent_via_config_only(self):
         self.cfg["agent"]["argv"] = ["myagent", "--model", "{model}"]
