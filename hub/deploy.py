@@ -614,7 +614,7 @@ class Deployer:
             owner = claims.get((node, cap))
             if owner:
                 out["conflicts"].append({"node": node, "cap": cap, "kind": kind, "label": P.label(kind), "used_by": owner,
-                                         "text": "%s的%s現在是 %s 在用" % (node, P.label(kind), owner)})
+                                         "text": "%s 的%s現在是 %s 在用" % (node, P.label(kind), owner)})
         # ---- 權限
         uses = P.perms_used(spec)
         approved = list((rec or {}).get("approved_permissions", []))
@@ -866,7 +866,7 @@ class Deployer:
             caps, claims = self._known(), self._claims_map(exclude=app)
             pl = P.plan(self._spec(app, rec["version"]), rec["targets"], caps)
             conflicts = [{"node": n, "cap": c, "kind": k, "label": P.label(k), "used_by": claims[(n, c)],
-                          "text": "%s的%s現在是 %s 在用" % (n, P.label(k), claims[(n, c)])} for n, c, k in P.claims(pl) if (n, c) in claims]
+                          "text": "%s 的%s現在是 %s 在用" % (n, P.label(k), claims[(n, c)])} for n, c, k in P.claims(pl) if (n, c) in claims]
             if conflicts:
                 return self._fail("conflict", "不能重試：" + "；".join(x["text"] for x in conflicts), [x["text"] for x in conflicts],
                                   conflicts=conflicts)
@@ -1003,7 +1003,7 @@ class Deployer:
                     parts.append("%s（預計 %s 醒來）" % (t["node"], time.strftime("%H:%M", time.localtime(t["next_wake_at"]))))
                 else:
                     parts.append("%s（醒來時間還不知道）" % t["node"])
-            return "%s 已排好，等 %s 醒來換上（版本 %s）。" % (name, "、".join(parts), rec["short"])
+            return "%s 已排好；%s 醒來後才會換上（版本 %s）。" % (name, "、".join(parts), rec["short"])
         wait = [t["node"] for t in targets if t["state"] in ("applying", "offline")]
         return "%s 已啟動，等 %s 畫出第一張畫面（版本 %s）。" % (name, "、".join(wait) or "裝置", rec["short"])
 

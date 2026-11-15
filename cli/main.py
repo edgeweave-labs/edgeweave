@@ -51,6 +51,9 @@ def parser():
     p.add_argument("--listen-lan", metavar="位址:port", default=None,
                    help="另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；不可以是 0.0.0.0；金鑰從 secrets 檔讀，見 docs/auth.md）")
     p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/edgeweave.env）")
+    p.add_argument("--production", action="store_true", help="正式場：只跑「已上線」的版本（從 git commit 取出），狀態存在 --state-dir，重啟後接回；上線用 weave deploy（SPEC-DEPLOY）")
+    p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄（預設 ~/.local/state/edgeweave 或環境變數 EDGEWEAVE_STATE_DIR）")
+    p.add_argument("--repo", default=None, metavar="目錄", help="正式場：從哪個 git repo 取出版本（預設是這個 repo；之後正式場跑固定版本的副本時指向那份）")
 
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
@@ -100,6 +103,8 @@ def parser():
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
     from cli import device as _device
     _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore（SPEC-P3）
+    from cli import deploy as _deploy
+    _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場（SPEC-DEPLOY）
     return ap
 
 
@@ -245,6 +250,9 @@ a_lan = {"listen": None, "secrets": None}
 
 def cmd_hub(a, apps=None, trace=None):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
+    if getattr(a, "production", False):
+        from cli import deploy as _deploy
+        return _deploy.serve(a, die)
     apps = apps if apps is not None else a.app
     a_lan.update(listen=getattr(a, "listen_lan", None), secrets=getattr(a, "secrets", None))
     try:
@@ -459,6 +467,9 @@ def main(argv=None):
         if a.cmd == "device":
             from cli import device
             return device.run(a)
+        if a.cmd == "deploy":
+            from cli import deploy as _deploy
+            return _deploy.run(a, die, Report)
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,

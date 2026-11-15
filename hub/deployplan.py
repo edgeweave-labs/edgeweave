@@ -14,7 +14,7 @@ LABELS = {
     "node.sleep": "睡眠控制", "raster.text": "中文排版", "usage.ai": "AI 用量", "ai.llm": "LLM",
     "net.http": "借網路", "sim.control": "模擬控制",
 }
-KIND_LABELS = {"sim": "模擬節點", "fw-host": "Linux 版 C 節點（不是真機）", "device": "真裝置", "unknown": "未登記的節點"}
+KIND_LABELS = {"sim": "模擬節點", "fw-host": "Linux 版 C 節點，不是真機", "device": "真裝置", "unknown": "未登記的節點"}
 REAL_KINDS = {"device"}
 
 
