@@ -266,13 +266,11 @@ def cmd_pool(a):
     if a.demo:
         from cli import demo
         res = asyncio.run(demo.run(ROOT / "out", report=None))
-        # demo 結束時 Hub 已關閉；pool 要的是「demo 執行中」的樣子，所以用 result 內記下的池子
-        lines = ["（--demo：剛跑完一次劇本，下面是劇本結束前的能力池）"]
-        for name, kinds in res["pool"]:
-            lines.append("- %s：%s" % (name, "、".join(kinds)))
-        for l in lines:
+        # demo 結束時 Hub 已關閉；這裡印的是劇本結束前、Hub 內的能力池
+        rep.say("（--demo：剛跑完一次劇本，下面是劇本結束前的能力池）")
+        for l in describe.pool_lines(res["directory"]):
             rep.say(l)
-        rep.data["pool"] = res["pool"]
+        rep.data["directory"] = res["directory"]
         rep.ok = res["ok"]
         return rep.finish()
 

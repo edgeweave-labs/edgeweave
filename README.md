@@ -5,12 +5,14 @@
 - 設計與階段：[DESIGN.md](DESIGN.md)
 - 目前要做的：[SPEC-P1.md](SPEC-P1.md)（不需要硬體的最小閉環）
 - 能力定義（唯一的一份）：[contract/capabilities.toml](contract/capabilities.toml)
-- 給 agent 的規則：[AGENTS.md](AGENTS.md)
+- 給 agent 的規則：[AGENTS.md](AGENTS.md)；寫 app 的技能：[.agents/skills/](.agents/skills/README.md)
+- 連線層提案稿（Stream binding、對 BorrowLink 的疑問）：[docs/stream-binding.md](docs/stream-binding.md)
 
-狀態：2026-11-15 開專案，P1 尚未實作。
+狀態：2026-11-15 開專案；P1（不需要硬體的最小閉環）已實作並通過 `make test`。
 
 ```
 git submodule update --init
-make test        # P1 完成後
-bin/weave demo   # P1 完成後：兩塊假板子＋示範 app，輸出 out/*.png
+make test        # 全部測試（建置＋單元＋端到端）
+bin/weave demo   # 兩塊假板子＋host 服務＋示範 app，輸出 out/epaper.png、out/c6.png、out/trace.jsonl
+bin/weave doctor # 檢查環境
 ```
