@@ -123,6 +123,7 @@ class Hub:
         self._server = None
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
+        self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.T = self.c["topics"]
 
     # ================================================================ 網路
@@ -135,6 +136,8 @@ class Hub:
         return self.port
 
     async def stop(self):
+        if self.control is not None:
+            self.control.close()
         if self._server:
             self._server.close()
         for rec in list(self.registry.values()):
@@ -504,6 +507,8 @@ class Hub:
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
+        if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control）
+            return self.control.handle_rpc(ep, req)
         base = dict(node_id=ep.node_id, name=ep.name, caller=ep.name, target=self._name_of(req["to"]),
                     cap=req["cap"], method=req["method"], rpc=req["id"])
 

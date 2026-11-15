@@ -20,8 +20,11 @@ def _clean(v):
 
 
 class Trace:
-    def __init__(self, path=None, clock=time.monotonic, node_id=None):
+    def __init__(self, path=None, clock=time.monotonic, node_id=None, max_events=None):
         self.events = []
+        self.max_events = max_events      # 長時間執行時只留最近這麼多筆（檔案照寫）；None＝全留
+        self.wall0 = time.time()          # trace 開始的牆上時間（epoch 秒）；事件的 t 加上它就是當時的時間
+        self.listeners = []               # 每筆新事件呼叫一次（工作台的長輪詢靠它被叫醒）
         self._f = open(path, "w", encoding="utf-8") if path else None
         self._clock = clock
         self._t0 = clock()
@@ -36,10 +39,25 @@ class Trace:
                "node_id": ("0x%016x" % nid) if isinstance(nid, int) else nid}
         rec.update(_clean(fields))
         self.events.append(rec)
+        if self.max_events and len(self.events) > self.max_events + self.max_events // 4:
+            del self.events[:len(self.events) - self.max_events]
+        for cb in list(self.listeners):
+            cb(rec)
         if self._f:
             self._f.write(json.dumps(rec, ensure_ascii=False, sort_keys=False) + "\n")
             self._f.flush()
         return rec
+
+    def now(self):
+        """現在的 t（事件的 t 用同一個時鐘）。"""
+        return round(self._clock() - self._t0, 3)
+
+    def since(self, after, limit=500):
+        """序號大於 after 的事件（最多 limit 筆）。序號是連續的，所以直接算位置。"""
+        if not self.events:
+            return []
+        start = max(0, after + 1 - self.events[0]["n"])
+        return self.events[start:start + limit]
 
     def find(self, ev, **match):
         return [e for e in self.events if e["ev"] == ev and all(e.get(k) == v for k, v in match.items())]
