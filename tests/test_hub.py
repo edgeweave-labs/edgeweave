@@ -26,6 +26,51 @@ def manifest(name="n", node_id=0x1234, auth=TOKEN, caps=None):
                        "caps": caps or []})
 
 
+async def accepted_raw_session(env, name="rawn"):
+    s = await raw_session(env)
+    await s.send_message(M.encode_publish(1, 1, manifest(name=name)))
+    ack = M.decode(await asyncio.wait_for(s.recv_message(), 3))
+    unittest.TestCase().assertEqual((ack["cmd"], ack["status"]), ("ACK", M.ACK_ACCEPTED))
+    return s
+
+
+class EndStream(unittest.TestCase):
+    """PROTOCOL.md §8：邏輯訊息中途 END_STREAM 是錯誤；對方結束後，Hub 要先送自己的 END_STREAM 再關。"""
+
+    @asynctest
+    async def test_end_stream_in_the_middle_of_a_message_gets_reset(self, env):
+        s = await accepted_raw_session(env)
+        await s._send_frame(wire.OP_DATA, b"\x03\x00")              # 一則 PUBLISH 只傳了開頭
+        await s._send_frame(wire.OP_DATA_END_STREAM, b"")
+        await expect_reset(s, wire.RESET_PROTOCOL_ERROR)
+        await asyncio.sleep(0.1)
+        self.assertEqual(env.hub.directory.nodes, {})                # 節點被當成斷線處理
+        self.assertTrue(env.trace.find("link_down", how="reset"))
+
+    @asynctest
+    async def test_hub_answers_end_stream_with_its_own_end_stream(self, env):
+        s = await accepted_raw_session(env)
+        await s._send_frame(wire.OP_DATA_END_STREAM, b"")
+        with self.assertRaises(session.LinkClosed):
+            await asyncio.wait_for(s.recv_message(), 3)
+        self.assertTrue(s._eof, "Hub 沒有先送 DATA_END_STREAM 就直接關了 TCP")
+        self.assertTrue(env.trace.find("link_down", how="closed"))
+
+    @asynctest
+    async def test_end_stream_after_complete_messages_is_not_an_error(self, env):
+        s = await accepted_raw_session(env)
+        await s.send_message(M.encode_subscribe(2, env.hub.hub_id, env.hub.T["directory"], 0, 1))
+        await s._send_frame(wire.OP_DATA_END_STREAM, b"")
+        got = []
+        while True:
+            try:
+                got.append(M.decode(await asyncio.wait_for(s.recv_message(), 3))["cmd"])
+            except session.LinkClosed:
+                break
+        self.assertIn("ACK", got)
+        self.assertTrue(s._eof)
+
+
 class HandshakeAndAuth(unittest.TestCase):
     @asynctest
     async def test_wrong_token_is_refused(self, env):

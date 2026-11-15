@@ -2,7 +2,7 @@ PY ?= /usr/bin/python3
 export PYTHONPATH := $(CURDIR)
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all gen test clean
+.PHONY: all gen test clean shots-ai-quota
 
 all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so
 
@@ -14,6 +14,10 @@ test: all
 	@mkdir -p build
 	@$(PY) -W ignore::ResourceWarning -m unittest discover -s tests -t . > build/test.log 2>&1; rc=$$?; \
 	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
+
+# 重新產生 apps/ai-quota/shots/sim-*.png（節點讀回的畫面；情境見 tests/test_ai_quota.py）。sim-live.png 要真的 usage tool，不在這裡。
+shots-ai-quota: all
+	EDGEWEAVE_SHOTS=$(CURDIR)/apps/ai-quota/shots $(PY) -W ignore::ResourceWarning -m unittest tests.test_ai_quota
 
 clean:
 	rm -rf build out

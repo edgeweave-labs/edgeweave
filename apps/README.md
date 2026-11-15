@@ -8,7 +8,8 @@ apps/<name>/
   main.lua     邏輯（只用 weave.need() 拿到的能力，不寫任何板子的名字或尺寸）
   SPEC.md      這個 app 要做到什麼、怎麼驗收（給寫它的 agent，也給以後回來看的人）
   fixtures/    測試用的假資料（選用）
-  shots/       驗收時留下的畫面（模擬與真機分開放，檔名標明）
+  design/      設計確認時的場景稿（`weave mock` 用的 JSON，選用）
+  shots/       驗收時留下的畫面（模擬與真機分開放，檔名標明：mock-*＝設計預覽、sim-*＝模擬節點讀回、之後 hw-*＝真機）
 ```
 
 規矩：
@@ -16,7 +17,8 @@ apps/<name>/
 - 新的小專案用 `bin/weave app new <name>` 產生，不要手動複製別人的。
 - 一個 app 一個資料夾，彼此不互相 `require`。共用的東西放進 SDK（`weave.layout` 之類），或做成能力放回能力池。
 - 需要新的資料來源（例如 host 的用量）時，做成一個能力提供者，並在 `contract/capabilities.toml` 定義；不要讓 app 自己去跑指令或連網。
-- 每個 app 的 `app.toml` 要有 `summary`（一句白話）和 `tags`，之後的平台靠它們列清單。
+- 每個 app 的 `app.toml` 要有 `summary`（一句白話）和 `tags`，之後的平台靠它們列清單；定時更新的 app 另有 `interval_minutes`，自己的設定放 `[settings]`。
+- 時間相關的邏輯（輪詢、退避、強制重畫）要能快轉測試：用虛擬時鐘，不要真的等（見 `tests/support_aiq.py`）。
 
 ## 之後的平台
 
@@ -27,4 +29,4 @@ apps/<name>/
 | app | 做什麼 | 狀態 |
 | --- | --- | --- |
 | `comfort` | 把一個節點的溫濕度顯示在所有螢幕上，按鈕換頁（P1 示範） | 實作中 |
-| `ai-quota` | 把 host 的 AI 用量顯示在電子紙上 | 規格已寫，等 P1 |
+| `ai-quota` | 把 host 的 AI 用量顯示在電子紙上 | 模擬版完成（設計圖、模擬驗收、真的 usage tool 跑過）；真機等 P2／P3 |

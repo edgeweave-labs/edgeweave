@@ -54,6 +54,33 @@ def hexrgb(name):
     return (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16))
 
 
+def descendants(pid):
+    """pid 的所有子孫行程（讀 /proc，只看這個行程樹；別人在這台機器上跑的 weave-rt 不會被算進來）。"""
+    kids = {}
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            stat = (d / "stat").read_text()
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError):
+            continue
+        kids.setdefault(ppid, []).append(int(d.name))
+    out, todo = [], [pid]
+    while todo:
+        for k in kids.get(todo.pop(), []):
+            out.append(k)
+            todo.append(k)
+    return out
+
+
+def cmdline(pid):
+    try:
+        return Path("/proc/%d/cmdline" % pid).read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def pid_alive(pid):
     try:
         os.kill(pid, 0)
@@ -334,8 +361,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(s1["boot_id"], s2["boot_id"])
                 self.assertEqual(self.sh("press", "c6", "nope", "--hub-file", hf).returncode, 1)
                 self.assertEqual(self.sh("press", "ghost", "boot", "--hub-file", hf).returncode, 1)
-                rt_pids = [int(x) for x in subprocess.run(["pgrep", "-f", "weave-rt .*comfort/main.lua"],
-                                                           capture_output=True, text=True).stdout.split()]
+                # 只算這個 Hub 自己的子孫行程；這台機器上別處（例如另一個工作目錄的 weave ui）的 weave-rt 與此無關
+                rt_pids = [p for p in descendants(hub.pid) if "weave-rt" in cmdline(p) and "comfort/main.lua" in cmdline(p)]
                 self.assertTrue(rt_pids)
             finally:
                 if hub.poll() is None:

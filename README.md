@@ -5,6 +5,7 @@
 - 設計與階段：[DESIGN.md](DESIGN.md)
 - 目前要做的：[SPEC-P1.md](SPEC-P1.md)（不需要硬體的最小閉環）
 - 能力定義（唯一的一份）：[contract/capabilities.toml](contract/capabilities.toml)
+- 第一個真正的小專案：[apps/ai-quota](apps/ai-quota/SPEC.md)（AI 用量顯示器；模擬版完成，`make shots-ai-quota` 重產驗收圖）
 - 給 agent 的規則：[AGENTS.md](AGENTS.md)；寫 app 的技能：[.agents/skills/](.agents/skills/README.md)
 - 連線層提案稿（Stream binding、對 BorrowLink 的疑問）：[docs/stream-binding.md](docs/stream-binding.md)
 

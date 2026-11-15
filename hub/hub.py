@@ -71,6 +71,9 @@ class ConnEndpoint(Endpoint):
         try:
             while True:
                 raw = await self.outq.get()
+                if raw is None:                # 結束標記：前面排隊的都送完了，現在送 DATA_END_STREAM 並關掉
+                    await self.session.close()
+                    return
                 await self.session.send_message(raw)
         except (session.LinkClosed, session.LinkReset, ConnectionError, OSError):
             pass
@@ -224,6 +227,16 @@ class Hub:
         self._flush_mailboxes(ep)
         return ep
 
+    async def _end_our_stream(self, ep):
+        """排在已經排隊的訊息後面送出本方向的 DATA_END_STREAM（PROTOCOL.md §8），等寫出去才返回。"""
+        if not isinstance(ep, ConnEndpoint) or ep.writer_task is None:
+            return
+        try:
+            ep.outq.put_nowait(None)
+            await asyncio.wait_for(asyncio.shield(ep.writer_task), 2.0)
+        except (asyncio.QueueFull, asyncio.TimeoutError):
+            await ep.session.close()
+
     async def _serve(self, ep):
         sess = ep.session
         while True:
@@ -231,6 +244,7 @@ class Hub:
                 raw = await sess.recv_message()
             except session.LinkClosed:
                 self.trace.emit("link_down", node_id=ep.node_id, name=ep.name, how="closed")
+                await self._end_our_stream(ep)    # 對方先結束了它的方向：我們這個方向也要送 DATA_END_STREAM 再關
                 return
             except session.LinkReset as e:
                 self.trace.emit("link_down", node_id=ep.node_id, name=ep.name, how="reset", detail=str(e))

@@ -36,3 +36,9 @@ kind = "sense.humidity"
 [[capability]]
 id   = "battery"
 kind = "sense.battery"
+
+[[capability]]
+id   = "sleep"
+kind = "node.sleep"
+  [capability.spec]
+  deep = false            # 模擬節點只記錄提示、不真的睡；P3 真機韌體宣告 true（先查這塊板子的深睡電流與喚醒來源）
