@@ -1,0 +1,15 @@
+# EdgeWeave 節點韌體的分區表（8MB flash，ESP32-S3-PICO-1-N8R8）。
+# 前六個和電子紙產品專案（~/Projects/esp32-s3-epaper-1.54 的 partitions.csv，b8847e7）完全相同：
+#   nvs、phy_init 的位置不變，otadata 在 0x10000，三個一樣大的 2MB app 槽。
+#   節點韌體先放 factory（有線燒錄就是放這裡）；OTA 更新不在 P3，ota_0／ota_1 先空著，之後接 Molt。
+#   factory 是不需要任何程式碼就救得回來的路徑：otadata 空白或壞掉時，ROM bootloader 會自己開 factory。
+# 最後一個 fbstore 是 EdgeWeave 加的：深睡時面板內容（framebuffer）在 RAM 裡留不住，每次 show 之後把畫面存在這裡，
+#   醒來還原，讓 `weave shot` 讀回的永遠是面板上實際的畫面。64KB，5 個輪流寫的槽（平均磨損），放在原本沒用到的 1.875MB 裡。
+# Name,    Type, SubType, Offset,   Size,
+nvs,       data, nvs,     0x9000,   0x6000,
+phy_init,  data, phy,     0xf000,   0x1000,
+otadata,   data, ota,     0x10000,  0x2000,
+factory,   app,  factory, 0x20000,  0x200000,
+ota_0,     app,  ota_0,   0x220000, 0x200000,
+ota_1,     app,  ota_1,   0x420000, 0x200000,
+fbstore,   data, 0x40,    0x620000, 0x10000,
