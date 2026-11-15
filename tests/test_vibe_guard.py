@@ -277,6 +277,8 @@ class EventTests(unittest.TestCase):
         out = tr.feed(self.result("vibe 權限：只能寫 apps/foo/ 裡的檔案，不能寫 /etc/x", err=True))
         self.assertEqual((out[0]["kind"], out[0]["lvl"]), ("blocked", "warn"))
         self.assertIn("被擋下", out[0]["text"])
+        out = tr.feed(self.result("PreToolUse:Bash hook error: vibe 權限：只能執行 bin/weave 的子指令，不能執行 ls", err=True))
+        self.assertEqual(out[0]["text"], "被擋下（權限只開給這個小專案）：只能執行 bin/weave 的子指令，不能執行 ls")
 
     def test_garbage_messages_are_ignored(self):
         tr = events.Translator("foo")

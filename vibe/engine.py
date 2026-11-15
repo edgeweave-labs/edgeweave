@@ -94,7 +94,8 @@ class Engine:
         p = self.proj(name)
         m = p.store.meta
         last = p.store.versions[-1] if p.store.versions else None
-        thumbs = [{"node": t["node"], "url": self._file_url(name, t["file"])} for t in (last or {}).get("thumbs", [])]
+        thumbs = [{"node": t["node"], "url": self._file_url(name, t["file"])} for t in (last or {}).get("thumbs", [])
+                  if (p.store.dir / t["file"]).is_file()]               # 檔案被人手動清掉了就不顯示破圖
         return {"name": name, "title": m.get("title") or name, "status": p.status, "queued": len(p.queue),
                 "sentence": m.get("sentence"), "updated": m.get("updated"), "target": m.get("target", "all"),
                 "touched": bool(m), "versions": len(p.store.versions), "thumbs": thumbs,
@@ -132,7 +133,8 @@ class Engine:
     def _public_version(self, name, v):
         v = dict(v)
         v["thumbs"] = [{"node": t["node"], "url": self._file_url(name, t["file"]), "width": t.get("width"),
-                        "height": t.get("height"), "refresh": t.get("refresh")} for t in v.get("thumbs", [])]
+                        "height": t.get("height"), "refresh": t.get("refresh")} for t in v.get("thumbs", [])
+                       if (self.root / "apps" / name / ".vibe" / t["file"]).is_file()]
         return v
 
     def _public_entry(self, name, e):
@@ -306,7 +308,7 @@ class Engine:
         if not n["enabled"] or not n["argv"]:
             return None
         argv = [a.replace("{model}", n["model"]) for a in n["argv"]]
-        prompt = ("為下面這句話想做的小東西取一個英文資料夾名稱：2 到 3 個小寫英文單字，用 - 連接（例如 countdown-timer）。"
+        prompt = ("為下面這句話想做的小東西取一個英文資料夾名稱：1 到 2 個小寫英文單字，用 - 連接（例如 countdown 或 daily-weather）；名稱要短。"
                   "只回名稱，不要任何其他字。\n\n句子：" + text[:200])
         env = agent_mod.build_env(self.cfg)
         try:
@@ -455,8 +457,12 @@ class Engine:
             agg["agent_s"] += res.seconds
             agg["turns"] += res.turns
             if res.cost_usd is not None:
-                agg["cost"] += res.cost_usd
+                # 實測：接續同一個 session 時，agent 輸出的 total_cost_usd（和 modelUsage）是整個 session 累計的；
+                # 只有 usage 是這一次呼叫自己的。所以這一次的費用 = 累計 - 上一次的累計。
+                prev = (st.meta.get("session_cost") or 0.0) if resume else 0.0
+                agg["cost"] += res.cost_usd - prev if res.cost_usd >= prev else res.cost_usd
                 agg["have_cost"] = True
+                st.save_meta(session_cost=res.cost_usd)
             for k, v in (res.usage or {}).items():
                 if isinstance(v, (int, float)):
                     agg["usage"][k] = agg["usage"].get(k, 0) + v

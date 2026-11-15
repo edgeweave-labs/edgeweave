@@ -153,6 +153,7 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(await env.wait_idle("countdown"), "idle")
         res = kinds(p, "result")[-1]
         self.assertEqual((res["status"], res["attempts"], res["calls"]), ("ok", 1, 2))
+        self.assertEqual(res["cost_usd"], 0.0246, "兩次呼叫各 0.0123；agent 輸出的是 session 累計值，要減掉上一次的")
         bad = [e for e in steps(p, "sim") if e["lvl"] == "error"]
         self.assertTrue(any("超出螢幕邊界" in e["text"] for e in bad), [e["text"] for e in bad])
         self.assertTrue(any("自動修正" in e["text"] for e in steps(p, "fix")))

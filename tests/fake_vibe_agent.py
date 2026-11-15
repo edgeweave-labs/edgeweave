@@ -85,7 +85,7 @@ def main():
         out({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": err, "session_id": session})
         return 1
     out({"type": "result", "subtype": "success", "is_error": False, "result": final, "session_id": session, "duration_ms": 1234,
-         "total_cost_usd": 0.0123, "num_turns": turns,
+         "total_cost_usd": round(0.0123 * (n + 1), 4), "num_turns": turns,      # 和真的一樣：接續同一個 session 時是累計值
          "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 40}})
     return 0
 

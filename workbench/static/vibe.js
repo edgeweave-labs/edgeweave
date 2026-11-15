@@ -204,20 +204,21 @@ const Page = {
   progress(run, round, live) {
     const { h, icon, clock } = E();
     const main = run.filter(x => x.main);
-    const key = 'r' + round;
-    const open = this.open.has(key);
-    const toggle = () => { open ? this.open.delete(key) : this.open.add(key); this.draw(); };
+    const key = 's' + run[0].id, dkey = key + 'd';
+    const open = this.open.has(key), dopen = this.open.has(dkey);
+    const flip = k => () => { this.open.has(k) ? this.open.delete(k) : this.open.add(k); this.draw(); };
     const lvlIcon = { ok: 'check', info: 'dot', warn: 'warn', error: 'alert' };
     const line = x => h('div', { class: 'vstep ' + x.lvl }, icon(lvlIcon[x.lvl] || 'dot'), h('span', {}, x.text));
-    const detail = open ? h('div', { class: 'vdetail' }, run.map(x => h('div', { class: 'vd ' + (x.main ? '' : 'minor') },
+    const detail = dopen ? h('div', { class: 'vdetail' }, run.map(x => h('div', { class: 'vd ' + (x.main ? '' : 'minor') },
       h('span', { class: 'tm' }, clock(x.t)), h('span', {}, x.text), x.detail && x.detail !== x.text ? h('pre', { class: 'raw' }, String(x.detail).slice(0, 1200)) : null))) : null;
+    const dtoggle = h('button', { class: 'vtoggle faint', onclick: flip(dkey) }, icon('chevr', dopen ? 'rot' : ''), dopen ? '收起技術細節' : '看技術細節（指令與原始輸出）');
     const bad = main.filter(x => x.lvl === 'error').length;
     if (live) {
-      return h('div', { class: 'vprogress live' }, h('div', { class: 'vsteps' }, main.slice(-7).map(line), h('div', { class: 'vstep spin' }, h('span', { class: 'spinner' }), h('span', {}, '進行中…'))),
-        h('button', { class: 'vtoggle', onclick: toggle }, icon('chevr', open ? 'rot' : ''), open ? '收起細節' : '看全部細節'), detail);
+      return h('div', { class: 'vprogress live' }, h('div', { class: 'vsteps' }, main.slice(-7).map(line), h('div', { class: 'vstep spin' }, h('span', { class: 'spinner' }), h('span', {}, '進行中…'))), dtoggle, detail);
     }
-    return h('div', { class: 'vprogress' }, h('button', { class: 'vtoggle', onclick: toggle }, icon('chevr', open ? 'rot' : ''),
-      `做了 ${main.length} 個步驟${bad ? '，其中 ' + bad + ' 次沒通過' : ''}${open ? '' : '（展開看）'}`), open ? h('div', { class: 'vsteps' }, main.map(line)) : null, detail);
+    return h('div', { class: 'vprogress' }, h('button', { class: 'vtoggle', onclick: flip(key) }, icon('chevr', open ? 'rot' : ''),
+      `做了 ${main.length} 個步驟${bad ? '，其中 ' + bad + ' 次沒通過' : ''}${open ? '' : '（展開看）'}`),
+      open ? h('div', { class: 'vsteps' }, main.map(line)) : null, open ? dtoggle : null, open ? detail : null);
   },
   designs(e) {
     const { h, icon, act, lightbox } = E();

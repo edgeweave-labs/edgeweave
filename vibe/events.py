@@ -132,7 +132,8 @@ class Translator:
         if blk.get("is_error"):
             low = text.lower()
             if "vibe 權限" in text or "permission" in low or "denied" in low or "not allowed" in low or "權限" in text:
-                first = text.strip().splitlines()[0][:160] if text.strip() else "被擋下"
+                first = text.strip().splitlines()[0][:200] if text.strip() else "被擋下"
+                first = re.sub(r"^(PreToolUse:\w+ hook error: )?(vibe 權限：)?", "", first)      # 去掉 Claude Code 和 hook 加的前綴，留人話
                 out.append(_ev("blocked", "被擋下（權限只開給這個小專案）：" + first, lvl="warn", detail=text[:800]))
             else:
                 out.append(_ev("fail", "指令失敗：" + (text.strip().splitlines()[0][:140] if text.strip() else ""), lvl="warn",
