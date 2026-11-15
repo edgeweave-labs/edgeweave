@@ -1,0 +1,492 @@
+"""weave device：節點韌體的建置與真機操作（SPEC-P3）。真機階段也只經過這裡，不直接用 esptool／idf.py flash。
+
+  build <board>     建置韌體（ESP-IDF）。Wi-Fi、Hub 位址、節點名稱與金鑰從 secrets 檔讀（--test-values 用假值）。
+  doctor            環境檢查：IDF 版本、工具鏈、序列埠權限、secrets 檔（只看有沒有、欄位齊不齊，不印值）。
+  ports             列出看得到的序列埠（只列名稱，不開啟）。
+  backup/flash/restore   真機操作。預設只印「會執行什麼」（計畫），要真的做必須加 --execute；
+                    A 段（沒有板子）一律只看計畫。flash 只肯燒「用真的 secrets 建的映像」，而且要有驗證過的備份。
+
+規則（照 DESIGN.md §5.1）：驗收要即時證據（node id＋boot id＋從節點讀回的畫面），「燒成功」不算。
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+IDF_VERSION = "v5.5.2"
+SECRETS = Path.home() / ".config" / "edgeweave" / "edgeweave.env"
+TEST_ENV = ROOT / "firmware" / "idf" / "test-build.env"
+REQUIRED_FIELDS = ["EDGEWEAVE_WIFI_SSID", "EDGEWEAVE_WIFI_PASSWORD", "EDGEWEAVE_HUB_HOST", "EDGEWEAVE_HUB_PORT",
+                   "EDGEWEAVE_NODE_NAME", "EDGEWEAVE_NODE_KEY"]
+BOARDS = {
+    "epd154g": {
+        "board": "waveshare-esp32-s3-epaper-1.54g",
+        "project": "firmware/idf/epd154g",
+        "chip": "esp32s3",
+        "flash_bytes": 0x800000,
+        "mac_prefix": "70:04:1d",           # 這塊板子（ESP32-S3-PICO-1）量過的 MAC 前綴（電子紙專案的 dev skill）
+    },
+}
+
+
+class DeviceError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 路徑與環境
+
+def board_info(name):
+    for k, v in BOARDS.items():
+        if name in (k, v["board"]):
+            return k, v
+    raise DeviceError("不認得的板子「%s」。目前有：%s" % (name, "、".join(BOARDS)))
+
+
+def idf_dir():
+    """~/Projects/.tools/esp-idf-v5.5.2（和電子紙專案的 scripts/bootstrap-idf.sh 同一個位置與版本）。EDGEWEAVE_IDF_DIR 可覆蓋。"""
+    if os.environ.get("EDGEWEAVE_IDF_DIR"):
+        return Path(os.environ["EDGEWEAVE_IDF_DIR"])
+    try:
+        common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+        main_checkout = (ROOT / common).resolve().parent if common else ROOT
+    except (OSError, subprocess.SubprocessError):
+        main_checkout = ROOT
+    return main_checkout.parent / ".tools" / ("esp-idf-" + IDF_VERSION)
+
+
+def build_dir(key):
+    return ROOT / "build" / "fw" / ("idf-" + key)
+
+
+def idf_run(args, cwd, log, timeout=1800):
+    """在 ESP-IDF 環境裡跑指令（子行程；不改呼叫者的環境）。輸出全部寫進 log 檔，回傳結束碼。"""
+    script = 'export IDF_TARGET=esp32s3; source "$1/export.sh" >/dev/null 2>&1 || exit 97; shift; exec "$@"'
+    env = dict(os.environ, TMPDIR="/var/tmp")
+    env.pop("IDF_PATH", None)
+    with open(log, "ab") as f:
+        f.write(("\n$ %s\n" % " ".join(shlex.quote(str(a)) for a in args)).encode())
+        f.flush()
+        try:
+            r = subprocess.run(["bash", "-c", script, "idf", str(idf_dir())] + [str(a) for a in args], cwd=cwd, env=env,
+                               stdout=f, stderr=subprocess.STDOUT, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            f.write(b"\n[timeout]\n")
+            return 124
+    return r.returncode
+
+
+# ---------------------------------------------------------------- 設定檔 → C 標頭
+
+def c_string(s):
+    out = []
+    for b in s.encode("utf-8"):
+        out.append(chr(b) if 0x20 <= b < 0x7f and chr(b) not in '"\\?' else "\\%03o" % b)
+    return '"' + "".join(out) + '"'
+
+
+def load_values(test_values, env_path=None):
+    """讀建置要用的值（不印、不寫 log）。回傳 (dict, 來源說明)。欄位缺或不合就丟 DeviceError，說明要放什麼。"""
+    from hub import auth
+    path = Path(env_path) if env_path else (TEST_ENV if test_values else SECRETS)
+    try:
+        env = auth.load_env(path, require_private=not test_values)
+    except auth.AuthError as e:
+        raise DeviceError(str(e)) from None
+    missing = [k for k in REQUIRED_FIELDS if not env.get(k)]
+    if missing:
+        raise DeviceError("%s 缺少欄位：%s（範例見 config/edgeweave.env.example）" % (path, "、".join(missing)))
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", env["EDGEWEAVE_NODE_NAME"]):
+        raise DeviceError("EDGEWEAVE_NODE_NAME 只能是 1–32 個英數字、. _ -")
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", env["EDGEWEAVE_HUB_HOST"]):
+        raise DeviceError("EDGEWEAVE_HUB_HOST 要是 IP 位址或主機名稱")
+    if not env["EDGEWEAVE_HUB_PORT"].isdigit() or not 0 < int(env["EDGEWEAVE_HUB_PORT"]) < 65536:
+        raise DeviceError("EDGEWEAVE_HUB_PORT 要是 1–65535")
+    if not 1 <= len(env["EDGEWEAVE_WIFI_SSID"].encode()) <= 32 or not 8 <= len(env["EDGEWEAVE_WIFI_PASSWORD"].encode()) <= 63:
+        if not test_values or len(env["EDGEWEAVE_WIFI_SSID"]) == 0:
+            raise DeviceError("Wi-Fi 名稱要 1–32 bytes、密碼要 8–63 bytes")
+    try:
+        key = auth.parse_key(env["EDGEWEAVE_NODE_KEY"], "EDGEWEAVE_NODE_KEY")
+    except auth.AuthError as e:
+        raise DeviceError(str(e)) from None
+    if not test_values and key == bytes(len(key)):
+        raise DeviceError("EDGEWEAVE_NODE_KEY 還是範例裡的全 0：用 `openssl rand -hex 32` 產生一把")
+    return {"env": env, "key": key, "path": str(path)}
+
+
+def config_header(v):
+    e = v["env"]
+    key = ",".join("0x%02x" % b for b in v["key"])
+    return ("/* 由 bin/weave device build 產生；內含 Wi-Fi 與節點金鑰，不進 repo、不進 log。 */\n"
+            "#define EW_WIFI_SSID %s\n#define EW_WIFI_PASSWORD %s\n#define EW_HUB_HOST %s\n#define EW_HUB_PORT %d\n"
+            "#define EW_NODE_NAME %s\n#define EW_NODE_KEY_BYTES {%s}\n") % (
+        c_string(e["EDGEWEAVE_WIFI_SSID"]), c_string(e["EDGEWEAVE_WIFI_PASSWORD"]), c_string(e["EDGEWEAVE_HUB_HOST"]),
+        int(e["EDGEWEAVE_HUB_PORT"]), c_string(e["EDGEWEAVE_NODE_NAME"]), key)
+
+
+# ---------------------------------------------------------------- build
+
+def build(board, test_values, env_path=None, log_dir=None):
+    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
+    key, info = board_info(board)
+    v = load_values(test_values, env_path)
+    if not idf_dir().joinpath("export.sh").exists():
+        raise DeviceError("找不到 ESP-IDF %s（%s）。執行電子紙專案的 scripts/bootstrap-idf.sh 安裝（會下載數 GB）。" % (IDF_VERSION, idf_dir()))
+    out = build_dir(key)
+    (out / "config").mkdir(parents=True, exist_ok=True)
+    cfg = out / "config" / "edgeweave_config.h"
+    fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(config_header(v))
+    log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s-%s.log" % (key, time.strftime("%Y%m%d-%H%M%S")))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    gen = ROOT / "build" / "gen"
+    r = subprocess.run(["make", "-s", "gen"], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise DeviceError("make gen 失敗：" + r.stdout[-300:] + r.stderr[-300:])
+    r = subprocess.run([sys.executable, str(ROOT / "firmware" / "tools" / "gen_board.py"), info["board"], str(gen / "board_epd154g.h")],
+                       cwd=ROOT, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
+    args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
+            "-DEW_CONFIG_DIR=%s" % (out / "config"), "build"]
+    rc = idf_run(args, ROOT / info["project"], log)
+    text = log.read_text(errors="replace")
+    res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
+           "idf": IDF_VERSION}
+    m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
+    if rc == 0 and m:
+        res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
+    if rc != 0:
+        res["errors"] = [l[:200] for l in text.splitlines() if "error:" in l or "FAILED:" in l or "CMake Error" in l][:8]
+    if rc == 0:
+        app = next(iter(sorted(out.glob("edgeweave_*.bin"))), None)
+        res["app_image"] = str(app) if app else None
+        meta = {"board": info["board"], "values": res["values"], "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
+                "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION,
+                "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
+                "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
+        (out / "build-info.json").write_text(json.dumps(meta, indent=1))
+    return res
+
+
+# ---------------------------------------------------------------- doctor
+
+def doctor_checks():
+    """[(名稱, 'ok'|'warn'|'missing', 說明, 怎麼修)]。不開序列埠、不印任何機密的值。"""
+    out = []
+    d = idf_dir()
+    if (d / "export.sh").exists():
+        tag = subprocess.run(["git", "-C", str(d), "describe", "--tags", "--exact-match"], capture_output=True, text=True).stdout.strip()
+        out.append(("ESP-IDF", "ok" if tag == IDF_VERSION else "missing", "%s（%s）" % (d, tag or "不是 tag"),
+                    "bash ~/Projects/esp32-s3-epaper-1.54/scripts/bootstrap-idf.sh（會下載數 GB）"))
+    else:
+        out.append(("ESP-IDF", "missing", "%s 不存在" % d, "bash ~/Projects/esp32-s3-epaper-1.54/scripts/bootstrap-idf.sh（會下載數 GB）"))
+    tools = Path.home() / ".espressif" / "tools"
+    for name, exe in (("xtensa 工具鏈", "xtensa-esp-elf"), ("cmake", "cmake"), ("ninja", "ninja")):
+        base = tools / exe
+        found = None
+        if base.is_dir():
+            for p in base.rglob("*"):
+                if p.is_file() and p.name in ("xtensa-esp32s3-elf-gcc", "cmake", "ninja") and os.access(p, os.X_OK):
+                    found = p
+                    break
+        out.append((name, "ok" if found else "missing", str(found) if found else "~/.espressif/tools/%s 裡找不到可執行的檔案" % exe,
+                    "python %s/tools/idf_tools.py install %s（裝在 ~/.espressif，不用 sudo）" % (d, exe)))
+    esptool = Path.home() / ".espressif" / "python_env"
+    out.append(("IDF 的 python 環境", "ok" if esptool.is_dir() and any(esptool.iterdir()) else "missing", str(esptool),
+                "%s/install.sh esp32s3" % d))
+    ports = list_ports()
+    if ports:
+        bad = [p for p in ports if not os.access(p["path"], os.R_OK | os.W_OK)]
+        out.append(("序列埠", "warn" if bad else "ok", "%d 個：%s" % (len(ports), "、".join(p["path"] + ("（沒有讀寫權限）" if p in bad else "") for p in ports)),
+                    "把使用者加進 dialout／uucp 群組（需要人來做，不要自己 sudo）"))
+    else:
+        out.append(("序列埠", "warn", "目前沒有任何 /dev/ttyACM*、/dev/ttyUSB*（沒有接板子；A 段正常）", "B 段把電子紙用 USB 接上"))
+    sec = SECRETS
+    if not sec.exists():
+        out.append(("secrets 檔", "warn", "%s 不存在（A 段用 --test-values 的假值建置，不需要它）" % sec,
+                    "B 段前：複製 config/edgeweave.env.example 過去、填好、chmod 600"))
+    else:
+        mode = sec.stat().st_mode & 0o777
+        try:
+            from hub import auth
+            env = auth.load_env(sec, require_private=False)
+            missing = [k for k in REQUIRED_FIELDS if not env.get(k)]
+        except Exception as e:  # noqa: BLE001
+            env, missing = {}, ["（讀不了：%s）" % e]
+        if mode & 0o077:
+            out.append(("secrets 檔", "missing", "%s 權限 %o 太寬" % (sec, mode), "chmod 600 %s" % sec))
+        elif missing:
+            out.append(("secrets 檔", "missing", "%s 缺欄位：%s" % (sec, "、".join(missing)), "照 config/edgeweave.env.example 補上"))
+        else:
+            out.append(("secrets 檔", "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
+    out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout firmware/idf/test-build.env"))
+    bi = build_dir("epd154g") / "build-info.json"
+    if bi.exists():
+        m = json.loads(bi.read_text())
+        out.append(("最近一次建置", "ok", "%s，值＝%s，%s" % (m["board"], m["values"], m["built_at"]),
+                    ""))
+    else:
+        out.append(("最近一次建置", "warn", "還沒建過", "bin/weave device build epd154g --test-values"))
+    return out
+
+
+def list_ports():
+    """看得到的序列埠（只列出、不開啟）。"""
+    found = []
+    for pat in ("/dev/ttyACM*", "/dev/ttyUSB*"):
+        for p in sorted(Path("/").glob(pat[1:])):
+            found.append({"path": str(p)})
+    by_id = Path("/dev/serial/by-id")
+    if by_id.is_dir():
+        for p in sorted(by_id.iterdir()):
+            real = str(p.resolve())
+            for f in found:
+                if f["path"] == real:
+                    f["by_id"] = p.name        # 名稱裡帶 USB 序號（ESP32-S3 的序號就是 MAC）
+    return found
+
+
+# ---------------------------------------------------------------- 真機操作的計畫
+
+def esptool(info, port, *rest, after="no_reset"):
+    """esptool 4.13（ESP-IDF 5.5 內附）的寫法：底線。--after no_reset：這塊板子 esptool 預設結尾的 hard reset 會讓它斷電（需要人按 PWR）。"""
+    return ["python", "-m", "esptool", "--chip", info["chip"], "--port", port, "--before", "default_reset", "--after", after] + list(rest)
+
+
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def backup_plan(key, port, out_dir):
+    """備份整顆 flash：先確認身分（chip_id），讀兩次、雜湊要一樣，才算備份驗證過。回傳 (步驟清單, 備份檔路徑)。"""
+    info = BOARDS[key]
+    out_dir = Path(out_dir)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    a, b = out_dir / ("%s-%s-a.bin" % (key, stamp)), out_dir / ("%s-%s-b.bin" % (key, stamp))
+    n = "0x%x" % info["flash_bytes"]
+    steps = [
+        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
+        ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
+        ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
+    ]
+    return steps, a
+
+
+def verify_backup_manifest(path):
+    """備份檔旁邊的 .json 必須存在、verified 為真、sha256 與大小對得上，回傳 manifest。"""
+    p = Path(path)
+    m = p.with_suffix(".json")
+    if not p.exists() or not m.exists():
+        raise DeviceError("沒有已驗證的備份：找不到 %s 或它旁邊的 %s。先 `weave device backup --execute`。" % (p, m.name))
+    meta = json.loads(m.read_text())
+    if not meta.get("verified") or meta.get("sha256") != sha256_file(p) or meta.get("size") != p.stat().st_size:
+        raise DeviceError("備份 %s 沒有通過驗證（verified／sha256／大小對不上）：不寫入任何東西。" % p)
+    return meta
+
+
+def flash_plan(key, port, backup):
+    """回傳 (步驟, 附帶資訊, 現在不能執行的原因清單)。原因清單不空時 --execute 會拒絕；只看計畫的人仍看得到會執行什麼。"""
+    info = BOARDS[key]
+    bd = build_dir(key)
+    bi = bd / "build-info.json"
+    problems, extra = [], {}
+    if not bi.exists():
+        problems.append("還沒有建置：先 `weave device build %s`" % key)
+    else:
+        meta = json.loads(bi.read_text())
+        extra.update(image_values=meta["values"], app_sha256=meta["app_sha256"])
+        if meta["values"] != "real":
+            problems.append("最近一次建置用的是 --test-values 的假值（Wi-Fi 與金鑰是假的），不能燒；用真的 secrets 檔重新 `weave device build %s`" % key)
+    try:
+        extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
+    except DeviceError as e:
+        problems.append(str(e))
+    verify = ["@flash_args"]
+    fa = bd / "flash_args"
+    if fa.exists():        # verify_flash 不收 --flash_mode 這類選項，所以只取「位址 檔案」的行
+        verify = [t for line in fa.read_text().splitlines() if not line.startswith("--") for t in line.split()]
+    steps = [
+        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
+         esptool(info, port, "write_flash", "@flash_args")),
+        ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
+    ]
+    return steps, extra, problems
+
+
+def restore_plan(key, port, backup):
+    info = BOARDS[key]
+    problems, extra = [], {}
+    try:
+        extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
+    except DeviceError as e:
+        problems.append(str(e))
+    steps = [
+        ("確認身分（唯讀）", esptool(info, port, "chip_id")),
+        ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
+         esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
+        ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
+    ]
+    return steps, extra, problems
+
+
+def mac_ok(log, prefix):
+    """chip_id 步驟的輸出裡的 MAC 要符合這塊板子的前綴（身分檢查：不要寫到別的板子）。"""
+    m = re.findall(r"MAC: ([0-9a-fA-F:]{17})", Path(log).read_text(errors="replace"))
+    return bool(m) and m[-1].lower().startswith(prefix.lower())
+
+
+def run_steps(steps, cwd, log, mac_prefix=None):
+    """真的去執行（只有 --execute 才會走到）。每步失敗就停；第一步（chip_id）的 MAC 對不上也停。"""
+    results = []
+    for title, cmd in steps:
+        if cmd is None:
+            results.append((title, "manual"))
+            continue
+        rc = idf_run(cmd, cwd, log, timeout=1200)
+        if rc == 0 and "chip_id" in cmd and mac_prefix and not mac_ok(log, mac_prefix):
+            rc = 98          # 身分不符：這不是我們要寫的那塊板子
+        results.append((title, rc))
+        if rc != 0:
+            break
+    return results
+
+
+def finish_backup(a_path, b_path, flash_bytes, port_info=None):
+    """比對兩份備份、寫 manifest。回傳 manifest；不合就丟 DeviceError。"""
+    a, b = Path(a_path), Path(b_path)
+    if a.stat().st_size != flash_bytes or b.stat().st_size != flash_bytes:
+        raise DeviceError("備份大小不對（要 %d bytes）" % flash_bytes)
+    ha, hb = sha256_file(a), sha256_file(b)
+    if ha != hb:
+        raise DeviceError("兩次讀出來的內容不同（%s… ≠ %s…）：備份不可信，不寫入任何東西" % (ha[:12], hb[:12]))
+    data = a.read_bytes()[0x8000:0x8002]
+    if data != b"\xaa\x50":
+        raise DeviceError("0x8000 沒有分區表魔數：這可能不是正確的板子或讀取不完整")
+    b.unlink()
+    meta = {"verified": True, "sha256": ha, "size": flash_bytes, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "read_twice_identical": True}
+    a.with_suffix(".json").write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+# ---------------------------------------------------------------- CLI
+
+def add_parser(sub):
+    p = sub.add_parser("device", help="節點韌體：build、doctor、ports，以及（B 段）backup／flash／restore")
+    ds = p.add_subparsers(dest="dev_cmd", required=True)
+
+    def mk(name, help_):
+        q = ds.add_parser(name, help=help_)
+        q.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+        return q
+    q = mk("build", "建置韌體（ESP-IDF）")
+    q.add_argument("board", help="板子（epd154g）")
+    q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
+    q.add_argument("--env", default=None, help="secrets 檔路徑（預設 ~/.config/edgeweave/edgeweave.env）")
+    mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
+    mk("ports", "列出序列埠（不開啟）")
+    for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
+                    ("restore", "用備份還原")):
+        q = mk(name, h)
+        q.add_argument("board", help="板子（epd154g）")
+        q.add_argument("--port", default=None, help="序列埠（--execute 時必填）")
+        q.add_argument("--execute", action="store_true", help="真的執行；不加只印計畫")
+        if name != "backup":
+            q.add_argument("--backup", required=True, help="已驗證的備份檔（旁邊要有 .json）")
+        else:
+            q.add_argument("--out", default=str(ROOT / "out" / "backups"), help="備份存放的目錄")
+    return p
+
+
+def run(a):
+    from cli.report import Report, die
+    rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
+    try:
+        if a.dev_cmd == "build":
+            r = build(a.board, a.test_values, a.env)
+            rep.data.update(r)
+            if r["ok"]:
+                rep.say("建置成功（%s，值＝%s）" % (r["board"], r["values"]))
+                rep.say("app %d bytes；%d bytes 的 app 槽還剩 %d bytes（%d%%）" % (r["app_bytes"], r["slot_bytes"], r["free_bytes"], r["free_percent"]))
+                rep.say("映像：%s（含 Wi-Fi 與金鑰，視為機密，不要外傳）" % r["build_dir"])
+                if r["values"] == "test":
+                    rep.say("這是假值建置：只證明編得過，不能燒。")
+            else:
+                rep.fail("建置失敗（結束碼非 0）。完整輸出：%s" % r["log"])
+                for e in r.get("errors", []):
+                    rep.say("  " + e)
+            return rep.finish()
+        if a.dev_cmd == "doctor":
+            label = {"ok": "[好]", "warn": "[注意]", "missing": "[缺]"}
+            items = doctor_checks()
+            for name, st, text, fix in items:
+                rep.say("%s %s：%s%s" % (label[st], name, text, ("  → " + fix) if st != "ok" and fix else ""))
+                if st == "missing":
+                    rep.ok = False
+            rep.data["checks"] = [{"name": n, "status": s, "detail": t, "fix": f} for n, s, t, f in items]
+            return rep.finish()
+        if a.dev_cmd == "ports":
+            ports = list_ports()
+            rep.data["ports"] = ports
+            rep.say("%d 個序列埠" % len(ports) if ports else "沒有看到序列埠（沒有接板子）")
+            for p in ports:
+                rep.say("  %s %s" % (p["path"], p.get("by_id", "")))
+            return rep.finish()
+        key, info = board_info(a.board)
+        port = a.port or "<PORT>"
+        if a.execute and not a.port:
+            return die("--execute 要指定 --port", rep.as_json)
+        problems = []
+        if a.dev_cmd == "backup":
+            steps, first = backup_plan(key, port, a.out)
+        elif a.dev_cmd == "flash":
+            steps, extra, problems = flash_plan(key, port, a.backup)
+            rep.data.update(extra)
+        else:
+            steps, extra, problems = restore_plan(key, port, a.backup)
+            rep.data.update(extra)
+        rep.say(("執行" if a.execute else "計畫（沒有執行；加 --execute 才會做）") + "：%s %s" % (a.dev_cmd, key))
+        for i, (title, cmd) in enumerate(steps, 1):
+            rep.say("%d. %s" % (i, title))
+            if cmd:
+                rep.say("   $ " + " ".join(shlex.quote(c) for c in cmd))
+        rep.data["steps"] = [{"title": t, "command": c} for t, c in steps]
+        rep.data["executed"] = False
+        rep.data["blocked_by"] = problems
+        for pr in problems:
+            rep.say("現在不能執行：" + pr)
+        if not a.execute:
+            return rep.finish()
+        if problems:
+            rep.fail("--execute 被拒絕（上面列的條件沒有滿足），沒有做任何事。")
+            return rep.finish()
+        Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
+        cwd = build_dir(key) if a.dev_cmd == "flash" else ROOT
+        res = run_steps(steps, cwd, rep.log_path.with_suffix(".esptool.log"), info["mac_prefix"])
+        rep.data["executed"] = True
+        rep.data["results"] = [{"step": t, "result": r} for t, r in res]
+        if any(r not in (0, "manual") for _, r in res):
+            rep.fail("有一步失敗了，後面的沒有做。完整輸出：%s" % rep.log_path.with_suffix(".esptool.log"))
+        elif a.dev_cmd == "backup":
+            first = Path(first)
+            meta = finish_backup(first, first.with_name(first.name.replace("-a.bin", "-b.bin")), info["flash_bytes"])
+            rep.say("備份驗證通過：%s sha256 %s…" % (first, meta["sha256"][:16]))
+            rep.data.update(backup=str(first), **meta)
+        return rep.finish()
+    except DeviceError as e:
+        return die(str(e), rep.as_json, 1)

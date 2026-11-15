@@ -299,6 +299,57 @@ class CNode(unittest.TestCase):
         self.assertEqual(exp, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
 
 
+class HubCommand(unittest.TestCase):
+    """`bin/weave hub --listen-lan`：從 secrets 檔讀金鑰、只聽指定位址、C 節點用金鑰連得上。"""
+
+    def test_cli_wildcard_is_refused_and_lan_listener_works_end_to_end(self):
+        import subprocess
+        import sys
+        d = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="edgeweave-hubcmd-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        env = d / "edgeweave.env"
+        env.write_text("EDGEWEAVE_NODE_NAME=scr\nEDGEWEAVE_NODE_KEY=%s\n" % KEY.hex())
+        os.chmod(env, 0o600)
+        root = Path(__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, str(root / "bin" / "weave"), "hub", "--listen-lan", "0.0.0.0:0", "--secrets", str(env),
+                            "--hub-file", str(d / "hub.json"), "--trace", str(d / "t.jsonl")], capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, PYTHONPATH=str(root)))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("所有介面", r.stderr)
+
+        async def go():
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, str(root / "bin" / "weave"), "hub", "--listen-lan", "127.0.0.1:0", "--secrets", str(env),
+                "--hub-file", str(d / "hub.json"), "--trace", str(d / "t.jsonl"),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(root)))
+            node = None
+            try:
+                port = None
+                for _ in range(40):
+                    line = (await asyncio.wait_for(proc.stdout.readline(), 15)).decode()
+                    if "區網監聽：127.0.0.1:" in line:
+                        port = int(line.split("127.0.0.1:")[1].split("（")[0])
+                        break
+                self.assertIsNotNone(port)
+                node = FwNode("scr", port, key_hex=KEY.hex())
+                await node.start()
+                for _ in range(150):                         # 節點進能力池：看 trace 檔
+                    if '"manifest"' in (d / "t.jsonl").read_text():
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertIn('"auth_ok"', (d / "t.jsonl").read_text())
+                self.assertNotIn(KEY.hex(), (d / "t.jsonl").read_text())
+            finally:
+                if node:
+                    await node.close()
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 5)
+                except asyncio.TimeoutError:
+                    proc.kill()
+        run(go())
+
+
 class SecretsFile(unittest.TestCase):
     def write(self, text, mode=0o600):
         d = tempfile.mkdtemp(dir="/var/tmp", prefix="edgeweave-env-")

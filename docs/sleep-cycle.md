@@ -1,0 +1,59 @@
+# 會睡覺的節點：一次醒來怎麼運作
+
+實作：`firmware/node_core/node_core.c`（`node_run_cycle`）、`sim/node.py`（`SimNode.cycle`，同一組規則）。
+契約：`node.sleep`（`contract/capabilities.toml`）：數據點 `woke`、方法 `hint`／`status`／`hold`、`display.scene.show` 的 `next_wake_seconds`。
+測試：`tests/test_wake.py`（Python 模擬節點）、`tests/test_node_fw.py`（C 節點，同一組情境）。
+
+## 為什麼流程反過來
+
+模擬版的 app 自己計時去問用量再畫。真機要省電，兩次更新之間深度睡眠、不在線，所以**由節點醒來驅動**：
+
+1. 節點醒來（計時器、按鈕、首次開機）→ 連 Wi-Fi → 連 Hub → 認證（區網，見 `docs/auth.md`）→ 發能力宣告（新的 `boot_id`）→
+   在 `node.sleep` 發布「醒了」`woke { reason, missed, failures, offline }`。
+2. 訂閱 `woke` 的 app 決定：送新畫面（`show` 帶 `next_wake_seconds`），或只回 `hint`（內容沒變，下次什麼時候再來）。
+3. 節點收到其中一個、回覆（`show` 在畫面通過驗證之後立刻回 ok，刷新面板在回覆之後；Wi-Fi 先關）就睡。
+4. 等了 `wait`（預設 20 秒）什麼都沒收到：照上次的間隔自己去睡，`missed` 加一，下次醒來在 `woke` 回報「沒人理我」。
+5. 連不上 Wi-Fi 或 Hub（含認證失敗）：`failures` 加一，指數退避睡回去，畫面保留上一張；
+   連續失敗達門檻（3 次）才在右上角畫一個離線標記（要刷新一次，所以只畫一次）；連上之後下一次 `show`（或沒有新畫面時的一次刷新）會把它擦掉。
+
+Hub 沒有新增信箱。睡覺期間 app 來的 `show`／`hint` 不會被存起來：節點不在線，RPC 回 `offline`；app 只在收到 `woke` 之後才送。
+
+## 數字（兩邊一樣）
+
+| | 值 | 在哪 |
+| --- | --- | --- |
+| 等 app 的時間 `wait` | 20 秒 | `node_config.wait_ms`／`sim.node.WAKE_WAIT_SECONDS` |
+| 沒人給過間隔時睡多久 | 900 秒 | `default_interval_s`／`DEFAULT_INTERVAL` |
+| 退避 | 60 秒起、每次加倍、上限 3600 秒 | `backoff_base_s`／`backoff_max_s` |
+| 離線標記門檻 | 連續 3 次 | `offline_after` |
+| `next_wake_seconds` | 1 秒到 30 天 | 契約；超出整個呼叫被拒 |
+| 睡眠下限（C 節點） | 30 秒 | `min_sleep_s`：睡的時間 = `next_wake_seconds` − 醒著用掉的秒數，不低於 min(它自己, 30) |
+| `hold` 上限 | 600 秒 | `max_hold_s` |
+| 收到答覆後再多等（C 節點） | 1 秒 | `linger_ms`：讓 `hold` 之類的指令來得及 |
+
+C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的醒著）。
+
+## 持久的狀態（NVS）
+
+`failures`、`missed`、`last_interval`、`offline`（`state`，12 bytes）。
+面板內容（framebuffer）在 RAM 裡留不住：每次 `show` 之後壓成調色盤大小的 bpp 存起來（ESP-IDF：`fbstore` 分區，5 個輪流寫的槽；Linux：檔案），
+醒來還原，所以 `snapshot` 讀回的永遠是面板上實際的畫面。
+
+## 驗收怎麼讀回畫面
+
+節點睡覺期間不在線，讀不到畫面。驗收時：工具先連上 Hub、看著能力池，節點一出現（`boot_id` 變了）就呼叫 `node.sleep.hold`（最多 600 秒），
+再 `display.scene.snapshot`。（tests/test_node_fw.py 的 `grab` 就是這樣做的。）
+
+## 安全模式
+
+開機後 BOOT 一直按著超過 1.5 秒 → 不睡覺、不連網、不碰 flash，只在序列埠印字等著，隨時可以重新燒錄
+（開機前就按住 BOOT 的話，ROM 直接進下載模式，應用程式不會跑）。
+
+## 真機才能驗的（A 段沒有驗，也不能用主機上的結果代替）
+
+- 深睡真的進得去、真的醒得來：GPIO17（VBAT 閂鎖）與 GPIO6 的 hold 順序（電子紙專案的 dev skill 記了三個前人踩過的坑）、
+  ext1 按鈕喚醒、`wake_reason` 的對應、睡眠期間序列埠安靜。
+- 四色面板整頁刷新要多久（產品專案量過：約 14–21 秒）、殘影（目前一律用完整波形）、深睡電流（沒有電表就不量）、Wi-Fi 連線時間。
+- 長按 BOOT 進安全模式（按住 BOOT 喚醒時，ROM 會不會把它當成下載模式，要上機看）。
+- USB Serial/JTAG 當 console（`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`）在這塊板子上是否如預期。
+- 主任務堆疊（12 KB）夠不夠、NVS 與 `fbstore` 的實際讀寫。

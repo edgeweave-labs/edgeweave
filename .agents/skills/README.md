@@ -6,5 +6,6 @@
 | 技能 | 什麼時候讀 | 狀態 |
 | --- | --- | --- |
 | [`weave-app`](weave-app/SKILL.md) | 要寫、改、驗證一個 EdgeWeave app（`apps/<name>/`） | P1 可用（設計確認、模擬驗證）；真機驗證 P3 才有 |
+| [`weave-device`](weave-device/SKILL.md) | 要建置、燒錄、驗證節點韌體（`firmware/`、`bin/weave device`） | P3 A 段：build／doctor／ports 與真機指令的計畫可用；`--execute` 路徑還沒上過真機 |
 
-之後（還沒做，不要照著找）：節點韌體與真機操作（P3）、新增一種能力（改契約、驗證規則、提供者要一起加）、環境安裝。
+之後（還沒做，不要照著找）：新增一種能力（改契約、驗證規則、提供者要一起加）、環境安裝。

@@ -48,6 +48,9 @@ def parser():
     p.add_argument("--app", action="append", default=[], metavar="目錄")
     p.add_argument("--trace", default="out/trace.jsonl")
     p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
+    p.add_argument("--listen-lan", metavar="位址:port", default=None,
+                   help="另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；不可以是 0.0.0.0；金鑰從 secrets 檔讀，見 docs/auth.md）")
+    p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/edgeweave.env）")
 
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
@@ -95,6 +98,8 @@ def parser():
     p.add_argument("--empty", action="store_true", help="自己起 Hub 時不要預設的假板子")
 
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
+    from cli import device as _device
+    _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore（SPEC-P3）
     return ap
 
 
@@ -190,8 +195,17 @@ async def _hub_main(apps, trace_path, port, as_json):
     from hub.trace import Trace
     token = secrets.token_hex(16)
     trace = Trace(trace_path)
-    hub = Hub(token, trace=trace, port=port)
+    lan_kw = {}
+    if a_lan["listen"]:                           # 區網監聽（預設關）：docs/auth.md
+        from hub import auth as hub_auth
+        host, _, lport = a_lan["listen"].rpartition(":")
+        hub_auth.check_listen(host, {"x": b""})          # 先擋「所有介面」，再讀 secrets 檔
+        keys = hub_auth.keys_from_env(hub_auth.load_env(a_lan["secrets"]))
+        lan_kw = {"keys": keys, "lan_listen": (host, int(lport or 0))}
+    hub = Hub(token, trace=trace, port=port, **lan_kw)
     await hub.start()
+    if hub.lan_port:
+        print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
     control = HubControl(hub, ROOT / "apps")
     hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}, a_hubfile[0])
@@ -226,12 +240,17 @@ async def _hub_main(apps, trace_path, port, as_json):
 
 
 a_hubfile = [hubfile.DEFAULT]
+a_lan = {"listen": None, "secrets": None}
 
 
 def cmd_hub(a, apps=None, trace=None):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     apps = apps if apps is not None else a.app
-    return asyncio.run(_hub_main(apps, trace or a.trace, a.port if hasattr(a, "port") else 0, a.json))
+    a_lan.update(listen=getattr(a, "listen_lan", None), secrets=getattr(a, "secrets", None))
+    try:
+        return asyncio.run(_hub_main(apps, trace or a.trace, a.port if hasattr(a, "port") else 0, a.json))
+    except (ValueError, ConnectionError) as e:        # 區網監聽的條件不合（位址、金鑰、secrets 檔）：講清楚，不丟 traceback
+        return die(str(e), a.json, 1)
 
 
 def cmd_app_run(a):
@@ -437,6 +456,9 @@ def main(argv=None):
     a = parser().parse_args(argv)
     a_hubfile[0] = a.hub_file
     try:
+        if a.cmd == "device":
+            from cli import device
+            return device.run(a)
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
