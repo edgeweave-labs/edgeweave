@@ -39,6 +39,8 @@ def add_parser(sub, common):
     n = vs.add_parser("needs", help="平台還不支援這個需求（寫成待辦）")
     n.add_argument("what", help="平台要先支援什麼，一句話")
     n.add_argument("--why", default="", help="為什麼現在做不到")
+    s = vs.add_parser("status", help="看這個小專案的處理狀態（第幾輪、排隊、上一輪結果；和工作台看到的是同一份）")
+    s.add_argument("--app", default=None, help="小專案名稱（工作台裡預設用環境變數 WEAVE_VIBE_APP）")
     t = vs.add_parser("title", help="這個小專案的顯示名稱")
     t.add_argument("name")
     return p
@@ -65,11 +67,28 @@ def _reply_update(path, key, value, append=False):
     p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
+def cmd_status(a, app):
+    from vibe import status as status_mod
+    if not app:
+        return die("要指定小專案：--app 名稱（在工作台裡會自動帶）", a.json, 2)
+    try:
+        d = status_mod.info(WORK, app)
+    except ValueError as e:
+        return die(str(e), a.json, 1)
+    rep = Report("vibe-status", a.json)
+    for line in status_mod.lines(d):
+        rep.say(line)
+    rep.data.update(d)
+    return rep.finish()
+
+
 def run(a):
     cmd = a.vibe_cmd
     app, out, reply = _env(a)
     if cmd == "check":
         return cmd_check(a, app, out)
+    if cmd == "status":
+        return cmd_status(a, app)
     if not reply:
         return die("這個指令只能在工作台的 vibe 對話裡用（沒有 WEAVE_VIBE_REPLY）", a.json, 2)
     rep = Report("vibe-" + cmd, a.json)

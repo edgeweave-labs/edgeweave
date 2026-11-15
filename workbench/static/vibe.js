@@ -42,12 +42,13 @@ function connectEvents() {
 }
 
 function ago(ts) { return ts ? E().ago(ts) : ''; }
-function statusPill(s) {
+function statusPill(s, n) {
   const { h } = E();
   if (!s || s === 'idle') return null;
   const cls = { running: 'on', queued: 'warn', waiting: 'accent', failed: 'bad', needs_platform: 'warn', stopped: '' }[s] || '';
+  const label = (STATUS_ZH[s] || s) + ((s === 'queued' || s === 'running') && n > 0 ? '（前面還有 ' + n + ' 輪）' : '');
   return h('span', { class: 'pill ' + (cls === 'accent' ? 'accent' : cls === 'bad' ? 'bad' : cls === 'warn' ? 'warn' : '') },
-    s === 'running' ? h('span', { class: 'dot on pulse' }) : null, STATUS_ZH[s] || s);
+    s === 'running' ? h('span', { class: 'dot on pulse' }) : null, label);
 }
 function thumbsRow(thumbs, cls) {
   const { h, lightbox } = E();
@@ -98,7 +99,7 @@ V.home = () => {
 function projectCard(p) {
   const { h } = E();
   return h('a', { class: 'card vcard', href: '#/make/' + encodeURIComponent(p.name) },
-    h('div', { class: 'vcard-top' }, h('div', { class: 'vtitle' }, p.title), statusPill(p.status)),
+    h('div', { class: 'vcard-top' }, h('div', { class: 'vtitle' }, p.title), statusPill(p.status, p.queued)),
     p.thumbs.length ? thumbsRow(p.thumbs, 'small') : h('div', { class: 'vnothumb' }, '還沒有畫面'),
     h('div', { class: 'muted vsent' }, p.sentence ? '「' + p.sentence + '」' : (p.summary || '')),
     h('div', { class: 'faint vmeta' }, p.versions ? ('共 ' + p.versions + ' 個版本・') : '', ago(p.updated)));
@@ -173,7 +174,7 @@ const Page = {
     const dp = window.Deploy ? window.Deploy.headerButton(this.name, { open: () => ({ vibe: this.d }) }) : null;
     this.dnote.replaceChildren(...(dp && dp.note ? [dp.note] : []));
     if (this.dpanel) this.dpanel.sync();
-    this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), '首頁'), h('h1', {}, s.title), statusPill(s.status),
+    this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), '首頁'), h('h1', {}, s.title), statusPill(s.status, s.queued),
       h('span', { class: 'muted hide-m' }, s.summary || ''), h('div', { class: 'grow' }),
       dp ? dp.btn : null,
       h('a', { class: 'btn small ghost', href: '#/apps/' + encodeURIComponent(this.name) }, '看它的紀錄')].filter(Boolean));
@@ -200,7 +201,7 @@ const Page = {
         continue;
       }
       i++;
-      if (e.kind === 'user') out.push(h('div', { class: 'msg user' }, h('div', { class: 'bubble' }, e.text)));
+      if (e.kind === 'user') out.push(this.userMsg(e, d, running, done));
       else if (e.kind === 'reply') out.push(h('div', { class: 'msg agent' }, h('div', { class: 'bubble' }, e.text)));
       else if (e.kind === 'designs') out.push(this.designs(e));
       else if (e.kind === 'choice') out.push(this.choice(e));
@@ -210,6 +211,16 @@ const Page = {
       else if (e.kind === 'error_raw') out.push(h('details', { class: 'vraw' }, h('summary', {}, 'agent 回報的原始錯誤訊息'), h('pre', { class: 'raw' }, e.text)));
     }
     return out;
+  },
+  userMsg(e, d, running, done) {
+    const { h } = E();
+    // 每一句話的處理狀態：做完的不標；正在跑的標處理中；還在排隊的標前面還有幾輪（舊紀錄沒有 round 就不標）
+    let tag = null;
+    if (e.round != null && !done.has(e.round)) {
+      if (running && e.round === d.summary.round) tag = h('div', { class: 'faint vustate' }, '處理中…');
+      else if (running && e.round > d.summary.round) tag = h('div', { class: 'faint vustate' }, '排隊中，前面還有 ' + (e.round - d.summary.round) + ' 輪');
+    }
+    return h('div', { class: 'msg user' }, h('div', { class: 'ucol' }, h('div', { class: 'bubble' }, e.text), tag));
   },
   progress(run, round, live) {
     const { h, icon, clock } = E();

@@ -97,6 +97,7 @@ class Engine:
         thumbs = [{"node": t["node"], "url": self._file_url(name, t["file"])} for t in (last or {}).get("thumbs", [])
                   if (p.store.dir / t["file"]).is_file()]               # 檔案被人手動清掉了就不顯示破圖
         return {"name": name, "title": m.get("title") or name, "status": p.status, "queued": len(p.queue),
+                "round": m.get("rounds", 0),                            # 已經開始的最新一輪（排隊中的話是第幾輪，見 say 回的 round）
                 "sentence": m.get("sentence"), "updated": m.get("updated"), "target": m.get("target", "all"),
                 "touched": bool(m), "versions": len(p.store.versions), "thumbs": thumbs,
                 "summary": self._app_summary(name), "needs": len(p.store.needs())}
@@ -196,24 +197,26 @@ class Engine:
             n = int(m.group(1)) if VER_RE.match(text) else self._previous_version(p)
             if n is None:
                 raise EngineError("已經是最早的版本了", 409)
-            e = p.store.add("user", text=text)
+            rnd = (p.store.meta.get("rounds", 0) or 0) + 1
+            e = p.store.add("user", text=text, round=rnd)
             self._emit_entry(p, e)
             await self._revert(p, n)
-            return {"queued": False}
-        ent = p.store.add("user", text=text, **({"choice": choice} if choice else {}))
+            return {"queued": False, "round": rnd}
+        p.queue.append({"text": text, "choice": choice})
+        rnd = (p.store.meta.get("rounds", 0) or 0) + len(p.queue)  # 這句話會是第幾輪：已經開始的＋前面排隊的
+        ent = p.store.add("user", text=text, round=rnd, **({"choice": choice} if choice else {}))
         self._emit_entry(p, ent)
         if choice and choice.get("entry"):
             patched = p.store.patch(choice["entry"], chosen=choice.get("index"))
             if patched:
                 self.broadcast({"project": name, "type": "patch", "id": patched["id"], "set": {"chosen": choice.get("index")}})
         p.store.save_meta(sentence=text)
-        p.queue.append({"text": text, "choice": choice})
         if p.worker is None or p.worker.done():
             self._set_status(p, "queued" if self._busy() >= self.cfg["limits"]["max_concurrent_rounds"] else "running")
             p.worker = asyncio.ensure_future(self._work(p))
         else:
             self._set_status(p, p.status, queued=len(p.queue))
-        return {"queued": True}
+        return {"queued": True, "round": rnd, "position": len(p.queue)}
 
     async def stop(self, name):
         p = self.proj(name)
@@ -230,7 +233,7 @@ class Engine:
         v = p.store.version(int(n))
         if v is None:
             raise EngineError("沒有第 %s 版" % n, 404)
-        e = p.store.add("user", text="回到第 %d 版" % v["n"])
+        e = p.store.add("user", text="回到第 %d 版" % v["n"], round=(p.store.meta.get("rounds", 0) or 0) + 1)
         self._emit_entry(p, e)
         await self._revert(p, v["n"])
 

@@ -44,6 +44,9 @@ def parser():
     p = sub.add_parser("pool", help="印出能力池（連到執行中的 Hub；或加 --demo 先跑一次劇本）")
     p.add_argument("--demo", action="store_true")
 
+    p = sub.add_parser("usage", help="讀 usage.ai 的快照（和 ai-quota 看到的是同一份；--json 給 agent）")
+    p.add_argument("node", nargs="?", default=None, help="節點名稱（預設全部有 usage.ai 的節點都列）")
+
     p = sub.add_parser("hub", help="前景執行 Hub（Ctrl-C 結束）；可用 --app 同時載入 app")
     p.add_argument("--app", action="append", default=[], metavar="目錄")
     p.add_argument("--trace", default="out/trace.jsonl")
@@ -320,6 +323,15 @@ def _find(c, ref):
     return n
 
 
+def cmd_usage(a):
+    from cli import usage as usage_mod
+
+    async def rpc(c, node_id, cap):
+        return await c.rpc(node_id, cap, "snapshot", {})
+
+    return usage_mod.cmd_usage(a, rpc)
+
+
 def cmd_pool(a):
     rep = Report("pool", a.json)
     if a.demo:
@@ -480,7 +492,7 @@ def main(argv=None):
             return _deploy.run(a, die, Report)
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
-        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
+        return {"demo": cmd_demo, "pool": cmd_pool, "usage": cmd_usage, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
                 "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe}[a.cmd](a)
     except KeyboardInterrupt:
         return 130
