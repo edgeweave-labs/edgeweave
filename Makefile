@@ -4,13 +4,16 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean
 
-all: gen
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so
 
 gen:
 	$(PY) contract/gen.py
 
-test: gen
-	$(PY) -m unittest discover -s tests -t . -v 2>&1 | tail -n 40
+# 完整輸出在 build/test.log；螢幕上只留最後幾行（失敗時是失敗的測試名與原因）
+test: all
+	@mkdir -p build
+	@$(PY) -W ignore::ResourceWarning -m unittest discover -s tests -t . > build/test.log 2>&1; rc=$$?; \
+	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
 
 clean:
 	rm -rf build out

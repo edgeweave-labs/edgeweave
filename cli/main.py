@@ -1,0 +1,409 @@
+"""bin/weave：唯一的操作入口（人和 agent 都用它）。輸出預設簡短，完整內容在 out/logs/；--json 給 agent。"""
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import contract  # noqa: E402
+from cli import describe, doctor, hubfile, imaging, scaffold  # noqa: E402
+from cli.report import Report, die  # noqa: E402
+
+
+def ensure_built(*targets):
+    missing = [t for t in targets if not (ROOT / t).exists()]
+    if missing or not (ROOT / "build" / "gen" / "contract_defs.py").exists():
+        r = subprocess.run(["make", "-s"] + (missing or ["gen"]), cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit("建置失敗：\n" + r.stdout + r.stderr)
+
+
+def parser():
+    ap = argparse.ArgumentParser(prog="weave", description="EdgeWeave 唯一的操作入口。預設只印摘要，完整輸出在 out/logs/；加 --json 給 agent。")
+    ap.add_argument("--json", action="store_true", help="輸出 JSON（給 agent）")
+    ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help="Hub 連線資訊檔（預設 out/hub.json）")
+    common = argparse.ArgumentParser(add_help=False)          # 讓 --json 放在子指令後面也行
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="輸出 JSON（給 agent）")
+    common.add_argument("--hub-file", default=argparse.SUPPRESS, help="Hub 連線資訊檔")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    _orig = sub.add_parser
+    sub.add_parser = lambda *a, **k: _orig(*a, parents=[common], **k)
+
+    p = sub.add_parser("demo", help="一個指令跑完整劇本：兩塊假板子＋host 服務＋示範 app，輸出 PNG 與 trace")
+    p.add_argument("--out", default="out", help="輸出目錄（預設 out）")
+    p.add_argument("--board", action="append", default=[], metavar="ID或路徑", help="多加一塊假板子（可重複）")
+    p.add_argument("--no-host", action="store_true", help="不啟動 host 服務節點（驗證 raster.text 缺席時 app 的退路）")
+
+    p = sub.add_parser("pool", help="印出能力池（連到執行中的 Hub；或加 --demo 先跑一次劇本）")
+    p.add_argument("--demo", action="store_true")
+
+    p = sub.add_parser("hub", help="前景執行 Hub（Ctrl-C 結束）；可用 --app 同時載入 app")
+    p.add_argument("--app", action="append", default=[], metavar="目錄")
+    p.add_argument("--trace", default="out/trace.jsonl")
+    p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
+
+    p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
+    p.add_argument("board", help="板子 id 或 .toml 路徑")
+    p.add_argument("--name", help="節點名稱（預設用板子 id）")
+
+    p = sub.add_parser("app", help="app 相關：run、new")
+    asub = p.add_subparsers(dest="app_cmd", required=True)
+    asub.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(asub, *a, parents=[common], **k)
+    r = asub.add_parser("run", help="前景啟動 Hub 並載入這個 app（等於 weave hub --app DIR）")
+    r.add_argument("dir")
+    r.add_argument("--trace", default="out/trace.jsonl")
+    n = asub.add_parser("new", help="從範本產生 apps/<name>/")
+    n.add_argument("name")
+    n.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("press", help="模擬按下節點上的按鈕")
+    p.add_argument("node")
+    p.add_argument("button", help="按鈕的能力 id 或標籤（例如 boot）")
+
+    p = sub.add_parser("set", help="設定節點上某個能力的值（感測值、觸控事件）")
+    p.add_argument("node")
+    p.add_argument("cap", help="能力 id（例如 temp）")
+    p.add_argument("value", help="數字，或 JSON（觸控事件）")
+
+    p = sub.add_parser("shot", help="讀回節點螢幕的 framebuffer，存成 PNG（附身分證據）")
+    p.add_argument("node")
+    p.add_argument("-o", "--output", default=None)
+    p.add_argument("--cap", default=None, help="螢幕的能力 id（一個節點有多個螢幕時用）")
+
+    p = sub.add_parser("mock", help="不跑 app、不開 Hub：用某塊板子的規格驗證並渲染一個場景檔（設計確認用）")
+    p.add_argument("board")
+    p.add_argument("scene", help="場景 JSON 檔；mask 的 bits 用 bits_hex 或 bits_b64 欄位")
+    p.add_argument("-o", "--output", required=True)
+    p.add_argument("--cap", default=None)
+
+    sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
+    return ap
+
+
+# ---------------------------------------------------------------- 各指令
+
+def cmd_doctor(a):
+    rep = Report("doctor", a.json)
+    items = doctor.checks()
+    label = {"ok": "[好]", "warn": "[注意]", "missing": "[缺]"}
+    for name, st, text, fix in items:
+        line = "%s %s：%s" % (label[st], name, text)
+        if st != "ok" and fix:
+            line += "  → " + fix
+        rep.say(line)
+        if st == "missing":
+            rep.ok = False
+    rep.data["checks"] = [{"name": n, "status": s, "detail": t, "fix": f} for n, s, t, f in items]
+    rep.say("環境正常" if rep.ok else "環境有缺項，先照 → 後面的說明處理（建置產物缺的話直接跑 make）")
+    return rep.finish()
+
+
+def cmd_app_new(a):
+    try:
+        d, files = scaffold.create(a.name, dry_run=a.dry_run)
+    except ValueError as e:
+        return die(str(e), a.json, 2)
+    rep = Report("app-new", a.json)
+    rel = str(d.relative_to(ROOT))
+    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files))
+    if not a.dry_run:
+        rep.say("下一步：寫好 %s/main.lua，再 `bin/weave app run %s`，另開終端機 `bin/weave sim <board>`。" % (rel, rel))
+    rep.data.update(dir=rel, files=files, dry_run=a.dry_run)
+    return rep.finish()
+
+
+def cmd_mock(a):
+    ensure_built("build/libweave_scene.so")
+    from scene.binding import lib
+    from sim.node import load_board
+    rep = Report("mock", a.json)
+    try:
+        board = load_board(a.board)
+    except (FileNotFoundError, ValueError) as e:
+        return die(str(e), a.json)
+    caps = [c for c in board["capability"] if c["kind"] == "display.scene" and (a.cap in (None, c["id"]))]
+    if not caps:
+        return die("板子 %s 沒有螢幕%s" % (board["id"], "（或沒有 id＝%s 的）" % a.cap if a.cap else ""), a.json)
+    cdef = contract.load()["capabilities"]["display.scene"]
+    spec = contract.checker().fields(cdef["spec"], caps[0]["spec"], "spec")
+    try:
+        raw = json.loads(Path(a.scene).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return die("讀不到場景檔 %s：%s" % (a.scene, e), a.json)
+    import base64
+    for el in raw.get("elements", []) if isinstance(raw, dict) else []:
+        if isinstance(el, dict):
+            if "bits_hex" in el:
+                el["bits"] = bytes.fromhex(el.pop("bits_hex"))
+            elif "bits_b64" in el:
+                el["bits"] = base64.b64decode(el.pop("bits_b64"))
+    try:
+        scene = contract.checker().check("Scene", raw)
+    except ValueError as e:
+        rep.fail("場景不合契約：%s" % e)
+        rep.data["error"] = str(e)
+        return rep.finish()
+    r, fb = lib().render(spec, scene)
+    rep.data.update(board=board["id"], cap=caps[0]["id"], width=spec["width"], height=spec["height"])
+    if not r.ok:
+        rep.fail("場景被拒絕：%s" % r.message)
+        rep.data.update(rejected={"element": r.element, "rule": r.code, "message": r.message})
+        return rep.finish()
+    imaging.save_png(a.output, spec["width"], spec["height"], spec["palette"], fb)
+    rep.say("已畫出 %s（%d×%d，板子 %s 的規格）；場景通過驗證，用到的顏色：%s" % (
+        a.output, spec["width"], spec["height"], board["id"], "、".join(imaging.colors_used(spec["palette"], fb))))
+    rep.say("注意：這張只是設計確認用的預覽，沒有經過 Hub、也不是節點讀回來的畫面，不能當驗收證據。")
+    rep.data.update(png=a.output, sha256=imaging.sha256(fb), evidence="mock（不是節點讀回的）")
+    return rep.finish()
+
+
+async def _hub_main(apps, trace_path, port, as_json):
+    from hub.apphost import AppError, AppHost
+    from hub.hub import Hub
+    from hub.trace import Trace
+    token = secrets.token_hex(16)
+    trace = Trace(trace_path)
+    hub = Hub(token, trace=trace, port=port)
+    await hub.start()
+    hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}, a_hubfile[0])
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    hosts = []
+    try:
+        print("Hub 在 127.0.0.1:%d 執行（連線資訊 %s，trace %s）。Ctrl-C 結束。" % (hub.port, a_hubfile[0], trace_path), flush=True)
+        print("接下來可以：bin/weave sim <board>、bin/weave pool、bin/weave press/set/shot。", flush=True)
+        for d in apps:
+            try:
+                host = AppHost(hub, d)
+            except AppError as e:
+                print("app %s 載入失敗：%s" % (d, e), flush=True)
+                continue
+            host.start_when_ready()
+            hosts.append(host)
+            print("app %s 已載入：所有必要的能力都出現在能力池後才會啟動（目前缺的話，請用 `bin/weave sim <board>` 補上）。"
+                  % host.spec["id"], flush=True)
+        await stop.wait()
+    finally:
+        for h in hosts:
+            await h.stop()
+        await hub.stop()
+        trace.close()
+        hubfile.remove(a_hubfile[0])
+    return 0
+
+
+a_hubfile = [hubfile.DEFAULT]
+
+
+def cmd_hub(a, apps=None, trace=None):
+    ensure_built("build/libweave_scene.so", "build/weave-rt")
+    apps = apps if apps is not None else a.app
+    return asyncio.run(_hub_main(apps, trace or a.trace, a.port if hasattr(a, "port") else 0, a.json))
+
+
+def cmd_app_run(a):
+    return cmd_hub(a, apps=[a.dir], trace=a.trace)
+
+
+def cmd_sim(a):
+    ensure_built("build/libweave_scene.so")
+    from sim.node import SimNode
+    try:
+        info = hubfile.read(a.hub_file)
+    except hubfile.NoHub as e:
+        return die(str(e), a.json, 1)
+
+    async def go():
+        n = SimNode(a.board, a.name, info["token"])
+        await n.connect(info["host"], info["port"])
+        print("節點 %s 已連上 Hub（node_id 0x%016x，boot_id %s），提供：%s。Ctrl-C 結束。" % (
+            n.name, n.client.node_id, n.client.boot_id, "、".join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        closed = asyncio.ensure_future(n.wait_closed())
+        waiter = asyncio.ensure_future(stop.wait())
+        await asyncio.wait([closed, waiter], return_when=asyncio.FIRST_COMPLETED)
+        if closed.done():
+            print("Hub 結束了連線。", flush=True)
+        await n.close()
+        return 0
+    try:
+        return asyncio.run(go())
+    except (ConnectionError, OSError, ValueError, FileNotFoundError) as e:
+        return die("節點連不上或板子描述有問題：%s" % e, a.json, 1)
+
+
+async def _with_tool(a, fn):
+    info = hubfile.read(a.hub_file)
+    c = await hubfile.tool_client(info)
+    try:
+        return await fn(c)
+    finally:
+        await c.close()
+
+
+def _find(c, ref):
+    n = c.find_node(ref)
+    if n is None:
+        names = "、".join(x["name"] for x in c.directory["nodes"]) or "（沒有節點）"
+        raise LookupError("能力池裡沒有節點「%s」。現在有：%s" % (ref, names))
+    return n
+
+
+def cmd_pool(a):
+    rep = Report("pool", a.json)
+    if a.demo:
+        from cli import demo
+        res = asyncio.run(demo.run(ROOT / "out", report=None))
+        # demo 結束時 Hub 已關閉；pool 要的是「demo 執行中」的樣子，所以用 result 內記下的池子
+        lines = ["（--demo：剛跑完一次劇本，下面是劇本結束前的能力池）"]
+        for name, kinds in res["pool"]:
+            lines.append("- %s：%s" % (name, "、".join(kinds)))
+        for l in lines:
+            rep.say(l)
+        rep.data["pool"] = res["pool"]
+        rep.ok = res["ok"]
+        return rep.finish()
+
+    async def fn(c):
+        return c.directory
+    try:
+        d = asyncio.run(_with_tool(a, fn))
+    except hubfile.NoHub as e:
+        return die(str(e), a.json, 1)
+    lines = describe.pool_lines(d)
+    rep.say(lines[0])
+    for l in lines[1:]:
+        rep.say(l) if len(lines) <= 30 else rep.detail(l)
+    if len(lines) > 30:
+        rep.say("（太長，其餘在完整輸出裡）")
+    rep.data["directory"] = d
+    return rep.finish()
+
+
+def cmd_press(a):
+    rep = Report("press", a.json)
+
+    async def fn(c):
+        n = _find(c, a.node)
+        btn = [x for x in n["caps"] if x["kind"] == "input.button" and
+               (x["id"] == a.button or x["spec"]["label"].lower() == a.button.lower())]
+        if not btn:
+            have = "、".join("%s（%s）" % (x["id"], x["spec"]["label"]) for x in n["caps"] if x["kind"] == "input.button") or "沒有按鈕"
+            raise LookupError("節點 %s 沒有按鈕「%s」。有：%s" % (n["name"], a.button, have))
+        r = await c.rpc(n["node_id"], "sim", "inject", {"cap": btn[0]["id"], "value": "click"})
+        return n, btn[0], r
+    try:
+        n, b, r = asyncio.run(_with_tool(a, fn))
+    except (hubfile.NoHub, LookupError) as e:
+        return die(str(e), a.json, 1)
+    except Exception as e:  # noqa: BLE001
+        return die("%s: %s" % (type(e).__name__, e), a.json, 1)
+    if r.get("ok"):
+        rep.say("已在 %s 按下 %s（down、up、click 三個事件）" % (n["name"], b["spec"]["label"]))
+    else:
+        rep.fail("注入失敗：%s" % r.get("error"))
+    rep.data.update(node=n["name"], cap=b["id"], result=r)
+    return rep.finish()
+
+
+def cmd_set(a):
+    rep = Report("set", a.json)
+    try:
+        value = json.loads(a.value)
+    except ValueError:
+        value = a.value
+
+    async def fn(c):
+        n = _find(c, a.node)
+        r = await c.rpc(n["node_id"], "sim", "inject", {"cap": a.cap, "value": value})
+        return n, r
+    try:
+        n, r = asyncio.run(_with_tool(a, fn))
+    except (hubfile.NoHub, LookupError) as e:
+        return die(str(e), a.json, 1)
+    except Exception as e:  # noqa: BLE001
+        return die("%s: %s" % (type(e).__name__, e), a.json, 1)
+    if r.get("ok"):
+        rep.say("已把 %s 的 %s 設為 %s" % (n["name"], a.cap, a.value))
+    else:
+        rep.fail("設定失敗：%s" % r.get("error"))
+    rep.data.update(node=n["name"], cap=a.cap, value=value, result=r)
+    return rep.finish()
+
+
+def cmd_shot(a):
+    rep = Report("shot", a.json)
+
+    async def fn(c):
+        n = _find(c, a.node)
+        scr = [x for x in n["caps"] if x["kind"] == "display.scene" and a.cap in (None, x["id"])]
+        if not scr:
+            raise LookupError("節點 %s 沒有螢幕%s" % (n["name"], "（id＝%s）" % a.cap if a.cap else ""))
+        if len(scr) > 1:
+            raise LookupError("節點 %s 有多個螢幕（%s），請用 --cap 指定" % (n["name"], "、".join(x["id"] for x in scr)))
+        return n, scr[0], await c.rpc(n["node_id"], scr[0]["id"], "snapshot", {})
+    try:
+        n, cap, s = asyncio.run(_with_tool(a, fn))
+    except (hubfile.NoHub, LookupError) as e:
+        return die(str(e), a.json, 1)
+    except Exception as e:  # noqa: BLE001
+        return die("%s: %s" % (type(e).__name__, e), a.json, 1)
+    out = a.output or str(ROOT / "out" / ("%s.png" % n["name"]))
+    imaging.save_png(out, s["width"], s["height"], s["palette"], s["pixels"])
+    ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
+    ident = {"node": n["name"], "node_id": "0x%016x" % s["node_id"], "boot_id": s["boot_id"],
+             "directory_boot_id": n["boot_id"], "sha256": s["sha256"], "sha256_verified": ok_hash,
+             "width": s["width"], "height": s["height"], "png": out, "source": "節點即時讀回（display.scene.snapshot）"}
+    if s["boot_id"] != n["boot_id"] or s["node_id"] != n["node_id"]:
+        rep.fail("身分對不上：節點回覆的 node_id／boot_id 和能力池裡的不同，這張圖不能當證據")
+    if not ok_hash:
+        rep.fail("sha256 對不上：回傳的像素和節點自報的雜湊不同")
+    rep.say("已存 %s（%d×%d）" % (out, s["width"], s["height"]))
+    rep.say("證據：節點 %s、node_id %s、開機編號 %s、像素 sha256 %s…" % (n["name"], ident["node_id"], s["boot_id"], s["sha256"][:16]))
+    rep.data.update(ident)
+    return rep.finish()
+
+
+def cmd_demo(a):
+    ensure_built("build/libweave_scene.so", "build/weave-rt")
+    from cli import demo
+    rep = Report("demo", a.json)
+    out_dir = Path(a.out)
+    res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host), demo.DEMO_TIMEOUT + 10))
+    rep.say(("demo 完成" if res["ok"] else "demo 失敗") + "（%.1f 秒）：節點 %s；app comfort" % (res["seconds"], "、".join(res["nodes"])))
+    for name, s in res["screens"].items():
+        rej = "；被螢幕拒絕：" + s["rejected"][0] if s["rejected"] else ""
+        rep.say("  %s：%s（%d×%d，顏色 %s，sha256 %s…，按鈕後換頁：%s）%s" % (
+            name, s["png"], s["width"], s["height"], "/".join(s["colors"]), s["sha256"][:12],
+            "是" if s["page_changed"] else "否", rej))
+    rep.say("  trace：%s（%d 筆）" % (res["trace"], res["trace_events"]))
+    for p in res["problems"]:
+        rep.fail("  問題：" + p)
+    for s in res["steps"]:
+        rep.detail("步驟：" + s)
+    rep.data.update(res)
+    return rep.finish()
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
+    a_hubfile[0] = a.hub_file
+    try:
+        if a.cmd == "app":
+            return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
+        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
+                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor}[a.cmd](a)
+    except KeyboardInterrupt:
+        return 130

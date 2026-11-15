@@ -1,0 +1,26 @@
+# 虛構的測試板：128×64 單色 OLED，只用來驗證「加一塊新板子只要加一個檔案」。不對應任何真實硬體。
+id   = "sim-mono-128x64"
+name = "假板子：128×64 單色"
+chip = "none"
+flash_mb = 0
+psram_mb = 0
+source = "虛構（EdgeWeave P1 的第三塊假板子，不來自 esp32-bench，沒有腳位）"
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 128
+  height = 64
+  palette = ["white", "black"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 20
+  max_mask_bytes = 1024
+  refresh = "fast"
+  sleepy = false
+
+[[capability]]
+id   = "boot"
+kind = "input.button"
+  [capability.spec]
+  label = "BOOT"

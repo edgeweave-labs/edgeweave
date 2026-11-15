@@ -17,6 +17,7 @@ from scene.binding import lib as scene_lib
 
 ROOT = Path(__file__).resolve().parent.parent
 RT_PATH = ROOT / "build" / "weave-rt"
+debounce_default = 0.6
 NEED_KEYS = {"kind", "count", "optional", "where"}
 
 
@@ -128,6 +129,37 @@ class AppHost:
 
     # ------------------------------------------------------------ 啟動／結束
 
+    def needs_met(self):
+        for n in self.spec["needs"].values():
+            if not n["optional"] and not self.hub.directory.query(n["kind"], n["where"]):
+                return False
+        return True
+
+    def start_when_ready(self, debounce=0.6):
+        """所有必要的能力都在池子裡之後才啟動（等一小段時間，讓一批同時上線的節點都到齊；
+        啟動之後綁定就固定了，之後才上線的選用能力要重啟 app 才會用到）。"""
+        self._waiting = True
+        self.hub.listeners.append(self._maybe_start)
+        self._maybe_start()
+
+    def _maybe_start(self):
+        if not getattr(self, "_waiting", False) or not self.needs_met():
+            return
+        if getattr(self, "_timer", None):
+            self._timer.cancel()
+        self._timer = asyncio.get_event_loop().call_later(debounce_default, lambda: asyncio.ensure_future(self._do_start()))
+
+    async def _do_start(self):
+        if not self._waiting:
+            return
+        self._waiting = False
+        if self._maybe_start in self.hub.listeners:
+            self.hub.listeners.remove(self._maybe_start)
+        try:
+            await self.start()
+        except AppError as e:
+            self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="start", msg=str(e))
+
     async def start(self):
         if not self.rt_path.exists():
             raise AppError("找不到 %s（先 make build/weave-rt）" % self.rt_path)
@@ -145,6 +177,11 @@ class AppHost:
         self._send(self._init_message(bound))
 
     async def stop(self):
+        self._waiting = False
+        if getattr(self, "_timer", None):
+            self._timer.cancel()
+        if self._maybe_start in self.hub.listeners:
+            self.hub.listeners.remove(self._maybe_start)
         if self.proc and self.proc.returncode is None:
             self._send({"op": "quit"})
             try:
@@ -156,6 +193,11 @@ class AppHost:
                 except asyncio.TimeoutError:
                     self.proc.kill()
                     await self.proc.wait()
+        if self._tasks:                       # 讓讀取迴圈把 app_exit 寫進 trace 再收尾
+            try:
+                await asyncio.wait_for(asyncio.shield(self._tasks[0]), 1.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
         for t in self._tasks:
             t.cancel()
         if self._on_directory_change in self.hub.listeners:

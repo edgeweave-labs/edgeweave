@@ -1,0 +1,51 @@
+"""weave app new：從範本產生 apps/<name>/。已存在就拒絕覆蓋；--dry-run 只列出會建立的檔案。"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+APP_TOML = '''id = "{name}"
+
+[needs.screen]            # 所有螢幕（沒有螢幕就啟動失敗）
+kind  = "display.scene"
+count = "all"
+
+# 想要別的能力就加一段，例如溫度計：
+# [needs.temp]
+# kind  = "sense.temperature"
+# count = "one"           # "one"＝一個；"all"＝全部
+# optional = true         # 選用：沒有就是 nil
+'''
+
+MAIN_LUA = '''-- {name}：最小可跑的範本。只對「能力」寫：不要出現板子名稱或寬高數字，尺寸從 .spec 讀。
+local weave = require "weave"
+local screens = weave.need("screen")
+
+for _, s in ipairs(screens) do
+  local res = s:show(weave.layout.big_number(s.spec, { title = "{name}", value = 0, unit = "" }))
+  if not res.ok then
+    weave.log("螢幕 " .. s.node .. " 拒絕了場景：", res.error)
+  end
+end
+'''
+
+
+def plan(name, base=None):
+    base = Path(base) if base else ROOT / "apps"
+    d = base / name
+    return d, {"app.toml": APP_TOML.replace("{name}", name), "main.lua": MAIN_LUA.replace("{name}", name)}
+
+
+def create(name, dry_run=False, base=None):
+    """回傳 (目錄, 檔案清單)。名稱不合法或已存在時丟 ValueError。"""
+    if not NAME_RE.match(name):
+        raise ValueError("app 名稱要是小寫英文開頭、只含小寫英數與 - _（最多 32 字）：%r" % name)
+    d, files = plan(name, base)
+    if d.exists():
+        raise ValueError("%s 已經存在，不覆蓋。換個名字，或自己先刪掉。" % d)
+    if not dry_run:
+        d.mkdir(parents=True)
+        for fn, text in files.items():
+            (d / fn).write_text(text, encoding="utf-8")
+    return d, sorted(files)
