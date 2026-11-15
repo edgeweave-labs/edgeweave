@@ -218,7 +218,7 @@ class Workbench:
             name = "%s-%d" % (base[:20], i)
         return name
 
-    async def add_sim(self, board_id, name=None):
+    async def add_sim(self, board_id, name=None, usage=None):
         try:
             board = load_board(board_id)
         except (FileNotFoundError, ValueError) as e:
@@ -228,7 +228,7 @@ class Workbench:
             raise WorkbenchError("名稱不能空白，不能含 / ? # %，最多 32 個字")
         if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
             raise WorkbenchError("已經有一個叫「%s」的裝置了，換個名字" % name, 409)
-        node = SimNode(board["id"], name, self.info["token"])
+        node = SimNode(board["id"], name, self.info["token"], usage=usage)
         try:
             await node.connect(self.info["host"], self.info["port"])
         except (ConnectionError, OSError, asyncio.TimeoutError) as e:

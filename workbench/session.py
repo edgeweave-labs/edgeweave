@@ -24,11 +24,12 @@ def is_loopback(host):
 
 
 async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort",), watch=True, seed=True,
-              defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None):
-    """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。"""
+              defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None):
+    """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
+    vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。"""
     hub = control = trace = None
     wrote_hubfile = False
-    wb = srv = None
+    wb = srv = engine = None
     try:
         try:
             info = hubfile.read(hub_file)
@@ -61,6 +62,11 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
                 except Exception as e:  # noqa: BLE001
                     say("小專案 %s 啟動失敗：%s" % (a, e))
         srv = server.build(wb, host, port, allow_hosts)
+        if vibe:
+            from vibe import web as vibe_web
+            from vibe.engine import Engine
+            engine = vibe_engine or Engine(ROOT)
+            vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host
         url = "http://%s:%d/" % (shown, srv.port)
@@ -79,6 +85,8 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
                 pass
         await stop.wait()
     finally:
+        if engine is not None:
+            await engine.close()
         if srv is not None:
             await srv.stop()
         if wb is not None:

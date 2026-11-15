@@ -1,0 +1,52 @@
+# 工作台的「說一句話做出功能」(vibe) 設定。換 agent、換模型、換帳號路線只改這裡，不改程式。
+# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於 repo 根目錄。
+
+[agent]
+# 外部指令（argv）。在 Claude Code 2.1.x 的 `claude --help` 與實測確認過的旗標：
+#   -p                       無頭模式；提示詞從 stdin 讀
+#   --restricted             拿掉會執行指令的內建工具、不讀使用者／專案設定檔、檔案工具只准在工作目錄內
+#   --tools                  可用的內建工具白名單（下面要再用 hook 與權限規則收窄）
+#   --strict-mcp-config      不載入任何 MCP 伺服器（沒有 --mcp-config，所以等於全部關掉）
+#   --permission-mode dontAsk／--permission-prompts none   沒有明確允許的一律拒絕，不會停下來問人
+#   --settings               用 {settings}（程式依小專案產生的 JSON：權限規則＋PreToolUse hook）
+#   --output-format stream-json --verbose    串流事件，轉成白話進度
+# 可用的佔位字串：{model} {settings} {system} {max_budget} {root}
+argv = [
+  "claude", "-p", "--restricted",
+  "--model", "{model}",
+  "--output-format", "stream-json", "--verbose",
+  "--strict-mcp-config",
+  "--tools", "Read,Write,Edit,Glob,Grep,Bash",
+  "--permission-mode", "dontAsk", "--permission-prompts", "none",
+  "--settings", "{settings}",
+  "--append-system-prompt", "{system}",
+  "--max-budget-usd", "{max_budget}",
+]
+# 第一輪用新的 session id；同一個小專案之後的對話接續同一個 session。佔位字串 {session}。
+new_session_argv = ["--session-id", "{session}"]
+resume_argv = ["--resume", "{session}"]
+prompt_via = "stdin"            # stdin 或 arg（arg＝放在 argv 最後面）
+model = "sonnet"                # owner 的規矩：改 code 的 agent 只用 sonnet 以下
+env_drop_prefixes = ["CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID", "ORCA_"]   # 不要把外層 session 的環境變數帶給它
+
+[limits]
+timeout_seconds = 600           # 一次 agent 呼叫（一輪或一次修正）的上限；超過就終止並標為失敗
+max_turns = 60                  # 一次呼叫最多幾個 agent 回合（工作台自己數，超過就終止）
+max_budget_usd = 2.0            # 一次呼叫的費用上限（交給 agent 指令的 --max-budget-usd）
+max_fix_attempts = 2            # 工作台讀回的畫面被拒絕或 app 出錯時，自動交回 agent 再修的次數
+max_concurrent_rounds = 2       # 全站同時進行的輪數
+max_fields = 4                  # 同時開著的模擬場數（一個小專案一個）
+field_idle_seconds = 900        # 模擬場沒人看、沒在跑輪，這麼久之後關掉
+
+[naming]
+# 新小專案要一個英文的資料夾名稱；用一次很便宜的呼叫取得。失敗就用 app-<隨機>。
+enabled = true
+argv = ["claude", "-p", "--restricted", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"]
+model = "haiku"
+timeout_seconds = 60
+
+[field]
+# 每個小專案自己的模擬場：一個獨立的 Hub＋這些假板子（target 選「全部螢幕」時兩塊都有）＋ host 服務節點
+boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
+# 模擬場的 host 服務節點用這份假資料回答 usage.ai（不呼叫真的 usage tool）；它的 now 是 app 唯一能拿到日期時間的來源
+usage_fixture = "apps/ai-quota/fixtures/all-ok.json"

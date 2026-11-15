@@ -93,8 +93,11 @@ def parser():
     p.add_argument("--no-watch", action="store_true", help="不要預設開「存檔就重跑」")
     p.add_argument("--no-seed", action="store_true", help="不要灌示範用的溫濕度")
     p.add_argument("--empty", action="store_true", help="自己起 Hub 時不要預設的假板子")
+    p.add_argument("--no-vibe", action="store_true", help="不要掛上「說一句話做出功能」（vibe）")
 
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
+    from vibe import cli as vibe_cli
+    vibe_cli.add_parser(sub, common)
     return ap
 
 
@@ -429,8 +432,13 @@ def cmd_ui(a):
     from workbench import session
     apps = [] if a.no_app else (a.app or ["comfort"])
     return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, apps=apps, watch=not a.no_watch,
-                                   seed=not a.no_seed, defaults=not a.empty, allow_hosts=a.allow_host,
+                                   seed=not a.no_seed, defaults=not a.empty, allow_hosts=a.allow_host, vibe=not a.no_vibe,
                                    say=lambda m: print(m, flush=True)))
+
+
+def cmd_vibe(a):
+    from vibe import cli as vibe_cli
+    return vibe_cli.run(a)
 
 
 def main(argv=None):
@@ -440,6 +448,6 @@ def main(argv=None):
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
-                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui}[a.cmd](a)
+                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe}[a.cmd](a)
     except KeyboardInterrupt:
         return 130

@@ -1,0 +1,67 @@
+"""config/vibe.toml 的讀取與預設值。路徑相對於 repo 根目錄；沒有檔案就用預設。"""
+import copy
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PATH = ROOT / "config" / "vibe.toml"
+
+DEFAULTS = {
+    "agent": {
+        "argv": ["claude", "-p", "--restricted", "--model", "{model}", "--output-format", "stream-json", "--verbose",
+                 "--strict-mcp-config", "--tools", "Read,Write,Edit,Glob,Grep,Bash",
+                 "--permission-mode", "dontAsk", "--permission-prompts", "none",
+                 "--settings", "{settings}", "--append-system-prompt", "{system}", "--max-budget-usd", "{max_budget}"],
+        "new_session_argv": ["--session-id", "{session}"],
+        "resume_argv": ["--resume", "{session}"],
+        "prompt_via": "stdin",
+        "model": "sonnet",
+        "env_drop_prefixes": ["CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID", "ORCA_"],
+    },
+    "limits": {"timeout_seconds": 600, "max_turns": 60, "max_budget_usd": 2.0, "max_fix_attempts": 2,
+               "max_concurrent_rounds": 2, "max_fields": 4, "field_idle_seconds": 900},
+    "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
+    "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"},
+              "usage_fixture": "apps/ai-quota/fixtures/all-ok.json"},
+}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _merge(base, over, path=""):
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if k not in base:
+            raise ConfigError("config/vibe.toml 有不認得的欄位：%s%s" % (path, k))
+        if isinstance(base[k], dict) and isinstance(v, dict) and base[k]:
+            out[k] = _merge(base[k], v, path + k + ".")
+        else:
+            if type(v) is not type(base[k]) and not (isinstance(base[k], (int, float)) and isinstance(v, (int, float))
+                                                    and not isinstance(v, bool)):
+                raise ConfigError("config/vibe.toml 的 %s%s 型別不對（要是 %s）" % (path, k, type(base[k]).__name__))
+            out[k] = v
+    return out
+
+
+def load(path=None):
+    p = Path(path) if path else DEFAULT_PATH
+    if not p.exists():
+        return copy.deepcopy(DEFAULTS)
+    try:
+        raw = tomllib.loads(p.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise ConfigError("讀不了 %s：%s" % (p, e)) from None
+    cfg = _merge(DEFAULTS, raw)
+    argv = cfg["agent"]["argv"]
+    if not argv or not all(isinstance(a, str) for a in argv):
+        raise ConfigError("agent.argv 要是非空的文字清單")
+    if cfg["agent"]["prompt_via"] not in ("stdin", "arg"):
+        raise ConfigError("agent.prompt_via 只能是 stdin 或 arg")
+    for k in ("timeout_seconds", "max_turns", "max_concurrent_rounds", "max_fields"):
+        if cfg["limits"][k] <= 0:
+            raise ConfigError("limits.%s 要大於 0" % k)
+    if cfg["limits"]["max_fix_attempts"] < 0:
+        raise ConfigError("limits.max_fix_attempts 不能是負的")
+    return cfg

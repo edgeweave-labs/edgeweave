@@ -7,7 +7,7 @@ from pathlib import Path
 from hub.client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT = ROOT / "out" / "hub.json"
+DEFAULT = Path(os.environ["WEAVE_HUB_FILE"]) if os.environ.get("WEAVE_HUB_FILE") else ROOT / "out" / "hub.json"
 
 
 class NoHub(Exception):
