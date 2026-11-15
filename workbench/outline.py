@@ -60,7 +60,7 @@ def describe(spec, scene):
     if k > 1:
         im = im.resize((w * k, h * k), Image.NEAREST)
     d = ImageDraw.Draw(im)
-    font = _font(max(12, min(22, 8 + k * 2)))
+    font = _font(max(14, min(24, 6 + k * 4)))
     elements = []
     for b in boxes:
         e = scene["elements"][b["index"]]

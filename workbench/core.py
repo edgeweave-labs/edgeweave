@@ -428,6 +428,7 @@ class Workbench:
                 self._broadcast("timeline", {"items": [self.public(i) for i in batch]})
             if self.replaying and after >= live_from:
                 self.replaying = False
+                self._schedule_apps()
                 await self._initial_snapshots()
                 self._broadcast("timeline", {"reset": True})
 
@@ -493,6 +494,8 @@ class Workbench:
                     rec["rejected"] = rid
                     while len(self.rejected) > REJECTED_MAX:
                         self.rejected.popitem(last=False)
+            if not ok and not replay and self.has_control:
+                self._schedule_apps()
             dq = self.shows.setdefault(app or who_name, deque(maxlen=SHOWS_MAX))
             dq.append(rec)
             if ok and not replay:
@@ -562,6 +565,18 @@ class Workbench:
                 r = await self._hub("apps_list")
             except (RpcError, asyncio.TimeoutError, ConnectionError):
                 return
-            if r["apps"] != self.apps:
-                self.apps = r["apps"]
+            apps = [self._decorate(a) for a in r["apps"]]
+            if apps != self.apps:
+                self.apps = apps
                 self._broadcast("apps", {"apps": self.apps})
+
+    def _decorate(self, a):
+        """被螢幕拒絕的畫面也算這個小專案的錯誤：比 Hub 記的最近一次錯誤新，就用它。"""
+        shows = self.shows.get(a["id"])
+        bad = next((s for s in reversed(shows) if not s["ok"]), None) if shows else None
+        if bad is not None:
+            t = round(bad["wall"] - self.wall0, 3)
+            le = a.get("last_error")
+            if le is None or t > le["t"]:
+                a = dict(a, last_error={"t": t, "where": "show", "msg": "%s 拒絕了它的畫面：%s" % (bad["node"], bad["error"])})
+        return a

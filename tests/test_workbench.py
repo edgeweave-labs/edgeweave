@@ -331,6 +331,11 @@ class WorkbenchServerTests(WbCase):
             self.assertFalse(d["shows"][-1]["ok"])
             self.assertEqual(d["shows"][-1]["rejected"], it["rejected"])
             self.assertEqual(d["app"]["state"], "running")
+
+            async def has_err():
+                return (await self.http.gj("/api/app/bad"))[1]["app"].get("last_error")
+            err = await self.until(has_err)                       # 被螢幕拒絕的畫面也算這個小專案的最近一次錯誤
+            self.assertIn("拒絕了它的畫面：第 2 個元素超出螢幕邊界", err["msg"])
         await self.scenario(env, go)
 
     @asynctest
@@ -358,6 +363,7 @@ class WorkbenchServerTests(WbCase):
             await read_until(b"event: timeline")
             await read_until("回報溫度 22.5".encode())
             w.close()
+            await w.wait_closed()
         await self.scenario(env, go)
 
     @asynctest

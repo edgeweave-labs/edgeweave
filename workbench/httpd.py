@@ -114,6 +114,7 @@ class Server:
         for t in list(self._conns):
             t.cancel()
         if self._server:
+            self._server.close_clients()
             await self._server.wait_closed()
 
     # ------------------------------------------------------------

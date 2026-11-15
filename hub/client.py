@@ -140,7 +140,11 @@ class Client:
             self._acks[mid] = fut
         await self.sess.send_message(M.encode_publish(mid, topic, payload))
         if fut:
-            return await asyncio.wait_for(fut, timeout)
+            try:
+                return await asyncio.wait_for(fut, timeout)
+            except BaseException:       # 逾時或被取消：等待表裡不留沒人接的 future
+                self._acks.pop(mid, None)
+                raise
         return None
 
     async def subscribe(self, source_id, topic, callback=None, lease=0, policy=M.QUEUE_LATEST, timeout=5.0):

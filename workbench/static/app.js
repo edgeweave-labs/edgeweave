@@ -165,7 +165,7 @@ function controlsView(node) {
       rng.addEventListener('change', () => { delete rng.dataset.active; send(rng.value); });
       num.addEventListener('change', () => { rng.value = num.value; send(num.value); });
       sensors.set(s.cap, { rng, num });
-      root.append(h('div', { class: 'sensor' }, h('span', { class: 'name' }, s.label), rng, h('span', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, num, h('span', { class: 'muted' }, s.unit))));
+      root.append(h('div', { class: 'sensor' }, h('span', { class: 'name' }, s.label), rng, h('span', { class: 'val' }, num, h('span', { class: 'muted' }, s.unit))));
     }
     if (n.touches.length) root.append(h('div', { class: 'hint' }, icon('hand'), '點上面的畫面＝觸控'));
   };
@@ -495,7 +495,7 @@ const Apps = {
       h('div', { class: 'more' }, h('div', { class: 'hint', style: { gap: '10px' } }, h('span', {}, '用到：'), boundChips(a)),
         a.state === 'waiting' && a.problem ? h('div', { class: 'note' }, icon('clock'), a.problem) : null,
         errLine(a),
-        a.unused && a.unused.length ? h('div', { class: 'note' }, icon('info'), '有新的能力還沒用上（' + a.unused.join('、') + '），重新啟動才會用到。') : null))));
+        a.unused && a.unused.length ? h('div', { class: 'note' }, icon('info'), '有新的能力還沒用上（' + nodesOf(a.unused).join('、') + '），重新啟動才會用到。') : null))));
   },
   onData(kind) { if (kind === 'apps' || kind === 'hub' || kind === 'hello') this.sync(); },
 };
@@ -527,7 +527,7 @@ const App = {
       return h('div', { class: 'need' }, h('div', {}, h('div', {}, KIND_ZH[n.kind] || n.kind), h('div', { class: 'muted', style: { fontSize: '12.5px' } }, (NEED_COUNT[n.count] || n.count) + '・' + (n.optional ? '選用' : '必要'))),
         h('div', {}, n.bound.length ? h('div', { class: 'chips' }, nodesOf(n.bound).map(x => h('span', { class: 'chip' }, x)))
           : a.state === 'running' ? h('span', { style: { color: n.optional ? 'var(--warn)' : 'var(--bad)' } }, icon('warn'), n.optional ? ' 沒有綁到（選用的，沒有也能跑）' : ' 沒有綁到')
-            : h('span', { class: 'muted' }, a.state === 'stopped' ? '停止中。啟動時會用：' + (n.available.join('、') || '（現在池子裡沒有）') : '等待：' + (n.available.join('、') || '池子裡還沒有'))));
+            : h('span', { class: 'muted' }, a.state === 'stopped' ? '停止中。啟動時會用：' + (nodesOf(n.available).join('、') || '（現在池子裡沒有）') : '等待：' + (nodesOf(n.available).join('、') || '池子裡還沒有'))));
     }));
     const shows = h('div', { class: 'shows' }, d.shows.slice().reverse().map(s => {
       const ok = s.ok;
