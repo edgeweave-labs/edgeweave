@@ -76,8 +76,9 @@ class AppEndpoint(Endpoint):
 
 
 class AppHost:
-    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False):
+    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False, select=None):
         self.hub = hub
+        self.select = select       # 正式場用：select(need 名, need, 候選能力) -> 實際可以綁的能力（只綁上線的那幾台）；沒給＝全部候選
         self.virtual_clock = virtual_clock
         self.spec = load_app(app_dir)
         self.rt_path = Path(rt_path)
@@ -105,6 +106,8 @@ class AppHost:
             except ValueError as e:
                 raise AppError("needs.%s 的 where 不合法：%s" % (name, e)) from None
             found.sort(key=lambda c: (c.node_id, c.id))
+            if self.select is not None:
+                found = self.select(name, n, found)
             if not found and not n["optional"]:
                 t.emit("bind_failed", node_id=self.ep.node_id, app=self.spec["id"], need=name, kind=n["kind"],
                        reason="能力池裡沒有符合的能力")
@@ -141,8 +144,13 @@ class AppHost:
     # ------------------------------------------------------------ 啟動／結束
 
     def needs_met(self):
-        for n in self.spec["needs"].values():
-            if not n["optional"] and not self.hub.directory.query(n["kind"], n["where"]):
+        for name, n in self.spec["needs"].items():
+            if n["optional"]:
+                continue
+            found = self.hub.directory.query(n["kind"], n["where"])
+            if self.select is not None:
+                found = self.select(name, n, sorted(found, key=lambda c: (c.node_id, c.id)))
+            if not found:
                 return False
         return True
 
