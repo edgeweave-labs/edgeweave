@@ -6,6 +6,10 @@ ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 APP_TOML = '''id = "{name}"
+summary = "一句白話：這個 app 做什麼（平台的 app 清單會顯示它）"
+tags = ["display"]
+# interval_minutes = 15   # 需要定時更新的 app：多久做一次（main.lua 用 weave.settings.interval_minutes 讀）
+# [settings]              # app 自己的設定，main.lua 用 weave.settings.<名字> 讀
 
 [needs.screen]            # 所有螢幕（沒有螢幕就啟動失敗）
 kind  = "display.scene"

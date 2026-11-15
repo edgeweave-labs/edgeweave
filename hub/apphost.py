@@ -52,7 +52,16 @@ def load_app(app_dir):
             raise AppError("needs.%s 的 count 只能是 one 或 all" % name)
         needs[name] = {"kind": kind, "count": count, "optional": bool(n.get("optional", False)),
                        "where": n.get("where", {})}
-    return {"id": app_id, "dir": app_dir, "needs": needs}
+    summary, tags = raw.get("summary", ""), raw.get("tags", [])
+    if not isinstance(summary, str) or not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise AppError("app.toml 的 summary 要是文字、tags 要是文字清單")
+    settings = dict(raw.get("settings", {}))
+    if "interval_minutes" in raw:
+        iv = raw["interval_minutes"]
+        if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
+            raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
+        settings["interval_minutes"] = iv
+    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings}
 
 
 class AppEndpoint(Endpoint):
@@ -67,8 +76,9 @@ class AppEndpoint(Endpoint):
 
 
 class AppHost:
-    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None):
+    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False):
         self.hub = hub
+        self.virtual_clock = virtual_clock
         self.spec = load_app(app_dir)
         self.rt_path = Path(rt_path)
         self.budget = budget
@@ -125,7 +135,8 @@ class AppHost:
                             "data": list(cap.data), "methods": {m: list(cdef["methods"][m]["args"]) for m in cap.methods}})
             needs[name] = {"count": self.spec["needs"][name]["count"], "optional": self.spec["needs"][name]["optional"],
                            "caps": lst}
-        return {"op": "init", "app": self.spec["id"], "needs": needs, "metrics": scene_lib().all_metrics()}
+        return {"op": "init", "app": self.spec["id"], "needs": needs, "metrics": scene_lib().all_metrics(),
+                "settings": self.spec["settings"]}
 
     # ------------------------------------------------------------ 啟動／結束
 
@@ -169,12 +180,21 @@ class AppHost:
         args = [str(self.rt_path), str(self.spec["dir"] / "main.lua")]
         if self.budget:
             args += ["--budget", str(self.budget)]
+        if self.virtual_clock:
+            args += ["--virtual-clock"]
         self.proc = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=64 * 1024 * 1024)
         self._tasks = [asyncio.ensure_future(self._read_loop()), asyncio.ensure_future(self._drain_stderr())]
         self.hub.trace.emit("app_start", node_id=self.ep.node_id, app=self.spec["id"], pid=self.proc.pid)
         self._send(self._init_message(bound))
+
+    def advance(self, seconds):
+        """把 app 的虛擬時鐘撥快 seconds 秒（只有 virtual_clock=True 時有用；測試用，不等真的時間）。
+        回呼的後續（RPC 回覆之類）是非同步的，呼叫端要自己等 trace 靜下來。"""
+        if not self.virtual_clock:
+            raise AppError("advance 只能用在 virtual_clock=True 的 AppHost")
+        self._send({"op": "advance", "seconds": seconds})
 
     async def stop(self):
         self._waiting = False

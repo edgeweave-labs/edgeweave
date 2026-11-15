@@ -24,11 +24,11 @@ def cap(handle, kind, node="n", cid="c", spec=None, data=(), methods=None):
 class RT:
     """用行式協定直接驅動 weave-rt（測試扮演 Hub）。"""
 
-    def __init__(self, lua, init=None, budget=None):
+    def __init__(self, lua, init=None, budget=None, args=()):
         self.tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
         p = Path(self.tmp.name) / "main.lua"
         p.write_text(lua, encoding="utf-8")
-        args = [str(build("build/weave-rt")), str(p)] + (["--budget", str(budget)] if budget else [])
+        args = [str(build("build/weave-rt")), str(p)] + (["--budget", str(budget)] if budget else []) + list(args)
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._buf = b""
         self.metrics = scene_lib().all_metrics()

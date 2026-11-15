@@ -1,4 +1,6 @@
 id = "comfort"
+summary = "把一個節點的溫濕度顯示在所有螢幕上，按任何一個按鈕換頁。"
+tags = ["display", "sensor", "demo"]
 
 [needs.screen]            # 所有螢幕
 kind  = "display.scene"

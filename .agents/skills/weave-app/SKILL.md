@@ -30,6 +30,7 @@ bin/weave mock waveshare-esp32-s3-epaper-1.54g scene.json -o out/design-epaper.p
 bin/weave mock waveshare-esp32-c6-touch-lcd-1.83 scene.json -o out/design-c6.png
 ```
 
+- 中文（或任何 ASCII 以外的字）用 `raster_text` 捷徑，不用自己算遮罩：`{"kind":"mask","raster_text":"AI 用量","px":16,"x":4,"y":4,"color":"black"}`（`px` 是字高；靠右對齊用 `"right": 右緣 x` 代替 `x`）。
 - 場景不合規格會被整份拒絕，並印出**第幾個元素、違反哪一條**（例如 `元素 #1：glyph_missing`），exit code 1，不會出圖。
 - 這是設計預覽：沒有經過 Hub、不是節點讀回來的，**不能當驗收證據**。
 - 把兩張圖給人看，確認後才進下一步。板子 id 看 `boards/*.toml`。
@@ -41,6 +42,10 @@ bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在�
 ```
 
 寫法規則（細節在 `build/gen/api.md`）：
+
+- 會睡覺／電子紙這類省電螢幕：內容沒變就不要 `show`（每次刷新都耗電）；每個週期仍用 `node.sleep` 的 `hint(秒)` 或 `show(scene, 秒)` 的第二個參數告訴節點「下次什麼時候再來」。
+- app 自己的設定放 `app.toml` 的 `[settings]`（頂層可有 `interval_minutes`），main.lua 用 `weave.settings` 讀；`weave.now()` 是單調時鐘，日期時間要向提供者要。
+- 「一列一個項目」的畫面用 `weave.layout.bar_list`／`notice`，不要自己算座標；它會依螢幕選字級、挑顏色、列數太多時自動縮。
 
 - 不要在 `main.lua` 出現板子 id、寬高數字；尺寸、調色盤、字級都從 `.spec` 讀，排版用 `weave.layout`。
 - 每個需要的能力寫進 `app.toml` 的 `[needs.<名字>]`：`kind`、`count`（`one`／`all`）、`optional`、`where`。
@@ -70,6 +75,24 @@ bin/weave shot c6 -o out/c6.png      # 從節點讀回畫面存成 PNG（會附�
 
 app 要等它**必要**的能力都出現在能力池後才啟動（再等 0.6 秒讓同時上線的節點到齊）；
 啟動時綁定就固定了，所以選用的能力（例如 raster.text）要先於 app 上線。
+
+### 驗證時間相關的邏輯（定時輪詢、退避、強制重畫）：用虛擬時鐘，不要真的等
+
+`weave app run` 是真實時間，只適合看「這一次」的畫面。要驗 15 分鐘輪詢、30 分鐘退避、2 小時強制重畫，用測試環境：
+`AppHost(hub, 目錄, virtual_clock=True)` 啟動 `weave-rt --virtual-clock`，之後 `host.advance(秒)` 才會往前，
+app 的 `weave.sleep`／`weave.every`／`weave.now` 都跟著走，途中到期的睡眠依序各在它到期的那一刻醒來。
+資料來源、`node.sleep` 的計時要用同一個假時鐘（`SimNode(..., clock=)`、`UsageSource(..., clock=)`）。
+完整範例：`tests/support_aiq.py`（`AiqEnv.tick(秒)`）與 `tests/test_ai_quota.py`。app 沒有 `require` 其他檔案的能力，
+所以時間規則直接寫在 `main.lua`，靠這種端到端測試驗，不靠單元測試個別函式。
+
+### 資料來源（能力提供者）與假資料
+
+app 不自己跑指令或連網；要新的資料就做成能力（例子：`usage.ai`，核心在 `sim/usage.py`，契約在 `contract/capabilities.toml`）。
+- 測試用 `apps/<name>/fixtures/` 的假資料，不要在單元測試裡叫真的外部程式（例：`sim.usage.FixtureRunner`）。
+- 手動看：`bin/weave sim host services --name host --usage-fixture apps/ai-quota/fixtures/one-95.json`（假的 usage tool）；
+  不加 `--usage-fixture` 就是真的 usage tool，設定檔看 `config/usage-ai.example.toml`（`EDGEWEAVE_USAGE_CONFIG` 指到你的檔案，要設在 `sim` 那個行程的環境裡）。
+- 真資料可能含帳號資訊：真的輸出只放 `/var/tmp`，不要 commit；圖和 log 出現 `@` 就是漏了。
+- 驗收圖：`make shots-ai-quota` 重新產生 `apps/ai-quota/shots/sim-*.png`（節點讀回的畫面）；`sim-live.png` 要真的 usage tool，手動用 `weave shot` 產生。
 
 ### 驗收要看什麼
 

@@ -96,6 +96,8 @@ Mosaico 是「一塊固定規格的板子＋板上跑 agent」。我們的條件
 | `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
 | `actuator.led`、`audio.tone` | 簡單輸出 |
 | `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |
+| `usage.ai` | host 提供：各個 AI 額度的用量（來源 usage tool，不含帳號資訊；ai-quota 用） |
+| `node.sleep` | 通用的「下次什麼時候再來」：方法的選用參數 `next_wake_seconds`（`display.scene.show` 已有）與 `hint`／`status`；節點據此決定睡多久（P3 真機） |
 | `sys` | 時間、睡眠、記錄、小型 key-value |
 
 之後才加：`audio.mic`／`audio.speaker`（串流）、`motion.imu`、`bus.i2c`／`bus.gpio`（外接模組，接 esp32-bench 的電氣層）、`ha.entity`（Home Assistant 橋接）。

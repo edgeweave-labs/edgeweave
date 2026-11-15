@@ -52,6 +52,7 @@ def parser():
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
     p.add_argument("--name", help="節點名稱（預設用板子 id）")
+    p.add_argument("--usage-fixture", metavar="檔案", help="只對有 usage.ai 的板子（host services）：用假的 usage tool 回覆（例如 apps/ai-quota/fixtures/one-95.json），不呼叫真的 usage tool")
 
     p = sub.add_parser("app", help="app 相關：run、new")
     asub = p.add_subparsers(dest="app_cmd", required=True)
@@ -140,7 +141,16 @@ def cmd_mock(a):
     import base64
     for el in raw.get("elements", []) if isinstance(raw, dict) else []:
         if isinstance(el, dict):
-            if "bits_hex" in el:
+            if "raster_text" in el:         # 設計稿的捷徑：{"kind":"mask","raster_text":"中文","px":16,"x":..,"y":..,"color":..}
+                from sim.raster import RasterError, RasterText
+                try:
+                    r = RasterText().render(el.pop("raster_text"), int(el.pop("px", 16)), int(el.pop("max_width", spec["width"])))
+                except RasterError as e:
+                    return die("raster_text 失敗：%s" % e, a.json)
+                el.update(kind="mask", w=r["w"], h=r["h"], bits=r["bits"])
+                if "right" in el:           # 靠右對齊：右緣的 x 座標
+                    el["x"] = el.pop("right") - r["w"]
+            elif "bits_hex" in el:
                 el["bits"] = bytes.fromhex(el.pop("bits_hex"))
             elif "bits_b64" in el:
                 el["bits"] = base64.b64decode(el.pop("bits_b64"))
@@ -223,7 +233,12 @@ def cmd_sim(a):
         return die(str(e), a.json, 1)
 
     async def go():
-        n = SimNode(a.board, a.name, info["token"])
+        usage = None
+        if a.usage_fixture:
+            from sim import usage as usage_mod
+            runner = usage_mod.FixtureRunner(a.usage_fixture)
+            usage = usage_mod.UsageSource(runner.config, runner=runner)
+        n = SimNode(a.board, a.name, info["token"], usage=usage)
         await n.connect(info["host"], info["port"])
         print("節點 %s 已連上 Hub（node_id 0x%016x，boot_id %s），提供：%s。Ctrl-C 結束。" % (
             n.name, n.client.node_id, n.client.boot_id, "、".join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
@@ -380,7 +395,7 @@ def cmd_demo(a):
     rep = Report("demo", a.json)
     out_dir = Path(a.out)
     res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host), demo.DEMO_TIMEOUT + 10))
-    rep.say(("demo 完成" if res["ok"] else "demo 失敗") + "（%.1f 秒）：節點 %s；app comfort" % (res["seconds"], "、".join(res["nodes"])))
+    rep.say(("demo 完成" if res["ok"] else "demo 失敗") + "（%.1f 秒）：節點 %s；app %s" % (res["seconds"], "、".join(res["nodes"]), res.get("app", "comfort")))
     for name, s in res["screens"].items():
         rej = "；被螢幕拒絕：" + s["rejected"][0] if s["rejected"] else ""
         rep.say("  %s：%s（%d×%d，顏色 %s，sha256 %s…，按鈕後換頁：%s）%s" % (
