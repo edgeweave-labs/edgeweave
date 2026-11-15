@@ -2,7 +2,7 @@ PY ?= /usr/bin/python3
 export PYTHONPATH := $(CURDIR)
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all gen test clean shots-ai-quota
+.PHONY: all gen test clean shots-ai-quota firmware
 
 all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/fw/edgeweave-node-host
 
@@ -67,3 +67,7 @@ build/fw/edgeweave-node-host: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_S
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_epd154g.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
+firmware: all
+	bin/weave device build epd154g --test-values

@@ -55,6 +55,7 @@ class HubControl:
         self.watch = watch
         self.poll, self.quiet = poll, quiet
         self.entries = {}
+        self.extensions = {}            # RPC 的 cap 名 -> 處理者（有 handle_rpc(ep, req)）；正式場的 hub.deploy 掛在這裡
         self._wake = set()
         self._tasks = set()
         self._watch_task = None
@@ -287,6 +288,9 @@ class HubControl:
 
     def handle_rpc(self, ep, req):
         h = self.hub
+        ext = self.extensions.get(req["cap"])
+        if ext is not None:
+            return ext.handle_rpc(ep, req)
         mdef = self.c["capabilities"]["hub.control"]["methods"].get(req["method"])
         err = None
         args = {}

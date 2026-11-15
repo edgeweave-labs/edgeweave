@@ -1,0 +1,143 @@
+"""上線的版本從 git 取出來：版本＝git commit，取出的是那個 commit 裡的 apps/<name>/，不是工作目錄。
+
+只用 `git rev-parse／log／archive／status`，這些都不會動到工作目錄與索引（SPEC-DEPLOY「上線的是版本」）。
+取出的檔案放進狀態目錄（hub/deploystate.py），之後工作目錄怎麼改都不影響線上。
+"""
+import io
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+EXCLUDE_DIRS = {"shots", "design", "fixtures", ".vibe"}        # 驗收圖、設計稿、測試資料、對話紀錄：上線不需要
+MAX_FILE = 4 * 1024 * 1024
+GIT_TIMEOUT = 30
+
+
+class SourceError(Exception):
+    pass
+
+
+def check_app_name(name):
+    if not isinstance(name, str) or not APP_NAME_RE.match(name):
+        raise SourceError("小專案名稱不合法：%r（只能是英數字、- _）" % (name,))
+    return name
+
+
+def git(repo, *args, timeout=GIT_TIMEOUT, binary=False):
+    try:
+        r = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise SourceError("git 執行失敗：%s" % e) from None
+    if r.returncode != 0:
+        raise SourceError("git %s 失敗：%s" % (args[0], r.stderr.decode("utf-8", "replace").strip()[:300]))
+    return r.stdout if binary else r.stdout.decode("utf-8", "replace")
+
+
+def resolve(repo, app, version=None):
+    """回傳完整的 commit sha。沒指定版本＝最近一次動過 apps/<app>/ 的 commit（和小專案無關的 commit 不算新版本）。"""
+    check_app_name(app)
+    path = "apps/" + app
+    if version in (None, ""):
+        sha = git(repo, "log", "-1", "--format=%H", "--", path).strip()
+        if not sha:
+            raise SourceError("%s 還沒有任何 commit（上線的是版本，請先 commit）" % path)
+    else:
+        if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}$", str(version)) or str(version).startswith("-"):
+            raise SourceError("版本寫法不合法：%r" % (version,))
+        try:
+            sha = git(repo, "rev-parse", "--verify", "--quiet", str(version) + "^{commit}").strip()
+        except SourceError:
+            raise SourceError("找不到版本 %s（要是這個 repo 裡的 commit）" % version) from None
+    try:
+        git(repo, "cat-file", "-e", "%s:%s/app.toml" % (sha, path))
+    except SourceError:
+        raise SourceError("版本 %s 裡沒有 %s/app.toml" % (sha[:8], path)) from None
+    return sha
+
+
+def subject(repo, sha):
+    try:
+        return git(repo, "log", "-1", "--format=%s", sha).strip()
+    except SourceError:
+        return ""
+
+
+def commit_time(repo, sha):
+    try:
+        return int(git(repo, "log", "-1", "--format=%ct", sha).strip())
+    except (SourceError, ValueError):
+        return None
+
+
+def log(repo, app, limit=20):
+    """最近動過 apps/<app>/ 的 commit，新的在前。"""
+    check_app_name(app)
+    out = git(repo, "log", "-%d" % max(1, min(int(limit), 200)), "--format=%H%x1f%ct%x1f%s", "--", "apps/" + app)
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\x1f", 2)
+        if len(parts) == 3:
+            rows.append({"version": parts[0], "short": parts[0][:8], "at": int(parts[1]), "subject": parts[2]})
+    return rows
+
+
+def dirty(repo, app):
+    """工作目錄裡 apps/<app>/ 有沒有還沒 commit 的改動（有的話它們不會上線）。"""
+    check_app_name(app)
+    return bool(git(repo, "status", "--porcelain", "--", "apps/" + app).strip())
+
+
+def app_exists_in_tree(repo, app):
+    return (Path(repo) / "apps" / app / "app.toml").exists()
+
+
+def extract(repo, app, sha, dest):
+    """把 sha 裡的 apps/<app>/ 取出到 dest（已存在就不動：版本內容不會變）。回傳 dest。
+    先取到暫存資料夾再改名，中途失敗不會留下半份。只收一般檔案；路徑跳出 apps/<app>/ 或有符號連結都整份拒絕。"""
+    check_app_name(app)
+    dest = Path(dest)
+    if (dest / "app.toml").exists():
+        return dest
+    prefix = "apps/%s/" % app
+    raw = git(repo, "archive", "--format=tar", sha, "--", "apps/" + app, binary=True, timeout=120)
+    tmp = dest.with_name(dest.name + ".tmp-%d" % os.getpid())
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+            for m in tf.getmembers():
+                name = m.name
+                if m.isdir() and name.rstrip("/") in ("apps", "apps/" + app):
+                    continue
+                if not name.startswith(prefix) or ".." in Path(name).parts:
+                    raise SourceError("版本裡有不合法的路徑：%s" % name)
+                rel = Path(name[len(prefix):])
+                if m.issym() or m.islnk() or not (m.isreg() or m.isdir()):
+                    raise SourceError("版本裡有不是一般檔案的項目（符號連結等）：%s" % name)
+                if rel.parts and rel.parts[0] in EXCLUDE_DIRS:
+                    continue
+                target = tmp / rel
+                if m.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                if m.size > MAX_FILE:
+                    raise SourceError("檔案太大（%d bytes）：%s" % (m.size, name))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(tf.extractfile(m).read())
+                target.chmod(0o644)
+        if not (tmp / "app.toml").exists():
+            raise SourceError("版本 %s 裡沒有 app.toml" % sha[:8])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(dest, ignore_errors=True)          # 以前失敗留下的半份
+        os.replace(tmp, dest)
+    except (tarfile.TarError, OSError) as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SourceError("取出版本失敗：%s" % e) from None
+    except SourceError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return dest

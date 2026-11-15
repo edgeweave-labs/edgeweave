@@ -48,8 +48,9 @@ BLE 的 bonding 在這裡不存在，P1 用預先配好的 token：
   payload 的 `auth` 欄位帶 token（見 `contract/capabilities.toml` 的 `Manifest`）。
 - Hub 在收到並驗證這則宣告之前，對其他任何指令都 `RESET: SECURITY_ERROR`。
   token 不符或宣告不合契約也是 `RESET: SECURITY_ERROR`／`REJECTED`。
-- 這個做法只在「Hub 只聽 127.0.0.1、同機行程」的 P1 成立；Wi-Fi 上的真節點（P3）需要 TLS 或
-  等價的承載層保護，以及每個節點獨立的憑證，不能共用一個 token。
+- 這個做法只在「Hub 只聽 127.0.0.1、同機行程」的 P1 成立；Wi-Fi 上的真節點（P3）不能共用一個明文 token。
+  P3 的做法：區網監聽的 port 只收 HMAC 挑戰—回應認證（每個節點一把金鑰、雙向驗證、通過前不處理任何訊息），
+  見 `docs/auth.md`（也是給 draft-3 的提案）。TLS 這一階段不做：區網內的竊聽、已建立連線上的插入／竄改擋不住。
 
 ## 5. 保留 topic 與 Hub 的行為
 
@@ -80,3 +81,7 @@ EdgeWeave 在 Message profile 之上用的 topic 見 `contract/capabilities.toml
    那 lease 的意義只剩信箱內容的保存期限？）。
 8. **Presence beacon 的 flags 規則不一致**：§4 說接收端忽略保留位，但 `wire.c` 對 Presence 只要有已知旗標
    就 MALFORMED，對其他 profile 卻放行未知旗標；文件沒有說 Presence 為何特別嚴格。
+9. **stream binding 需要認證層**（P3 實作，細節與提案寫在 `docs/auth.md` 最後一節）：GATT 有 bonding，TCP 沒有。
+   EdgeWeave 目前在 Message profile 的保留 topic 0x0005 上做互相驗證的 HMAC-SHA256 挑戰—回應（每個 session 兩邊各出新 nonce，
+   重放無效）。建議 draft-3 為 stream binding 定義選用的 session 前置握手與失敗時的 RESET 原因，並把「認證之後的逐訊息保護」
+   （TLS 或 frame MAC）列為另一個選用層。
