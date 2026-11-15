@@ -346,10 +346,20 @@ class AppHost:
 
     def _on_directory_change(self):
         for handle, cap in self.handles.items():
-            if handle in self.lost:
-                continue
             node = self.hub.directory.nodes.get(cap.node_id)
-            if node is None or not any(d["id"] == cap.id for d in node["caps"]):
+            here = node is not None and any(d["id"] == cap.id for d in node["caps"])
+            if handle in self.lost:
+                if here:
+                    # 會睡覺的節點醒來重新連上：同一個能力回來了，handle 繼續用（規格以新的宣告為準）
+                    self.lost.discard(handle)
+                    fresh = [c for c in self.hub.directory.query(cap.kind, node=cap.node_id) if c.id == cap.id]
+                    if fresh:
+                        self.handles[handle] = fresh[0]
+                    self.hub.trace.emit("app_cap_found", node_id=self.ep.node_id, app=self.spec["id"],
+                                        cap="%s/%s" % (cap.node_name, cap.id))
+                    self._send({"op": "found", "handle": handle})
+                continue
+            if not here:
                 self.lost.add(handle)
                 self.hub.trace.emit("app_cap_lost", node_id=self.ep.node_id, app=self.spec["id"],
                                     cap="%s/%s" % (cap.node_name, cap.id))
