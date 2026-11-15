@@ -1,0 +1,180 @@
+# EdgeWeave 設計
+
+日期：2026-11-15　狀態：第一版設計，P1 尚未實作
+
+## 1. 要做到什麼
+
+owner 的兩句話：
+
+1. 「讓我的 ESP32 們像 ESP-Mosaico 那樣」：說一句話就能做出功能、有模擬器、能在真機上反覆改。本來就想要一個通用轉換層。
+2. 「用我之前那套連線機制（BorrowLink）做智慧聚合」：裝置之間共享各自的數據和接口，做更上層的功能協作。
+
+Mosaico 是「一塊固定規格的板子＋板上跑 agent」。我們的條件相反：板子各不相同（S3 電子紙、C6 觸控 LCD、以後更多），但旁邊有一台很強的 host。所以不照抄它的做法，只對齊它的體驗。
+
+## 2. 一句話的架構
+
+**每個裝置把自己會的事登記成「能力」，全部匯進一個能力池；功能（app）只對能力池寫，不對某一塊板子寫。**
+
+- 通用轉換層＝能力契約（`contract/capabilities.toml`）。板子不同只是「提供哪些能力、規格多少」不同。
+- 智慧聚合＝能力池。app 要的螢幕、溫度、按鈕、麥克風可以來自不同裝置；host 上的服務（LLM、中文排版、語音）也是池子裡的能力。
+- 模擬器＝一個假的裝置節點，提供同樣的能力，所以 app 完全不用改。
+- 連線＝BorrowLink。借網路是它原本的用途，這裡把「借」擴大成借任何能力。
+
+```
+            說一句話（assistant／手機助理／電子紙的麥克風）
+                            │
+                     agent（在 host）寫 app
+                            │
+   ┌────────────────────────▼─────────────────────────┐
+   │ Hub（host）                                       │
+   │  app 執行器（Lua）  能力池目錄  綁定  權限  證據   │
+   │  BorrowLink Host：訊息轉送（broker）、RPC 路由     │
+   └──────┬──────────────┬──────────────┬─────────────┘
+          │BorrowLink    │BorrowLink    │同一套介面
+     S3 電子紙節點    C6 觸控節點     模擬節點／host 服務節點
+     螢幕 按鈕 溫濕度  螢幕 觸控 IMU   （假板子、LLM、中文點陣化）
+     麥克風 喇叭
+```
+
+## 3. 從既有決定延伸，不另起爐灶
+
+這個設計直接沿用電子紙專案和 BorrowLink 已經做過的決定：
+
+| 既有決定 | 在這裡的角色 |
+| --- | --- |
+| 電子紙 ADR-0014「裝置不呼叫 LLM，聰明的事在 host」 | 裝置是薄的能力提供者；agent 和 app 預設跑在 host |
+| ADR-0002「宣告式場景＋validator，驗不過整份拒絕」 | 螢幕能力的介面就是場景（`display.scene`），AI 產生的和手寫的走同一條驗證與渲染路徑 |
+| ADR-0003「不用 LVGL，渲染是純函式」 | 同一份 C 渲染器編進裝置和模擬器，模擬畫面與真機逐像素相同 |
+| ADR-0013「中文由 host 點陣化成 1 bpp 遮罩」 | 變成 host 提供的能力 `raster.text`，任何 app 都能借 |
+| BorrowLink「純 C core、不配置 heap、caller 提供一切、協定文件是唯一事實來源」 | 連線層照用；本專案對線格式的任何需求都回到 BorrowLink repo 改，不在這裡另寫一份 |
+| BorrowLink §13「v1 單跳、不自製 mesh」 | 聚合靠 Host 轉送，不做裝置對裝置的 mesh |
+| Molt（OTA／救援）＋電子紙的 factory 分區 | 節點韌體的更新與救援，等同 Mosaico 的 Vibe Mode |
+
+## 4. 四層
+
+### 4.1 連線層：BorrowLink
+
+現況要講清楚：BorrowLink 是 draft-2，repo 裡**只完成了位元組編解碼**（Beacon、frame、HELLO、ACCEPT）。session 狀態機、HTTP／Message profile、ESP-IDF GATT adapter 都還沒寫，也沒上過板。所以「用那套連線機制」包含把它做完，順序照它自己 PROTOCOL.md §16。
+
+本專案需要它多兩件事（draft-2 還沒發布、沒有相容承諾，建議列為 draft-3，改在 BorrowLink repo）：
+
+1. **Stream binding**：GATT 以外再定義一種承載方式（TCP／WebSocket，一個 frame 一則訊息），讓 Wi-Fi 上的裝置、模擬節點和 host 服務用同一套 session 與 profile。BLE GATT 仍是原生承載，手機當 Host 時用它。
+2. **保留 topic 區段**：Message profile 的 16-bit topic 切出 0x0001–0x00FF 給聚合層的固定用途（見 4.2），其餘由各裝置的能力宣告分配。
+
+三種共享剛好對應它的三個 profile：
+
+| 共享什麼 | BorrowLink profile | 例子 |
+| --- | --- | --- |
+| 數據 | Message（訂閱／發布；`LATEST` 信箱給會睡覺的裝置） | 溫度、按鈕事件、電量 |
+| 接口 | Message 上的請求／回覆（RPC） | 叫電子紙顯示一個場景、叫喇叭出聲 |
+| 網路 | HTTP（原本的用途） | 沒有 Wi-Fi 設定的裝置借手機或 host 上網 |
+| 串流（之後） | Opaque stream | 麥克風聲音 |
+
+### 4.2 聚合層：能力池
+
+- **能力宣告（manifest）**：每個節點連上後發布自己的清單：節點 id、類型、每個能力的種類（`display.scene`、`sense.temperature`、`input.button`、`audio.mic`…）、規格（寬高、調色盤、字級、取樣率）、數據點（topic、型別、單位）、可呼叫的方法、是否會睡覺。
+- **目錄**：Hub 把所有清單合成一張表，就是能力池。可以用「種類＋規格條件＋位置標籤」查。
+- **綁定**：app 宣告需要什麼（`needs`），安裝時由 Hub 對到實際能力。唯一符合就自動綁；多個符合才問（一次選好）。裝置離線時照備援順序改綁。
+- **衍生能力**：app 自己也可以提供能力（例如把幾台裝置的溫濕度算成「舒適度」再發布回池子），上層功能就能一層一層疊上去。這是「聚合」真正的意思。
+- **RPC 路由**：呼叫方發布到保留 topic，Hub 依目標節點轉送並填上驗證過的來源 id（BorrowLink 規定 Host 不信任 payload 自稱的來源），所以權限可以在 Hub 一處把關。
+- **權限**：只分四類，各自「自動／先問我」：讀數據、控制輸出（燈、螢幕、喇叭）、麥克風與相機、借網路。
+- **會睡覺的裝置**：指令放信箱，醒來時交付，用 BorrowLink 既有的 lease 與 queue policy，不另外發明。
+- Payload 用 CBOR（BLE 的封包很小，JSON 太佔），編解碼由契約產生。
+
+保留 topic：`0x0001` 能力宣告、`0x0002` RPC 請求、`0x0003` RPC 回覆、`0x0004` 目錄變動通知；`0x0100` 起為各能力的數據點。
+
+### 4.3 能力契約（通用轉換層）
+
+`contract/capabilities.toml` 是唯一的一份。由它產生：Lua API 與說明（給寫 app 的 agent 讀）、C 標頭與 CBOR 編解碼（給韌體）、topic 表、模擬器的介面。新增一種能力＝在這個檔案加一段，再實作驗證規則與提供者。
+
+第一批能力（v0）：
+
+| 能力 | 內容 |
+| --- | --- |
+| `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁） |
+| `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標 |
+| `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
+| `actuator.led`、`audio.tone` | 簡單輸出 |
+| `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |
+| `sys` | 時間、睡眠、記錄、小型 key-value |
+
+之後才加：`audio.mic`／`audio.speaker`（串流）、`motion.imu`、`bus.i2c`／`bus.gpio`（外接模組，接 esp32-bench 的電氣層）、`ha.entity`（Home Assistant 橋接）。
+
+### 4.4 App
+
+- 一個 app 是 `app.toml`（需要哪些能力、放在哪裡跑）加 `main.lua`。
+- **語言用 Lua 5.4**。理由：VM 很小，沒有 PSRAM 的 C3／C6 也跑得動；協程讓「等一秒再做下一步」可以照順序寫；容易關進沙箱；ESP-Claw 也用 Lua，寫法有參考。考慮過 JavaScript（agent 更熟、瀏覽器原生），但小晶片上太重。
+- **放在哪裡跑是部署選項，不是寫法差異**：預設在 Hub 跑（裝置只當能力提供者）；要離線或要即時反應的，同一份 Lua 之後可以放到有餘裕的裝置上跑；在模擬器裡也是同一份。能這樣做是因為本機呼叫和遠端呼叫的 API 完全一樣。
+- 跨螢幕的版面：SDK 附一個小的版面函式庫，app 描述「標題、數值、清單」，依螢幕規格產生場景；要精確控制的 app 也可以自己對每種規格出場景。
+
+```lua
+local weave = require "weave"
+local screens = weave.need("screen")      -- app.toml 宣告：所有 display.scene
+local temp = weave.need("temp")           -- 任一 sense.temperature
+
+temp:on("value", function(c)
+  for _, s in ipairs(screens) do
+    s:show(weave.layout.big_number(s.spec, { title = "Temp", value = c, unit = "C" }))
+  end
+end)
+```
+
+## 5. Mosaico 的每一項，對到我們怎麼做
+
+| Mosaico | EdgeWeave | 差別 |
+| --- | --- | --- |
+| ChatCoding（板上的 ESP-Claw agent 寫 Lua） | 對 assistant／手機助理／電子紙的麥克風說一句話，host 上的 agent 寫 app | agent 不放在板子上，便宜的晶片也能用 |
+| VibeCoding 工作區（CLI、agent 指引、MCP） | 這個 repo＋`weave` 指令＋MCP server | 一樣 |
+| 模擬器 | 模擬節點：同一份渲染器，無畫面模式輸出 PNG 與事件紀錄給 agent 自己看；之後接 esp32-bench 的 3D 桌面 | 多了多裝置一起模擬 |
+| 擴充模組（熱插拔） | 「借」別的裝置的能力；外接感測器走 `bus.*`＋Lua 驅動 | 沒有實體插槽，用聚合代替 |
+| 多機拼接 | 能力池；一個 app 同時用多台裝置 | 不做磁吸相鄰偵測（需要專用硬體） |
+| Vibe Mode（保留韌體、救不死） | Molt＋factory 分區；而且 app 不是韌體，寫壞 app 不會弄壞板子 | 更安全 |
+| ESP-Iris Gateway（連線、操作紀錄、證據） | Hub | 一樣 |
+| 點子中心 | Hub 網頁上的 app 清單，一鍵裝到符合的裝置 | 自用 |
+| Matter | Home Assistant 橋接（之後） | 已經有 HA |
+
+## 6. 不做什麼
+
+- 不在板子上放 agent、不讓裝置直接呼叫 LLM。
+- 不自己發明語言、VM、mesh、UI 工具包。
+- 純感測器／開關這類沒有畫面的節點，用 ESPHome 接 Home Assistant 就好，不重做一套；之後用 HA 橋接把它們的數據帶進能力池。
+- 不取代現有的電子紙產品韌體。它之後加一個「節點元件」把能力掛進池子，原本的功能照舊。
+- 模擬器先做到能力層級（app 邏輯與畫面），不先追 QEMU 跑整顆韌體。
+
+## 7. 專案怎麼切
+
+```
+contract/     能力契約（唯一事實來源）＋產生器
+deps/borrowlink  連線層（submodule，固定版本；線格式只在那邊改）
+link/         BorrowLink 的 Host 端實作（stream binding、session、Message profile）
+hub/          broker、目錄、RPC 路由、綁定、權限、app 執行器、證據
+scene/        場景型別、validator、渲染器（C，裝置與模擬器共用）
+runtime/      weave-rt：Lua VM＋weave API（Linux 版先做，之後 ESP-IDF 元件、wasm）
+sim/          模擬節點（由 boards/*.toml 產生假板子）
+boards/       板子描述：晶片、提供哪些能力、規格、來源
+firmware/     節點韌體（ESP-IDF，P3 起）
+apps/         vibe 出來的 app
+bin/weave     唯一的操作入口（人和 agent 都用它）
+```
+
+一件事一個主人：線格式在 BorrowLink、能力定義在 `contract/`、板子資料在 `boards/`（腳位沿用 esp32-bench 核對過的資料，不重抄不猜）、更新在 Molt。
+
+## 8. 階段
+
+| 階段 | 內容 | 需要硬體 | 完成的樣子 |
+| --- | --- | --- | --- |
+| P1 最小閉環 | 契約 v0、Hub（broker／目錄／RPC／綁定）、場景渲染器、Lua 執行器、兩塊假板子（電子紙 200×200 四色、C6 LCD 240×284 彩色觸控）、`weave` 指令、示範 app | 不用 | 一個指令跑起來：一份 app 同時在兩塊不同的假螢幕上顯示另一個節點的溫度，按假按鈕換頁，輸出兩張 PNG |
+| P2 BorrowLink 補完 | 在 BorrowLink repo 做 session 狀態機、Message profile、stream binding（純 C、host 測試）；C 端與 Hub 互通測試 | 不用 | C 節點和 Python Hub 用同一份測試向量互通 |
+| P3 第一塊真板 | 節點韌體（Wi-Fi、stream binding、Molt 更新、救援），能力：螢幕、按鈕、溫濕度；真機證據（讀回 framebuffer） | 要 | P1 的示範 app 不改一行，在真板上顯示 |
+| P4 第二塊不同的板＋BLE | C6（RISC-V、LCD、觸控）；BorrowLink GATT adapter；手機助理當外出時的 Host | 要 | 兩塊真板＋一個 app；出門時裝置借手機上網 |
+| P5 說一句話 | MCP server、assistant／手機助理入口、app 清單頁、權限四類開關 | — | 對助理說「電子紙顯示明天天氣」，幾分鐘後真的出現 |
+| P6 模擬器升級 | 瀏覽器模擬（wasm）、接進 esp32-bench 的 3D 桌面與電氣層、`bus.*`＋Lua 驅動 | — | 在工作桌上接線、跑的是真的 app |
+| P7 聚合進階 | 衍生能力、HA 橋接、聲音串流、app 放到裝置上跑 | — | 「客廳舒適度」這種由多台裝置算出來的能力 |
+
+## 9. 風險與還沒確定的事
+
+- BorrowLink 的 BLE 部分從沒上過板：連線參數、耗電、手機背景限制都要實測（它自己的 §15.2 也這樣寫）。所以 P1–P3 先走 Wi-Fi 的 stream binding，BLE 排在 P4。
+- Molt 是私有 repo，這台主機目前讀不到（GitHub 憑證待重新授權）。P3 之前要確認拿得到。
+- C6 那塊板的舊專案目錄是空的（之前的檔案已遺失），P4 的驅動要重寫。
+- 會睡覺的電子紙和「即時互動」衝突：互動型 app 綁到它時只能用信箱模式，Hub 要在綁定時講清楚。
+- Lua 放到裝置上跑（P7）時的記憶體預算要實測，在那之前不承諾。

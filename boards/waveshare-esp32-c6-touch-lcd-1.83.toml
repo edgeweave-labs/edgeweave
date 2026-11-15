@@ -1,0 +1,38 @@
+# 腳位與板上零件的唯一來源是 esp32-bench（bench/boards_more.py 的同 id 項目），這裡只放能力與規格。
+id   = "waveshare-esp32-c6-touch-lcd-1.83"
+name = "Waveshare ESP32-C6 Touch LCD 1.83"
+chip = "esp32c6"
+flash_mb = 16
+psram_mb = 0
+source = "esp32-bench boards_more.py（Waveshare wiki ESP32-C6-Touch-LCD-1.83 的 Onboard Resources 腳位圖）：ST7789P 240×284 彩色、CST816D 觸控"
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 240
+  height = 284
+  # 彩色螢幕也用具名色，app 才能跨螢幕；實際 RGB 由渲染器的色表決定
+  palette = ["white", "black", "red", "yellow", "green", "blue", "gray"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 40
+  max_mask_bytes = 8520     # 滿版 240×284 的 1 bpp
+  refresh = "fast"
+  sleepy = false
+
+[[capability]]
+id   = "touch"
+kind = "input.touch"
+  [capability.spec]
+  width = 240
+  height = 284
+
+[[capability]]
+id   = "boot"
+kind = "input.button"
+  [capability.spec]
+  label = "BOOT"
+
+[[capability]]
+id   = "battery"
+kind = "sense.battery"

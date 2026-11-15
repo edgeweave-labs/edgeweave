@@ -1,0 +1,38 @@
+# 腳位與板上零件的唯一來源是 esp32-bench（bench/boards.py 的同 id 項目），這裡只放能力與規格。
+id   = "waveshare-esp32-s3-epaper-1.54g"
+name = "Waveshare ESP32-S3 ePaper 1.54G"
+chip = "esp32s3"
+flash_mb = 8
+psram_mb = 8
+source = "esp32-bench boards.py（腳位來自 esp32-s3-epaper-1.54 韌體的 board_epd154g）；螢幕規格來自該專案 ADR-0002／0003：200×200、四色、只能整頁刷新"
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 200
+  height = 200
+  palette = ["white", "black", "red", "yellow"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 40
+  max_mask_bytes = 5000
+  refresh = "slow"
+  sleepy = false          # P1 的假板子不睡；真機是否走信箱在 P3 決定
+
+[[capability]]
+id   = "boot"
+kind = "input.button"
+  [capability.spec]
+  label = "BOOT"
+
+[[capability]]
+id   = "temp"
+kind = "sense.temperature"
+
+[[capability]]
+id   = "humidity"
+kind = "sense.humidity"
+
+[[capability]]
+id   = "battery"
+kind = "sense.battery"
