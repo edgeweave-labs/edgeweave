@@ -113,6 +113,7 @@ const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAA
 
 /* 一塊螢幕：外框（電子紙／LCD 外觀不同）＋從節點讀回的圖。回傳 {el, update(node, scr, src)}。 */
 function screenView(node, scr, opts = {}) {
+  const base = opts.base || '';          // 小專案模擬場的網址前綴（/f/<名稱>）；主工作台是空的
   const kind = scr.refresh === 'slow' ? 'epaper' : 'lcd';
   const img = h('img', { alt: node.name + ' 的畫面', draggable: 'false', width: scr.width, height: scr.height, src: BLANK });
   const frame = h('div', { class: 'frame ' + kind }, img);
@@ -122,7 +123,7 @@ function screenView(node, scr, opts = {}) {
     frame.classList.toggle('offline', !n.online);
     const touch = n.touches.length && n.mode === 'sim' && n.online;
     frame.classList.toggle('touchable', !!touch);
-    const want = src || (s.ver ? `/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(s.cap)}.png?v=${s.ver}` : BLANK);
+    const want = src || (s.ver ? `${base}/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(s.cap)}.png?v=${s.ver}` : BLANK);
     if (view.cur !== want) { view.cur = want; img.src = want; }
     img.style.background = s.ver ? '' : '#1b1c1f';
   };
@@ -135,14 +136,14 @@ function screenView(node, scr, opts = {}) {
     const m = h('span', { class: 'tap', style: { left: (ev.clientX - frame.getBoundingClientRect().left) + 'px', top: (ev.clientY - frame.getBoundingClientRect().top) + 'px' } });
     frame.append(m);
     setTimeout(() => m.remove(), 600);
-    act(() => api('/api/touch', { node: n.name, cap: n.touches[0].cap, x, y }));
+    act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, x, y }));
   });
   fitScreen(stage, frame, img, scr.width, scr.height, opts.maxH || 640);
   return view;
 }
 
 /* 模擬節點的操作區：按鈕列、感測值滑桿。真機只顯示「只能看」。 */
-function controlsView(node) {
+function controlsView(node, base = '') {
   const root = h('div', { class: 'ctrl' });
   const sensors = new Map();
   const build = n => {
@@ -155,12 +156,12 @@ function controlsView(node) {
     if (!n.online) { root.append(h('div', { class: 'readonly' }, '離線中，沒辦法操作')); return; }
     if (n.buttons.length) {
       root.append(h('div', { class: 'row' }, h('span', { class: 'lab' }, '按鈕'),
-        n.buttons.map(b => h('button', { class: 'btn', onclick: () => act(() => api('/api/inject', { node: n.name, cap: b.cap, value: 'click' })) }, b.label))));
+        n.buttons.map(b => h('button', { class: 'btn', onclick: () => act(() => api(base + '/api/inject', { node: n.name, cap: b.cap, value: 'click' })) }, b.label))));
     }
     for (const s of n.sensors) {
       const num = h('input', { type: 'number', placeholder: '—', min: s.min, max: s.max, step: s.step, 'aria-label': s.label });
       const rng = h('input', { type: 'range', min: s.min, max: s.max, step: s.step, 'aria-label': s.label });
-      const send = v => { if (v === '' || isNaN(+v)) return; act(() => api('/api/inject', { node: n.name, cap: s.cap, value: +v })); };
+      const send = v => { if (v === '' || isNaN(+v)) return; act(() => api(base + '/api/inject', { node: n.name, cap: s.cap, value: +v })); };
       rng.addEventListener('input', () => { num.value = rng.value; rng.dataset.active = '1'; });
       rng.addEventListener('change', () => { delete rng.dataset.active; send(rng.value); });
       num.addEventListener('change', () => { rng.value = num.value; send(num.value); });
@@ -313,6 +314,7 @@ const Devices = {
   render(main) {
     this.cards = new Map();
     this.grid = h('div', { class: 'grid' });
+    if (window.Vibe) main.append(window.Vibe.home());       // 首頁最上面：想做什麼？＋最近的小專案
     main.append(h('div', { class: 'page-head' }, h('h1', {}, '裝置'), h('div', { class: 'grow' }),
       h('button', { class: 'btn primary', onclick: addBoardDialog }, icon('plus'), '加一塊板子')), this.grid);
     this.empty = h('div', { class: 'empty' }, h('h3', {}, '還沒有裝置'), '按右上角「加一塊板子」起一個模擬節點，或用 bin/weave sim 接一個進來。');
@@ -518,7 +520,7 @@ const App = {
     if (!d) { this.root.append(h('a', { class: 'crumb', href: '#/apps' }, icon('left'), '小專案'), h('div', { class: 'empty', style: { marginTop: '16px' } }, h('h3', {}, '找不到「' + this.id + '」'))); return; }
     const a = d.app;
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/apps' }, icon('left'), '小專案')),
-      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, appButtons(a, true))),
+      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), '用一句話改它') : null, appButtons(a, true))),
       h('p', { class: 'muted', style: { margin: '-6px 0 18px' } }, a.summary || ''));
     const err = errLine(a);
     if (err) this.root.append(h('div', { class: 'card panel', style: { marginBottom: '16px' } }, err));
@@ -702,7 +704,7 @@ const Design = {
 let view = null;
 let shell = null;
 let curGroup = 'devices';
-const NAV = [['devices', '#/', '裝置', 'monitor'], ['apps', '#/apps', '小專案', 'grid'], ['debug', '#/debug', '除錯', 'bug'], ['design', '#/design', '設計確認', 'ruler']];
+const NAV = [['devices', '#/', '首頁', 'monitor'], ['apps', '#/apps', '小專案', 'grid'], ['debug', '#/debug', '除錯', 'bug'], ['design', '#/design', '設計確認', 'ruler']];
 function errorCount() { const t = nowS() - 600; return store.timeline.filter(i => i.lvl === 'error' && i.wall > t).length; }
 function buildShell() {
   const root = $('#root');
@@ -731,6 +733,7 @@ function route() {
   else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
   else if (parts[0] === 'design') { V = Design; group = 'design'; }
+  else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'devices'; args = [parts[1]]; }
   fitters.clear();
   ro.disconnect();
   view = V;
@@ -772,6 +775,7 @@ function connect() {
   es.onerror = () => { store.connected = false; paintChrome(''); };
 }
 
+window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, screenView, controlsView, store, nowS };
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
 window.addEventListener('resize', () => { document.querySelectorAll('.stage').forEach(s => s._fit && s._fit()); });

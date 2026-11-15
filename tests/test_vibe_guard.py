@@ -173,6 +173,7 @@ class AgentCommandTests(unittest.TestCase):
         argv, stdin = self.build()
         self.assertEqual(argv[:3], ["claude", "-p", "--restricted"])
         self.assertEqual(self.flag(argv, "--model"), "sonnet")
+        self.assertEqual(self.flag(argv, "--effort"), "medium")
         self.assertEqual(self.flag(argv, "--output-format"), "stream-json")
         self.assertIn("--verbose", argv)
         self.assertIn("--strict-mcp-config", argv)

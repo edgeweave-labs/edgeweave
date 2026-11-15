@@ -44,7 +44,7 @@ def build_command(cfg, *, root, code_root, app, model=None, session=None, resume
                   max_budget=None):
     """回傳 (argv, stdin 文字或 None)。"""
     a = cfg["agent"]
-    sub = {"{model}": model or a["model"], "{system}": system or SYSTEM, "{root}": str(root),
+    sub = {"{model}": model or a["model"], "{effort}": a["effort"], "{system}": system or SYSTEM, "{root}": str(root),
            "{settings}": json.dumps(settings_for(root, code_root, app), ensure_ascii=False),
            "{max_budget}": str(max_budget if max_budget is not None else cfg["limits"]["max_budget_usd"]),
            "{session}": session or ""}

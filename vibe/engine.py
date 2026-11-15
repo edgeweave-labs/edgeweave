@@ -24,14 +24,14 @@ from vibe.config import load as load_config
 from vibe.field import TARGETS, Field
 
 def tree_digest(app_dir):
-    """apps/<名稱>/ 底下所有檔案（不含 .vibe）的內容指紋：用來知道 agent 這一輪有沒有真的改東西。"""
+    """apps/<名稱>/ 底下會影響執行的檔案（app.toml、main.lua…；不含設計稿、說明、.vibe）的內容指紋：用來知道 agent 這一輪有沒有真的改東西。"""
     import hashlib
     h = hashlib.sha1()
     base = Path(app_dir)
     for f in sorted(base.rglob("*")):
         rel = f.relative_to(base)
-        if rel.parts[0] in (".vibe", ".git") or not f.is_file():
-            continue
+        if rel.parts[0] in (".vibe", ".git", "design", "shots") or rel.name == "SPEC.md" or not f.is_file():
+            continue                      # 設計稿、說明、縮圖不算「改了小專案」
         h.update(str(rel).encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()
 
@@ -59,12 +59,12 @@ class Proj:
 
 
 class Engine:
-    def __init__(self, root, cfg=None, code_root=None, broadcast=None, check_timeout=15.0):
+    def __init__(self, root, cfg=None, code_root=None, broadcast=None, check_timeout=None):
         self.root = Path(root).resolve()
         self.code_root = Path(code_root).resolve() if code_root else CODE_ROOT
         self.cfg = cfg or load_config()
         self.broadcast = broadcast or (lambda ev: None)
-        self.check_timeout = check_timeout
+        self.check_timeout = check_timeout or self.cfg["limits"]["check_timeout_seconds"]
         self.projects = {}
         self.fields = {}
         self._sem = None
@@ -103,9 +103,10 @@ class Engine:
     def _app_summary(self, name):
         try:
             import tomllib
-            return str(tomllib.loads((self.root / "apps" / name / "app.toml").read_text(encoding="utf-8")).get("summary", ""))
+            s = str(tomllib.loads((self.root / "apps" / name / "app.toml").read_text(encoding="utf-8")).get("summary", ""))
         except (OSError, ValueError):
             return ""
+        return "" if s.startswith("一句白話") else s            # 範本裡的提示文字不算說明
 
     def list_summaries(self):
         items = [self.summary(n) for n in self.app_names()]
@@ -137,7 +138,7 @@ class Engine:
     def _public_entry(self, name, e):
         e = dict(e)
         if e["kind"] == "designs":
-            e["options"] = [dict(o, urls=[self._file_url(name, i) for i in o.get("files", [])]) for o in e.get("options", [])]
+            e["options"] = [dict(o, imgs=[dict(m, url=self._file_url(name, m["file"])) for m in o.get("imgs", [])]) for o in e.get("options", [])]
         elif e["kind"] == "version":
             e["thumbs"] = [{"node": t["node"], "url": self._file_url(name, t["file"]), "width": t.get("width"),
                             "height": t.get("height"), "refresh": t.get("refresh")} for t in e.get("thumbs", [])]
@@ -321,22 +322,23 @@ class Engine:
     # ------------------------------------------------------------------ 內部：模擬場
 
     async def _field(self, p):
+        """這個小專案的模擬場（沒有就開）。同時有人要（一輪開始、使用者打開頁面）時共用同一個，不會開兩個。"""
         f = self.fields.get(p.name)
-        if f is not None and f.started:
-            f.touch()
-            return f
-        lim = self.cfg["limits"]["max_fields"]
-        live = [x for x in self.fields.values() if x.started]
-        while len(live) >= lim:
-            idle = [x for x in live if self.projects.get(x.name) is None or self.projects[x.name].status not in ("running", "queued")]
-            if not idle:
-                raise EngineError("同時開著的模擬場已經到上限（%d）了，等其中一個小專案做完再開" % lim, 409)
-            victim = min(idle, key=lambda x: x.last_used)
-            await victim.stop()
-            live.remove(victim)
-        f = Field(self.root, p.name, self.cfg, p.store.meta.get("target", "all"), code_root=self.code_root)
-        self.fields[p.name] = f
-        await f.start()
+        if f is None:
+            lim = self.cfg["limits"]["max_fields"]
+            live = [x for x in self.fields.values() if x.started]
+            while len(live) >= lim:
+                idle = [x for x in live if self.projects.get(x.name) is None or self.projects[x.name].status not in ("running", "queued")]
+                if not idle:
+                    raise EngineError("同時開著的模擬場已經到上限（%d）了，等其中一個小專案做完再開" % lim, 409)
+                victim = min(idle, key=lambda x: x.last_used)
+                await victim.stop()
+                live.remove(victim)
+            f = self.fields.get(p.name)
+            if f is None:
+                f = self.fields[p.name] = Field(self.root, p.name, self.cfg, p.store.meta.get("target", "all"), code_root=self.code_root)
+        await f.start()                       # 已經開著就什麼也不做（有鎖）
+        f.touch()
         if self._janitor is None:
             self._janitor = asyncio.ensure_future(self._reap_idle())
         return f
@@ -493,7 +495,7 @@ class Engine:
                 self._ask(p, rnd, rep)
                 final = ("waiting", "等你選。")
                 break
-            if tree_digest(st.app_dir) == digest0 and not st.meta.get("unversioned") or not await store.has_changes(self.root, name):
+            if tree_digest(st.app_dir) == digest0 and not st.meta.get("unversioned"):
                 final = ("needs" if rep.get("needs") else "answered", "沒有改動任何檔案。")
                 break
             verdict = await self._judge(p, field, out_dir)
@@ -530,7 +532,7 @@ class Engine:
             d = rep["designs"]
             opts = []
             for i, o in enumerate(d["options"]):
-                files = []
+                files, imgs = [], []
                 for j, img in enumerate(o.get("images", [])):
                     src = Path(img) if Path(img).is_absolute() else self.root / img
                     if src.is_file():
@@ -538,12 +540,30 @@ class Engine:
                         fn = "designs/r%d-%d-%d.png" % (rnd, i + 1, j + 1)
                         shutil.copyfile(src, st.dir / fn)
                         files.append(fn)
-                opts.append({"title": o["title"], "desc": o.get("desc", ""), "files": files})
+                        imgs.append(dict(self._shape(st.dir / fn), file=fn))
+                opts.append({"title": o["title"], "desc": o.get("desc", ""), "files": files, "imgs": imgs})
             e = st.add("designs", round=rnd, question=d.get("question", ""), options=opts, chosen=None)
         else:
             c = rep["choice"]
             e = st.add("choice", round=rnd, question=c["question"], options=c["options"], chosen=None)
         self._emit_entry(p, e)
+
+    def _shape(self, path):
+        """設計圖是哪種螢幕：用圖的尺寸對照模擬場的板子（電子紙是慢速刷新，其他當 LCD）。"""
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                w, h = im.size
+        except Exception:  # noqa: BLE001
+            return {"width": None, "height": None, "refresh": "fast"}
+        for key, board in self.cfg["field"]["boards"].items():
+            try:
+                scr = next(c for c in load_board(board)["capability"] if c["kind"] == "display.scene")["spec"]
+            except (FileNotFoundError, ValueError, StopIteration):
+                continue
+            if (scr["width"], scr["height"]) == (w, h):
+                return {"width": w, "height": h, "refresh": scr["refresh"], "node": key}
+        return {"width": w, "height": h, "refresh": "fast"}
 
     @staticmethod
     def _read_reply(path):

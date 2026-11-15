@@ -1,5 +1,6 @@
 """vibe 測試共用：暫時的工作區（git repo）、假 agent 的劇本、一個接到假 agent 的 Engine。"""
 import asyncio
+import atexit
 import copy
 import json
 import os
@@ -50,9 +51,19 @@ def app_toml(name, summary="倒數計時器"):
     return APP_TOML % {"name": name, "summary": summary}
 
 
+_MADE = []
+
+
+@atexit.register
+def _cleanup_workspaces():
+    for d in _MADE:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def make_workspace(parent="/var/tmp"):
     """一個暫時的 git repo：有 apps/、.gitignore（out/）、已經有一個 initial commit。回傳路徑。"""
     d = Path(tempfile.mkdtemp(prefix="ew-vibe-test-", dir=parent))
+    _MADE.append(d)
     for cmd in (["git", "init", "-q", "-b", "main"], ["git", "config", "user.name", "test"], ["git", "config", "user.email", "t@example.com"]):
         subprocess.run(cmd, cwd=d, check=True, capture_output=True)
     (d / ".gitignore").write_text("out/\n")

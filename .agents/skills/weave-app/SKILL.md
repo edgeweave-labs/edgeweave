@@ -9,7 +9,102 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 所有操作只經過 `bin/weave`（唯一入口）；輸出預設只有幾行摘要，完整內容在 `out/logs/`，要機器可讀就加 `--json`。
 指令輸出的長 log 不要整份讀，用 `grep` 依關鍵字找（例如 `grep app_error out/trace.jsonl`）。
 
-## 0. 開工前
+## vibe 模式（工作台裡的「說一句話做出功能」）
+
+提示詞開頭寫著「小專案：apps/<名稱>/」、環境變數有 `WEAVE_VIBE_APP` 時，你就在這個模式。使用者只說想要什麼、只看結果；
+寫程式、跑模擬、看圖、修錯全部是你的事，而且要自己做到「看過讀回的畫面、確認對了」才結束。
+
+**你的範圍（工具層面就是這樣，不是客氣）**：只能寫 `apps/<名稱>/` 裡的檔案；只能執行 `bin/weave` 的
+`mock`、`shot`、`press`、`set`、`pool`、`doctor`、`vibe` 子指令，一次一個指令，不能串接、不能重新導向、不能用 `$`、反引號；
+圖檔（`-o`）只能放 `out/vibe/<名稱>/` 或 `apps/<名稱>/`；不能碰 `hub/`、`contract/`、`scene/`、`workbench/` 等平台檔案，不能上網、不能 git。
+被擋下時不要找旁門，換成合規的做法；做不到的事照下面「平台做不到」處理。
+模擬場已經替你開好（環境變數指到它），`press`、`set`、`shot`、`pool` 直接用，不要加 `--hub-file`。`apps/<名稱>/` 的 app.toml 和 main.lua 已經有範本（既有的小專案則是原本的內容）。
+
+### 流程
+
+**1. 先判斷要不要做設計確認**
+- 只是明確的小修改（改顏色、字大小、文字、間距、標題）→ 跳過，直接做第 2 步。
+- 畫面長什麼樣還沒定（新功能、版面大改、有歧義）→ 先做設計確認，**確認前不寫 app**。
+
+**2. 設計確認（出圖）**
+1. 看「目標裝置」那行（提示詞給了每塊螢幕的節點名、尺寸、顏色、刷新方式）和 `boards/*.toml`、`build/gen/api.md` 的「場景」。
+2. 想 2–3 個不同的設計（版面或重點不同，不是只改顏色）。每個設計、每種螢幕各寫一份場景 JSON 到 `apps/<名稱>/design/`，
+   再 `bin/weave mock <板子id> apps/<名稱>/design/a-epaper.json -o out/vibe/<名稱>/a-epaper.png`。
+   中文用 `raster_text` 捷徑（見下面第 1 節）。**被拒絕就改到通過**，圖不出來不能交。
+3. 用 Read 看每一張 PNG，自己先挑掉明顯不行的（切字、擠在一起、顏色超出該螢幕的色盤）。
+4. 交給使用者：
+   `bin/weave vibe designs --option "名稱" "一句說明" out/vibe/<名稱>/a-epaper.png,out/vibe/<名稱>/a-c6.png --option "名稱二" "說明" …`
+   （每個 `--option` 後面接三個東西：標題、說明、圖檔；同一個設計的多張圖用逗號隔開，電子紙和 C6 各一張）。
+   同時 `bin/weave vibe title "顯示名稱"` 給小專案一個白話的中文名字（第一次才需要）。
+5. **交出之後這一輪就結束**（回一句話就好，不要繼續寫程式）。使用者點選或打字後，會在同一個對話裡告訴你選了哪個、或要怎麼改。
+- 需求有歧義、而不是版面問題時，用 `bin/weave vibe choice "問題" --option 選項一 --option 選項二` 給可以直接點的選項，然後同樣結束這一輪。不要叫人打字回答。
+
+**3. 寫**
+- `app.toml`：**`id` 一定要等於資料夾名稱（不要改）**；`summary` 寫一句白話（使用者看得到）；`tags`；需要的能力用 `[needs.<名字>]`（螢幕用 `count = "all"`）。
+  要中文就加選用的 `raster.text`；要日期時間就加選用的 `usage.ai`（見下面「日期與時間」）。
+- `main.lua`：照下面「寫法規則」和 `apps/comfort/main.lua`、`apps/ai-quota/main.lua` 的寫法。**排版用 `weave.layout`，數字、文字、顏色放進它回傳的場景之前先確認螢幕放得下**。
+- layout 函式回傳的是普通的 Lua 表格（`{background=…, elements={…}}`），可以自己改：換某個元素的 `color`（只能用該螢幕 `spec.palette` 有的名字，先檢查）、加一個元素（例如多一行 `text`）。
+  `big_number` 的 `value` 如果是數字會被格式化成一位小數（12 變 "12.0"）；要整數就傳字串（`tostring(math.floor(n))`）。想多一行小字可以用 `footer`，或自己加一個 `text` 元素。
+- 一次寫完整個 app，再去驗證；不要寫一半就停。
+
+**4. 模擬驗證（自己看圖、自己修）**
+1. 跑 `bin/weave vibe check`。它會重新啟動你的小專案、等它畫完、從**每個螢幕節點即時讀回**畫面存成 PNG（路徑印在輸出裡），並列出被拒絕的畫面、app 的錯誤。結束碼 0＝工作台判定通過。
+2. **用 Read 看輸出裡每一張 PNG**，對照使用者說的話：該有的字有沒有、顏色對不對、有沒有切字／擠在一起／空白。通過不等於對——結束碼 0 只代表沒被拒絕、沒出錯。
+3. 被拒絕時輸出會附輪廓圖（紅框是出錯的元素）和「第幾個元素、違反哪一條」，照它修；不要憑感覺改。
+4. 互動的小專案（按鈕、觸控、感測值）：`bin/weave press <節點> <按鈕>`、`bin/weave set <節點> <能力id> <值>` 之後，`bin/weave vibe check --no-restart` 再讀回一次，看畫面有沒有照預期變。
+5. 一直修到通過而且畫面對為止。同一個問題改了三次還不行，就停下來告訴使用者卡在哪（不要硬湊）。
+- **工作台會在你結束後自己再讀回一次畫面判定**（不採信你說的「完成」）；沒通過會把原因交回給你修（最多兩次）。所以結束前一定要自己跑過 `vibe check` 並看過圖。
+
+**5. 回報**：一兩句白話繁體中文告訴使用者做了什麼、畫面長什麼樣、哪裡可以再調。不貼程式碼、不貼指令輸出。
+
+### 平台做不到的事（不要自己去改平台）
+需要平台還沒有的東西（例如聲音輸出、某種感測器、新的版面函式、新的能力）時：先確認真的沒有（`bin/weave pool` 看能力池、`build/gen/api.md` 看契約），
+然後 `bin/weave vibe needs "平台要先支援什麼，一句話" --why "目前為什麼做不到"`，再用一兩句白話跟使用者說明：做不到、為什麼、需要平台先做什麼。
+然後結束這一輪；這時不要改任何檔案去「假裝做到」。
+
+### 日期與時間
+沙箱沒有 `os.time`，`weave.now()` 只是單調時鐘（算「過了多久」），沒有日期。**今天幾月幾日**的唯一來源是 `usage.ai` 能力的 `snapshot()`：
+回傳的 `now`（epoch 秒）和 `utc_offset_minutes`。app.toml 加：
+
+```toml
+[needs.clock]
+kind     = "usage.ai"
+count    = "one"
+```
+
+main.lua 用它算「今天是第幾天」（civil 日數，公式是通用的）：
+
+```lua
+local clock = weave.need("clock")
+local function days_from_civil(y, m, d)           -- 西元 y-m-d 距 1970-01-01 的天數
+  if m <= 2 then y = y - 1 end
+  local era = (y >= 0 and y or y - 399) // 400
+  local yoe = y - era * 400
+  local doy = (153 * (m + (m > 2 and -3 or 9)) + 2) // 5 + d - 1
+  local doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+  return era * 146097 + doe - 719468
+end
+local function today()                            -- 回傳「今天」距 1970-01-01 的天數（本地時區）；讀不到回 nil
+  local r = clock:snapshot()
+  if not r.ok then weave.log("讀不到日期：", r.error) return nil end
+  return (r.now + r.utc_offset_minutes * 60) // 86400
+end
+-- 離 2027-01-01 還有幾天：days_from_civil(2027, 1, 1) - today()
+```
+
+目標日期放在 `app.toml` 的 `[settings]`（例如 `target_date = "2027-01-01"`，main.lua 用 `weave.settings.target_date` 讀），不要寫死在程式裡。
+日期會變，所以用 `weave.every(60, fn)` 定時重算，**內容沒變就不要 `show`**（電子紙每次刷新都耗電）。
+工作台的模擬場的 `usage.ai` 用的是固定的假資料，但 `now` 是真的現在。
+
+### 寫法規則（最常見的坑）
+- 螢幕數量、尺寸、色盤不要寫死：從 `weave.need("screen")` 拿到的每個物件的 `.spec` 讀；電子紙只有白黑紅黃，C6 有更多顏色，同一份 app 兩種都要能畫。
+- 文字只能含 ASCII 0x20–0x7E；中文一律向 `raster.text` 要遮罩（選用能力，沒有就退回英文），遮罩放進 `mask` 元素。
+- 元素數量、遮罩大小都有上限（`spec.max_elements`、`spec.max_mask_bytes`），超過整份被拒絕；`weave.layout` 會幫你守著。
+- 呼叫方法一定檢查 `res.ok`，失敗用 `weave.log` 寫下 `res.error`。
+- main.lua 結束、沒有任何 `weave.every`／`on` 回呼時 app 就結束了（狀態顯示「已停止」）；畫完一次就結束的 app 是合法的，但要定時更新或回應按鈕就要留著回呼。
+- 不要在 main.lua 出現節點名稱（epaper、c6）、板子 id、寬高數字。
+
+## 0. 開工前（一般模式；vibe 模式照上面一節）
 
 ```
 bin/weave doctor             # 逐項檢查環境；有 [缺] 先處理（建置產物缺的話跑 make）

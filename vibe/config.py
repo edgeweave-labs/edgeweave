@@ -8,7 +8,7 @@ DEFAULT_PATH = ROOT / "config" / "vibe.toml"
 
 DEFAULTS = {
     "agent": {
-        "argv": ["claude", "-p", "--restricted", "--model", "{model}", "--output-format", "stream-json", "--verbose",
+        "argv": ["claude", "-p", "--restricted", "--model", "{model}", "--effort", "{effort}", "--output-format", "stream-json", "--verbose",
                  "--strict-mcp-config", "--tools", "Read,Write,Edit,Glob,Grep,Bash",
                  "--permission-mode", "dontAsk", "--permission-prompts", "none",
                  "--settings", "{settings}", "--append-system-prompt", "{system}", "--max-budget-usd", "{max_budget}"],
@@ -16,9 +16,10 @@ DEFAULTS = {
         "resume_argv": ["--resume", "{session}"],
         "prompt_via": "stdin",
         "model": "sonnet",
+        "effort": "medium",
         "env_drop_prefixes": ["CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID", "ORCA_"],
     },
-    "limits": {"timeout_seconds": 600, "max_turns": 60, "max_budget_usd": 2.0, "max_fix_attempts": 2,
+    "limits": {"timeout_seconds": 600, "max_turns": 60, "max_budget_usd": 2.0, "check_timeout_seconds": 12.0, "max_fix_attempts": 2,
                "max_concurrent_rounds": 2, "max_fields": 4, "field_idle_seconds": 900},
     "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
     "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"},

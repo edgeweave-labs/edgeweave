@@ -1,0 +1,105 @@
+/* 說一句話做出功能：首頁的輸入框、小專案對話頁。沿用 style.css 的色彩（中性近黑＋單一強調色）。 */
+.vhome { margin-bottom: 30px; display: flex; flex-direction: column; gap: 18px; }
+.vstart { padding: 22px 22px 18px; }
+.vstart h1 { font-size: 26px; }
+.vinput { width: 100%; resize: vertical; min-height: 64px; padding: 12px 14px; font-size: 16px; line-height: 1.5; border-radius: 10px; }
+.vrow { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.vrow .grow { flex: 1; }
+.vlab { display: inline-flex; gap: 8px; align-items: center; font-size: 13.5px; }
+.vh { margin: 0 0 12px; font-size: 15px; }
+.vcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
+.vcard { padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; transition: border-color .12s; }
+.vcard:hover { border-color: #4a4e55; }
+.vcard-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.vtitle { font-weight: 600; font-size: 15.5px; overflow-wrap: anywhere; }
+.vsent { font-size: 13px; overflow-wrap: anywhere; }
+.vmeta { font-size: 12px; }
+.vnothumb { height: 64px; display: grid; place-items: center; color: var(--faint); font-size: 12.5px; border: 1px dashed var(--line-2); border-radius: 8px; }
+.vother { margin-top: 12px; font-size: 13.5px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.vneeds { padding: 14px 16px; }
+.vneeds h2 { display: flex; gap: 8px; align-items: center; color: var(--warn); }
+.vneed { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.vneed:first-of-type { border-top: 0; }
+
+.vthumbs { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.vthumb { height: 120px; width: auto; image-rendering: pixelated; cursor: zoom-in; background: #1b1c1f; }
+.vthumb.epaper { border: 5px solid #d7d5cd; border-radius: 3px; box-shadow: 0 0 0 1px #8f8d85; }
+.vthumb.lcd { border: 4px solid #050506; border-radius: 9px; box-shadow: 0 0 0 1px #2c2e33; }
+.vthumbs.small .vthumb { height: 76px; }
+.pulse { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* ---- 小專案頁 */
+.vpage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.vleft { display: flex; flex-direction: column; height: calc(100vh - 118px); min-height: 480px; position: sticky; top: 18px; padding: 0; overflow: hidden; }
+.vchat { flex: 1; overflow-y: auto; padding: 18px 18px 8px; display: flex; flex-direction: column; gap: 14px; scrollbar-width: thin; }
+.vcomposer { border-top: 1px solid var(--line); padding: 12px 14px 12px; background: var(--panel); }
+.vcomposer .vinput { min-height: 52px; font-size: 15px; }
+.vhello { margin: auto; text-align: center; color: var(--text); display: flex; flex-direction: column; gap: 6px; padding: 30px 10px; }
+.vhello .big { font-size: 30px; color: var(--accent); }
+.msg { display: flex; }
+.msg.user { justify-content: flex-end; }
+.msg .bubble { max-width: 86%; padding: 9px 14px; border-radius: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.msg.user .bubble { background: var(--panel-2); border: 1px solid var(--line-2); border-bottom-right-radius: 4px; }
+.msg.agent .bubble { background: transparent; border-left: 2px solid var(--accent); border-radius: 2px; padding-left: 12px; }
+.vprogress { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.vsteps { display: flex; flex-direction: column; gap: 5px; padding-left: 4px; }
+.vstep { display: flex; gap: 9px; align-items: flex-start; color: var(--muted); }
+.vstep svg { margin-top: 4px; }
+.vstep.ok { color: var(--text); }
+.vstep.ok svg { color: var(--accent); }
+.vstep.error { color: var(--bad); }
+.vstep.warn svg { color: var(--warn); }
+.spinner { width: 12px; height: 12px; margin: 5px 3px 0 2px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.vtoggle { align-self: flex-start; background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 12.5px; display: inline-flex; gap: 5px; align-items: center; padding: 2px 0; }
+.vtoggle:hover { color: var(--text); }
+.vtoggle svg.rot { transform: rotate(90deg); }
+.vdetail { border-left: 1px solid var(--line-2); margin-left: 4px; padding-left: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.vd { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.vd.minor { color: var(--faint); }
+.vd .tm { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+.vd pre.raw { flex-basis: 100%; margin: 2px 0 6px; max-height: 200px; }
+.vresult { font-size: 13.5px; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px; background: var(--panel-2); }
+.vr-main { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.vresult.ok .vr-main svg { color: var(--accent); }
+.vresult.error { background: rgba(255, 111, 96, .09); }
+.vresult.error .vr-main { color: var(--bad); align-items: flex-start; }
+.vresult.warn .vr-main svg { color: var(--warn); }
+.vr-meta { font-size: 12px; padding-left: 24px; }
+.vraw summary { cursor: pointer; font-size: 12.5px; color: var(--faint); }
+.vneedcard { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid rgba(242, 184, 75, .4); border-radius: 10px; color: var(--text); font-size: 14px; }
+.vneedcard svg { color: var(--warn); margin-top: 4px; }
+
+.vdesigns { display: flex; flex-direction: column; gap: 10px; }
+.vq { font-weight: 600; }
+.vopts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.vopt { padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.vopt.chosen { border-color: var(--accent); }
+.vopt.dim { opacity: .45; }
+.vopt .vthumb { height: 150px; }
+[hidden] { display: none !important; }
+.vhint { font-size: 12.5px; }
+.vchoices { display: flex; gap: 8px; flex-wrap: wrap; }
+.vversion { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.vversion.bad { border-color: rgba(255, 111, 96, .5); }
+.vv-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.vv-top .grow { flex: 1; }
+
+.vright { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.vfield-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.vfield-head h2 { margin: 0; }
+.vfield-head .muted { font-size: 13px; }
+.vnodes { display: flex; flex-direction: column; gap: 14px; }
+
+@media (max-width: 760px) {
+  .vstart { padding: 16px; }
+  .vstart h1 { font-size: 22px; }
+  .vpage { grid-template-columns: minmax(0, 1fr); }
+  .vright { order: -1; }
+  .vleft { position: static; height: auto; min-height: 0; max-height: none; }
+  .vchat { max-height: 70vh; }
+  .vthumb { height: 96px; }
+  .vthumbs.small .vthumb { height: 64px; }
+  .msg .bubble { max-width: 94%; }
+}

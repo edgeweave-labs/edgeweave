@@ -240,6 +240,42 @@ class EngineFlowTests(unittest.TestCase):
         self.assertIn("被擋下", b[0]["text"])
 
 
+class EngineFieldTests(unittest.TestCase):
+    @run
+    async def test_opening_the_page_while_a_round_starts_shares_one_field(self, env):
+        """一輪開始和使用者打開頁面同時要模擬場：只能有一個（以前會開兩個 Hub，畫面對不上）。"""
+        env.script(good("countdown"))
+        p = await make(env)
+        fields = await asyncio.gather(*[env.engine.open_field("countdown") for _ in range(4)])
+        self.assertEqual(len({id(f) for f in fields}), 1)
+        await env.wait_idle("countdown")
+        self.assertEqual(len(env.engine.fields), 1)
+        self.assertIs(env.engine.field_of("countdown"), fields[0])
+
+    @run
+    async def test_design_files_alone_do_not_make_a_version(self, env):
+        """只交了設計稿（design/ 裡的檔案）、沒有動 app.toml／main.lua：不做版本，也不跑驗證。"""
+        env.script([{"write": "design/a.json", "content": "{}"}, {"result": "只是想一想"}])
+        p = await make(env)
+        self.assertEqual(await env.wait_idle("countdown"), "idle")
+        self.assertEqual(p.store.versions, [])
+        self.assertEqual(kinds(p, "result")[-1]["status"], "answered")
+        self.assertEqual(env.git("log", "--oneline").count("\n"), 1)
+
+    @run
+    async def test_unversioned_changes_from_a_stopped_round_are_picked_up_next_time(self, env):
+        env.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(8)}, {"sleep": 30}, {"result": "x"}],
+                   [{"result": "沒有再動檔案"}])
+        p = await make(env)
+        await asyncio.sleep(2.0)
+        await env.engine.stop("countdown")
+        self.assertEqual(await env.wait_idle("countdown", 20), "stopped")
+        self.assertEqual(p.store.versions, [])
+        await env.engine.say("countdown", "繼續")
+        self.assertEqual(await env.wait_idle("countdown"), "idle")
+        self.assertEqual([v["ok"] for v in p.store.versions], [True], "上一輪被停掉時寫的東西，下一輪結束時一起做成版本")
+
+
 class EngineLimitTests(unittest.TestCase):
     limits = {"timeout_seconds": 3, "max_turns": 3}
 
