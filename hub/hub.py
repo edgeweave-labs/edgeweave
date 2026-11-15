@@ -10,6 +10,7 @@ import time
 
 import contract
 from contract import cbor
+from hub import auth as hub_auth
 from hub import ids
 from hub.broker import Broker
 from hub.directory import Directory
@@ -103,7 +104,9 @@ class Pending:
 
 class Hub:
     def __init__(self, token, trace=None, policy=None, clock=time.monotonic, host="127.0.0.1", port=0,
-                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX):
+                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None):
+        """keys：{節點名稱: 金鑰 bytes}。lan_listen：(位址, port)，另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；
+        一定要有 keys，位址不可以是「所有介面」）。127.0.0.1 上的 token 監聽照舊，給本機的工具與 app 用。"""
         self.c = contract.load()
         self.ck = contract.checker()
         self.token = token
@@ -124,6 +127,12 @@ class Hub:
         self._rpc_seq = 0
         self._mid = 0
         self._server = None
+        self.keys = hub_auth.KeyTable(keys or {})
+        self.lan = lan_listen
+        self.lan_port = None
+        self._lan_server = None
+        if lan_listen is not None:
+            hub_auth.check_listen(lan_listen[0], keys)
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
@@ -135,6 +144,10 @@ class Hub:
         self._server = await asyncio.start_server(self._handle_conn, self.host, self.port)
         self.port = self._server.sockets[0].getsockname()[1]
         self.trace.emit("hub_listen", host=self.host, port=self.port)
+        if self.lan is not None:
+            self._lan_server = await asyncio.start_server(lambda r, w: self._handle_conn(r, w, "hmac"), self.lan[0], self.lan[1])
+            self.lan_port = self._lan_server.sockets[0].getsockname()[1]
+            self.trace.emit("hub_listen", host=self.lan[0], port=self.lan_port, auth="hmac")
         self._after_directory_change()        # 先發布一次（空的）目錄，晚到的訂閱者才有東西可拿
         return self.port
 
@@ -143,6 +156,8 @@ class Hub:
             self.control.close()
         if self._server:
             self._server.close()
+        if self._lan_server:
+            self._lan_server.close()
         for rec in list(self.registry.values()):
             if rec.ep is not None and rec.kind == "node":
                 rec.ep.close()
@@ -154,9 +169,12 @@ class Hub:
         if self._server:
             self._server.close_clients()
             await self._server.wait_closed()
+        if self._lan_server:
+            self._lan_server.close_clients()
+            await self._lan_server.wait_closed()
         self.trace.emit("hub_stop")
 
-    async def _handle_conn(self, reader, writer):
+    async def _handle_conn(self, reader, writer, mode="token"):
         task = asyncio.current_task()
         self._tasks.add(task)
         peer = None
@@ -169,7 +187,7 @@ class Hub:
                 return
             self.trace.emit("link_up", node_id=sess.peer_node_id, xid=sess.xid, profile="message",
                             delivery="reliable", max_rx_payload=sess.peer_max_rx)
-            ep = await self._first_message(sess)
+            ep = await self._first_message(sess, mode)
             if ep is None:
                 return
             peer = ep
@@ -185,8 +203,14 @@ class Hub:
             except Exception:  # noqa: BLE001
                 pass
 
-    async def _first_message(self, sess):
-        """session 建立後的第一則訊息必須是帶 token 的宣告（docs/stream-binding.md §4）。"""
+    async def _first_message(self, sess, mode="token"):
+        """session 建立後的第一則訊息必須是帶 token 的宣告（docs/stream-binding.md §4）；
+        區網監聽（mode＝hmac）則先做 HMAC 挑戰—回應認證（docs/auth.md），通過才收宣告。"""
+        authed = None
+        if mode == "hmac":
+            authed = await hub_auth.hub_handshake(self, sess, self.first_message_timeout)
+            if authed is None:
+                return None
         async def deny(reason, why):
             self.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=why)
             await sess.reset(reason)
@@ -207,7 +231,10 @@ class Hub:
             manifest = self.ck.check("Manifest", cbor.loads(cmd["payload"]))
         except (cbor.CborError, ValueError) as e:
             return await deny(wire.RESET_REJECTED, "宣告不合契約：%s" % e)
-        if not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
+        if mode == "hmac":
+            if manifest["name"] != authed:
+                return await deny(wire.RESET_SECURITY_ERROR, "宣告的名稱和認證通過的節點不同")
+        elif not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
             return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
         if manifest["node_id"] != sess.peer_node_id:
             return await deny(wire.RESET_SECURITY_ERROR, "宣告的 node_id 和 HELLO 不同")

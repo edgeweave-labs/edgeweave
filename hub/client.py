@@ -17,11 +17,13 @@ class RpcError(Exception):
 
 
 class Client:
-    def __init__(self, name, board, caps=None, token="", node_id=None, boot_id=None):
+    def __init__(self, name, board, caps=None, token="", node_id=None, boot_id=None, key=None):
+        """key：這個節點的 HMAC 金鑰（連區網監聽用）。有 key 就做挑戰—回應認證，宣告裡不放 token。"""
         self.c = contract.load()
         self.T = self.c["topics"]
         self.name, self.board, self.caps = name, board, caps or []
         self.token = token
+        self.key = key
         self.node_id = node_id or ids.node_id_for(name)
         self.boot_id = boot_id or secrets.token_hex(8)       # 每次啟動都不同
         self.sess = None
@@ -42,7 +44,10 @@ class Client:
         reader, writer = await asyncio.open_connection(host, port)
         self.sess = await session.initiate(reader, writer, self.node_id)
         self.hub_id = self.sess.peer_node_id
-        manifest = {"auth": self.token, "name": self.name, "node_id": self.node_id, "boot_id": self.boot_id,
+        if self.key is not None:
+            from hub import auth as hub_auth
+            await hub_auth.client_handshake(self, timeout)
+        manifest = {"auth": "" if self.key is not None else self.token, "name": self.name, "node_id": self.node_id, "boot_id": self.boot_id,
                     "board": self.board, "caps": self.caps}
         mid = self._next()
         fut = asyncio.get_running_loop().create_future()
