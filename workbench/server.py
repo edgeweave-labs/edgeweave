@@ -3,7 +3,7 @@ import asyncio
 import time
 from pathlib import Path
 
-from workbench import design
+from workbench import deployview, design
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -166,4 +166,5 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
         return json_response({"ok": True, "results": results,
                               "note": "預覽：沒有經過 Hub，也不是節點讀回的畫面，不能當驗收證據。"})
 
+    deployview.mount(wb, get, post)       # 裝到裝置（接的是正式場才有用）
     return srv

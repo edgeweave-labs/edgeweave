@@ -76,7 +76,7 @@ bin/weave deploy …                                                       # 見
 ## 對外介面
 
 契約的 `hub.deploy`（`contract/capabilities.toml`）：RPC 的 `to` 是 Hub、`cap` 寫 `deploy`，方法 `nodes`、`versions`、`check`、`deploy`、`rollback`、
-`stop`、`retry`、`set_settings`、`register_node`、`status`。`weave deploy` 與之後工作台的「裝到裝置」呼叫同一組。
+`stop`、`retry`、`set_settings`、`register_node`、`status`、`evidence`（某台裝置上最後一次讀回的畫面 PNG，base64，給工作台顯示）。`versions` 的每個版本多一個 `same_content`（會上線的內容和線上一樣，例如 vibe「回到這一版」產生的新 commit）。`weave deploy` 與之後工作台的「裝到裝置」呼叫同一組。
 被拒絕不是 RPC 錯誤：`ok = false` 加 `code`（`no_such_app`／`bad_version`／`blocked`／`conflict`／`needs_confirm`／`sim_failed`／`no_previous`／`not_deployed`／
 `bad_settings`／`bad_node`）、`message`、`reasons`。權限：除 `nodes`／`versions`／`check`／`status` 外都過「控制輸出」檢查點。
 
@@ -86,8 +86,16 @@ bin/weave deploy …                                                       # 見
 （unit 與設定放它的 `deploy/` ＋ registry，不手放到 `/etc` 或 `~/.config/systemd`），開機自動啟動、當掉自動重啟、狀態目錄納入既有的備份。
 這個 repo 不安裝、不啟動它；那是 SPEC-DEPLOY「做的順序」第 4 步。登記時要決定：固定版本的副本放哪、`--listen-lan` 的位址、金鑰檔、狀態目錄。
 
+## 工作台的「裝到裝置」（第 2 步）
+
+`bin/weave --hub-file <狀態目錄>/hub.json ui` 把工作台接到正式場上（接的是普通模擬場時，「裝到裝置」整組停用並說明原因）。
+工作台只走上面的 hub.deploy：小專案頁與 vibe 頁的「裝到裝置」（選版本、選裝置、不符合與被佔用的原因、取代與權限確認、進度、讀回的畫面）、
+線上狀態（是否和 vibe 現在這一版相同、每台最後更新與讀回、故障標紅與重試、回到上一版、停止）、首頁裝置卡片（跑哪個小專案哪一版、下次醒來）、
+vibe 每個版本卡的捷徑。模擬檢查沒過是 Hub 擋下的，工作台只能「再檢查一次」，不能放行。介面測試見 `tests/test_workbench_deploy.py`，
+驗收截圖在 `workbench/shots/deploy-*.png`（場地：`tests/accept_deploy_ui.py`）。
+
 ## 這一步還沒做
 
-- 工作台的「裝到裝置」（第 2 步）；真機的 `weave device adopt`、韌體更新（第 3 步）；服務登記與常駐（第 4 步）。
+- 真機的 `weave device adopt`、韌體更新（第 3 步）；服務登記與常駐（第 4 步）。
 - 真機：沒有任何一項是在真機上驗證的。深睡的 C 節點是 Linux 版（不真的睡）；Python 模擬節點的睡眠也只是回傳數字。
 - 平台本身的升級（切換固定版本的副本、起不來退回）。

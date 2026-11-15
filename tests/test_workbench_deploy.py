@@ -1,0 +1,455 @@
+"""工作台的「裝到裝置」（SPEC-DEPLOY 第 2 步）：工作台接上正式場 Hub，經 /api/deploy/… 做檢查、上線、回到上一版、停止、重試，
+讀回的畫面從 Hub 的 evidence 方法來；會睡覺的節點、模擬節點與 Linux 版 C 節點的標示；接的不是正式場時整組停用。
+
+裝置都是模擬節點（Python）或 Linux 版 C 節點（build/fw/edgeweave-node-host），不是真機；測試只起自己的 Hub 與行程，
+只聽 127.0.0.1、port 自動分配。
+"""
+import asyncio
+import base64
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import contract
+from hub import deploysrc as SRC
+from tests.support import ROOT, build
+from tests.support_async import HubEnv
+from tests.support_deploy import HOST, C6, EPAPER, SHOW_LUA, SHOW_TOML, TOKEN, FakeWall, ProdEnv, Repo
+from tests.support_fw import FwNode
+from tests.test_workbench import Http
+from workbench import server
+from workbench.core import Workbench
+
+PNG = b"\x89PNG\r\n\x1a\n"
+WOKE_TOML = SHOW_TOML % "napper" + '[needs.z]\nkind = "node.sleep"\ncount = "all"\n'
+WOKE_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local sleeps = weave.need("z")
+for _, c in ipairs(sleeps) do
+  c:on("woke", function(ev)
+    for _, s in ipairs(screens) do
+      s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "%s", tier = "small", color = "black" } } }, 600)
+    end
+  end)
+end
+'''
+
+
+def run(coro):
+    return asyncio.run(asyncio.wait_for(coro, 150))
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        build("build/weave-rt")
+        build("build/libweave_scene.so")
+
+
+class WbProd:
+    """正式場（ProdEnv）＋接在它上面的工作台（Workbench＋HTTP 伺服器）。"""
+
+    def __init__(self, **kw):
+        self.env = ProdEnv(**kw)
+
+    async def __aenter__(self):
+        env = await self.env.__aenter__()
+        info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
+        self.wb = Workbench(info, ROOT / "boards", "attached")
+        await self.wb.start()
+        env.extra_clients.append(self.wb.client)
+        self.srv = server.build(self.wb)
+        await self.srv.start()
+        self.http = Http(self.srv.port)
+        return self
+
+    async def __aexit__(self, *a):
+        await self.srv.stop()
+        await self.wb.stop()
+        await self.env.__aexit__(*a)
+
+    async def until(self, fn, timeout=10.0):
+        end = asyncio.get_running_loop().time() + timeout
+        while True:
+            v = fn()
+            if asyncio.iscoroutine(v):
+                v = await v
+            if v:
+                return v
+            if asyncio.get_running_loop().time() > end:
+                raise AssertionError("等不到條件成立")
+            await asyncio.sleep(0.05)
+
+    async def state(self):
+        return (await self.http.gj("/api/state"))[1]
+
+    async def payload(self, pred, timeout=10.0):
+        """等到工作台目前的狀態（state_payload）符合條件，回傳它。"""
+        box = []
+
+        def ok():
+            p = self.wb.state_payload()
+            if pred(p):
+                box.append(p)
+                return True
+        await self.until(ok, timeout)
+        return box[0]
+
+    def node(self, state, name):
+        return next(n for n in state["nodes"] if n["name"] == name)
+
+
+# ================================================================ Hub 這邊新增的兩件事
+
+class HubSideTests(Base):
+    def test_content_ids_ignore_shots_design_and_vibe_dirs(self):
+        tmp = tempfile.mkdtemp(prefix="edgeweave-ids-", dir="/var/tmp")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        repo = Repo(Path(tmp))
+        a = repo.show_app("x", "one")
+        b = repo.commit("x", "only a shot and a design note", extra={"shots/sim.png": "png-a", "design/note.md": "hi"}, toml=SHOW_TOML % "x", lua=SHOW_LUA % ("one", "one"))
+        c = repo.show_app("x", "two")
+        d = repo.show_app("x", "one")                                   # 內容回到第一版（像 vibe 的「回到這一版」：新 commit、同內容）
+        ids = SRC.content_ids(repo.root, "x", [a, b, c, d, a])
+        self.assertEqual(ids[a], ids[b])
+        self.assertEqual(ids[a], ids[d])
+        self.assertNotEqual(ids[a], ids[c])
+        self.assertEqual(SRC.content_ids(repo.root, "x", ["0" * 40]), {})          # 不存在的 commit：不報錯，只是沒有
+
+    def test_versions_say_which_ones_have_the_same_content_as_online(self):
+        async def go():
+            async with ProdEnv() as env:
+                v1 = env.repo.show_app("a", "one")
+                await env.add_node("e1")
+                self.assertTrue((await env.deploy("a", ["e1"]))["ok"])
+                v2 = env.repo.show_app("a", "two")
+                v3 = env.repo.show_app("a", "one")                      # 回到第一版的內容，但是新 commit
+                r = await env.call("versions", app="a")
+                rows = {x["version"]: x for x in r["versions"]}
+                self.assertEqual((rows[v1]["online"], rows[v1]["same_content"]), (True, True))
+                self.assertEqual((rows[v2]["online"], rows[v2]["same_content"]), (False, False))
+                self.assertEqual((rows[v3]["online"], rows[v3]["same_content"]), (False, True))
+                r0 = await env.call("versions", app="a")                # 沒上線過的小專案：same_content 都是 False
+                env.repo.show_app("b", "x")
+                self.assertTrue(all(not x["same_content"] for x in (await env.call("versions", app="b"))["versions"]))
+        run(go())
+
+    def test_evidence_returns_the_read_back_picture_and_refuses_everything_else(self):
+        async def go():
+            async with ProdEnv() as env:
+                env.repo.show_app("a", "one")
+                await env.add_node("e1")
+                await env.add_node("e2")
+                self.assertTrue((await env.deploy("a", ["e1"]))["ok"])
+                r = await env.call("evidence", app="a", node="e1")
+                spec = contract.load()["capabilities"]["hub.deploy"]["methods"]["evidence"]["result"]
+                self.assertEqual(set(r) - set(spec), set())
+                self.assertTrue(r["ok"], r)
+                png = base64.b64decode(r["png_base64"])
+                self.assertEqual(png[:8], PNG)
+                st = await env.status("a")
+                self.assertEqual(r["sha256"], st["targets"][0]["evidence"]["sha256"])
+                self.assertEqual(png, (env.state_path / st["targets"][0]["evidence"]["png"]).read_bytes())
+                self.assertFalse(r["real_device"])
+                self.assertIn("不是真機", r["note"])
+                for kw, code in ((dict(app="a", node="e2"), "no_evidence"), (dict(app="a", node="nope"), "no_evidence"),
+                                 (dict(app="ghost", node="e1"), "not_deployed")):
+                    r = await env.call("evidence", **kw)
+                    self.assertEqual((r["ok"], r["code"]), (False, code), kw)
+                # 狀態檔被改成指到狀態目錄別的檔案：不能讀
+                env.deployer.data["deployments"]["a"]["evidence"]["e1"]["png"] = "state.json"
+                r = await env.call("evidence", app="a", node="e1")
+                self.assertEqual((r["ok"], r["code"]), (False, "no_evidence"))
+                self.assertNotIn("png_base64", r)
+        run(go())
+
+
+# ================================================================ 工作台
+
+class WorkbenchDeployTests(Base):
+    def test_check_deploy_readback_rollback_stop_retry_through_the_workbench(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                v1 = env.repo.show_app("hello", "one", msg="第一句話")
+                await env.add_node("e1")
+                await env.add_node("c6", C6)
+                await env.add_node("mono", "sim-mono-128x64")
+                s = await t.state()
+                self.assertTrue(s["hub"]["deploy"])
+                self.assertTrue(s["deploy"]["enabled"])
+                self.assertEqual(sorted(n["name"] for n in s["deploy"]["nodes"]), ["c6", "e1", "mono"])
+                self.assertEqual(t.node(s, "e1")["deploy"]["kind"], "sim")
+                self.assertEqual(t.node(s, "e1")["deploy"]["runs"], [])
+                # 版本清單＋線上狀態（還沒上線）
+                st, info = await t.http.gj("/api/deploy/app/hello")
+                self.assertEqual(st, 200)
+                self.assertEqual([x["version"] for x in info["versions"]], [v1])
+                self.assertIsNone(info["deployment"])
+                # 檢查：每台符不符合、原因
+                st, c = await t.http.post("/api/deploy/check", {"app": "hello", "nodes": ["e1"], "sim": False})
+                self.assertEqual(st, 200)
+                self.assertTrue(c["ok"], c)
+                self.assertEqual({n["name"]: n["fits"] for n in c["nodes"]}, {"e1": True, "c6": True, "mono": True})
+                st, c = await t.http.post("/api/deploy/check", {"app": "hello", "nodes": [], "sim": False})
+                self.assertFalse(c["ok"])
+                self.assertTrue(c["reasons"])
+                # 上線
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "hello", "nodes": ["e1"], "wait": 8})
+                self.assertEqual(st, 200)
+                self.assertTrue(r["ok"], r)
+                self.assertEqual((r["deployment"]["state"], r["deployment"]["version"]), ("running", v1))
+                ev = r["deployment"]["targets"][0]["evidence"]
+                # 讀回的畫面：從 Hub 的 evidence 來，就是節點現在的畫面
+                st, png = await t.http.get("/api/deploy/evidence/hello/e1.png?v=" + ev["sha256"])
+                self.assertEqual((st, png[:8]), (200, PNG))
+                self.assertEqual((await env.shot("e1"))["sha256"], ev["sha256"])
+                self.assertEqual((await t.http.get("/api/deploy/evidence/hello/c6.png"))[0], 404)
+                # 裝置卡片：正在跑哪個小專案、哪一版
+                s = await t.payload(lambda x: any(n["name"] == "e1" and n["deploy"] and n["deploy"]["runs"] for n in x["nodes"]))
+                run1 = t.node(s, "e1")["deploy"]["runs"][0]
+                self.assertEqual((run1["app"], run1["version"], run1["subject"], run1["state"]), ("hello", v1, "第一句話", "running"))
+                self.assertEqual(t.node(s, "c6")["deploy"]["runs"], [])
+                # 再改一版、換上去；回到上一版；停止；重試
+                v2 = env.repo.show_app("hello", "two")
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "hello", "nodes": ["e1"], "version": v2, "wait": 8})
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["deployment"]["version"], v2)
+                self.assertEqual(r["deployment"]["previous"], v1[:8])
+                st, rb = await t.http.post("/api/deploy/rollback", {"app": "hello", "wait": 8})
+                self.assertTrue(rb["ok"], rb)
+                self.assertEqual(rb["deployment"]["version"], v1)
+                st, sp = await t.http.post("/api/deploy/stop", {"app": "hello"})
+                self.assertEqual((sp["ok"], sp["deployment"]["state"]), (True, "stopped"))
+                st, rt = await t.http.post("/api/deploy/retry", {"app": "hello", "wait": 8})
+                self.assertTrue(rt["ok"], rt)
+                self.assertEqual(rt["deployment"]["state"], "running")
+                # 不合法的請求
+                self.assertEqual((await t.http.post("/api/deploy/deploy", {"nodes": ["e1"]}))[0], 400)
+                self.assertEqual((await t.http.post("/api/deploy/deploy", {"app": "hello", "nodes": "e1"}))[0], 400)
+                # 狀態變了會用 SSE 的 deploy 事件推出去
+                from workbench.httpd import Stream
+                sse = Stream()
+                t.wb.streams.add(sse)
+                await t.http.post("/api/deploy/stop", {"app": "hello"})
+                got = None
+                for _ in range(80):
+                    try:
+                        ev_, obj = await asyncio.wait_for(sse.q.get(), 0.25)
+                    except asyncio.TimeoutError:
+                        continue
+                    if ev_ == "deploy":
+                        got = obj
+                        break
+                self.assertIsNotNone(got, "沒有收到 deploy 事件")
+                self.assertEqual(got["deployments"][0]["state"], "stopped")
+        run(go())
+
+    def test_refusals_come_back_as_plain_results_conflict_confirm_and_unfit_devices(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                env.repo.show_app("a", "AAA")
+                env.repo.show_app("b", "BBB")
+                await env.add_node("e1")
+                await env.add_node("host", HOST)
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "a", "nodes": ["e1"], "wait": 8})
+                self.assertTrue(r["ok"], r)
+                # 被佔用：要換掉才行；check 也看得到是誰在用
+                st, c = await t.http.post("/api/deploy/check", {"app": "b", "nodes": ["e1"], "sim": False})
+                self.assertFalse(c["ok"])
+                self.assertEqual([(x["node"], x["used_by"]) for x in c["conflicts"]], [("e1", "a")])
+                self.assertEqual(next(n for n in c["nodes"] if n["name"] == "e1")["used_by"], ["a"])
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "b", "nodes": ["e1"], "wait": 8})
+                self.assertEqual((st, r["ok"], r["code"]), (200, False, "conflict"))
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "b", "nodes": ["e1"], "replace": True, "wait": 8})
+                self.assertTrue(r["ok"], r)
+                s = await t.state()
+                self.assertEqual([x["app"] for x in t.node(s, "e1")["deploy"]["runs"]], ["b"])
+                self.assertEqual(next(d for d in s["deploy"]["deployments"] if d["app"] == "a")["state"], "stopped")
+                # 不符合：沒有螢幕的 host 節點，原因是白話
+                st, c = await t.http.post("/api/deploy/check", {"app": "b", "nodes": ["host"], "sim": False})
+                n = next(n for n in c["nodes"] if n["name"] == "host")
+                self.assertFalse(n["fits"])
+                self.assertTrue(n["reasons"])
+                self.assertFalse(c["ok"])
+                # 權限多了一類
+                env.repo.commit("b", "reads the temperature", toml=SHOW_TOML % "b" + '[needs.t]\nkind = "sense.temperature"\ncount = "one"\n',
+                                lua=SHOW_LUA % ("BBB2", "BBB2"))
+                st, c = await t.http.post("/api/deploy/check", {"app": "b", "nodes": ["e1"], "sim": False})
+                self.assertEqual(c["needs_confirm"], ["read"])
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "b", "nodes": ["e1"], "wait": 8})
+                self.assertEqual((r["ok"], r["code"]), (False, "needs_confirm"))
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "b", "nodes": ["e1"], "confirm": ["read"], "wait": 8})
+                self.assertTrue(r["ok"], r)
+        run(go())
+
+    def test_failed_simulation_is_reported_and_blocks(self):
+        async def go():
+            async with WbProd(sim_check=True) as t:
+                env = t.env
+                from tests.support_deploy import REJECT_LUA
+                env.repo.commit("bad", "off screen", toml=SHOW_TOML % "bad", lua=REJECT_LUA)
+                await env.add_node("e1")
+                st, c = await t.http.post("/api/deploy/check", {"app": "bad", "nodes": ["e1"]})
+                self.assertEqual(st, 200)
+                self.assertFalse(c["ok"])
+                self.assertFalse(c["sim_check"]["ok"], c["sim_check"])
+                self.assertTrue(any("模擬" in r for r in c["reasons"]), c["reasons"])
+                st, r = await t.http.post("/api/deploy/deploy", {"app": "bad", "nodes": ["e1"], "wait": 0})
+                self.assertEqual((r["ok"], r["code"]), (False, "sim_failed"))
+                self.assertNotIn("bad", [d["app"] for d in (await t.state())["deploy"]["deployments"]])
+        run(go())
+
+    def test_a_faulted_app_is_visible_with_a_reason_and_retry_is_offered_by_the_hub(self):
+        async def go():
+            async with WbProd(fault_threshold=1) as t:
+                env = t.env
+                from tests.support_deploy import BAD_LUA
+                env.repo.commit("flaky", "breaks later", toml=SHOW_TOML % "flaky", lua=BAD_LUA)
+                await env.add_node("e1")
+                r = (await t.http.post("/api/deploy/deploy", {"app": "flaky", "nodes": ["e1"], "wait": 8}))[1]
+                self.assertTrue(r["ok"], r)
+                await env.tick(61)
+                await t.until(lambda: env.deployer.data["deployments"]["flaky"]["state"] == "faulted")
+                s = await t.payload(lambda x: any(d["state"] == "faulted" for d in (x["deploy"].get("deployments") or [])))
+                d = s["deploy"]["deployments"][0]
+                self.assertEqual(d["state"], "faulted")
+                self.assertIn("boom", json.dumps(d["fault"], ensure_ascii=False))
+                self.assertEqual(t.node(s, "e1")["deploy"]["runs"][0]["state"], "faulted")
+                # 故障時畫面保留最後一張正確的：讀回的圖還拿得到
+                self.assertEqual((await t.http.get("/api/deploy/evidence/flaky/e1.png"))[0], 200)
+        run(go())
+
+    def test_sleeping_device_gets_a_card_with_the_next_wake_and_joins_when_it_wakes(self):
+        async def go():
+            wall = FakeWall()
+            async with WbProd(wall=wall) as t:
+                env = t.env
+                env.repo.commit("napper", "v1", toml=WOKE_TOML, lua=WOKE_LUA % "v1")
+                await env.add_node("e1", EPAPER, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)                       # 醒來一次沒人理，睡著
+                s = await t.payload(lambda x: any(n["name"] == "e1" for n in x["nodes"]))
+                card = t.node(s, "e1")
+                self.assertFalse(card["online"])
+                self.assertTrue(card["deploy"]["sleepy"] and card["deploy"]["asleep"])
+                self.assertEqual(card["deploy"]["link"], "sleeping")
+                r = (await t.http.post("/api/deploy/deploy", {"app": "napper", "nodes": ["e1"], "wait": 0}))[1]
+                self.assertTrue(r["ok"], r)
+                t1 = r["deployment"]["targets"][0]
+                self.assertEqual((t1["state"], t1["asleep"], t1["next_wake_at"]), ("waiting_wake", True, None))
+                self.assertEqual((await t.http.get("/api/deploy/evidence/napper/e1.png"))[0], 404)      # 睡著：讀不到畫面，如實說
+                await env.cycle("e1", "timer", wait=6.0)                            # 醒來、換上、又睡
+                await env.wait_for(lambda: env.deployer.data["deployments"]["napper"]["last_update"].get("e1"))
+                s = await t.payload(lambda x: t.node(x, "e1")["deploy"]["next_wake_at"] == wall() + 600)
+                run1 = t.node(s, "e1")["deploy"]["runs"][0]
+                self.assertEqual(run1["state"], "running")
+                self.assertTrue(t.node(s, "e1")["deploy"]["asleep"])
+                d = next(d for d in s["deploy"]["deployments"] if d["app"] == "napper")
+                self.assertEqual(d["targets"][0]["next_wake_at"], wall() + 600)
+        run(go())
+
+    def test_a_device_the_workbench_never_saw_awake_still_gets_a_card(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                env.repo.commit("napper", "v1", toml=WOKE_TOML, lua=WOKE_LUA % "v1")
+                await env.add_node("e1", EPAPER, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)                       # 醒來一次、睡著：正式場記住它
+                self.assertTrue((await env.deploy("napper", ["e1"], wait=0))["ok"])
+                await t.wb.stop()                                                   # 同名的工作台會互相擠掉，先關第一個
+                info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
+                wb2 = Workbench(info, ROOT / "boards", "attached")                  # 之後才開的工作台：目錄裡沒有它
+                await wb2.start()
+                env.extra_clients.append(wb2.client)
+                try:
+                    self.assertNotIn("e1", wb2.nodes)
+                    card = next(n for n in wb2.nodes_view() if n["name"] == "e1")
+                    self.assertEqual((card["online"], card["screens"], card["mode"]), (False, [], "sim"))
+                    self.assertEqual((card["deploy"]["kind"], card["deploy"]["asleep"]), ("sim", True))
+                    self.assertEqual([c["kind"] for c in card["caps"] if c["kind"] == "display.scene"], ["display.scene"])
+                    self.assertEqual([(x["app"], x["state"]) for x in card["deploy"]["runs"]], [("napper", "waiting_wake")])
+                finally:
+                    await wb2.stop()
+        run(go())
+
+    def test_firmware_host_node_is_labelled_as_not_a_real_device(self):
+        async def go():
+            wall = FakeWall()
+            async with WbProd(wall=wall) as t:
+                env = t.env
+                env.repo.commit("napper", "v1", toml=WOKE_TOML, lua=WOKE_LUA % "v1")
+                n = FwNode("c1", env.hub.port, deep=True, wait_ms=3000, linger_ms=0, token=TOKEN)
+                try:
+                    await n.start()
+                    r1 = await n.read_cycle()
+                    self.assertFalse(r1["answered"], r1)
+                    await env.settle()
+                    self.assertTrue((await env.call("register_node", node="c1", kind="fw-host"))["ok"])
+                    r = (await t.http.post("/api/deploy/deploy", {"app": "napper", "nodes": ["c1"], "wait": 0}))[1]
+                    self.assertTrue(r["ok"], r)
+                    w = await n.cycle("timer", timeout=40)
+                    self.assertTrue(w["answered"], w)
+                    await env.wait_for(lambda: env.deployer.data["deployments"]["napper"]["evidence"].get("c1"))
+                    s = await t.payload(lambda x: any(a["app"] == "napper" and a["targets"][0].get("evidence") for a in x["deploy"]["deployments"]))
+                    card = t.node(s, "c1")
+                    self.assertEqual((card["kind"], card["real_device"]), ("fw-host", False))
+                    self.assertIn("不是真機", card["kind_label"])
+                    ev = next(a for a in s["deploy"]["deployments"] if a["app"] == "napper")["targets"][0]["evidence"]
+                    self.assertFalse(ev["real_device"])
+                    st, png = await t.http.get("/api/deploy/evidence/napper/c1.png?v=" + ev["sha256"])
+                    self.assertEqual((st, png[:8]), (200, PNG))
+                finally:
+                    await n.close()
+        run(go())
+
+
+class NotAProductionHubTests(Base):
+    def test_everything_is_switched_off_with_a_plain_reason_when_the_hub_is_not_production(self):
+        async def go():
+            async with HubEnv(self) as henv:
+                wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, ROOT / "boards")
+                await wb.start()
+                henv.clients.append(wb.client)
+                srv = server.build(wb)
+                await srv.start()
+                try:
+                    http = Http(srv.port)
+                    st, s = await http.gj("/api/state")
+                    self.assertFalse(s["hub"]["deploy"])
+                    self.assertEqual(s["deploy"]["enabled"], False)
+                    self.assertIn("模擬場", s["deploy"]["why"])
+                    st, r = await http.post("/api/deploy/check", {"app": "x", "nodes": ["e1"]})
+                    self.assertEqual(st, 409)
+                    self.assertIn("模擬場", r["error"])
+                    self.assertEqual((await http.post("/api/deploy/deploy", {"app": "x"}))[0], 409)
+                    self.assertEqual((await http.get("/api/deploy/evidence/x/e1.png"))[0], 409)
+                    st, s2 = await http.gj("/api/deploy/state")
+                    self.assertEqual(s2["enabled"], False)
+                finally:
+                    await srv.stop()
+                    await wb.stop()
+        run(go())
+
+
+class FrontEndSourceTests(unittest.TestCase):
+    """瀏覽器那邊的程式至少要語法正確（沒有 node 就略過）；畫面的驗收在 workbench/shots/deploy-*.png。"""
+
+    def test_scripts_parse_and_are_wired_into_the_page(self):
+        static = ROOT / "workbench" / "static"
+        html = (static / "index.html").read_text(encoding="utf-8")
+        self.assertIn('/deploy.js', html)
+        self.assertIn('/deploy.css', html)
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("這台沒有 node")
+        for js in ("deploy.js", "app.js", "vibe.js"):
+            r = subprocess.run([node, "--check", str(static / js)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%s：%s" % (js, r.stderr))
+
+
+if __name__ == "__main__":
+    unittest.main()

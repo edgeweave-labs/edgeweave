@@ -14,6 +14,7 @@ apps/<name>/ 放進狀態目錄（hub/deploystate.py）再跑，之後工作目�
 對外介面是契約的 hub.deploy（RPC 的 to＝Hub、cap＝deploy），由 hub.control 的 extensions 轉進來。
 """
 import asyncio
+import base64
 import json
 import shutil
 import time
@@ -38,7 +39,7 @@ DEFAULT_WAIT = 15.0
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
-READ_ONLY = {"nodes", "versions", "check", "status"}
+READ_ONLY = {"nodes", "versions", "check", "status", "evidence"}
 
 
 def _clean(v):
@@ -797,9 +798,11 @@ class Deployer:
         except SRC.SourceError as e:
             return {"ok": False, "message": str(e), "versions": [], "current": None, "history": [], "dirty": False}
         live = rec["version"] if rec else None
+        cids = await asyncio.to_thread(SRC.content_ids, self.repo, app, [r["version"] for r in rows] + ([live] if live else []))
         for r in rows:
             r["online"] = r["version"] == live
             r["deployed_before"] = bool(rec) and any(h["version"] == r["version"] for h in rec["history"])
+            r["same_content"] = bool(live) and cids.get(r["version"]) is not None and cids.get(r["version"]) == cids.get(live)
         out = {"ok": True, "message": "%s 有 %d 個可上線的版本" % (app, len(rows)), "versions": rows, "dirty": dirty,
                "history": self._distinct_versions(rec)[:self.keep_versions] if rec else []}
         if live:
@@ -922,6 +925,25 @@ class Deployer:
         self.save()
         return {"ok": True, "message": "已把 %s 登記為：%s" % (name, P.KIND_LABELS[kind]), "reasons": [], "conflicts": [],
                 "needs_confirm": []}
+
+    async def m_evidence(self, a):
+        """某個上線的小專案在某台裝置上最後一次讀回的畫面（PNG，base64）。讓工作台不必讀狀態目錄的檔案就能顯示讀回的圖。"""
+        app, node = a["app"], a["node"]
+        rec = self.data["deployments"].get(app)
+        ev = ((rec or {}).get("evidence") or {}).get(node)
+        if rec is None:
+            return self._fail("not_deployed", "%s 沒有上線" % app)
+        if not ev or not ev.get("png"):
+            why = (ev or {}).get("reason") or "還沒有從這台裝置讀回過畫面"
+            return self._fail("no_evidence", why, [why])
+        base = (self.state.path / "evidence").resolve()
+        path = (self.state.path / ev["png"]).resolve()
+        if base not in path.parents or not path.is_file():
+            return self._fail("no_evidence", "讀回的畫面檔不見了", ["讀回的畫面檔不見了"])
+        return {"ok": True, "message": "%s 在 %s 上最後一次讀回的畫面" % (app, node), "reasons": [], "conflicts": [], "needs_confirm": [],
+                "app": app, "node": node, "sha256": ev.get("sha256"), "at": ev.get("at"), "width": ev.get("width"),
+                "height": ev.get("height"), "real_device": bool(ev.get("real_device")), "node_kind": ev.get("node_kind"),
+                "note": ev.get("note") or "", "png_base64": base64.b64encode(path.read_bytes()).decode("ascii")}
 
     async def m_status(self, a):
         apps = [a["app"]] if a.get("app") else sorted(self.data["deployments"])

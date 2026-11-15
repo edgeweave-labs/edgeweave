@@ -1,0 +1,70 @@
+/* 裝到裝置：對話框、線上狀態、裝置卡片上的小專案資訊。沿用 style.css 的色彩（中性近黑＋單一強調色；暖色只給狀態）。 */
+.dp-body { display: flex; flex-direction: column; gap: 8px; }
+.dp-foot { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; position: sticky; bottom: -20px; background: var(--panel); padding: 12px 0 20px; margin-bottom: -20px; border-top: 1px solid var(--line); }
+.dp-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.dp-body select { width: 100%; text-overflow: ellipsis; }
+.dp-fine { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+.dp-warn { color: var(--warn); }
+.dp-bad { color: var(--bad); }
+.dp-notes { display: flex; flex-direction: column; gap: 6px; }
+.dp-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; color: var(--muted); }
+.dp-note svg { margin-top: 4px; }
+.dp-offnote { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; color: var(--muted); margin-top: -6px; }
+.dp-offnote svg { margin-top: 4px; }
+.dp-nodes { display: flex; flex-direction: column; gap: 8px; }
+.dp-node { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-2); cursor: pointer; }
+.dp-node.no { opacity: .72; cursor: default; background: transparent; border-style: dashed; }
+.dp-node input { accent-color: var(--accent); width: 18px; height: 18px; margin-top: 3px; flex: none; }
+.dp-node:has(input:checked) { border-color: var(--accent); }
+.dp-ninfo { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.dp-nhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.dp-line { display: flex; gap: 7px; align-items: flex-start; font-size: 13.5px; flex-wrap: wrap; }
+.dp-line svg { margin-top: 4px; }
+.dp-line > span:not(.pill) { flex: 1 1 0; min-width: 0; }
+.dp-line > .pill { flex: none; }
+.dp-link { color: var(--text); border-bottom: 1px solid var(--line-2); }
+.dp-link:hover { border-bottom-color: var(--accent); }
+.dp-perm { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.chip.dp-new { border-color: var(--warn); color: var(--warn); }
+.dp-steps { display: flex; flex-direction: column; gap: 10px; padding: 6px 0; }
+.dp-step { display: flex; gap: 10px; align-items: flex-start; color: var(--faint); font-size: 14.5px; }
+.dp-step svg { margin-top: 4px; }
+.dp-step.active { color: var(--text); }
+.dp-step.done { color: var(--text); }
+.dp-step.done svg { color: var(--accent); }
+.dp-step.fail { color: var(--bad); }
+.dp-block { display: flex; flex-direction: column; gap: 8px; }
+.dp-bhead { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.dp-block ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14.5px; }
+.dp-result { display: flex; flex-direction: column; gap: 10px; }
+.dp-rhead { display: flex; gap: 8px; align-items: flex-start; }
+.dp-rhead svg { color: var(--accent); margin-top: 4px; }
+.dp-result.bad .dp-rhead svg { color: var(--bad); }
+.dp-targets { display: flex; flex-direction: column; gap: 10px; }
+.dp-target { border: 1px solid var(--line-2); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel-2); min-width: 0; }
+.dp-target.bad { border-color: rgba(255, 111, 96, .55); background: rgba(255, 111, 96, .06); }
+.dp-thead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.dp-shotbox { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-top: 4px; }
+.dp-shot { image-rendering: pixelated; max-width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 4px; background: #fff; cursor: zoom-in; }
+.dp-cap { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dp-panel { display: flex; flex-direction: column; gap: 10px; }
+.dp-phead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.dp-phead h2 { margin: 0; display: flex; gap: 8px; align-items: center; }
+.dp-phead .grow { flex: 1; }
+.dp-vline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dp-same { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13.5px; }
+.dp-same svg { color: var(--accent); }
+.dp-diff { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid rgba(242, 184, 75, .45); border-radius: 10px; font-size: 14px; }
+.dp-diff svg { color: var(--warn); margin-top: 4px; }
+.dp-fault { display: flex; gap: 10px; align-items: flex-start; color: var(--bad); padding: 10px 12px; border: 1px solid rgba(255, 111, 96, .5); border-radius: 10px; background: rgba(255, 111, 96, .07); }
+.dp-fault svg { margin-top: 4px; }
+.dp-err { font-size: 12.5px; overflow-wrap: anywhere; }
+.dp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.dp-node-slot { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .dp-foot .btn { flex: 1; }
+  .dp-shot { max-width: 100%; }
+  .dp-shotbox { flex-direction: column; gap: 6px; }
+}
+.vdnote { margin: -8px 0 14px; }
+.vdnote .dp-offnote { margin-top: 0; }

@@ -19,6 +19,7 @@ from cli import imaging
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import labels, narrate, outline
+from workbench.deployview import DeployView
 from workbench.narrate import Ctx
 
 FRAMES_MAX = 80
@@ -102,6 +103,7 @@ class Workbench:
         self._apps_lock = asyncio.Lock()
         self.replaying = False
         self.board_names = {}
+        self.deploy = DeployView(self)        # 接的是正式場才有用（hub.deploy）；見 workbench/deployview.py
         for b in self._boards():
             self.board_names[b["id"]] = b["name"]
 
@@ -121,6 +123,8 @@ class Workbench:
             self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
         except RpcError:
             self.has_control = False
+        if await self.deploy.refresh():
+            self._spawn(self.deploy.loop())
         self._refresh_nodes()
         if self.has_control:
             await self._refresh_apps()
@@ -326,17 +330,25 @@ class Workbench:
         return {"name": name, "board": info["board"], "board_name": self.board_names.get(info["board"], info["board"]),
                 "mode": "sim" if sim else "real", "online": info["online"], "since": info["since"],
                 "removable": name in self.sims, "screens": screens, "buttons": buttons, "touches": touches,
-                "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None}
+                "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None, **self._deploy_fields(name)}
+
+    def _deploy_fields(self, name):
+        """正式場對這台裝置的描述（種類、睡覺、上面跑哪個小專案）；接的不是正式場就是空的。"""
+        d = self.deploy.node_info(name)
+        if d is None:
+            return {"deploy": None}
+        return {"deploy": d, "kind": d["kind"], "kind_label": d["kind_label"], "real_device": d["real_device"]}
 
     def nodes_view(self):
-        return [self.node_view(n) for n in self.nodes]
+        return [self.node_view(n) for n in self.nodes] + self.deploy.offline_nodes(self.nodes)
 
     def hub_view(self):
         return {"connected": self.connected, "control": self.has_control, "mode": self.mode, "watch": self.watch,
-                "wall0": self.wall0}
+                "wall0": self.wall0, "deploy": self.deploy.enabled}
 
     def state_payload(self):
-        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps}
+        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps,
+                "deploy": self.deploy.payload()}
 
     # ------------------------------------------------------------------ 廣播
 
@@ -437,8 +449,11 @@ class Workbench:
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]
+        if kind.startswith("deploy_") and not replay:
+            self.deploy.poke()
         if kind == "directory" and not replay:
             self._sync_directory(ev)
+            self.deploy.poke()
         if kind == "publish" and ev.get("status") in (None, "ACCEPTED") and ev.get("data") == "value" \
                 and isinstance(ev.get("value"), (int, float)):
             self.values[(ev["name"], ev["cap"])] = ev["value"]

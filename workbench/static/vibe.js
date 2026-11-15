@@ -130,9 +130,11 @@ const Page = {
     this.ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
     this.stopBtn.addEventListener('click', () => act(() => V.vapi('/p/' + encodeURIComponent(name) + '/stop', {}), '已要求停止'));
     const composer = h('div', { class: 'vcomposer' }, this.ta, h('div', { class: 'vrow' }, h('span', { class: 'muted hint' }, 'Enter 送出，Shift+Enter 換行'), h('div', { class: 'grow' }), this.stopBtn, this.send));
-    main.append(this.header, h('div', { class: 'vpage' },
+    this.dnote = h('div', { class: 'vdnote' });            // 「裝到裝置」停用時的白話原因
+    this.dpanel = window.Deploy ? window.Deploy.panel(name, this.deployCtx()) : null;        // 線上狀態
+    main.append(this.header, this.dnote, h('div', { class: 'vpage' },
       h('div', { class: 'vleft card' }, this.chat, composer),
-      h('div', { class: 'vright' }, this.field)));
+      h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.field)));
     this.fn = (k, d) => {
       if (!main.isConnected) { V.listeners.delete(this.fn); return; }
       if (k === 'event' && d.project === name) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 120); }
@@ -151,6 +153,11 @@ const Page = {
     this.connectField('/f/' + encodeURIComponent(this.name));
   },
   onData() {},
+  /* 給「線上狀態」用：現在這一版是哪個 commit、vibe 的版本清單 */
+  deployCtx() {
+    return { vibe: () => this.d, latest: () => { const v = this.d && this.d.versions; return v && v.length ? v[v.length - 1].commit || null : null; },
+      vmap: () => new Map(((this.d && this.d.versions) || []).filter(v => v.commit).map(v => [v.commit, v])) };
+  },
   draw() {
     const { h, icon } = E();
     const d = this.d;
@@ -163,9 +170,12 @@ const Page = {
     document.title = s.title + '｜EdgeWeave 工作台';
     const running = s.status === 'running' || s.status === 'queued';
     this.stopBtn.hidden = !running;
+    const dp = window.Deploy ? window.Deploy.headerButton(this.name, { open: () => ({ vibe: this.d }) }) : null;
+    this.dnote.replaceChildren(...(dp && dp.note ? [dp.note] : []));
+    if (this.dpanel) this.dpanel.sync();
     this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), '首頁'), h('h1', {}, s.title), statusPill(s.status),
       h('span', { class: 'muted hide-m' }, s.summary || ''), h('div', { class: 'grow' }),
-      h('button', { class: 'btn small', disabled: true, title: '還沒開放：「裝到裝置」要等正式場（SPEC-DEPLOY 第 1、2 步）。現在只在模擬場。' }, icon('rocket'), '裝到裝置'),
+      dp ? dp.btn : null,
       h('a', { class: 'btn small ghost', href: '#/apps/' + encodeURIComponent(this.name) }, '看它的紀錄')].filter(Boolean));
     this.ta.placeholder = d.chat.length ? '再說一句，例如：標題改成中文' : '想怎麼做？例如：做一個倒數計時器，放在所有螢幕上';
     const items = this.renderChat(d, running);
@@ -245,6 +255,7 @@ const Page = {
     return h('div', { class: 'card vversion' + (e.ok ? '' : ' bad') },
       h('div', { class: 'vv-top' }, h('div', { class: 'vtitle' }, '第 ' + e.n + ' 版'), e.ok ? null : h('span', { class: 'pill bad' }, '沒成功'),
         cur ? h('span', { class: 'pill accent' }, '現在這一版') : null, h('div', { class: 'grow' }),
+        window.Deploy ? window.Deploy.versionButton(this.name, ((this.d && this.d.versions.find(v => v.n === e.n)) || {}).commit, e.ok, this.d) : null,
         cur ? null : h('button', { class: 'btn small', disabled: this.busy(), onclick: () => act(() => V.vapi('/p/' + encodeURIComponent(this.name) + '/revert', { version: e.n }), '已回到第 ' + e.n + ' 版') }, icon('undo'), '回到這一版')),
       e.thumbs && e.thumbs.length ? thumbsRow(e.thumbs) : h('div', { class: 'muted' }, '這一版沒有讀回畫面'),
       h('div', { class: 'muted vsent' }, '「' + e.sentence + '」' + (e.reverted_from != null ? '（內容和第 ' + e.reverted_from + ' 版一樣）' : '')));

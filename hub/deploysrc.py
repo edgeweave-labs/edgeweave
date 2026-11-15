@@ -91,6 +91,29 @@ def dirty(repo, app):
     return bool(git(repo, "status", "--porcelain", "--", "apps/" + app).strip())
 
 
+def content_ids(repo, app, shas):
+    """每個 commit 裡「會上線的內容」的指紋：{sha: id}。只算 apps/<app>/ 底下會被取出來的檔案（不含 shots／design／fixtures／.vibe），
+    所以只改了縮圖或設計稿的 commit 和上一版算同一個內容；vibe「回到這一版」產生的新 commit 也會和原本那一版算同一個內容。"""
+    import hashlib
+    check_app_name(app)
+    prefix = "apps/%s/" % app
+    out = {}
+    for sha in dict.fromkeys(shas):
+        try:
+            raw = git(repo, "ls-tree", "-r", "-z", sha, "--", "apps/" + app)
+        except SourceError:
+            continue
+        h = hashlib.sha1()
+        for ent in sorted(x for x in raw.split("\0") if x):
+            meta, _, path = ent.partition("\t")
+            rel = path[len(prefix):] if path.startswith(prefix) else path
+            if rel.split("/", 1)[0] in EXCLUDE_DIRS:
+                continue
+            h.update(("%s %s\0" % (rel, meta.split()[2] if len(meta.split()) > 2 else "")).encode("utf-8"))
+        out[sha] = h.hexdigest()
+    return out
+
+
 def app_exists_in_tree(repo, app):
     return (Path(repo) / "apps" / app / "app.toml").exists()
 

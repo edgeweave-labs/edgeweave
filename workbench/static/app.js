@@ -4,7 +4,7 @@
 'use strict';
 
 // ------------------------------------------------------------------ 小工具
-const store = { hub: {}, nodes: [], apps: [], timeline: [], offset: 0, connected: false, boards: null, ready: false };
+const store = { hub: {}, nodes: [], apps: [], timeline: [], offset: 0, connected: false, boards: null, ready: false, deploy: null };
 const TL_MAX = 1500;
 
 function h(tag, attrs, ...kids) {
@@ -150,7 +150,7 @@ function controlsView(node, base = '') {
     root.replaceChildren();
     sensors.clear();
     if (n.mode !== 'sim') {
-      root.append(h('div', { class: 'readonly' }, '真機：只能看，不能從這裡操作'));
+      root.append(h('div', { class: 'readonly' }, (n.kind && n.kind !== 'device' ? n.kind_label : '真機') + '：只能看，不能從這裡操作'));
       return;
     }
     if (!n.online) { root.append(h('div', { class: 'readonly' }, '離線中，沒辦法操作')); return; }
@@ -187,6 +187,7 @@ function controlsView(node, base = '') {
 }
 
 function modePill(n) {
+  if (n.kind && n.kind !== 'sim' && n.kind !== 'device') return h('span', { class: 'pill' }, n.kind === 'fw-host' ? 'Linux 版 C 節點（不是真機）' : n.kind_label);
   return n.mode === 'sim' ? h('span', { class: 'pill' }, '模擬') : h('span', { class: 'pill accent' }, '真機');
 }
 function onlinePill(n) {
@@ -271,7 +272,8 @@ function nodeCard(n) {
   const head = h('div', { class: 'node-head' });
   const body = h('div', {});
   const ctrl = controlsView(n);
-  const card = h('div', { class: 'card node', data: { name: n.name } }, head, body, ctrl.el);
+  const depl = h('div', { class: 'dp-node-slot', hidden: true });       // 正式場：正在跑哪個小專案、哪一版、下次醒來
+  const card = h('div', { class: 'card node', data: { name: n.name } }, head, body, depl, ctrl.el);
   const screens = new Map();
   const open = () => { location.hash = '#/node/' + encodeURIComponent(n.name); };
   const view = {
@@ -281,7 +283,7 @@ function nodeCard(n) {
       head.replaceChildren(h('div', { class: 'grow', onclick: open, role: 'link', tabindex: 0, onkeydown: e => { if (e.key === 'Enter') open(); } },
         h('div', { class: 'title' }, n.name), h('div', { class: 'sub' }, n.board_name)),
         modePill(n), onlinePill(n),
-        n.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': '移除 ' + n.name, title: '移除這個模擬節點', onclick: async () => { if (confirm('移除「' + n.name + '」？')) act(() => api('/api/sim/remove', { name: n.name })); } }, icon('trash')) : null);
+        ...(n.removable ? [h('button', { class: 'btn small ghost danger', 'aria-label': '移除 ' + n.name, title: '移除這個模擬節點', onclick: async () => { if (confirm('移除「' + n.name + '」？')) act(() => api('/api/sim/remove', { name: n.name })); } }, icon('trash'))] : []));
       if (!n.screens.length) {
         body.replaceChildren(h('div', { class: 'hint', style: { justifyContent: 'center', padding: '22px 0' } }, n.caps.map(c => c.kind_zh).join('、') || '沒有能力'));
       }
@@ -303,6 +305,7 @@ function nodeCard(n) {
       }
       for (const [cap, e] of screens) if (!seen.has(cap)) { e.wrap.remove(); screens.delete(cap); }
       ctrl.update(n);
+      if (window.Deploy) window.Deploy.fillNode(depl, n);
     },
   };
   view.update(n);
@@ -488,9 +491,10 @@ const Apps = {
   sync() {
     this.sw.checked = !!store.hub.watch;
     this.sw.disabled = !store.hub.control;
+    const online = window.Deploy && store.hub.deploy ? window.Deploy.appsSection() : null;       // 接正式場：先列線上的
     if (!store.hub.control) { this.list.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, '這個 Hub 沒有開管理介面'), '看得到裝置，但不能從這裡管理小專案。')); return; }
-    if (!store.apps.length) { this.list.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, 'apps/ 裡還沒有小專案'), '用 bin/weave app new <名稱> 建一個。')); return; }
-    this.list.replaceChildren(...store.apps.map(a => h('div', { class: 'card app' },
+    if (!store.apps.length) { this.list.replaceChildren(...[online, store.hub.deploy ? h('div', { class: 'empty' }, h('h3', {}, '這是正式場，只跑已經上線的版本'), '沒有「存檔就重跑」的開發中小專案。要做新的或改舊的，到首頁用一句話開始，再按「裝到裝置」。') : h('div', { class: 'empty' }, h('h3', {}, 'apps/ 裡還沒有小專案'), '用 bin/weave app new <名稱> 建一個。')].filter(Boolean)); return; }
+    this.list.replaceChildren(...[online].filter(Boolean), ...store.apps.map(a => h('div', { class: 'card app' },
       h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/apps/' + encodeURIComponent(a.id) }, a.id), statePill(a)),
         h('div', { class: 'sum' }, a.summary || '（還沒寫說明：在 app.toml 加一行 summary）')),
       h('div', { class: 'acts' }, appButtons(a, true)),
@@ -499,7 +503,7 @@ const Apps = {
         errLine(a),
         a.unused && a.unused.length ? h('div', { class: 'note' }, icon('info'), '有新的能力還沒用上（' + nodesOf(a.unused).join('、') + '），重新啟動才會用到。') : null))));
   },
-  onData(kind) { if (kind === 'apps' || kind === 'hub' || kind === 'hello') this.sync(); },
+  onData(kind) { if (kind === 'apps' || kind === 'hub' || kind === 'hello' || kind === 'deploy') this.sync(); },
 };
 
 const NEED_COUNT = { one: '一個', all: '全部' };
@@ -519,9 +523,12 @@ const App = {
     const d = this.data;
     if (!d) { this.root.append(h('a', { class: 'crumb', href: '#/apps' }, icon('left'), '小專案'), h('div', { class: 'empty', style: { marginTop: '16px' } }, h('h3', {}, '找不到「' + this.id + '」'))); return; }
     const a = d.app;
+    const dp = window.Deploy ? window.Deploy.headerButton(a.id) : null;
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/apps' }, icon('left'), '小專案')),
-      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), '用一句話改它') : null, appButtons(a, true))),
+      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), '用一句話改它') : null, dp && dp.btn, appButtons(a, true))),
+      dp && dp.note,
       h('p', { class: 'muted', style: { margin: '-6px 0 18px' } }, a.summary || ''));
+    if (window.Deploy) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.Deploy.panel(a.id, null).el));
     const err = errLine(a);
     if (err) this.root.append(h('div', { class: 'card panel', style: { marginBottom: '16px' } }, err));
     const needs = h('div', {}, a.needs.map(n => {
@@ -724,7 +731,7 @@ function paintChrome(group) {
   document.querySelectorAll('[data-badge]').forEach(b => { b.hidden = !n; b.textContent = n > 99 ? '99+' : n; });
   const ok = store.connected && store.hub.connected !== false;
   const dot = $('#hubdot'), txt = $('#hubtxt');
-  if (dot) { dot.className = 'dot ' + (ok ? 'on' : 'bad'); txt.textContent = !store.connected ? '重新連線中…' : store.hub.connected === false ? 'Hub 斷線了' : (store.hub.mode === 'attached' ? '已接上現有的 Hub' : 'Hub 運作中'); }
+  if (dot) { dot.className = 'dot ' + (ok ? 'on' : 'bad'); txt.textContent = !store.connected ? '重新連線中…' : store.hub.connected === false ? 'Hub 斷線了' : (store.hub.deploy ? '已接上正式場' : store.hub.mode === 'attached' ? '已接上現有的 Hub' : 'Hub 運作中'); }
 }
 function route() {
   const parts = decodeURIComponent((location.hash || '#/').slice(1)).split('/').filter(Boolean);
@@ -757,15 +764,17 @@ function connect() {
   es.addEventListener('hello', async e => {
     const d = JSON.parse(e.data);
     store.offset = d.now - Date.now() / 1000;
-    store.hub = d.hub; store.nodes = d.nodes; store.apps = d.apps;
+    store.hub = d.hub; store.nodes = d.nodes; store.apps = d.apps; store.deploy = d.deploy;
     await loadTimeline();
     store.connected = true;
     if (!store.ready) { store.ready = true; route(); } else dispatch('hello');
+    if (window.Deploy) window.Deploy.notify();
     if (view) { ['nodes', 'apps', 'timeline'].forEach(k => view.onData && view.onData(k)); }
   });
   es.addEventListener('nodes', e => { const d = JSON.parse(e.data); store.offset = d.now - Date.now() / 1000; store.nodes = d.nodes; dispatch('nodes'); });
   es.addEventListener('apps', e => { store.apps = JSON.parse(e.data).apps; dispatch('apps'); });
   es.addEventListener('hub', e => { store.hub = JSON.parse(e.data); dispatch('hub'); });
+  es.addEventListener('deploy', e => { store.deploy = JSON.parse(e.data); if (window.Deploy) window.Deploy.notify(); dispatch('deploy'); });
   es.addEventListener('timeline', async e => {
     const d = JSON.parse(e.data);
     if (d.reset) await loadTimeline();
