@@ -1,0 +1,169 @@
+"""工作台的 HTTP 介面：把 core.Workbench 變成網址。畫面和事件都是從它來，這裡不碰 Hub。"""
+import asyncio
+import time
+from pathlib import Path
+
+from workbench import design
+from workbench.core import Workbench, WorkbenchError
+from workbench.httpd import HttpError, Response, Server, Stream, json_response
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
+    srv = Server(host, port, allow_hosts, STATIC)
+
+    def wrap(fn):
+        async def inner(req, *a):
+            try:
+                return await fn(req, *a)
+            except WorkbenchError as e:
+                raise HttpError(e.status, str(e)) from None
+        return inner
+
+    def get(pattern):
+        def deco(fn):
+            return srv.route("GET", pattern)(wrap(fn))
+        return deco
+
+    def post(pattern):
+        def deco(fn):
+            return srv.route("POST", pattern)(wrap(fn))
+        return deco
+
+    def png(data):
+        return Response(data, 200, "image/png")
+
+    # ---------------------------------------------------------------- 讀
+
+    @get("/api/state")
+    async def state(req):
+        return json_response(wb.state_payload())
+
+    @get("/api/boards")
+    async def boards(req):
+        return json_response({"boards": design.board_list(wb.boards_dir)})
+
+    @get("/api/timeline")
+    async def timeline(req):
+        return json_response({"items": wb.timeline_view(int(req.arg("limit", "500")))})
+
+    @get(r"/api/event/(\d+)")
+    async def event(req, n):
+        raw = wb.raw_event(int(n))
+        if raw is None:
+            raise HttpError(404, "這筆事件已經不在了")
+        return json_response(raw)
+
+    @get(r"/api/node/([^/]+)")
+    async def node(req, name):
+        d = wb.node_detail(name)
+        if d is None:
+            raise HttpError(404, "沒有這個裝置：%s" % name)
+        return json_response(d)
+
+    @get(r"/api/app/([^/]+)")
+    async def app(req, app_id):
+        d = wb.app_detail(app_id)
+        if d is None:
+            raise HttpError(404, "沒有這個小專案：%s" % app_id)
+        return json_response(d)
+
+    @get(r"/api/screen/([^/]+)/([^/]+)\.png")
+    async def screen_latest(req, node, cap):
+        sc = wb.screens.get((node, cap))
+        if sc is None or sc.last is None:
+            raise HttpError(404, "這個螢幕還沒有讀回過畫面")
+        return png(sc.last.png)
+
+    @get(r"/api/screen/([^/]+)/([^/]+)/(\d+)\.png")
+    async def screen_frame(req, node, cap, i):
+        sc = wb.screens.get((node, cap))
+        f = sc.find(int(i)) if sc else None
+        if f is None:
+            raise HttpError(404, "這一格歷史已經不在了")
+        return Response(f.png, 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
+
+    @get(r"/api/rejected/(\d+)")
+    async def rejected(req, rid):
+        r = wb.rejection(int(rid))
+        if r is None:
+            raise HttpError(404, "這份被拒絕的畫面已經不在了")
+        return json_response({"id": r["id"], "node": r["node"], "app": r["app"], "wall": r["wall"], "error": r["error"],
+                              "info": r["info"], "png": "/api/rejected/%d.png" % r["id"],
+                              "screen": {"width": r["spec"]["width"], "height": r["spec"]["height"]}})
+
+    @get(r"/api/rejected/(\d+)\.png")
+    async def rejected_png(req, rid):
+        r = wb.rejection(int(rid))
+        if r is None:
+            raise HttpError(404, "這份被拒絕的畫面已經不在了")
+        return Response(r["png"], 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
+
+    @get("/api/events")
+    async def events(req):
+        s = Stream()
+        wb.streams.add(s)
+        s.send(wb.state_payload(), "hello")
+        return s
+
+    # ---------------------------------------------------------------- 寫
+
+    @post("/api/inject")
+    async def inject(req):
+        a = req.json()
+        await wb.inject(str(a.get("node")), str(a.get("cap")), a.get("value"))
+        return json_response({"ok": True})
+
+    @post("/api/touch")
+    async def touch(req):
+        a = req.json()
+        try:
+            x, y = int(a["x"]), int(a["y"])
+        except (KeyError, TypeError, ValueError):
+            raise HttpError(400, "要有整數的 x、y") from None
+        await wb.inject(str(a.get("node")), str(a.get("cap")), {"kind": "tap", "x": x, "y": y})
+        return json_response({"ok": True})
+
+    @post("/api/sim/add")
+    async def sim_add(req):
+        a = req.json()
+        name = await wb.add_sim(str(a.get("board")), a.get("name"))
+        return json_response({"ok": True, "name": name})
+
+    @post("/api/sim/remove")
+    async def sim_remove(req):
+        await wb.remove_sim(str(req.json().get("name")))
+        return json_response({"ok": True})
+
+    @post("/api/app")
+    async def app_action(req):
+        a = req.json()
+        await wb.app_action(str(a.get("id")), str(a.get("action")))
+        return json_response({"ok": True})
+
+    @post("/api/watch")
+    async def watch(req):
+        r = await wb.set_watch(bool(req.json().get("on")))
+        return json_response({"ok": True, "on": r["on"]})
+
+    @post("/api/design")
+    async def design_preview(req):
+        a = req.json()
+        scene, err = design.parse_scene(a.get("scene", ""))
+        if err:
+            return json_response({"ok": False, "error": err, "results": []})
+        ids = a.get("boards") or []
+        if not ids:
+            raise HttpError(400, "至少選一塊板子")
+        results = []
+        for b in ids[:8]:
+            try:
+                results.append(design.preview(str(b), scene))
+            except (FileNotFoundError, ValueError) as e:
+                results.append({"board": str(b), "name": str(b), "ok": False, "error": str(e)})
+        return json_response({"ok": True, "results": results,
+                              "note": "預覽：沒有經過 Hub，也不是節點讀回的畫面，不能當驗收證據。"})
+
+    return srv

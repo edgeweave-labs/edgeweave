@@ -168,7 +168,11 @@ class Client:
         if st != M.ACK_ACCEPTED:
             self._rpcs.pop(rid, None)
             raise RpcError("Hub 拒絕了請求：%s" % M.ACK_NAMES[st])
-        rep = await asyncio.wait_for(fut, timeout)
+        try:
+            rep = await asyncio.wait_for(fut, timeout)
+        except BaseException:           # 逾時或被取消：不要把等不到的 future 留在表裡（長時間執行的工作台會一直累積）
+            self._rpcs.pop(rid, None)
+            raise
         if not rep["ok"]:
             raise RpcError(rep.get("error", "unknown"))
         return rep.get("result")

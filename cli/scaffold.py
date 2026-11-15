@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 APP_TOML = '''id = "{name}"
+summary = "（用一句話說明這個小專案做什麼，工作台會顯示它）"
 
 [needs.screen]            # 所有螢幕（沒有螢幕就啟動失敗）
 kind  = "display.scene"

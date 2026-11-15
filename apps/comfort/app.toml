@@ -1,4 +1,5 @@
 id = "comfort"
+summary = "室內舒適度：每個螢幕輪流顯示溫度和濕度，按任何一個按鈕換頁。"
 
 [needs.screen]            # 所有螢幕
 kind  = "display.scene"

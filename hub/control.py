@@ -123,7 +123,7 @@ class HubControl:
     def describe(self, e):
         state = self._state(e)
         item = {"id": e.name, "summary": self._summary(e), "state": state, "wanted": e.wanted,
-                "since": e.started_t, "last_error": e.last_error, "needs": [], "problem": None}
+                "since": e.started_t, "last_error": e.last_error, "needs": [], "problem": None, "unused": []}
         try:
             spec = load_app(e.path)
         except AppError as err:
@@ -140,6 +140,10 @@ class HubControl:
             item["needs"].append({"name": name, "kind": n["kind"], "count": n["count"], "optional": n["optional"],
                                   "bound": bound, "available": avail,
                                   "missing": not avail and not n["optional"]})
+            if state == "running":     # 啟動時綁定就固定了：之後才上線的能力要重啟才會用到
+                new = [a for a in avail if a not in bound]
+                if new and (n["count"] == "all" or not bound):
+                    item["unused"] += new
         if state == "waiting":
             miss = [n["name"] for n in item["needs"] if n["missing"]]
             item["problem"] = "還缺少必要的能力：" + "、".join(miss) if miss else None
@@ -252,20 +256,26 @@ class HubControl:
                 await asyncio.sleep(self.poll)
                 now = time.monotonic()
                 for e in list(self.scan().values()):
-                    if e.lock.locked():
-                        continue
-                    sig = _signature(e.path)
-                    if not (self.watch and e.wanted) or e.sig is None:
-                        e.sig, e.pending = sig, None
-                    elif sig == e.sig:
-                        e.pending = None
-                    elif e.pending is None or e.pending[0] != sig:
-                        e.pending = (sig, now)                 # 剛變動：等它安靜下來
-                    elif now - e.pending[1] >= self.quiet:
-                        old, e.sig, e.pending = e.sig, sig, None
-                        await self._reload(e, sig, old)
+                    try:
+                        await self._watch_one(e, now)
+                    except Exception as err:  # noqa: BLE001  一個 app 出事，監看不能停
+                        self._emit("app_error", e.name, where="hub", msg="監看檔案時出錯：%s: %s" % (type(err).__name__, err))
         except asyncio.CancelledError:
             pass
+
+    async def _watch_one(self, e, now):
+        if e.lock.locked():
+            return
+        sig = _signature(e.path)
+        if not (self.watch and e.wanted) or e.sig is None:
+            e.sig, e.pending = sig, None
+        elif sig == e.sig:
+            e.pending = None
+        elif e.pending is None or e.pending[0] != sig:
+            e.pending = (sig, now)                 # 剛變動：等它安靜下來
+        elif now - e.pending[1] >= self.quiet:
+            old, e.sig, e.pending = e.sig, sig, None
+            await self._reload(e, sig, old)
 
     async def _reload(self, e, sig, old=None):
         old = old or {}

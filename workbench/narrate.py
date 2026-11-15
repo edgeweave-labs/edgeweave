@@ -56,6 +56,14 @@ def reject_sentence(error):
     return "第 %d 個元素%s" % (int(m.group(1)) + 1, labels.rule_zh(m.group(2)))
 
 
+FULL_REJECT_RE = re.compile(r"元素 #(\d+)：([a-z_]+)（[^）]*）")
+
+
+def plain_msg(msg):
+    """app 自己寫的 log 裡如果夾著渲染器的原話（元素 #2：out_of_bounds（…）），換成和時間軸其他地方一致的說法。"""
+    return FULL_REJECT_RE.sub(lambda m: "第 %d 個元素%s" % (int(m.group(1)) + 1, labels.rule_zh(m.group(2))), str(msg))
+
+
 def narrate(ev, ctx):
     name = ev.get("name")
     e = ev["ev"]
@@ -121,16 +129,17 @@ def narrate(ev, ctx):
         tail = ev.get("stderr") or []
         return put("%s 異常結束（結束碼 %s）%s" % (app, code, "：" + tail[-1] if tail else ""), "error")
     if e == "app_log":
-        return put("%s：%s" % (app, ev.get("msg")), "info")
+        return put("%s：%s" % (app, plain_msg(ev.get("msg"))), "info")
     if e == "app_error":
         where = {"load": "載入時", "start": "啟動時", "hub": "和 Hub 溝通時", "stop": "停止時"}.get(ev.get("where"), "")
-        return put("%s %s出錯：%s" % (app, where, ev.get("msg")), "error")
+        return put("%s %s出錯：%s" % (app, where, plain_msg(ev.get("msg"))), "error")
     if e == "app_cap_lost":
         return put("%s 用的能力 %s 消失了（裝置離線？）" % (app, ev.get("cap")), "warn",
                    nodes=[str(ev.get("cap", "")).split("/")[0]])
     if e == "app_control":
         act = {"start": "啟動", "stop": "停止", "restart": "重新啟動"}.get(ev.get("action"), ev.get("action"))
-        return put("%s%s（%s）" % (app, act, ev.get("reason", "")), "info")
+        manual = str(ev.get("reason", "")).startswith("手動")
+        return put("%s%s %s（%s）" % ("你" if manual else "", act, app, ev.get("reason", "")), "info", main=manual)
     if e == "app_reload":
         files = "、".join(ev.get("files") or [])
         return put("偵測到 %s 的檔案有變動（%s），自動重新啟動" % (app, files), "info")

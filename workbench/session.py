@@ -1,0 +1,94 @@
+"""weave ui 的工作階段：沒有執行中的 Hub 就自己起一個（含預設的假板子和示範 app），有就接上去。
+結束時只收掉自己起的東西。"""
+import asyncio
+import os
+import secrets
+import signal
+from pathlib import Path
+
+from cli import hubfile
+from cli.demo import HOST, STANDARD
+from hub.control import HubControl
+from hub.hub import Hub
+from hub.trace import Trace
+from workbench import server
+from workbench.core import Workbench
+
+ROOT = Path(__file__).resolve().parent.parent
+TRACE_KEEP = 20000
+DEMO_VALUES = {("epaper", "temp"): 23.5, ("epaper", "humidity"): 61.0}      # 和 demo 劇本一樣的起始值
+
+
+def is_loopback(host):
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort",), watch=True, seed=True,
+              defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None):
+    """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。"""
+    hub = control = trace = None
+    wrote_hubfile = False
+    wb = srv = None
+    try:
+        try:
+            info = hubfile.read(hub_file)
+            mode = "attached"
+            say("已接上現有的 Hub（%s:%d）。" % (info["host"], info["port"]))
+        except hubfile.NoHub:
+            token = secrets.token_hex(16)
+            trace_path = Path(hub_file).with_name("ui-trace.jsonl")      # 預設就是 out/ui-trace.jsonl
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            trace = Trace(str(trace_path), max_events=TRACE_KEEP)
+            hub = Hub(token, trace=trace)
+            await hub.start()
+            control = HubControl(hub, ROOT / "apps", watch=watch)
+            info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
+            hubfile.write(info, hub_file)
+            wrote_hubfile = True
+            mode = "own"
+            say("沒有執行中的 Hub，已經自己起了一個（127.0.0.1:%d）。" % hub.port)
+
+        wb = Workbench(info, ROOT / "boards", mode)
+        await wb.start()
+        if mode == "own" and defaults:
+            for board, name in list(STANDARD) + [HOST]:
+                await wb.add_sim(board, name)
+            if seed:
+                await wb.seed_values(DEMO_VALUES)
+            for a in apps:
+                try:
+                    await wb.app_action(a, "start")
+                except Exception as e:  # noqa: BLE001
+                    say("小專案 %s 啟動失敗：%s" % (a, e))
+        srv = server.build(wb, host, port, allow_hosts)
+        await srv.start()
+        shown = host if ":" not in host else "[%s]" % host
+        url = "http://%s:%d/" % (shown, srv.port)
+        say("工作台：" + url)
+        if not is_loopback(host):
+            say("注意：沒有登入。只在信任的網路（例如 Tailscale）上開放，不要放到公開網路。")
+        say("Ctrl-C 結束；結束時會收掉這次自己起的 Hub、模擬節點和小專案。")
+        if ready:
+            ready(url, info)
+        stop = stop_event or asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except (NotImplementedError, RuntimeError):
+                pass
+        await stop.wait()
+    finally:
+        if srv is not None:
+            await srv.stop()
+        if wb is not None:
+            await wb.stop()
+        if control is not None:
+            await control.shutdown()
+        if hub is not None:
+            await hub.stop()
+        if trace is not None:
+            trace.close()
+        if wrote_hubfile:
+            hubfile.remove(hub_file)
+    return 0

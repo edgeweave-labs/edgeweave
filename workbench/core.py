@@ -1,0 +1,567 @@
+"""工作台的核心：Hub 的一個客戶端。
+
+只用 Hub 的對外介面：以「工作台」身分連上去（和假節點、CLI 同一條路），
+- 能力池：訂閱目錄；
+- 畫面：呼叫節點的 display.scene.snapshot 讀回（不在這裡另外畫）；
+- 事件：hub.control 的 trace_since（長輪詢）；
+- app：hub.control 的 apps_list／app_start／app_stop／app_restart／watch；
+- 注入：節點的 sim.control.inject（和 `weave press` 同一個呼叫）。
+沒有讀 Hub 的任何內部物件。畫面、時間軸、被拒絕的畫面都存在這裡，由 server.py 轉成 HTTP／SSE。
+"""
+import asyncio
+import io
+import re
+import time
+from collections import OrderedDict, deque
+
+import contract
+from cli import imaging
+from hub.client import Client, RpcError
+from sim.node import SimNode, load_board
+from workbench import labels, narrate, outline
+from workbench.narrate import Ctx
+
+FRAMES_MAX = 80
+TIMELINE_MAX = 4000
+REJECTED_MAX = 200
+SHOWS_MAX = 100
+SENSOR_RANGE = {"sense.temperature": (-20.0, 60.0, 0.5), "sense.humidity": (0.0, 100.0, 1.0),
+                "sense.battery": (0.0, 100.0, 1.0)}
+APP_EVENTS = {"app_start", "app_exit", "app_error", "bind", "bind_failed", "app_control", "app_reload", "watch",
+              "app_cap_lost", "directory", "app_up", "app_down", "node_down", "manifest"}
+NAME_RE = re.compile(r"^[^\s/\\?#%][^/\\?#%\x00-\x1f]{0,31}$")
+
+
+class WorkbenchError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+class Frame:
+    __slots__ = ("i", "wall", "app", "sha", "png")
+
+    def __init__(self, i, wall, app, sha, png):
+        self.i, self.wall, self.app, self.sha, self.png = i, wall, app, sha, png
+
+
+class Screen:
+    def __init__(self, node, cap):
+        self.node, self.cap = node, cap
+        self.frames = []
+        self.seq = 0
+        self.boot = None            # 上一次讀回時節點的開機編號（重開機就重新讀回）
+        self.checked = 0.0          # 最近一次從節點讀回的時間
+        self.ok = True              # 讀回的身分（node_id／boot_id／雜湊）對得上
+
+    def add(self, wall, app, sha, png):
+        if self.frames and self.frames[-1].sha == sha:
+            return None
+        self.seq += 1
+        f = Frame(self.seq, wall, app, sha, png)
+        self.frames.append(f)
+        del self.frames[:-FRAMES_MAX]
+        return f
+
+    @property
+    def last(self):
+        return self.frames[-1] if self.frames else None
+
+    def find(self, i):
+        for f in self.frames:
+            if f.i == i:
+                return f
+        return None
+
+
+class Workbench:
+    def __init__(self, info, boards_dir, hub_label="own"):
+        self.info = info                      # {host, port, token}
+        self.boards_dir = boards_dir
+        self.mode = hub_label                 # own＝自己起的 Hub；attached＝接上現有的
+        self.c = contract.load()
+        self.client = None
+        self.has_control = False
+        self.connected = False
+        self.wall0 = time.time()
+        self.watch = False
+        self.nodes = OrderedDict()            # 名稱 -> {"board", "caps", "online", "node_id"}（離線也留著）
+        self.screens = {}                     # (node, cap) -> Screen
+        self.values = {}                      # (node, cap) -> 最近的感測值
+        self.timeline = deque(maxlen=TIMELINE_MAX)
+        self.rejected = OrderedDict()         # hub_rpc -> 記錄
+        self.pending_shows = OrderedDict()
+        self.shows = {}                       # 顯示者（app 名）-> deque
+        self.apps = []
+        self.sims = {}                        # 我們起的假節點
+        self.streams = set()
+        self._tasks = set()
+        self._snap_locks = {}
+        self._notify_timer = None
+        self._apps_timer = None
+        self._apps_lock = asyncio.Lock()
+        self.replaying = False
+        self.board_names = {}
+        for b in self._boards():
+            self.board_names[b["id"]] = b["name"]
+
+    def _boards(self):
+        from workbench import design
+        return design.board_list(self.boards_dir)
+
+    # ------------------------------------------------------------------ 啟動／結束
+
+    async def start(self):
+        self.client = Client("workbench", "workbench", [], self.info["token"])
+        await self.client.connect(self.info["host"], self.info["port"])
+        await self.client.watch_directory()
+        self.connected = True
+        try:
+            r = await self._hub("info")
+            self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
+        except RpcError:
+            self.has_control = False
+        self._refresh_nodes()
+        if self.has_control:
+            await self._refresh_apps()
+            self._spawn(self._pump())
+        self._spawn(self._resync_loop())
+        self._spawn(self._watch_connection())
+
+    async def stop(self):
+        for t in list(self._tasks):
+            t.cancel()
+        for t in list(self._tasks):
+            try:
+                await t
+            except BaseException:  # noqa: BLE001
+                pass
+        for n in list(self.sims.values()):
+            try:
+                await n.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self.sims.clear()
+        if self.client is not None:
+            try:
+                await self.client.close()
+            except Exception:  # noqa: BLE001
+                pass
+        for s in list(self.streams):
+            s.close()
+
+    def _spawn(self, coro):
+        t = asyncio.ensure_future(coro)
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+        return t
+
+    async def _watch_connection(self):
+        await self.client.closed.wait()
+        self.connected = False
+        self._broadcast("hub", self.hub_view())
+
+    # ------------------------------------------------------------------ 對 Hub 的呼叫
+
+    async def _hub(self, method, timeout=15.0, **args):
+        return await self.client.rpc(self.client.hub_id, "hub", method, args, timeout=timeout)
+
+    def node_id(self, name):
+        n = self.client.find_node(name)
+        return n["node_id"] if n else None
+
+    async def inject(self, node, cap, value):
+        info = self.nodes.get(node)
+        if info is None or not info["online"]:
+            raise WorkbenchError("%s 現在不在線上" % node, 409)
+        if not any(c["kind"] == "sim.control" for c in info["caps"]):
+            raise WorkbenchError("%s 是真機，只能看，不能注入" % node, 409)
+        try:
+            r = await self.client.rpc(info["node_id"], "sim", "inject", {"cap": cap, "value": value})
+        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
+            raise WorkbenchError("注入失敗：%s" % e, 409) from None
+        if not r.get("ok"):
+            raise WorkbenchError("注入失敗：%s" % r.get("error"), 409)
+        return r
+
+    async def app_action(self, app_id, action):
+        if not self.has_control:
+            raise WorkbenchError("這個 Hub 沒有開管理介面，不能啟動或停止小專案", 409)
+        method = {"start": "app_start", "stop": "app_stop", "restart": "app_restart"}.get(action)
+        if method is None:
+            raise WorkbenchError("不認得的動作：%s" % action)
+        r = await self._hub(method, id=app_id)
+        if not r.get("ok"):
+            raise WorkbenchError(r.get("error") or "失敗", 409)
+        await self._refresh_apps()
+        return r
+
+    async def set_watch(self, on):
+        if not self.has_control:
+            raise WorkbenchError("這個 Hub 沒有開管理介面", 409)
+        r = await self._hub("watch", on=bool(on))
+        self.watch = r["on"]
+        self._broadcast("hub", self.hub_view())
+        return r
+
+    # ------------------------------------------------------------------ 假節點的新增與移除
+
+    def suggest_name(self, board_id):
+        from cli.demo import HOST, STANDARD
+        for b, n in list(STANDARD) + [HOST]:
+            if b == board_id and n not in self.nodes:
+                return n
+        base = board_id[:24]
+        name, i = base, 1
+        while name in self.nodes or name in self.sims:
+            i += 1
+            name = "%s-%d" % (base[:20], i)
+        return name
+
+    async def add_sim(self, board_id, name=None):
+        try:
+            board = load_board(board_id)
+        except (FileNotFoundError, ValueError) as e:
+            raise WorkbenchError("沒有這塊板子：%s" % e) from None
+        name = (name or "").strip() or self.suggest_name(board["id"])
+        if not NAME_RE.match(name):
+            raise WorkbenchError("名稱不能空白，不能含 / ? # %，最多 32 個字")
+        if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
+            raise WorkbenchError("已經有一個叫「%s」的裝置了，換個名字" % name, 409)
+        node = SimNode(board["id"], name, self.info["token"])
+        try:
+            await node.connect(self.info["host"], self.info["port"])
+        except (ConnectionError, OSError, asyncio.TimeoutError) as e:
+            raise WorkbenchError("連不上 Hub：%s" % e, 409) from None
+        self.sims[name] = node
+        self._spawn(self._reap_when_closed(name, node))
+        return name
+
+    async def _reap_when_closed(self, name, node):
+        await node.client.closed.wait()
+        if self.sims.get(name) is node:
+            self.sims.pop(name, None)
+
+    async def remove_sim(self, name):
+        node = self.sims.get(name)
+        if node is None:
+            raise WorkbenchError("「%s」不是這個工作台起的模擬節點，不能在這裡移除" % name, 409)
+        await node.close()
+        self.sims.pop(name, None)
+        self.forget(name)
+
+    def forget(self, name):
+        self.nodes.pop(name, None)
+        for k in [k for k in self.screens if k[0] == name]:
+            del self.screens[k]
+        for k in [k for k in self.values if k[0] == name]:
+            del self.values[k]
+        self._notify_nodes()
+
+    async def seed_values(self, values):
+        """示範用：對 epaper 之類有感測器的假節點注入起始值。values: {(node, cap): number}"""
+        for (node, cap), v in values.items():
+            try:
+                await self.inject(node, cap, v)
+            except WorkbenchError:
+                pass
+
+    # ------------------------------------------------------------------ 能力池 → 節點
+
+    def _refresh_nodes(self):
+        d = (self.client.directory or {}).get("nodes", [])
+        seen = set()
+        for n in d:
+            seen.add(n["name"])
+            old = self.nodes.get(n["name"])
+            self.nodes[n["name"]] = {"board": n["board"], "caps": n["caps"], "online": True, "node_id": n["node_id"],
+                                     "boot_id": n["boot_id"], "since": (old or {}).get("since") or time.time()}
+            for c in n["caps"]:
+                if c["kind"] == "display.scene":
+                    self.screens.setdefault((n["name"], c["id"]), Screen(n["name"], c["id"]))
+        for name, info in self.nodes.items():
+            if name not in seen:
+                info["online"] = False
+        self._notify_nodes()
+
+    def cap_kind(self, node, cap):
+        info = self.nodes.get(node)
+        for c in (info or {}).get("caps", []):
+            if c["id"] == cap:
+                return c["kind"]
+        return None
+
+    def cap_label(self, node, cap):
+        info = self.nodes.get(node)
+        for c in (info or {}).get("caps", []):
+            if c["id"] == cap:
+                return c["spec"].get("label")
+        return None
+
+    def node_view(self, name):
+        info = self.nodes[name]
+        screens, buttons, touches, sensors, caps = [], [], [], [], []
+        for c in info["caps"]:
+            kind, spec = c["kind"], c["spec"]
+            caps.append({"id": c["id"], "kind": kind, "kind_zh": labels.kind_zh(kind), "spec_text": labels.spec_zh(kind, spec),
+                         "spec": spec, "data": sorted(c["data"]), "methods": c["methods"]})
+            if kind == "display.scene":
+                sc = self.screens.get((name, c["id"]))
+                last = sc.last if sc else None
+                screens.append({"cap": c["id"], "width": spec["width"], "height": spec["height"],
+                                "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
+                                "spec_text": labels.spec_zh(kind, spec), "ver": last.i if last else 0,
+                                "updated": last.wall if last else None, "app": last.app if last else None,
+                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True})
+            elif kind == "input.button":
+                buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
+            elif kind == "input.touch":
+                touches.append({"cap": c["id"], "width": spec["width"], "height": spec["height"]})
+            elif kind in SENSOR_RANGE:
+                lo, hi, step = SENSOR_RANGE[kind]
+                unit = self.c["capabilities"][kind]["data"]["value"]["unit"]
+                sensors.append({"cap": c["id"], "kind": kind, "label": labels.SENSOR_ZH[kind], "unit": unit,
+                                "min": lo, "max": hi, "step": step, "value": self.values.get((name, c["id"]))})
+        sim = any(c["kind"] == "sim.control" for c in info["caps"])
+        return {"name": name, "board": info["board"], "board_name": self.board_names.get(info["board"], info["board"]),
+                "mode": "sim" if sim else "real", "online": info["online"], "since": info["since"],
+                "removable": name in self.sims, "screens": screens, "buttons": buttons, "touches": touches,
+                "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None}
+
+    def nodes_view(self):
+        return [self.node_view(n) for n in self.nodes]
+
+    def hub_view(self):
+        return {"connected": self.connected, "control": self.has_control, "mode": self.mode, "watch": self.watch,
+                "wall0": self.wall0}
+
+    def state_payload(self):
+        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps}
+
+    # ------------------------------------------------------------------ 廣播
+
+    def _broadcast(self, event, obj):
+        for s in list(self.streams):
+            if s.closed:
+                self.streams.discard(s)
+            else:
+                s.send(obj, event)
+
+    def _notify_nodes(self):
+        if self._notify_timer is not None:
+            return
+        loop = asyncio.get_event_loop()
+
+        def fire():
+            self._notify_timer = None
+            self._broadcast("nodes", {"now": time.time(), "nodes": self.nodes_view()})
+        self._notify_timer = loop.call_later(0.04, fire)
+
+    # ------------------------------------------------------------------ 畫面讀回
+
+    async def snapshot(self, node, cap, app=None, wall=None, show=None):
+        """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。"""
+        lock = self._snap_locks.setdefault((node, cap), asyncio.Lock())
+        async with lock:
+            info = self.nodes.get(node)
+            if info is None or not info["online"]:
+                return None
+            sc = self.screens.setdefault((node, cap), Screen(node, cap))
+            try:
+                s = await self.client.rpc(info["node_id"], cap, "snapshot", {})
+            except (RpcError, asyncio.TimeoutError, ConnectionError):
+                return None
+            sc.checked = time.time()
+            ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
+            ok_id = s["node_id"] == info["node_id"] and s["boot_id"] == info["boot_id"]
+            sc.ok = ok_hash and ok_id
+            buf = io.BytesIO()
+            imaging.to_image(s["width"], s["height"], s["palette"], s["pixels"]).save(buf, "PNG")
+            f = sc.add(wall or time.time(), app, s["sha256"], buf.getvalue())
+            if f is None:
+                f = sc.last
+            if show is not None and f is not None:
+                show["frame"] = f.i
+            self._notify_nodes()
+            return f
+
+    async def _initial_snapshots(self):
+        for (node, cap) in list(self.screens):
+            await self.snapshot(node, cap)
+
+    async def _resync_loop(self):
+        """保險：事件之外，定期把每個螢幕讀回一次（沒有管理介面時就靠它更新）。"""
+        while True:
+            await asyncio.sleep(12 if self.has_control else 1.5)
+            for (node, cap) in list(self.screens):
+                await self.snapshot(node, cap)
+
+    # ------------------------------------------------------------------ 事件
+
+    async def _pump(self):
+        info = await self._hub("info")
+        live_from = info["last"]
+        after, self.replaying = 0, info["last"] > 0
+        if not self.replaying:
+            await self._initial_snapshots()
+        while True:
+            try:
+                r = await self._hub("trace_since", timeout=40.0, after=after, limit=500,
+                                    wait=0.0 if self.replaying else 10.0)
+            except (RpcError, asyncio.TimeoutError, ConnectionError):
+                if self.client.closed.is_set():
+                    return
+                await asyncio.sleep(1)
+                continue
+            evs = r["events"]
+            if not evs and r["first"] > after + 1:
+                after = r["first"] - 1          # 中間的事件已經被丟掉了，從還留著的開始
+                continue
+            batch = []
+            for ev in evs:
+                item = self._ingest(ev, replay=ev["n"] <= live_from)
+                if item is not None:
+                    batch.append(item)
+            if evs:
+                after = evs[-1]["n"]
+            if batch and not self.replaying:
+                self._broadcast("timeline", {"items": [self.public(i) for i in batch]})
+            if self.replaying and after >= live_from:
+                self.replaying = False
+                await self._initial_snapshots()
+                self._broadcast("timeline", {"reset": True})
+
+    def ctx(self):
+        return Ctx(self.wall0, self.cap_kind, self.cap_label)
+
+    def _ingest(self, ev, replay=False):
+        kind = ev["ev"]
+        if kind == "directory" and not replay:
+            self._sync_directory(ev)
+        if kind == "publish" and ev.get("status") in (None, "ACCEPTED") and ev.get("data") == "value" \
+                and isinstance(ev.get("value"), (int, float)):
+            self.values[(ev["name"], ev["cap"])] = ev["value"]
+            self._notify_nodes()
+        self._track_shows(ev, replay)
+        item = narrate.narrate(ev, self.ctx())
+        if item["rejected"] is not None and item["rejected"] not in self.rejected:
+            item["rejected"] = None
+        self.timeline.append(item)
+        if kind in APP_EVENTS and self.has_control:
+            self._schedule_apps()
+        return item
+
+    def _sync_directory(self, ev):
+        """目錄事件和我們自己訂閱到的目錄是兩條路；等訂閱的那份跟上來再更新節點。"""
+        async def go():
+            for _ in range(100):
+                if (self.client.directory or {}).get("rev", -1) >= ev.get("rev", 0):
+                    break
+                await asyncio.sleep(0.02)
+            self._refresh_nodes()
+            for (node, cap), sc in list(self.screens.items()):       # 新上線（或重開機）的節點：讀回它現在的畫面
+                n = self.nodes.get(node)
+                if n and n["online"] and (sc.last is None or sc.boot != n["boot_id"]):
+                    sc.boot = n["boot_id"]
+                    await self.snapshot(node, cap)
+        self._spawn(go())
+
+    def _track_shows(self, ev, replay):
+        kind = ev["ev"]
+        if ev.get("method") != "show":
+            return
+        if kind == "rpc_request" and ev.get("status") == "forwarded":
+            self.pending_shows[ev["hub_rpc"]] = {"scene": (ev.get("args") or {}).get("scene") or {}, "t": ev["t"]}
+            while len(self.pending_shows) > 300:
+                self.pending_shows.popitem(last=False)
+        elif kind == "rpc_reply":
+            p = self.pending_shows.pop(ev.get("hub_rpc"), None)
+            who_name, app = narrate.who(ev.get("caller"))
+            res = ev.get("result") or {}
+            ok = bool(ev.get("ok") and res.get("ok"))
+            wall = self.wall0 + ev["t"]
+            node, cap = ev.get("target"), ev.get("cap")
+            rec = {"wall": wall, "node": node, "cap": cap, "ok": ok, "frame": None, "rejected": None,
+                   "error": None if ok else narrate.reject_sentence(res.get("error") or ev.get("error"))}
+            if not ok and p is not None:
+                spec = self._spec_of(node, cap)
+                if spec is not None:
+                    rid = ev["hub_rpc"]
+                    self.rejected[rid] = {"id": rid, "node": node, "cap": cap, "app": app or who_name, "wall": wall,
+                                          "error": rec["error"], "raw_error": res.get("error"), "scene": p["scene"],
+                                          "spec": spec, "png": None, "info": None}
+                    rec["rejected"] = rid
+                    while len(self.rejected) > REJECTED_MAX:
+                        self.rejected.popitem(last=False)
+            dq = self.shows.setdefault(app or who_name, deque(maxlen=SHOWS_MAX))
+            dq.append(rec)
+            if ok and not replay:
+                self._spawn(self.snapshot(node, cap, app=app or who_name, wall=wall, show=rec))
+
+    def _spec_of(self, node, cap):
+        info = self.nodes.get(node)
+        for c in (info or {}).get("caps", []):
+            if c["id"] == cap and c["kind"] == "display.scene":
+                return c["spec"]
+        return None
+
+    # ------------------------------------------------------------------ 公開的資料形狀
+
+    def public(self, item):
+        """時間軸項目（不含原始事件；展開時另外要）。"""
+        return {k: v for k, v in item.items() if k != "raw"}
+
+    def timeline_view(self, limit=500):
+        items = list(self.timeline)[-limit:]
+        return [self.public(i) for i in items]
+
+    def raw_event(self, n):
+        for i in reversed(self.timeline):
+            if i["n"] == n:
+                return i["raw"]
+        return None
+
+    def rejection(self, rid):
+        r = self.rejected.get(rid)
+        if r is None:
+            return None
+        if r["png"] is None:
+            r["png"], r["info"] = outline.describe(r["spec"], r["scene"])
+        return r
+
+    def node_detail(self, name):
+        if name not in self.nodes:
+            return None
+        v = self.node_view(name)
+        frames = {}
+        for s in v["screens"]:
+            sc = self.screens.get((name, s["cap"]))
+            frames[s["cap"]] = [{"i": f.i, "wall": f.wall, "app": f.app} for f in (sc.frames if sc else [])]
+        return {"node": v, "frames": frames}
+
+    def app_detail(self, app_id):
+        item = next((a for a in self.apps if a["id"] == app_id), None)
+        if item is None:
+            return None
+        logs = [self.public(i) for i in self.timeline
+                if i["app"] == app_id and (i["main"] or i["lvl"] == "error")][-200:]
+        shows = list(self.shows.get(app_id, []))[-60:]
+        return {"app": item, "logs": logs, "shows": shows}
+
+    # ------------------------------------------------------------------ apps
+
+    def _schedule_apps(self):
+        if self._apps_timer is not None:
+            return
+        self._apps_timer = asyncio.get_event_loop().call_later(0.15, lambda: self._spawn(self._refresh_apps()))
+
+    async def _refresh_apps(self):
+        self._apps_timer = None
+        async with self._apps_lock:
+            try:
+                r = await self._hub("apps_list")
+            except (RpcError, asyncio.TimeoutError, ConnectionError):
+                return
+            if r["apps"] != self.apps:
+                self.apps = r["apps"]
+                self._broadcast("apps", {"apps": self.apps})
