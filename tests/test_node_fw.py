@@ -215,6 +215,24 @@ class WakeCycle(unittest.TestCase):
                     await hub.stop()
         run(go())
 
+    def test_c_node_publishes_battery_percent_and_millivolts(self):
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            n = FwNode("batt", hub.port, battery=86.0, battery_mv=4074.0)
+            try:
+                await n.start()
+                await n.wait_in_pool(hub)
+                await demo.settle(hub, quiet=0.4)
+                vals = [(e.get("data"), e["value"]) for e in hub.trace.events
+                        if e["ev"] == "publish" and e.get("name") == "batt" and e.get("status") == "ACCEPTED"]
+                self.assertIn(("value", 86.0), vals)       # 百分比照舊
+                self.assertIn(("voltage", 4074.0), vals)   # 毫伏數給校準用
+            finally:
+                await n.close()
+                await hub.stop()
+        run(go())
+
     def test_button_wake_publishes_the_click_so_apps_can_react(self):
         async def go():
             hub = Hub(TOKEN)

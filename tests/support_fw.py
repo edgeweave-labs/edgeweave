@@ -25,7 +25,8 @@ class FwNode:
     """一個在跑的 C 節點。awake 模式（預設）等同 SimNode；deep 模式一次一次醒來（cycle）。"""
 
     def __init__(self, name, port, *, deep=False, token=TOKEN, key_hex=None, host="127.0.0.1", temp=None, humidity=None,
-                 battery=None, wake="first_boot", wait_ms=None, linger_ms=0, state_dir=None, extra=()):
+                 battery=None, battery_mv=None, wake="first_boot", wait_ms=None, linger_ms=0, state_dir=None,
+                 extra=()):
         self.name, self.port, self.deep = name, port, deep
         self.proc = None
         self.client = SimpleNamespace(node_id=ids.node_id_for(name), close=self._noop)
@@ -39,7 +40,8 @@ class FwNode:
         args += ["--key-hex", key_hex] if key_hex else ["--token", token]
         if deep:
             args.append("--deep")
-        for flag, v in (("--temp", temp), ("--humidity", humidity), ("--battery", battery), ("--wait-ms", wait_ms)):
+        for flag, v in (("--temp", temp), ("--humidity", humidity), ("--battery", battery),
+                        ("--battery-mv", battery_mv), ("--wait-ms", wait_ms)):
             if v is not None:
                 args += [flag, str(v)]
         self.args = args + list(extra)

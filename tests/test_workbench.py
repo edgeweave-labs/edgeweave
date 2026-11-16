@@ -64,6 +64,11 @@ class NarrateTests(unittest.TestCase):
         self.assertFalse(down["main"])
         self.assertEqual(line(ev(3, "publish", name="e", cap="t", data="value", value=23.5, status="ACCEPTED"), ctx)["text"],
                          "e 回報溫度 23.5°C")
+        bctx = Ctx(0, lambda n, c: {"batt": "sense.battery"}[c], lambda n, c: "BAT")
+        self.assertEqual(line(ev(5, "publish", name="e", cap="batt", data="value", value=86.0, status="ACCEPTED"), bctx)["text"],
+                         "e 回報電量 86%")
+        self.assertEqual(line(ev(6, "publish", name="e", cap="batt", data="voltage", value=4074.0, status="ACCEPTED"), bctx)["text"],
+                         "e 回報電量電壓 4074mV")
         self.assertIn("（10, 20）", line(ev(4, "publish", name="c6", cap="touch", data="event", value={"kind": "tap", "x": 10, "y": 20},
                                           status="ACCEPTED"), ctx)["text"])
 

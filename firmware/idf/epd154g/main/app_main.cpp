@@ -258,6 +258,15 @@ int p_put(void *, const char *key, const void *buf, size_t len) {
 }
 
 int p_sensor(void *, int which, double *v) {
+  // ESP-IDF 這段在有工具鏈的機器上編（`bin/weave device build`），和 host 版同一份 node_core 對同一份契約。
+  if (which == NODE_SENSOR_BATTERY_MV) {
+    uint32_t mv = board::battery_millivolts();
+    if (mv == 0) {
+      return -1;
+    }
+    *v = static_cast<double>(mv);
+    return 0;
+  }
   if (which == NODE_SENSOR_BATTERY) {
     uint32_t mv = board::battery_millivolts();
     if (mv == 0) {

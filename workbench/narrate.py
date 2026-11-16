@@ -183,8 +183,11 @@ def _publish(ev, ctx, put):
         return put("%s 的螢幕被%s（%s, %s）" % (node, k, val.get("x"), val.get("y")), "info",
                    main=val.get("kind") == "tap", nodes=[name])
     if kind in labels.SENSOR_ZH:
-        unit = {"sense.temperature": "°C", "sense.humidity": "%", "sense.battery": "%"}[kind]
-        return put("%s 回報%s %s%s" % (node, labels.SENSOR_ZH[kind], _num(val), unit), "info", nodes=[name])
+        data = ev.get("data", "value")
+        unit = {("sense.temperature", "value"): "°C", ("sense.humidity", "value"): "%",
+                ("sense.battery", "value"): "%", ("sense.battery", "voltage"): "mV"}.get((kind, data), "")
+        sub = {"voltage": "電壓"}.get(data, "")
+        return put("%s 回報%s%s %s%s" % (node, labels.SENSOR_ZH[kind], sub, _num(val), unit), "info", nodes=[name])
     return put("%s 發布了數據 %s" % (node, ev.get("data", "")), "info", main=False, nodes=[name])
 
 
