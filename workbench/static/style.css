@@ -229,3 +229,16 @@ select:focus, input:focus, textarea:focus { outline: 2px solid rgba(185, 226, 78
   .sensor input[type=number] { min-width: 0; padding: 5px 6px; }
   .page-head .hide-m { display: none; }
 }
+
+/* 首頁裝置分區：真機／模擬板／服務能力；目前場地跟在標題旁 */
+.sections { display: flex; flex-direction: column; gap: 26px; }
+.sec-title { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 10px; letter-spacing: .02em; }
+.pill.venue { font-weight: 600; color: var(--text); }
+.pill.venue.deploy { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.pill.venue.attached { color: var(--warn); border-color: rgba(242, 184, 75, .4); }
+.svc-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; }
+.card.svc { padding: 10px 14px; gap: 4px; }
+.card.svc.off { opacity: .85; }
+.svc-info { margin-top: 6px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.svc-provides .lab { color: var(--muted); margin-right: 8px; }
+.svc-status { display: flex; align-items: center; gap: 6px; color: var(--warn); font-size: 12.5px; }

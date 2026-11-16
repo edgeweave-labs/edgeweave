@@ -4,11 +4,11 @@
 KIND_ZH = {
     "display.scene": "螢幕", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
     "sense.humidity": "濕度計", "sense.battery": "電量", "actuator.led": "LED", "audio.tone": "蜂鳴器",
-    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "sim.control": "模擬控制",
+    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "usage.ai": "AI 用量", "sim.control": "模擬控制",
 }
 
 KIND_ORDER = ["display.scene", "input.button", "input.touch", "sense.temperature", "sense.humidity",
-              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "sim.control"]
+              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "usage.ai", "sim.control"]
 
 SENSOR_ZH = {"sense.temperature": "溫度", "sense.humidity": "濕度", "sense.battery": "電量"}
 

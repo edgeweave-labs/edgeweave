@@ -197,7 +197,7 @@ function screenMeta(n, s) {
   const bits = [];
   if (s.ver) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, '畫面 '), '更新'));
-    if (s.app) bits.push(h('span', {}, '由 ' + s.app + ' 畫的'));
+    if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
   } else bits.push(h('span', {}, '還沒有畫面'));
   bits.push(h('span', {}, s.refresh === 'slow' ? '電子紙・整頁慢速刷新' : 'LCD・快速刷新'));
   if (s.sleepy) bits.push(h('span', {}, '會睡覺，醒來才更新'));
@@ -312,27 +312,84 @@ function nodeCard(n) {
   return view;
 }
 
+/* 服務能力（沒有螢幕的節點，例如 host）：一列講完「它提供什麼、現在能不能用」，不放螢幕框。 */
+function serviceCard(n) {
+  const head = h('div', { class: 'node-head' });
+  const info = h('div', { class: 'svc-info' });
+  const depl = h('div', { class: 'dp-node-slot', hidden: true });
+  const card = h('div', { class: 'card node svc', data: { name: n.name } }, head, info, depl);
+  const open = () => { location.hash = '#/node/' + encodeURIComponent(n.name); };
+  const view = {
+    el: card,
+    update(n2) {
+      n = n2;
+      const si = IA.serviceInfo(n);
+      card.classList.toggle('off', !n.online);
+      head.replaceChildren(h('div', { class: 'grow', onclick: open, role: 'link', tabindex: 0, onkeydown: e => { if (e.key === 'Enter') open(); } },
+        h('div', { class: 'title' }, n.name), h('div', { class: 'sub' }, n.board_name)),
+        modePill(n), onlinePill(n),
+        ...(n.removable ? [h('button', { class: 'btn small ghost danger', 'aria-label': '移除 ' + n.name, title: '移除這個模擬節點', onclick: async () => { if (confirm('移除「' + n.name + '」？')) act(() => api('/api/sim/remove', { name: n.name })); } }, icon('trash'))] : []));
+      info.replaceChildren(...[h('div', { class: 'svc-provides' }, h('span', { class: 'lab' }, '提供'), si.provides),
+        n.online ? null : h('div', { class: 'svc-status' }, icon('info'), si.status)].filter(Boolean));
+      if (window.Deploy) window.Deploy.fillNode(depl, n);
+    },
+  };
+  view.update(n);
+  return view;
+}
+
 const Devices = {
   title: '裝置',
   render(main) {
-    this.cards = new Map();
-    this.grid = h('div', { class: 'grid' });
+    this.cards = new Map();         // 節點名稱 -> {kind: 'service'|'board', view}
+    this.secs = new Map();          // 分區 key -> {el, title, grid}
+    this.venueEl = h('span', { class: 'pill venue', id: 'venue' });
+    this.wrap = h('div', { class: 'sections' });
     if (window.Vibe) main.append(window.Vibe.home());       // 首頁最上面：想做什麼？＋最近的小專案
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, '裝置'), h('div', { class: 'grow' }),
-      h('button', { class: 'btn primary', onclick: addBoardDialog }, icon('plus'), '加一塊板子')), this.grid);
+    main.append(h('div', { class: 'page-head' }, h('h1', {}, '裝置'), this.venueEl, h('div', { class: 'grow' }),
+      h('button', { class: 'btn primary', onclick: addBoardDialog }, icon('plus'), '加一塊板子')), this.wrap);
     this.empty = h('div', { class: 'empty' }, h('h3', {}, '還沒有裝置'), '按右上角「加一塊板子」起一個模擬節點，或用 bin/weave sim 接一個進來。');
+    this.paintVenue();
     this.sync();
+  },
+  paintVenue() {
+    const v = IA.venue(store.hub);
+    this.venueEl.className = 'pill venue ' + v.key;
+    this.venueEl.textContent = v.text;
+  },
+  section(key, title) {
+    let s = this.secs.get(key);
+    if (!s) {
+      s = { title: h('h2', { class: 'sec-title' }), grid: h('div', { class: 'grid' + (key === 'service' ? ' svc-grid' : '') }) };
+      s.el = h('section', { class: 'dev-sec', data: { sec: key } }, s.title, s.grid);
+      this.secs.set(key, s);
+    }
+    return s;
   },
   sync() {
     const names = store.nodes.map(n => n.name);
-    for (const [name, c] of this.cards) if (!names.includes(name)) { c.el.remove(); this.cards.delete(name); }
-    for (const n of store.nodes) {
-      let c = this.cards.get(n.name);
-      if (!c) { c = nodeCard(n); this.cards.set(n.name, c); this.grid.append(c.el); } else c.update(n);
+    for (const [name, c] of this.cards) if (!names.includes(name)) { c.view.el.remove(); this.cards.delete(name); }
+    const secs = IA.sections(store.nodes);
+    for (const sec of secs) {
+      const want = sec.key === 'service' ? 'service' : 'board';
+      const s = this.section(sec.key);
+      s.title.textContent = sec.label;
+      const els = sec.nodes.map(n => {
+        let c = this.cards.get(n.name);
+        if (c && c.kind !== want) { c.view.el.remove(); c = null; }       // 分類換了（有了螢幕、或模擬變真機）：換成對的卡片
+        if (!c) { c = { kind: want, view: want === 'service' ? serviceCard(n) : nodeCard(n) }; this.cards.set(n.name, c); } else c.view.update(n);
+        return c.view.el;
+      });
+      if (els.length !== s.grid.children.length || els.some((e, i) => s.grid.children[i] !== e)) s.grid.replaceChildren(...els);
     }
-    if (!store.nodes.length) { if (!this.empty.isConnected) this.grid.after(this.empty); } else this.empty.remove();
+    const sectionEls = secs.map(sec => this.secs.get(sec.key).el);
+    if (sectionEls.length !== this.wrap.children.length || sectionEls.some((e, i) => this.wrap.children[i] !== e)) this.wrap.replaceChildren(...sectionEls);
+    if (!store.nodes.length) { if (!this.empty.isConnected) this.wrap.after(this.empty); } else this.empty.remove();
   },
-  onData(kind) { if (kind === 'nodes' || kind === 'hello') this.sync(); },
+  onData(kind) {
+    if (kind === 'hub' || kind === 'hello' || kind === 'deploy') this.paintVenue();
+    if (kind === 'nodes' || kind === 'hello') this.sync();
+  },
 };
 
 function sensorText(n, c) {
@@ -463,12 +520,12 @@ function appButtons(a, small) {
     h('button', { class: cls, onclick: doit('restart') }, icon('restart'), '重新啟動'),
   ];
 }
-const KIND_ZH = { 'display.scene': '螢幕', 'input.button': '按鈕', 'input.touch': '觸控', 'sense.temperature': '溫度計', 'sense.humidity': '濕度計', 'sense.battery': '電量', 'actuator.led': 'LED', 'audio.tone': '蜂鳴器', 'raster.text': '中文點陣化', 'ai.llm': 'AI 語言模型', 'net.http': '網路代理' };
+const KIND_ZH = { 'display.scene': '螢幕', 'input.button': '按鈕', 'input.touch': '觸控', 'sense.temperature': '溫度計', 'sense.humidity': '濕度計', 'sense.battery': '電量', 'actuator.led': 'LED', 'audio.tone': '蜂鳴器', 'raster.text': '中文點陣化', 'ai.llm': 'AI 語言模型', 'net.http': '網路代理', 'usage.ai': 'AI 用量' };
 const nodesOf = list => [...new Set(list.map(x => x.split('/')[0]))];
 function boundChips(a) {
   const used = a.needs.filter(n => n.bound.length);
   if (!used.length) return h('span', { class: 'muted' }, a.state === 'running' ? '還沒綁到任何裝置' : '停止時沒有綁定');
-  return h('div', { class: 'chips' }, used.map(n => h('span', { class: 'chip' }, (KIND_ZH[n.kind] || n.kind) + '：' + nodesOf(n.bound).join('、'))));
+  return h('div', { class: 'chips' }, used.map(n => h('span', { class: 'chip' }, n.kind === 'display.scene' ? IA.drawing(nodesOf(n.bound)) : (KIND_ZH[n.kind] || n.kind) + '：' + nodesOf(n.bound).join('、'))));
 }
 function errLine(a) {
   if (a.problem && a.state !== 'waiting') return h('div', { class: 'err' }, icon('alert'), a.problem);
