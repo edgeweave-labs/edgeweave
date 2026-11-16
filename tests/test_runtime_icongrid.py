@@ -84,6 +84,18 @@ class IconGridTests(RuntimeCase):
         self.assertEqual(len(rects), 3)
         self.assertLessEqual(len(scene["elements"]), spec["max_elements"])
 
+    def test_separator_encodes_the_worst_level(self):
+        def sep_color(rows):
+            ((spec, raw),) = self.run_layout([SPEC_E], "weave.layout.icon_grid(s.spec, { title = 'AI', rows = %s })"
+                                             % self.rows_lua(rows))
+            bars = [e for e in raw["elements"] if e["kind"] == "rect" and e["w"] > 10]
+            self.assertEqual(len(bars), 1)
+            return bars[0]["color"]
+        ok_rows = [dict(ROWS16[6], level="ok"), dict(ROWS16[7], level="ok")]
+        self.assertEqual(sep_color(ok_rows), "black")                       # 都還好：黑
+        self.assertEqual(sep_color([dict(ROWS16[1], level="warn")]), "yellow")   # 有快用完的：黃
+        self.assertEqual(sep_color(ROWS16), "red")                                 # 有用光的：紅
+
     def test_empty_rows_do_not_emit_a_forest_of_dividers(self):
         ((spec, raw),) = self.run_layout([SPEC_E], "weave.layout.icon_grid(s.spec, { title = 'AI', rows = {} })")
         divs = [e for e in raw["elements"] if e["kind"] == "rect" and e["w"] == 1]

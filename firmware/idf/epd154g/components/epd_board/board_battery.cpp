@@ -73,8 +73,12 @@ uint8_t battery_percent(uint32_t millivolts) {
   // Deliberately crude: this drives a coarse warning threshold and a glanceable
   // readout, not a fuel gauge, and a real discharge curve would need
   // per-cell characterisation this project has not done.
+  //
+  // kFullMv 校準紀錄（2026-11-16，真機）：長期插電的兩次醒來讀到 4078／4086 mV
+  // 且不再往上爬——這顆板子的充電路徑最高就到 ~4.08V（不是 4.2V），所以滿電
+  // 定在 4070：充滿顯示 100%，不再卡在 86%。沒有三用電表，有表的人請重驗。
   constexpr uint32_t kEmptyMv = 3300;
-  constexpr uint32_t kFullMv = 4200;
+  constexpr uint32_t kFullMv = 4070;
   if (millivolts <= kEmptyMv) {
     return 0;
   }

@@ -83,15 +83,16 @@ class Plans(Tmp):
         meta = device.finish_backup(a, b, 0x800000)
         return a, meta
 
-    def test_backup_plan_reads_twice_and_never_hard_resets(self):
+    def test_backup_plan_reads_twice_then_reboots_without_buttons(self):
         steps, first = device.backup_plan("epd154g", "/dev/ttyACM0", self.dir)
         cmds = [c for _, c in steps if c]
-        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "read_flash", "read_flash"])
-        for c in cmds:
-            self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 這塊板子 hard reset 會斷電
+        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "read_flash", "read_flash", "chip_id"])
+        for c in cmds[:-1]:
+            self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 中間步驟不斷電
             self.assertEqual(c[:3], ["python", "-m", "esptool"])
             self.assertNotIn("write_flash", c)                                      # 備份只讀
             self.assertNotIn("erase_flash", c)
+        self.assertEqual(cmds[-1][cmds[-1].index("--after") + 1], "hard_reset")   # 最後重開機回 app（已驗不斷電）
 
     def test_finish_backup_checks_size_identity_and_partition_table(self):
         a, meta = self.verified_backup()
@@ -165,8 +166,9 @@ class CliSafety(Tmp):
                 rc, m, _ = self.run_cli("device", cmd, "epd154g", *extra)
             m.assert_not_called()
 
-    def test_execute_needs_a_port_and_is_refused_when_conditions_are_not_met(self):
-        rc, m, _ = self.run_cli("device", "backup", "epd154g", "--execute", "--out", str(self.dir))
+    def test_execute_waits_for_the_board_and_refuses_without_touching_anything(self):
+        with mock.patch.object(device, "wait_and_enter_download", side_effect=device.DeviceError("沒板子")):
+            rc, m, _ = self.run_cli("device", "backup", "epd154g", "--execute", "--out", str(self.dir))
         self.assertNotEqual(rc, 0)
         m.assert_not_called()
         with mock.patch.object(device, "build_dir", return_value=self.dir):
@@ -184,3 +186,53 @@ class CliSafety(Tmp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoButtonFlow(unittest.TestCase):
+    def test_pick_port_prefers_the_matching_serial(self):
+        ports = [{"path": "/dev/ttyACM0",
+                  "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:08-if00"},
+                 {"path": "/dev/ttyUSB0", "by_id": "usb-Silicon_Labs_CP2102_00:11:22-if00-port0"}]
+        self.assertEqual(device.pick_port(ports, "70:04:1d"), "/dev/ttyACM0")
+
+    def test_pick_port_needs_disambiguation_when_several_match(self):
+        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-X_02:00:5E:00:01:0A-if00"},
+                 {"path": "/dev/ttyACM1", "by_id": "usb-Y_02:00:5e:00:01:07-if00"}]
+        with self.assertRaises(device.DeviceError):
+            device.pick_port(ports, "70:04:1d")
+
+    def test_pick_port_rejects_unknown_boards(self):
+        with self.assertRaises(device.DeviceError):
+            device.pick_port([{"path": "/dev/ttyACM0", "by_id": "usb-Other_00:11:22-if00"}], "70:04:1d")
+
+    def test_pick_port_returns_none_when_nothing_is_plugged(self):
+        self.assertIsNone(device.pick_port([], "70:04:1d"))
+
+    def test_wait_gives_up_after_the_timeout(self):
+        with mock.patch.object(device, "list_ports", return_value=[]):
+            with self.assertRaises(device.DeviceError):
+                device.wait_and_enter_download({"chip": "esp32s3"}, None, "70:04:1d", 0, "/tmp/x.log",
+                                               lambda m: None, poll_s=0)
+
+    def test_wait_retries_after_the_device_falls_asleep(self):
+        seen = {"n": 0}
+
+        def fake_ports():
+            seen["n"] += 1
+            return [] if seen["n"] < 3 else [{"path": "/dev/ttyACM0",
+                                              "by_id": "usb-Espressif_02:00:5E:00:01:08-if00"}]
+
+        with mock.patch.object(device, "list_ports", side_effect=fake_ports), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:03"):
+            got = device.wait_and_enter_download({"chip": "esp32s3"}, None, "70:04:1d", 30, "/tmp/x.log",
+                                                 lambda m: None, poll_s=0)
+        self.assertEqual(got, "/dev/ttyACM0")
+        self.assertGreaterEqual(seen["n"], 3)
+
+    def test_wrong_board_is_refused_not_flashed(self):
+        with mock.patch.object(device, "list_ports",
+                               return_value=[{"path": "/dev/ttyACM0", "by_id": "usb-X_00:11:22-if00"}]), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="aa:bb:cc:00:11:22"):
+            with self.assertRaises(device.DeviceError):
+                device.wait_and_enter_download({"chip": "esp32s3"}, None, "70:04:1d", 30, "/tmp/x.log",
+                                               lambda m: None, poll_s=0)

@@ -40,7 +40,7 @@ BorrowLink 的引用方式：把 `deps/borrowlink` submodule 指到本機的 `~/
 
 - 分區表：`nvs`、`phy_init`、`otadata`、`factory`、`ota_0`、`ota_1`（8MB flash）。節點韌體先放 factory。OTA 更新不在 P3（Molt 是私有 repo，這台主機讀不到；之後再接）。
 - 節點韌體要有「安全模式」：開機時按住 BOOT 鍵就不睡覺、不跑一般流程，只開序列埠等待，確保任何時候都能重新燒錄。
-- 未來方向（owner 2026-11-16）：相容層韌體自己要會走 USB 更新協議——跑著的節點直接收新韌體寫 flash，不靠 esptool＋按鍵進下載模式。Molt OTA 接進來之前先有這個，之後兩條路並存。
+- 免按鍵已驗證（owner 2026-11-16 同日驗證不需另做 USB 更新協議）：`bin/weave device` 會等板子醒來出現序列埠、用 esptool 標準 RTS/DTR 自動 reset 進下載模式、燒完 hard reset 自己重開機——全程不用碰板子，BOOT＋RESET 只留給變磚救援。驗證紀錄：第一次燒完 hard reset 不斷電直接開機（之前以為會斷電是誤判）；自動進下載在真機連續成功（備份時一次、sync 測試一次）。
 
 ## A 段：不需要硬體（現在做）
 

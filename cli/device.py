@@ -255,10 +255,79 @@ def list_ports():
     return found
 
 
+# ---------------------------------------------------------------- 免按鍵接線：等醒來＋自動進下載模式
+#
+# 實測（2026-11-16，真機）：這塊板子平常在深睡USB 不會出現；醒來約 15–30 分鐘一次、
+# USB 出現約半分鐘。esptool 的標準 RTS/DTR 自動 reset 在它身上有效：醒著時連上
+# 就直接進 ROM 下載模式不用按 BOOT／RESET。所以以後燒錄／備份一律走這條路，
+# BOOT＋RESET 只留給變磚救援。燒完用 --after hard_reset 重開機（不斷電已驗證）。
+
+def pick_port(ports, mac_prefix):
+    """從 list_ports() 的結果挑板子：by_id 含 MAC 前綴的優先；完全沒有序號資訊且只有一個埠時用那個。
+    回傳路徑；一個都沒有回傳 None；多個對不上就丟 DeviceError（要 --port 指明）。"""
+    norm = mac_prefix.lower().replace(":", "")
+    matched = [p["path"] for p in ports
+               if norm in (p.get("by_id") or "").lower().replace(":", "")]
+    if len(matched) == 1:
+        return matched[0]
+    if matched:
+        raise DeviceError("看到多個像這塊板的序列埠（%s），請用 --port 指明是哪一個" % "、".join(matched))
+    with_id = [p["path"] for p in ports if p.get("by_id")]
+    if len(ports) == 1 and not with_id:
+        return ports[0]["path"]                    # 沒有任何序號資訊：只有一個埠就用它（身分後面 chip_id 會再驗）
+    if with_id:
+        raise DeviceError("看到的序列埠都不是這塊板（要找 MAC 前綴 %s）：%s" %
+                          (mac_prefix, "、".join(with_id)))
+    return None
+
+
+def read_mac_via_esptool(info, port, log_path):
+    """chip_id 讀一次：成功回傳 MAC（順便證明已在下載模式）；連不上回傳 None。唯讀不寫 flash。"""
+    r = idf_run(esptool(info, port, "chip_id"), Path.cwd(), log_path, timeout=120)
+    if r != 0:
+        return None
+    ms = re.findall(r"MAC: ([0-9a-fA-F:]{17})", Path(log_path).read_text(errors="replace"))
+    return ms[-1].lower() if ms else None
+
+
+def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, poll_s=2.0):
+    """等到板子出現（深睡時 USB 不在；醒來約 15–30 分鐘一次）並自動進下載模式，全程不用按鍵。
+    want 是 --port 指定的路徑（可省略自動找）；回傳可用的序列埠。等不到就丟 DeviceError。"""
+    deadline = time.monotonic() + max(0, timeout_s)
+    tried, last_say = set(), 0.0
+    while True:
+        ports = list_ports()
+        present = {p["path"] for p in ports}
+        tried.intersection_update(present)        # 消失過的埠（睡著了）下次出現再試
+        cand = None
+        if want:
+            if want in present:
+                cand = want
+        else:
+            cand = pick_port(ports, mac_prefix)
+        if cand is not None and cand not in tried:
+            say("看到序列埠 %s，試著連進下載模式…" % cand)
+            mac = read_mac_via_esptool(info, cand, log_path)
+            if mac is not None and mac.startswith(mac_prefix.lower()):
+                say("已在下載模式（MAC %s）" % mac)
+                return cand
+            if mac is not None:
+                raise DeviceError("抓到的是別的板子（MAC %s，前綴不是 %s），不敢動：換 --port 指明" % (mac, mac_prefix))
+            tried.add(cand)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
+        now = time.monotonic()
+        if now >= deadline:
+            raise DeviceError("等了 %.0f 秒沒看到板子：USB 線接著嗎（充電線不行要有傳輸）？板子在深睡約 15–30 分鐘醒一次" % timeout_s)
+        if now - last_say >= 120:
+            say("等板子醒來出現序列埠…（深睡中 USB 不會出現）")
+            last_say = now
+        time.sleep(min(poll_s, max(0, deadline - now)) or 0.1)
+
+
 # ---------------------------------------------------------------- 真機操作的計畫
 
 def esptool(info, port, *rest, after="no_reset"):
-    """esptool 4.13（ESP-IDF 5.5 內附）的寫法：底線。--after no_reset：這塊板子 esptool 預設結尾的 hard reset 會讓它斷電（需要人按 PWR）。"""
+    """esptool 4.13（ESP-IDF 5.5 內附）的寫法：底線。--after 預設 no_reset（中間步驟不斷電）；
+    最後一步用 hard_reset 重開機進新韌體（2026-11-16 真機驗證過：不斷電、自己開機連回 Hub）。"""
     return ["python", "-m", "esptool", "--chip", info["chip"], "--port", port, "--before", "default_reset", "--after", after] + list(rest)
 
 
@@ -282,6 +351,8 @@ def backup_plan(key, port, out_dir):
         ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
         ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
         ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
+        ("重開機回到 app（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
+         esptool(info, port, "chip_id", after="hard_reset")),
     ]
     return steps, a
 
@@ -324,6 +395,8 @@ def flash_plan(key, port, backup):
         ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
          esptool(info, port, "write_flash", "@flash_args")),
         ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
+        ("重開機進新韌體（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
+         esptool(info, port, "chip_id", after="hard_reset")),
     ]
     return steps, extra, problems
 
@@ -340,6 +413,8 @@ def restore_plan(key, port, backup):
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
+        ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
+         esptool(info, port, "chip_id", after="hard_reset")),
     ]
     return steps, extra, problems
 
@@ -404,7 +479,8 @@ def add_parser(sub):
                     ("restore", "用備份還原")):
         q = mk(name, h)
         q.add_argument("board", help="板子（epd154g）")
-        q.add_argument("--port", default=None, help="序列埠（--execute 時必填）")
+        q.add_argument("--port", default=None, help="序列埠（可省略：自動等板子醒來出現再挑）")
+        q.add_argument("--wait", type=int, default=1800, help="等板子醒來出現序列埠最多幾秒（深睡約 15–30 分鐘醒一次；0＝不等）")
         q.add_argument("--execute", action="store_true", help="真的執行；不加只印計畫")
         if name != "backup":
             q.add_argument("--backup", required=True, help="已驗證的備份檔（旁邊要有 .json）")
@@ -449,17 +525,19 @@ def run(a):
             return rep.finish()
         key, info = board_info(a.board)
         port = a.port or "<PORT>"
-        if a.execute and not a.port:
-            return die("--execute 要指定 --port", rep.as_json)
+
+        def plan_with(planned_port):
+            if a.dev_cmd == "backup":
+                s, first = backup_plan(key, planned_port, a.out)
+                return s, {}, [], first
+            if a.dev_cmd == "flash":
+                s, extra, problems = flash_plan(key, planned_port, a.backup)
+                return s, extra, problems, None
+            s, extra, problems = restore_plan(key, planned_port, a.backup)
+            return s, extra, problems, None
         problems = []
-        if a.dev_cmd == "backup":
-            steps, first = backup_plan(key, port, a.out)
-        elif a.dev_cmd == "flash":
-            steps, extra, problems = flash_plan(key, port, a.backup)
-            rep.data.update(extra)
-        else:
-            steps, extra, problems = restore_plan(key, port, a.backup)
-            rep.data.update(extra)
+        steps, extra, problems, first = plan_with(port)
+        rep.data.update(extra)
         rep.say(("執行" if a.execute else "計畫（沒有執行；加 --execute 才會做）") + "：%s %s" % (a.dev_cmd, key))
         for i, (title, cmd) in enumerate(steps, 1):
             rep.say("%d. %s" % (i, title))
@@ -474,6 +552,16 @@ def run(a):
             return rep.finish()
         if problems:
             rep.fail("--execute 被拒絕（上面列的條件沒有滿足），沒有做任何事。")
+            return rep.finish()
+        # 條件都滿足才等板子：先等醒來出現序列埠並自動進下載模式（全程免按鍵；已經在下載模式就直接用），
+        # 再用真正的序列埠重建一次步驟才執行（顯示的計畫不變，只是 port 換成真的）。
+        port = wait_and_enter_download(info, a.port, info["mac_prefix"], getattr(a, "wait", 1800),
+                                       rep.log_path.with_suffix(".sync.log"), rep.say)
+        rep.data["port"] = port
+        steps, extra, problems, first = plan_with(port)
+        rep.data.update(extra)
+        if problems:
+            rep.fail("--execute 被拒絕（重建步驟時條件變了），沒有做任何事。")
             return rep.finish()
         Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
         cwd = build_dir(key) if a.dev_cmd == "flash" else ROOT
