@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.16)
+
+# 由 `bin/weave device build` 傳進來（見 cli/device.py）：
+#   EW_GEN_DIR     產生檔目錄（weave_contract.h、board_lcd349.h）
+#   EW_CONFIG_DIR  放 edgeweave_config.h 的目錄（Wi-Fi、Hub 位址、節點名稱與金鑰；不在 repo 裡）
+if(NOT DEFINED EW_GEN_DIR OR NOT DEFINED EW_CONFIG_DIR)
+    message(FATAL_ERROR "請用 bin/weave device build 建置（需要 EW_GEN_DIR 與 EW_CONFIG_DIR）；直接跑 idf.py 會缺產生檔與設定。")
+endif()
+
+get_filename_component(EW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/borrowlink")
+list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/molt")
+
+# 只編用得到的元件（預設會編幾乎整個框架）
+set(COMPONENTS main edgeweave_node lcd_board borrowlink molt esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
+               esp_timer driver esp_adc esp_partition)
+
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(edgeweave_lcd349)
+# 產生的 dependencies.lock 放在建置目錄，不要弄髒原始碼樹
+idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")

@@ -158,7 +158,7 @@ def build(board, test_values, env_path=None, log_dir=None):
     r = subprocess.run(["make", "-s", "gen"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("make gen 失敗：" + r.stdout[-300:] + r.stderr[-300:])
-    r = subprocess.run([sys.executable, str(ROOT / "firmware" / "tools" / "gen_board.py"), info["board"], str(gen / "board_epd154g.h")],
+    r = subprocess.run([sys.executable, str(ROOT / "firmware" / "tools" / "gen_board.py"), info["board"], str(gen / ("board_%s.h" % key))],
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])

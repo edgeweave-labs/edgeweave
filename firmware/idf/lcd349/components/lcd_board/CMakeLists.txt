@@ -1,0 +1,18 @@
+idf_component_register(
+    SRCS
+        "board_display.cpp"
+        "board_touch.cpp"
+        "board_battery.cpp"
+        "board_buttons.cpp"
+        "board_i2c.cpp"
+    INCLUDE_DIRS
+        "include"
+        "."
+    PRIV_REQUIRES
+        driver
+        esp_lcd
+        espressif__esp_lcd_axs15231b
+        espressif__esp_lcd_touch
+        esp_adc
+        esp_timer
+)
