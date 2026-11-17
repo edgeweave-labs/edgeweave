@@ -353,8 +353,11 @@ def backup_plan(key, port, out_dir):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     a, b = out_dir / ("%s-%s-a.bin" % (key, stamp)), out_dir / ("%s-%s-b.bin" % (key, stamp))
     n = "0x%x" % info["flash_bytes"]
+    size = "0x%x" % info["flash_bytes"]
     steps = [
         ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
         ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
         ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
         ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
@@ -363,8 +366,6 @@ def backup_plan(key, port, out_dir):
     ]
     return steps, a
 
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
-         esptool(info, port, "flash_id")),
 
 def verify_backup_manifest(path):
     """備份檔旁邊的 .json 必須存在、verified 為真、sha256 與大小對得上，回傳 manifest。"""
@@ -399,21 +400,19 @@ def flash_plan(key, port, backup):
     fa = bd / "flash_args"
     if fa.exists():        # verify_flash 不收 --flash_mode 這類選項，所以只取「位址 檔案」的行
         verify = [t for line in fa.read_text().splitlines() if not line.startswith("--") for t in line.split()]
+    size = "0x%x" % info["flash_bytes"]
     steps = [
         ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
         ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
          esptool(info, port, "write_flash", "@flash_args")),
         ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
         ("重開機進新韌體（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
     ]
-    size = "0x%x" % info["flash_bytes"]
     return steps, extra, problems
 
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
-         esptool(info, port, "flash_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
-         esptool(info, port, "flash_id")),
 
 def restore_plan(key, port, backup):
     info = BOARDS[key]
@@ -422,16 +421,17 @@ def restore_plan(key, port, backup):
         extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
     except DeviceError as e:
         problems.append(str(e))
+    size = "0x%x" % info["flash_bytes"]
     steps = [
         ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
         ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
-    size = "0x%x" % info["flash_bytes"]
     ]
-    size = "0x%x" % info["flash_bytes"]
     return steps, extra, problems
 
 
@@ -457,9 +457,13 @@ def run_steps(steps, cwd, log, mac_prefix=None, flash_bytes=None):
         if cmd is None:
             results.append((title, "manual"))
             continue
-        rc = idf_run(cmd, cwd, log, timeout=1200)
+        # 讀寫整顆 flash（16MB 經原生 USB 約 25 分鐘）：timeout 跟著放大，其他步驟維持 20 分鐘
+        timeout = 3600 if any(k in cmd for k in ("read_flash", "verify_flash")) else 1200
+        rc = idf_run(cmd, cwd, log, timeout=timeout)
         if rc == 0 and "chip_id" in cmd and mac_prefix and not mac_ok(log, mac_prefix):
             rc = 98          # 身分不符：這不是我們要寫的那塊板子
+        if rc == 0 and "flash_id" in cmd and flash_bytes and not flash_ok(log, flash_bytes):
+            rc = 97          # flash 大小不符：板子拿錯了
         results.append((title, rc))
         if rc != 0:
             break
@@ -468,8 +472,6 @@ def run_steps(steps, cwd, log, mac_prefix=None, flash_bytes=None):
 
 def finish_backup(a_path, b_path, flash_bytes, port_info=None):
     """比對兩份備份、寫 manifest。回傳 manifest；不合就丟 DeviceError。"""
-        if rc == 0 and "flash_id" in cmd and flash_bytes and not flash_ok(log, flash_bytes):
-            rc = 97          # flash 大小不符：板子拿錯了
     a, b = Path(a_path), Path(b_path)
     if a.stat().st_size != flash_bytes or b.stat().st_size != flash_bytes:
         raise DeviceError("備份大小不對（要 %d bytes）" % flash_bytes)
