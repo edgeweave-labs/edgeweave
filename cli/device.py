@@ -33,6 +33,13 @@ BOARDS = {
         "flash_bytes": 0x800000,
         "mac_prefix": "70:04:1d",           # 這塊板子（ESP32-S3-PICO-1）量過的 MAC 前綴（電子紙專案的 dev skill）
     },
+    "lcd349": {
+        "board": "waveshare-esp32-s3-touch-lcd-3.49",
+        "project": "firmware/idf/lcd349",
+        "chip": "esp32s3",
+        "flash_bytes": 0x1000000,
+        "mac_prefix": "28:84:85",           # 2026-11-18 真機 chip_id 量到（MAC 02:00:5e:00:01:05）
+    },
 }
 
 
@@ -354,8 +361,11 @@ def backup_plan(key, port, out_dir):
         ("重開機回到 app（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
     ]
+    size = "0x%x" % info["flash_bytes"]
     return steps, a
 
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
 
 def verify_backup_manifest(path):
     """備份檔旁邊的 .json 必須存在、verified 為真、sha256 與大小對得上，回傳 manifest。"""
@@ -398,8 +408,11 @@ def flash_plan(key, port, backup):
         ("重開機進新韌體（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
     ]
+    size = "0x%x" % info["flash_bytes"]
     return steps, extra, problems
 
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
 
 def restore_plan(key, port, backup):
     info = BOARDS[key]
@@ -409,13 +422,16 @@ def restore_plan(key, port, backup):
     except DeviceError as e:
         problems.append(str(e))
     steps = [
-        ("確認身分（唯讀）", esptool(info, port, "chip_id")),
+        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
         ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
     ]
+    size = "0x%x" % info["flash_bytes"]
     return steps, extra, problems
 
 
@@ -425,8 +441,17 @@ def mac_ok(log, prefix):
     return bool(m) and m[-1].lower().startswith(prefix.lower())
 
 
-def run_steps(steps, cwd, log, mac_prefix=None):
-    """真的去執行（只有 --execute 才會走到）。每步失敗就停；第一步（chip_id）的 MAC 對不上也停。"""
+def flash_ok(log, flash_bytes):
+    """flash_id 步驟的輸出裡的「Detected flash size」要是這塊板的容量（第二道防線：同晶片不同 flash 的板子也分得開）。"""
+    m = re.findall(r"Detected flash size: (\d+(?:\.\d+)?)\s*([KM]B)", Path(log).read_text(errors="replace"))
+    if not m:
+        return False
+    size = float(m[-1][0]) * (1024 * 1024 if m[-1][1] == "MB" else 1024)
+    return int(size) == flash_bytes
+
+
+def run_steps(steps, cwd, log, mac_prefix=None, flash_bytes=None):
+    """真的去執行（只有 --execute 才會走到）。身分步驟（chip_id 的 MAC、flash_id 的容量）對不上就停。"""
     results = []
     for title, cmd in steps:
         if cmd is None:
@@ -443,6 +468,8 @@ def run_steps(steps, cwd, log, mac_prefix=None):
 
 def finish_backup(a_path, b_path, flash_bytes, port_info=None):
     """比對兩份備份、寫 manifest。回傳 manifest；不合就丟 DeviceError。"""
+        if rc == 0 and "flash_id" in cmd and flash_bytes and not flash_ok(log, flash_bytes):
+            rc = 97          # flash 大小不符：板子拿錯了
     a, b = Path(a_path), Path(b_path)
     if a.stat().st_size != flash_bytes or b.stat().st_size != flash_bytes:
         raise DeviceError("備份大小不對（要 %d bytes）" % flash_bytes)
@@ -565,7 +592,7 @@ def run(a):
             return rep.finish()
         Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
         cwd = build_dir(key) if a.dev_cmd == "flash" else ROOT
-        res = run_steps(steps, cwd, rep.log_path.with_suffix(".esptool.log"), info["mac_prefix"])
+        res = run_steps(steps, cwd, rep.log_path.with_suffix(".esptool.log"), info["mac_prefix"], info["flash_bytes"])
         rep.data["executed"] = True
         rep.data["results"] = [{"step": t, "result": r} for t, r in res]
         if any(r not in (0, "manual") for _, r in res):

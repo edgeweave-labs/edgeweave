@@ -9,6 +9,7 @@ from unittest import mock
 
 from cli import device
 from cli import main as cli_main
+from tests.support import ROOT
 
 
 class Tmp(unittest.TestCase):
@@ -86,7 +87,7 @@ class Plans(Tmp):
     def test_backup_plan_reads_twice_then_reboots_without_buttons(self):
         steps, first = device.backup_plan("epd154g", "/dev/ttyACM0", self.dir)
         cmds = [c for _, c in steps if c]
-        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "read_flash", "read_flash", "chip_id"])
+        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "flash_id", "read_flash", "read_flash", "chip_id"])
         for c in cmds[:-1]:
             self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 中間步驟不斷電
             self.assertEqual(c[:3], ["python", "-m", "esptool"])
@@ -128,7 +129,7 @@ class Plans(Tmp):
             steps, extra, problems = device.flash_plan("epd154g", "/dev/ttyACM0", a)
             self.assertEqual(problems, [])
             self.assertEqual(extra["backup_sha256"], meta["sha256"])
-            verify = steps[2][1]
+            verify = steps[3][1]
             self.assertEqual(verify[verify.index("verify_flash"):], ["verify_flash", "0x0", "bootloader/bootloader.bin", "0x20000", "app.bin"])
             self.assertNotIn("erase_flash", [t for _, c in steps if c for t in c])      # 不整顆清掉
             self.assertEqual(sum("write_flash" in c for _, c in steps if c), 1)
@@ -137,7 +138,7 @@ class Plans(Tmp):
         a, meta = self.verified_backup()
         steps, extra, problems = device.restore_plan("epd154g", "/dev/ttyACM0", a)
         self.assertEqual(problems, [])
-        w = steps[1][1]
+        w = steps[2][1]
         self.assertEqual(w[w.index("write_flash"):], ["write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(a)])
 
     def test_mac_prefix_check(self):
@@ -146,6 +147,37 @@ class Plans(Tmp):
         self.assertTrue(device.mac_ok(log, "70:04:1d"))
         log.write_text("MAC: a4:cb:8f:00:00:01\n")                                  # 另一塊板子（RLCD-4.2）
         self.assertFalse(device.mac_ok(log, "70:04:1d"))
+
+    def test_flash_size_check_tells_16mb_from_8mb(self):
+        log = self.dir / "f.log"
+        log.write_text("Detected flash size: 16MB\n")
+        self.assertTrue(device.flash_ok(log, 0x1000000))
+        self.assertFalse(device.flash_ok(log, 0x800000))                            # 3.49 的板子拿去當電子紙燒
+        log.write_text("Detected flash size: 8MB\n")
+        self.assertTrue(device.flash_ok(log, 0x800000))
+        self.assertFalse(device.flash_ok(log, 0x1000000))                            # 電子紙的板子拿去當 3.49 燒
+        log.write_text("no size line here\n")
+        self.assertFalse(device.flash_ok(log, 0x800000))                             # 讀不到也算不合：不敢動
+
+    def test_run_steps_stops_when_the_board_is_not_the_one_we_want(self):
+        log = self.dir / "r.log"
+
+        def fake_run(cmd, cwd, log_path, timeout=0):
+            Path(log_path).write_text("MAC: 02:00:5e:00:01:05\nDetected flash size: 16MB\n")
+            return 0
+
+        steps = [("id", ["python", "-m", "esptool", "chip_id"]),
+                 ("size", ["python", "-m", "esptool", "flash_id"]),
+                 ("write", ["python", "-m", "esptool", "write_flash"])]
+        with mock.patch.object(device, "idf_run", side_effect=fake_run):
+            res = device.run_steps(steps, ROOT, log, "28:84:85", 0x1000000)
+        self.assertEqual([r for _, r in res], [0, 0, 0])                             # 3.49 配 3.49：放行
+        with mock.patch.object(device, "idf_run", side_effect=fake_run):
+            res = device.run_steps(steps, ROOT, log, "70:04:1d", 0x800000)
+        self.assertEqual([r for _, r in res], [98])                                  # MAC 不對：第一步就停，沒寫入
+        with mock.patch.object(device, "idf_run", side_effect=fake_run):
+            res = device.run_steps(steps, ROOT, log, "28:84:85", 0x800000)
+        self.assertEqual([r for _, r in res], [0, 97])                               # MAC 對但 flash 不對：寫入前停
 
 
 class CliSafety(Tmp):
