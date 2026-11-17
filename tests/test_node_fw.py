@@ -17,9 +17,12 @@ from hub.client import Client
 from hub.hub import Hub
 from cli import demo
 from sim.node import SimNode
-from tests.support import ROOT
+from tests.support import ROOT, build
 from tests.support_aiq import EPAPER, TOKEN, AiqEnv
 from tests.support_fw import FwEnv, FwNode
+
+HOST349 = "build/fw/edgeweave-node-host-349"
+TOUCH349 = "waveshare-esp32-s3-touch-lcd-3.49"
 
 FIXTURES = ["all-ok", "one-95", "six-items", "all-unreadable", "one-unreadable"]
 
@@ -280,6 +283,47 @@ class Behaviour(unittest.TestCase):
                 st = await tool.rpc(nid, "sleep", "status", {})
                 self.assertEqual(st["next_wake_seconds"], 600)
                 self.assertEqual((await tool.rpc(nid, "sleep", "hold", {"seconds": 601}))["ok"], False)
+            finally:
+                await tool.close()
+                await n.close()
+                await hub.stop()
+        run(go())
+
+
+class TouchTests(unittest.TestCase):
+    def test_c_node_publishes_touch_and_the_touch_bar_app_reacts(self):
+        """C 節點（3.49 標頭建出來的 host）：tap 上報 kind＋座標，touch-bar app 選取那個鍵（畫面反白）。"""
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            n = FwNode("bar", hub.port, binary=str(build(HOST349)))
+            tool = Client("tool", "cli", [], TOKEN)
+            try:
+                await n.start()
+                await n.wait_in_pool(hub)
+                self.assertEqual(hub.directory.nodes[ids.node_id_for("bar")]["board"], TOUCH349)
+                await tool.connect("127.0.0.1", hub.port)
+                await tool.watch_directory()
+                app = AppHost(hub, ROOT / "apps" / "touch-bar")
+                try:
+                    await app.start()
+                    await demo.settle(hub, quiet=0.4)
+                    nid = ids.node_id_for("bar")
+                    before = await tool.rpc(nid, "screen", "snapshot", {})
+                    self.assertEqual((before["width"], before["height"]), (640, 172))
+                    await n.touch("tap", 319, 87)          # 第二鍵中央（3 鍵時鍵寬 202）
+                    await demo.settle(hub, quiet=0.4)
+                    evs = [e["value"] for e in hub.trace.events
+                           if e["ev"] == "publish" and e.get("data") == "event"]
+                    self.assertIn({"kind": "tap", "x": 319, "y": 87}, evs)
+                    logs = [e.get("msg", "") for e in hub.trace.events if e["ev"] == "app_log"]
+                    self.assertTrue(any("touch action: usage" in m for m in logs), logs)
+                    after = await tool.rpc(nid, "screen", "snapshot", {})
+                    self.assertNotEqual(before["sha256"], after["sha256"])     # 選取反白，畫面變了
+                    self.assertEqual(hub.trace.find("app_error"), [])
+                finally:
+                    await app.stop()
+                self.assertEqual(hub.trace.find("app_error"), [])
             finally:
                 await tool.close()
                 await n.close()

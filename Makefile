@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/fw/edgeweave-node-host
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349
 
 gen:
 	$(PY) contract/gen.py
@@ -66,6 +66,16 @@ build/gen/board_epd154g.h: boards/$(FW_BOARD).toml firmware/tools/gen_board.py b
 build/fw/edgeweave-node-host: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_epd154g.h firmware/node_core/node_core.h
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_epd154g.h"' $(FW_INC) \
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+LCD349_BOARD = waveshare-esp32-s3-touch-lcd-3.49
+
+build/gen/board_lcd349.h: boards/$(LCD349_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
+	$(PY) firmware/tools/gen_board.py $(LCD349_BOARD) $@
+
+build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。

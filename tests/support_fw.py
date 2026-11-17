@@ -26,7 +26,8 @@ class FwNode:
 
     def __init__(self, name, port, *, deep=False, token=TOKEN, key_hex=None, host="127.0.0.1", temp=None, humidity=None,
                  battery=None, battery_mv=None, wake="first_boot", wait_ms=None, linger_ms=0, state_dir=None,
-                 extra=()):
+                 extra=(), binary=None):
+        self.binary = binary or host_binary()
         self.name, self.port, self.deep = name, port, deep
         self.proc = None
         self.client = SimpleNamespace(node_id=ids.node_id_for(name), close=self._noop)
@@ -35,7 +36,7 @@ class FwNode:
             self._tmp = tempfile.mkdtemp(prefix="edgeweave-fw-", dir="/var/tmp")
             state_dir = self._tmp
         self.state_dir = state_dir
-        args = [str(host_binary()), "--host", host, "--port", str(port), "--name", name, "--state-dir", state_dir,
+        args = [str(self.binary), "--host", host, "--port", str(port), "--name", name, "--state-dir", state_dir,
                 "--wake", wake, "--linger-ms", str(linger_ms)]
         args += ["--key-hex", key_hex] if key_hex else ["--token", token]
         if deep:
@@ -84,6 +85,9 @@ class FwNode:
 
     async def press(self, how="click"):
         await self.send("press " + how)
+
+    async def touch(self, kind="tap", x=0, y=0):
+        await self.send("touch %s %d %d" % (kind, x, y))
 
     async def close(self):
         if self.proc is not None and self.proc.returncode is None:

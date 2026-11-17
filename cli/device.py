@@ -128,7 +128,7 @@ def load_values(test_values, env_path=None):
     return {"env": env, "key": key, "path": str(path)}
 
 
-def config_header(v):
+def config_header(v, fw_version="unknown"):
     e = v["env"]
     key = ",".join("0x%02x" % b for b in v["key"])
     return ("/* 由 bin/weave device build 產生；內含 Wi-Fi 與節點金鑰，不進 repo、不進 log。 */\n"
@@ -361,7 +361,6 @@ def backup_plan(key, port, out_dir):
         ("重開機回到 app（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
     ]
-    size = "0x%x" % info["flash_bytes"]
     return steps, a
 
         ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
@@ -413,6 +412,8 @@ def flash_plan(key, port, backup):
 
         ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
          esptool(info, port, "flash_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
 
 def restore_plan(key, port, backup):
     info = BOARDS[key]
@@ -423,13 +424,12 @@ def restore_plan(key, port, backup):
         problems.append(str(e))
     steps = [
         ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
-         esptool(info, port, "flash_id")),
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
         ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
          esptool(info, port, "chip_id", after="hard_reset")),
+    size = "0x%x" % info["flash_bytes"]
     ]
     size = "0x%x" % info["flash_bytes"]
     return steps, extra, problems
@@ -605,3 +605,24 @@ def run(a):
         return rep.finish()
     except DeviceError as e:
         return die(str(e), rep.as_json, 1)
+    q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
+    q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
+    q.add_argument("board", help="板子（epd154g）")
+    q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
+    q.add_argument("--wait", type=int, default=90, help="等序列埠與上線最多幾秒")
+    q.add_argument("--hold", type=int, default=120, help="喚醒後請節點多醒著幾秒（0＝不 hold）")
+    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
+    q = mk("ota", "韌體 OTA 公告與狀態（B）")
+    os_ = q.add_subparsers(dest="ota_cmd", required=True)
+    qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
+    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+    qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
+    qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
+    qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
+                    help="從 GitHub release 抓映像公告（版號只認 release tag，不做 hub 託管）")
+    qq.add_argument("--tag", default=None, help="指定 release tag（預設 latest）")
+    qq.add_argument("--asset-suffix", default=".bin", help="映像檔名尾綴（預設 .bin）")
+    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
+    qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
+    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
