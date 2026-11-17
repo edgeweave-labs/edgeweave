@@ -48,6 +48,7 @@ class DeployView:
 
     # ------------------------------------------------------------------ 狀態
 
+        self.available = []          # Hub 的 status 方法：還沒上線的小專案
     async def refresh(self):
         """抓一次狀態。第一次也當作偵測：Hub 沒有 hub.deploy 就回 False，之後不再試。"""
         c = self.wb.client
@@ -65,11 +66,12 @@ class DeployView:
         for d in deps:
             for t in d["targets"]:
                 t.pop("wake_in_seconds", None)
-        sig = json.dumps([nodes, deps], sort_keys=True, ensure_ascii=False, default=str)
+        avail = st.get("available") or []
+        sig = json.dumps([nodes, deps, avail], sort_keys=True, ensure_ascii=False, default=str)
         self.now = st["now"]
         if sig != self._sig or first:
             self._sig = sig
-            self.nodes, self.deployments = nodes, deps
+            self.nodes, self.deployments, self.available = nodes, deps, avail
             self.wb._notify_nodes()
             self.wb._broadcast("deploy", self.payload())
         return True
@@ -89,7 +91,8 @@ class DeployView:
     def payload(self):
         if not self.enabled:
             return {"enabled": False, "why": NO_DEPLOY}
-        return {"enabled": True, "nodes": self.nodes, "deployments": self.deployments, "now": self.now}
+        return {"enabled": True, "nodes": self.nodes, "deployments": self.deployments,
+                "available": self.available, "now": self.now}
 
     # ------------------------------------------------------------------ 併進裝置卡片
 

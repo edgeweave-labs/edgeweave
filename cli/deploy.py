@@ -343,13 +343,18 @@ async def _dispatch(a, sub, rest, rep):
         if a.readback:
             args["readback"] = True
         r = await rpc(a, "status", args)
-        if not r["deployments"]:
-            rep.say("正式場上沒有任何上線的小專案。上線：bin/weave deploy <app> --to <節點>")
+        if not r["deployments"] and not r.get("available"):
+            rep.say("正式場上沒有任何上線的小專案，repo 裡也沒有小專案。上線：bin/weave deploy <app> --to <節點>")
         for d in r["deployments"]:
             for l in lines_deployment(d, r["now"]):
                 rep.say(l)
         rep.data.update(r)
         return rep.finish()
+        for v in r.get("available") or []:
+            if v.get("version"):
+                rep.say("● %s　未安裝（最新可上線版本 %s）　%s" % (v["id"], v["version"], v.get("summary") or ""))
+            else:
+                rep.say("○ %s　未安裝（還沒 commit，不能上線）　%s" % (v["id"], v.get("summary") or ""))
     if sub == "nodes":
         r = await rpc(a, "nodes", {})
         for l in lines_nodes(r["nodes"], now):

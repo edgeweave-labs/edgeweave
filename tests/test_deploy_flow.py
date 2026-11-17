@@ -159,13 +159,37 @@ class BlockedTests(Base):
                 conforms(self, "deploy", r)
                 self.assertEqual((r["ok"], r["code"]), (False, "blocked"))
                 self.assertIn("這台沒有觸控", " ".join(r["reasons"]))
-                self.assertEqual((await env.call("status"))["deployments"], [])            # 什麼都沒上線
+                s = await env.call("status")
+                conforms(self, "status", s)
+                self.assertEqual(s["deployments"], [])            # 什麼都沒上線
+                avail = {v["id"]: v for v in s["available"]}
+                self.assertIn("touchy", avail)                   # 沒上線的照樣看得到
+                self.assertTrue(avail["touchy"]["version"])
+                self.assertIn("測試用的小專案", avail["touchy"]["summary"])
                 self.assertEqual(env.events("app_start"), [])           # 什麼都沒啟動
                 nodes = {n["name"]: n for n in r["check"]["nodes"]}
                 self.assertFalse(nodes["e1"]["fits"])
                 self.assertTrue(nodes["c1"]["fits"])
                 ok = await env.deploy("touchy", ["c1"])
                 self.assertTrue(ok["ok"], ok)
+        run(go())
+
+    def test_uncommitted_app_is_listed_without_a_version_and_leaves_available_once_deployed(self):
+        async def go():
+            async with ProdEnv() as env:
+                v1 = env.repo.show_app("hello", "one")
+                env.repo.write("wip", toml=SHOW_TOML % "wip", lua=SHOW_LUA % ("w", "w"))   # 寫了但還沒 commit
+                s = await env.call("status")
+                conforms(self, "status", s)
+                avail = {v["id"]: v for v in s["available"]}
+                self.assertEqual(avail["hello"]["version"], v1[:8])
+                self.assertIsNone(avail["wip"]["version"])       # 還沒 commit：不能上線，但要看得到
+                await env.add_node("e1")
+                await env.deploy("hello", ["e1"])
+                s2 = await env.call("status")
+                ids = [v["id"] for v in s2["available"]]
+                self.assertNotIn("hello", ids)                   # 上了線就離開未安裝區
+                self.assertIn("wip", ids)
         run(go())
 
     def test_unknown_or_non_screen_devices_and_missing_capabilities(self):

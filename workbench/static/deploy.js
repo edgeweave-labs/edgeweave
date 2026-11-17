@@ -385,11 +385,17 @@ D.appsSection = function appsSection() {
   const { h, icon } = E();
   const s = D.state();
   const box = h('div', { class: 'apps', style: { marginBottom: '16px' } });
-  if (!s || !s.deployments.length) return null;
-  box.append(h('h2', {}, '線上的小專案'), ...s.deployments.map(d => h('div', { class: 'card app' },
+  if (!s || (!s.deployments.length && !(s.available || []).length)) return null;
+  if (s.deployments.length) box.append(h('h2', {}, '線上的小專案'), ...s.deployments.map(d => h('div', { class: 'card app' },
     h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/make/' + encodeURIComponent(d.app) }, d.app),
       h('span', { class: 'pill ' + (d.state === 'faulted' ? 'bad' : d.state === 'running' ? '' : 'warn') }, STATE_ZH[d.state] || d.state)),
       h('div', { class: 'sum' }, d.headline)))));
+  const avail = s.available || [];
+  if (avail.length) box.append(h('h2', {}, '還沒上線的小專案'), ...avail.map(v => h('div', { class: 'card app' },
+    h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/make/' + encodeURIComponent(v.id) }, v.id),
+      h('span', { class: 'pill warn' }, '未安裝')),
+      h('div', { class: 'sum' }, (v.summary || '（還沒寫說明：在 app.toml 加一行 summary）') +
+        (v.version ? ' ・ 最新可上線版本 ' + v.version : ' ・ 還沒 commit，不能上線'))))));
   return box;
 };
 

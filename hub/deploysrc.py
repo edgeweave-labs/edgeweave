@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tomllib
 from pathlib import Path
 
 APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -116,6 +117,41 @@ def content_ids(repo, app, shas):
 
 def app_exists_in_tree(repo, app):
     return (Path(repo) / "apps" / app / "app.toml").exists()
+
+
+def list_apps(repo):
+    """repo 裡所有小專案（還沒上線的也要讓平台看得到）：id、說明、標籤、最新可上線版本。
+
+    summary／tags 讀工作目錄的 app.toml（純顯示用，上線只認 commit 裡的）。
+    version 是最近動過 apps/<app>/ 的 commit，沒有就是還沒 commit，不能上線。
+    讀不出來的不隱藏：id 照目錄名，summary 說明原因。
+    """
+    base = Path(repo) / "apps"
+    out = []
+    if not base.is_dir():
+        return out
+    for d in sorted(p for p in base.iterdir() if p.is_dir()):
+        app = d.name
+        if not APP_NAME_RE.match(app):
+            continue
+        summary, tags = "", []
+        toml_path = d / "app.toml"
+        if toml_path.is_file():
+            try:
+                meta = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+                summary = meta.get("summary", "") if isinstance(meta.get("summary", ""), str) else ""
+                tags = meta.get("tags", []) if isinstance(meta.get("tags", []), list) else []
+            except (OSError, tomllib.TOMLDecodeError, ValueError):
+                summary = "（app.toml 讀不出來）"
+        else:
+            summary = "（還沒有 app.toml）"
+        try:
+            rows = log(repo, app, 1)
+            version = rows[0]["short"] if rows else None
+        except SourceError:
+            version = None
+        out.append({"id": app, "summary": summary, "tags": tags, "version": version})
+    return out
 
 
 def extract(repo, app, sha, dest):

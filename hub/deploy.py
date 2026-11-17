@@ -953,8 +953,16 @@ class Deployer:
                 if run is not None and not run.stopping:
                     online = self._online()
                     await asyncio.gather(*[self._capture(run, t) for t in run.targets if t in online and not self._sleepy(t)])
-        return {"deployments": [self._describe(x) for x in apps if x in self.data["deployments"]], "now": self.clock(),
-                "state_dir": str(self.state.path)}
+        try:
+            listed = await asyncio.to_thread(SRC.list_apps, self.repo)
+        except Exception:  # noqa: BLE001 — repo 讀不到時狀態照回，未安裝區留空
+            listed = []
+        deployed = set(self.data["deployments"])
+        available = [x for x in listed if x["id"] not in deployed]
+        if a.get("app"):
+            available = [x for x in available if x["id"] == a["app"]]
+        return {"deployments": [self._describe(x) for x in apps if x in self.data["deployments"]], "available": available,
+                "now": self.clock(), "state_dir": str(self.state.path)}
 
     # ================================================================ 線上狀態
 

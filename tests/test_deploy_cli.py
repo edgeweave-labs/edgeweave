@@ -101,10 +101,11 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(prod.info["mode"], "production")
                 self.assertEqual(oct((self.state / "hub.json").stat().st_mode & 0o777), "0o600")
                 nodes = await self.nodes(prod)
-                # 還沒有上線的
+                # 還沒有上線的：看得到未安裝區（有哪些小專案、能不能上線）
                 code, out, _ = await weave("deploy", "status", state=self.state)
                 self.assertEqual(code, 0)
-                self.assertIn("沒有任何上線的小專案", out)
+                self.assertIn("未安裝", out)
+                self.assertIn("ai-quota", out)
                 # 裝置：種類分得清
                 code, j = await weave_json("deploy", "nodes", state=self.state)
                 kinds = {n["name"]: (n["kind"], n["real_device"]) for n in j["nodes"]}
