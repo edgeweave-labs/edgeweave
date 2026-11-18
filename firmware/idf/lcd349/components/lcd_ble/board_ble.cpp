@@ -224,7 +224,10 @@ const struct ble_gatt_chr_def gatt_svr_chrs[] = {
         .uuid = reinterpret_cast<const ble_uuid_t *>(&kCtrlUuid),
         .access_cb = gatt_access,
         .arg = reinterpret_cast<void *>(0),
-        .flags = BLE_GATT_CHR_F_INDICATE | BLE_GATT_CHR_F_WRITE,
+        // WRITE_NO_RSP 是給 BlueZ fd 式 IO 用的：它的 AcquireWrite 只認
+        // write-without-response（見 BlueZ gatt-api 文件），沒有就 NotSupported。
+        // 線上格式不變（Indicate＋Write 照契約），只是多一種寫法。
+        .flags = BLE_GATT_CHR_F_INDICATE | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
         .min_key_size = 16,
         .val_handle = &g_ctrl_val,
     },
@@ -232,7 +235,7 @@ const struct ble_gatt_chr_def gatt_svr_chrs[] = {
         .uuid = reinterpret_cast<const ble_uuid_t *>(&kRelUuid),
         .access_cb = gatt_access,
         .arg = reinterpret_cast<void *>(1),
-        .flags = BLE_GATT_CHR_F_INDICATE | BLE_GATT_CHR_F_WRITE,
+        .flags = BLE_GATT_CHR_F_INDICATE | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
         .min_key_size = 16,
         .val_handle = &g_rel_val,
     },

@@ -46,6 +46,18 @@ class BleUuidTests(unittest.TestCase):
         self.assertEqual(proto["Control"], fw["kCtrlUuid"], "control 對不上 PROTOCOL.md")
         self.assertEqual(proto["Reliable Data"], fw["kRelUuid"], "reliable 對不上 PROTOCOL.md")
 
+    def test_bridge_compatible_flags(self):
+        # bridge 走 BlueZ fd 式 IO：AcquireNotify 要 notify／indicate，
+        # AcquireWrite 只認 write-without-response（缺了就是 NotSupported，真機踩過）。
+        src = BOARD_BLE.read_text()
+        for anchor in ("&kCtrlUuid", "&kRelUuid"):
+            i = src.find(anchor)
+            self.assertNotEqual(i, -1, anchor)
+            block = src[i:i + 600]
+            self.assertIn("BLE_GATT_CHR_F_INDICATE", block, anchor)
+            self.assertIn("BLE_GATT_CHR_F_WRITE", block, anchor)
+            self.assertIn("BLE_GATT_CHR_F_WRITE_NO_RSP", block, anchor)
+
 
 if __name__ == "__main__":
     unittest.main()
