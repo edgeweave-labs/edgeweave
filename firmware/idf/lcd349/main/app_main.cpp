@@ -24,6 +24,7 @@
 #include "board_display.hpp"
 #include "board_i2c.hpp"
 #include "board_touch.hpp"
+#include "ble_retry.h"
 #include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -34,6 +35,7 @@
 #include "driver/rtc_io.h"
 #include "driver/usb_serial_jtag.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
@@ -83,7 +85,51 @@ struct State {
 static bool g_ble = false;
 static uint16_t g_ble_max = 0;
 static uint32_t g_ble_gen = 0;   // 這輪 session 用的是第幾條 BLE link（board::ble_link_gen）
+static uint32_t g_ble_ok_gen = 0;    // 最近一次「session 真的開起來」的那條 link 世代（0＝還沒有；見 ble_retry.h）
+static uint32_t g_ble_try_ms = 0;    // 這條 link 最近一次開始嘗試的時間
 constexpr int kBleWaitMs = 8000;
+
+// ---- USB 診斷（有線待命誤判拔掉，2026-11-19）：USB 消失後 console 輸出會被 IDF 丟掉（is_connected 為 false 時 vfs 直接略過），
+// 所以「什麼時候掉的」當下印不出來。改記在 RTC 記憶體（深睡不會清，冷開機靠 magic 判斷是不是亂碼），
+// 下一次開機第一行就印出來：上次最後一次看到 USB 的時間、掉的時間、當時螢幕關了多久、有沒有回來。
+struct UsbNote {
+  uint32_t magic;
+  uint32_t alive_ms;      // 最後一次看到 SOF 的開機後毫秒
+  uint32_t lost_ms;       // 看到 SOF 消失的開機後毫秒（0＝沒掉過）
+  int32_t lost_off_age;   // 掉的當時螢幕關了多久（-1＝螢幕亮著）
+  uint32_t back_ms;       // SOF 回來的開機後毫秒（0＝沒回來）
+};
+constexpr uint32_t kUsbNoteMagic = 0x55534231u;
+RTC_NOINIT_ATTR UsbNote g_usb_note;
+bool g_usb_lost = false;
+
+void usb_note_report_previous() {
+  if (g_usb_note.magic == kUsbNoteMagic) {
+    ESP_LOGI(TAG, "previous boot usb: last SOF seen at %u ms, lost at %u ms (display off %d ms earlier, -1=display on), back at %u ms (0=never)",
+             (unsigned)g_usb_note.alive_ms, (unsigned)g_usb_note.lost_ms, (int)g_usb_note.lost_off_age, (unsigned)g_usb_note.back_ms);
+  }
+  memset(&g_usb_note, 0, sizeof(g_usb_note));
+  g_usb_note.magic = kUsbNoteMagic;
+}
+
+void usb_note_seen(bool present, uint32_t now_ms) {
+  if (present) {
+    g_usb_note.alive_ms = now_ms;
+    if (g_usb_lost) {
+      g_usb_lost = false;
+      g_usb_note.back_ms = now_ms;
+      ESP_LOGI(TAG, "usb SOF is back at %u ms (was lost at %u ms, display off %d ms at that time)", (unsigned)now_ms,
+               (unsigned)g_usb_note.lost_ms, (int)g_usb_note.lost_off_age);
+    }
+  } else if (!g_usb_lost) {
+    g_usb_lost = true;
+    g_usb_note.lost_ms = now_ms;
+    g_usb_note.lost_off_age = board::display_off_age_ms(now_ms);
+    g_usb_note.back_ms = 0;
+    ESP_LOGW(TAG, "usb SOF lost at %u ms, last seen at %u ms, display off %d ms (-1=on); is_connected=0", (unsigned)now_ms,
+             (unsigned)g_usb_note.alive_ms, (int)g_usb_note.lost_off_age);
+  }
+}
 
 // ---- Wi-Fi
 
@@ -101,6 +147,7 @@ void wifi_event(void *, esp_event_base_t base, int32_t id, void *) {
   }
 }
 
+uint32_t p_now(void *);
 int p_wired_present(void *);  // 定義在後面（USB Serial/JTAG 連線判斷）；p_connect 要用
 
 bool wifi_up() {
@@ -144,6 +191,7 @@ int p_connect(void *) {
   if (board::ble_wait_link(kBleWaitMs)) {
     g_ble = true;
     g_ble_gen = board::ble_link_gen();
+    g_ble_try_ms = p_now(nullptr);
     // link 剛好時 ATT MTU 可能還沒交換完（只有 23 → 每幀 17 bytes）：最多等 1.5 秒讓它談完。
     uint16_t m = board::ble_max_frame();
     for (int w = 0; m <= 17u && w < 1500 && board::ble_connected(); w += 50) {
@@ -371,9 +419,11 @@ int p_wired_wait(void *, int timeout_ms) {
   }
   const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
   while (esp_timer_get_time() < deadline) {
-    if (!usb_serial_jtag_is_connected()) {
-      return -1;
-    }
+    // USB 消失（SOF 停了：host 把閒置序列埠 suspend、或真的拔線）時「不要立刻回 -1」：node_core 的 5 分鐘寬限
+    // 假設每次呼叫會等滿 timeout_ms；這裡一回 -1 就不等，寬限在幾毫秒內耗盡，板子馬上深睡（2026-11-19 真機：
+    // 關螢幕後 USB 暫時沒了，板子就睡掉、USB 跟著消失）。照常等滿這一段，期間 BOOT／觸控／BLE 的喚醒還是要處理，
+    // 結束時再回報「USB 還在不在」。
+    usb_note_seen(usb_serial_jtag_is_connected(), p_now(nullptr));
     // 閒置檢查：超過兩分鐘沒動靜就關螢幕（不斷 Hub、不睡覺）。
     board::display_idle_check(p_now(nullptr));
     uint8_t buf[64];
@@ -399,9 +449,15 @@ int p_wired_wait(void *, int timeout_ms) {
     if (g_ble && !board::ble_connected()) {
       g_ble = false;  // 這輪用的 BLE link 斷了：廣播會自己重開（lcd_ble），等 bridge 再連上
     }
-    if (board::ble_link_ready() && (!g_ble || board::ble_link_gen() != g_ble_gen)) {
-      // 待命中有一條「新的」link 準備好了（bridge 剛連上並訂閱；或舊的斷了、在上一輪還沒結束時就重連）：
-      // 馬上跑一輪，這輪 p_connect 會直接走 BLE。只看 g_ble 不夠：重連快過上一輪收尾時 g_ble 還是 true（2026-11-19 真機）。
+    // 這輪 BLE session 開起來了（node_cycle_once 在進待命前已把結果寫進 g_node.result）：記下是哪條 link，之後不再為它重試。
+    if (g_ble && g_node.result.connected) {
+      g_ble_ok_gen = g_ble_gen;
+    }
+    // 待命中該不該為 BLE 再跑一輪（判斷在 ble_retry.h）：新 link（bridge 剛連上；或舊的斷了、重連快過上一輪收尾，
+    // 只看 g_ble 不夠，2026-11-19 真機），或這條 link 還沒成功開過 session（開機第一輪 HELLO 時 bridge 還在退避；
+    // 「已訂閱」≠「bridge 準備好」，BlueZ 重寫同值 CCCD 不會再有 SUBSCRIBE 事件）→ 每 10 秒補一輪。
+    if (ble_standby_wake_due(board::ble_link_ready() ? 1 : 0, (g_ble && board::ble_link_gen() == g_ble_gen) ? 1 : 0,
+                             board::ble_link_gen(), g_ble_ok_gen, g_ble_try_ms, p_now(nullptr))) {
       return 1;
     }
     if (board::boot_pressed()) {
@@ -418,7 +474,7 @@ int p_wired_wait(void *, int timeout_ms) {
       return 1;
     }
   }
-  return 0;
+  return usb_serial_jtag_is_connected() ? 0 : -1;  // 等滿了：USB 還在回 0（逾時），已經沒了回 -1（node_core 另外算 5 分鐘寬限）
 }
 
 int wake_reason() {
@@ -460,6 +516,7 @@ bool safe_mode_requested() {
 }  // namespace
 
 extern "C" void app_main(void) {
+  usb_note_report_previous();   // 上次開機最後看到的 USB 狀態（見 UsbNote）
   board::buttons_init();
   S.wake = wake_reason();
   if (safe_mode_requested()) {
