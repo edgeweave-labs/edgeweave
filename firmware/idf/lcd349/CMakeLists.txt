@@ -9,10 +9,9 @@ endif()
 
 get_filename_component(EW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/borrowlink")
-list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/molt")
 
 # 只編用得到的元件（預設會編幾乎整個框架）
-set(COMPONENTS main edgeweave_node lcd_board lcd_ble borrowlink molt esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
+set(COMPONENTS main edgeweave_node lcd_board lcd_ble borrowlink esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
                esp_timer driver esp_adc esp_partition bt)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

@@ -45,9 +45,6 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
-#include <molt/ota.hpp>
-#include <molt/ota_layout.hpp>
-#include <molt/ota_session.hpp>
 
 #include <cstddef>
 #include <new>
@@ -405,54 +402,6 @@ int p_wired_wait(void *, int timeout_ms) {
   return 0;
 }
 
-// ---- OTA（Molt）：和電子紙同一套（Hub-push＋裝置端 Session），槽佈局見 partitions.csv。
-
-static ota::Session *g_session = nullptr;
-
-int p_ota_begin(void *, uint32_t size) {
-  if (g_session != nullptr) {
-    return -1;
-  }
-  const ota::SlotLayout layout = ota::slot_layout();
-  if (!layout.can_receive_update || size > layout.min_slot_bytes) {
-    return -1;
-  }
-  g_session = new (std::nothrow) ota::Session(size);
-  return g_session != nullptr ? 0 : -1;
-}
-
-int p_ota_write(void *, uint32_t, const uint8_t *data, size_t len) {
-  return (g_session != nullptr && g_session->write(data, len) == ESP_OK) ? 0 : -1;
-}
-
-int p_ota_finish(void *) {
-  if (g_session == nullptr) {
-    return -1;
-  }
-  esp_err_t e = g_session->finish();
-  delete g_session;
-  g_session = nullptr;
-  return e == ESP_OK ? 0 : -1;
-}
-
-void p_ota_abort(void *) {
-  if (g_session != nullptr) {
-    delete g_session;
-    g_session = nullptr;
-  }
-}
-
-void p_ota_info(void *, char *slot, size_t cap, int *pending) {
-  const std::string name = ota::running_slot_name();
-  snprintf(slot, cap, "%s", name.empty() ? "unknown" : name.c_str());
-  bool readable = false;
-  *pending = ota::pending_verify(readable) ? 1 : 0;
-}
-
-void p_ota_mark_valid(void *) { (void)ota::mark_valid(); }
-
-void p_restart(void *) { esp_restart(); }
-
 int wake_reason() {
   switch (esp_sleep_get_wakeup_cause()) {
     case ESP_SLEEP_WAKEUP_TIMER:
@@ -518,17 +467,6 @@ extern "C" void app_main(void) {
     ESP_LOGW(TAG, "ble init failed; Wi-Fi only");
   }
 
-  {
-    const ota::SlotLayout layout = ota::slot_layout();
-    ESP_LOGI(TAG, "molt slots=%d factory=%d rollback=%d receivable=%d min_bytes=%u",
-             layout.ota_slot_count, layout.has_factory ? 1 : 0,
-             layout.rollback_possible ? 1 : 0, layout.can_receive_update ? 1 : 0,
-             (unsigned)layout.min_slot_bytes);
-    if (ota::update_was_rejected()) {
-      ESP_LOGW(TAG, "molt: previous update was rejected by bootloader");
-    }
-  }
-
   // framebuffer 110080 bytes：DRAM 放不下，放 PSRAM。
   g_fb = static_cast<uint8_t *>(heap_caps_malloc(EDGEWEAVE_FB_BYTES, MALLOC_CAP_SPIRAM));
   if (g_fb == nullptr) {
@@ -544,7 +482,6 @@ extern "C" void app_main(void) {
   cfg.key_len = sizeof(kNodeKey);
   cfg.deep = 1;
   cfg.awake_forever = 0;
-  cfg.fw_version = EW_FW_VERSION;
 
   node_platform plat;
   memset(&plat, 0, sizeof(plat));
@@ -566,18 +503,19 @@ extern "C" void app_main(void) {
   plat.log = p_log;
   plat.wired_present = p_wired_present;
   plat.wired_wait = p_wired_wait;
-  plat.ota_begin = p_ota_begin;
-  plat.ota_write = p_ota_write;
-  plat.ota_finish = p_ota_finish;
-  plat.ota_abort = p_ota_abort;
-  plat.ota_info = p_ota_info;
-  plat.ota_mark_valid = p_ota_mark_valid;
-  plat.restart = p_restart;
 
   if (node_init(&g_node, &cfg, &plat, g_fb, EDGEWEAVE_FB_BYTES) != 0) {
     ESP_LOGE(TAG, "node_init failed");
     p_sleep(nullptr, 3600);
   }
-  node_run_cycle(&g_node);  // 正常不會返回（結尾是深睡）
-  p_sleep(nullptr, 900);    // 萬一返回了（平台錯誤）：睡一般的間隔再試
+  for (;;) {
+    if (node_run_cycle(&g_node) != 0) {
+      break;
+    }
+    if (!g_node.wired_again) {
+      break;  // 深睡不會返回；會到這裡就是平台模擬或出錯，睡一般的間隔再試
+    }
+    g_node.wired_again = 0;  // 有線喚醒：同一開機再跑一輪（不斷線、不重開機）
+  }
+  p_sleep(nullptr, 900);
 }
