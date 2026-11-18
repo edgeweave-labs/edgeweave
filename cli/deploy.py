@@ -93,6 +93,8 @@ async def _serve(a):
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
         deployer = Deployer(hub, state, repo=Path(a.repo).expanduser() if getattr(a, "repo", None) else ROOT)
         control.extensions["deploy"] = deployer
+        from hub.firmware import FirmwareManager
+        FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
         await deployer.start()
         hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
                        "state_dir": str(state.path)}, state.hub_file)
@@ -348,13 +350,13 @@ async def _dispatch(a, sub, rest, rep):
         for d in r["deployments"]:
             for l in lines_deployment(d, r["now"]):
                 rep.say(l)
-        rep.data.update(r)
-        return rep.finish()
         for v in r.get("available") or []:
             if v.get("version"):
                 rep.say("● %s　未安裝（最新可上線版本 %s）　%s" % (v["id"], v["version"], v.get("summary") or ""))
             else:
                 rep.say("○ %s　未安裝（還沒 commit，不能上線）　%s" % (v["id"], v.get("summary") or ""))
+        rep.data.update(r)
+        return rep.finish()
     if sub == "nodes":
         r = await rpc(a, "nodes", {})
         for l in lines_nodes(r["nodes"], now):

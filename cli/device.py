@@ -133,17 +133,25 @@ def config_header(v, fw_version="unknown"):
     key = ",".join("0x%02x" % b for b in v["key"])
     return ("/* 由 bin/weave device build 產生；內含 Wi-Fi 與節點金鑰，不進 repo、不進 log。 */\n"
             "#define EW_WIFI_SSID %s\n#define EW_WIFI_PASSWORD %s\n#define EW_HUB_HOST %s\n#define EW_HUB_PORT %d\n"
-            "#define EW_NODE_NAME %s\n#define EW_NODE_KEY_BYTES {%s}\n") % (
+            "#define EW_NODE_NAME %s\n#define EW_NODE_KEY_BYTES {%s}\n#define EW_FW_VERSION %s\n") % (
         c_string(e["EDGEWEAVE_WIFI_SSID"]), c_string(e["EDGEWEAVE_WIFI_PASSWORD"]), c_string(e["EDGEWEAVE_HUB_HOST"]),
-        int(e["EDGEWEAVE_HUB_PORT"]), c_string(e["EDGEWEAVE_NODE_NAME"]), key)
+        int(e["EDGEWEAVE_HUB_PORT"]), c_string(e["EDGEWEAVE_NODE_NAME"]), key, c_string(fw_version))
 
 
 # ---------------------------------------------------------------- build
 
-def build(board, test_values, env_path=None, log_dir=None):
+def default_fw_version():
+    g = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return ("git-" + g) if g else "unknown"
+
+
+def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
     """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
     key, info = board_info(board)
     v = load_values(test_values, env_path)
+    fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
+        raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
     if not idf_dir().joinpath("export.sh").exists():
         raise DeviceError("找不到 ESP-IDF %s（%s）。執行電子紙專案的 scripts/bootstrap-idf.sh 安裝（會下載數 GB）。" % (IDF_VERSION, idf_dir()))
     out = build_dir(key)
@@ -151,7 +159,7 @@ def build(board, test_values, env_path=None, log_dir=None):
     cfg = out / "config" / "edgeweave_config.h"
     fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        f.write(config_header(v))
+        f.write(config_header(v, fw_version))
     log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s-%s.log" % (key, time.strftime("%Y%m%d-%H%M%S")))
     log.parent.mkdir(parents=True, exist_ok=True)
     gen = ROOT / "build" / "gen"
@@ -167,7 +175,7 @@ def build(board, test_values, env_path=None, log_dir=None):
     rc = idf_run(args, ROOT / info["project"], log)
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
-           "idf": IDF_VERSION}
+           "idf": IDF_VERSION, "fw_version": fw_version}
     m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
     if rc == 0 and m:
         res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
@@ -176,7 +184,7 @@ def build(board, test_values, env_path=None, log_dir=None):
     if rc == 0:
         app = next(iter(sorted(out.glob("edgeweave_*.bin"))), None)
         res["app_image"] = str(app) if app else None
-        meta = {"board": info["board"], "values": res["values"], "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
+        meta = {"board": info["board"], "values": res["values"], "fw_version": fw_version, "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
                 "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION,
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
@@ -488,6 +496,143 @@ def finish_backup(a_path, b_path, flash_bytes, port_info=None):
     return meta
 
 
+# ---------------------------------------------------------------- 有線喚醒（A）與 OTA 公告（B）
+
+WAKE_MAGIC = b"edgeweave-wake\n"
+
+
+def send_wake(port):
+    """對序列埠送喚醒魔術字。板子在有線待命時讀到就會醒來跑一輪；不在待命就只是被序列緩衝收下。"""
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        for _ in range(3):
+            os.write(fd, WAKE_MAGIC)
+            time.sleep(0.3)
+    finally:
+        os.close(fd)
+
+
+def hub_file_for(explicit=None):
+    from cli import hubfile
+    cands = [explicit, str(Path.home() / ".local" / "state" / "edgeweave" / "hub.json"), str(hubfile.DEFAULT)]
+    for c in cands:
+        if c and Path(c).exists():
+            return Path(c)
+    raise DeviceError("找不到在跑的 Hub 連線檔（試過 %s）" % "、".join(x for x in cands if x))
+
+
+def node_name_for(key):
+    bi = build_dir(key) / "build-info.json"
+    if bi.exists():
+        return json.loads(bi.read_text()).get("node_name") or "epaper-1"
+    return "epaper-1"
+
+
+async def _wake_verify(hub_file, name, timeout_s, hold_s):
+    import asyncio
+    from cli import hubfile
+    info = hubfile.read(hub_file)
+    c = await hubfile.tool_client(info)
+    try:
+        deadline = time.monotonic() + timeout_s
+        node = None
+        while time.monotonic() < deadline:
+            node = c.find_node(name)
+            if node is not None:
+                break
+            await asyncio.sleep(0.5)
+        if node is None:
+            raise DeviceError("送出喚醒後 %.0f 秒內，Hub 的能力池沒有出現 %s" % (timeout_s, name))
+        out = {"node": name, "node_id": node["node_id"], "boot_id": node.get("boot_id")}
+        sleep_cap = next((x["id"] for x in node.get("caps", []) if x["kind"] == "node.sleep"), None)
+        if sleep_cap and hold_s > 0:
+            r = await c.rpc(node["node_id"], sleep_cap, "hold", {"seconds": hold_s}, timeout=10.0)
+            out["hold"] = r
+        return out
+    finally:
+        await c.close()
+
+
+def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
+    """插著 USB 時主動喚醒：等序列埠出現（待命中會一直在；深睡中要等它先醒過一次進待命）→ 送魔術字 → Hub 驗證。"""
+    key, info = board_info(board)
+    deadline = time.monotonic() + max(0, wait_s)
+    port = None
+    while True:
+        ports = list_ports()
+        if port_arg:
+            if any(p["path"] == port_arg for p in ports):
+                port = port_arg
+        else:
+            try:
+                port = pick_port(ports, info["mac_prefix"])
+            except DeviceError:
+                if time.monotonic() >= deadline:
+                    raise
+        if port:
+            break
+        if time.monotonic() >= deadline:
+            raise DeviceError("等了 %.0f 秒沒有看到板子的序列埠：它可能還在深睡（要先等它計時醒來一次，"
+                              "醒來後看到 USB 就會進有線待命，之後喚醒只要幾秒）" % wait_s)
+        time.sleep(1.0)
+    say("序列埠 %s，送出喚醒…" % port)
+    send_wake(port)
+    import asyncio
+    return asyncio.run(_wake_verify(hub_file_for(hub_file_arg), node_name_for(key), max(10, wait_s), hold_s))
+
+
+def state_dir_for(arg=None):
+    if arg:
+        return Path(arg).expanduser()
+    if os.environ.get("EDGEWEAVE_STATE_DIR"):
+        return Path(os.environ["EDGEWEAVE_STATE_DIR"])
+    return Path.home() / ".local" / "state" / "edgeweave"
+
+
+def ota_publish(image, version, state_dir, key="epd154g"):
+    """把映像公告到 <state>/firmware/latest.json。預設映像取最近一次真值建置；假值建置拒絕公告。"""
+    sd = state_dir_for(state_dir)
+    fwdir = sd / "firmware"
+    if image is None or version is None:
+        bi_path = build_dir(key) / "build-info.json"
+        if not bi_path.exists():
+            raise DeviceError("還沒有建置：先 `weave device build %s`" % key)
+        bi = json.loads(bi_path.read_text())
+        if bi.get("values") != "real":
+            raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
+        version = version or bi.get("fw_version")
+        if image is None:
+            apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
+            if not apps:
+                raise DeviceError("建置目錄裡找不到 app 映像")
+            image = str(apps[0])
+    if not version:
+        raise DeviceError("不知道版本：用 --version 或先建置")
+    src = Path(image)
+    if not src.exists():
+        raise DeviceError("映像不存在：%s" % src)
+    data = src.read_bytes()
+    fwdir.mkdir(parents=True, exist_ok=True)
+    dst = fwdir / ("%s.bin" % version)
+    dst.write_bytes(data)
+    meta = {"version": version, "file": dst.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "published_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    (fwdir / "latest.json").write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+def ota_status(state_dir):
+    sd = state_dir_for(state_dir)
+    fwdir = sd / "firmware"
+    out = {"firmware_dir": str(fwdir), "latest": None, "nodes": []}
+    p = fwdir / "latest.json"
+    if p.exists():
+        out["latest"] = json.loads(p.read_text())
+    for f in sorted(fwdir.glob("ota-status-*.json")) if fwdir.exists() else []:
+        out["nodes"].append(json.loads(f.read_text()))
+    return out
+
+
 # ---------------------------------------------------------------- CLI
 
 def add_parser(sub):
@@ -502,6 +647,27 @@ def add_parser(sub):
     q.add_argument("board", help="板子（epd154g）")
     q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
     q.add_argument("--env", default=None, help="secrets 檔路徑（預設 ~/.config/edgeweave/edgeweave.env）")
+    q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
+    q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
+    q.add_argument("board", help="板子（epd154g）")
+    q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
+    q.add_argument("--wait", type=int, default=90, help="等序列埠與上線最多幾秒")
+    q.add_argument("--hold", type=int, default=120, help="喚醒後請節點多醒著幾秒（0＝不 hold）")
+    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
+    q = mk("ota", "韌體 OTA 公告與狀態（B）")
+    os_ = q.add_subparsers(dest="ota_cmd", required=True)
+    qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
+    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+    qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
+    qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
+    qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
+                    help="從 GitHub release 抓映像公告（版號只認 release tag，不做 hub 託管）")
+    qq.add_argument("--tag", default=None, help="指定 release tag（預設 latest）")
+    qq.add_argument("--asset-suffix", default=".bin", help="映像檔名尾綴（預設 .bin）")
+    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
+    qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
+    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
     mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
     mk("ports", "列出序列埠（不開啟）")
     for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
@@ -522,8 +688,34 @@ def run(a):
     from cli.report import Report, die
     rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
     try:
+        if a.dev_cmd == "wake":
+            r = wake(a.board, a.port, a.wait, a.hold, a.hub_file, rep.say)
+            rep.data.update(r)
+            rep.say("節點 %s 已醒來上線：node_id 0x%016x，boot_id %s" % (r["node"], r["node_id"], r["boot_id"]))
+            return rep.finish()
+        if a.dev_cmd == "ota":
+            if a.ota_cmd == "publish":
+                if a.from_github:
+                    from hub.molt_release import publish_from_github
+                    r = publish_from_github(a.from_github, a.state_dir, tag=a.tag,
+                                            asset_suffix=a.asset_suffix)
+                else:
+                    r = ota_publish(a.image, a.version, a.state_dir)
+                rep.data.update(r)
+                rep.say("已公告韌體 %s（%d bytes，sha256 %s…）：節點下次醒來自動檢查更新" % (r["version"], r["size"], r["sha256"][:16]))
+            else:
+                r = ota_status(a.state_dir)
+                rep.data.update(r)
+                if r["latest"]:
+                    rep.say("公告版：%s（%d bytes）" % (r["latest"]["version"], r["latest"]["size"]))
+                else:
+                    rep.say("還沒有公告任何韌體版")
+                for n in r["nodes"]:
+                    rep.say("  %s：%s %s→%s（%s/%s）%s" % (n.get("node"), n.get("state"), n.get("from"), n.get("to"),
+                                                             n.get("received"), n.get("total"), n.get("error", "")))
+            return rep.finish()
         if a.dev_cmd == "build":
-            r = build(a.board, a.test_values, a.env)
+            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version)
             rep.data.update(r)
             if r["ok"]:
                 rep.say("建置成功（%s，值＝%s）" % (r["board"], r["values"]))
@@ -607,24 +799,3 @@ def run(a):
         return rep.finish()
     except DeviceError as e:
         return die(str(e), rep.as_json, 1)
-    q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
-    q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
-    q.add_argument("board", help="板子（epd154g）")
-    q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
-    q.add_argument("--wait", type=int, default=90, help="等序列埠與上線最多幾秒")
-    q.add_argument("--hold", type=int, default=120, help="喚醒後請節點多醒著幾秒（0＝不 hold）")
-    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
-    q = mk("ota", "韌體 OTA 公告與狀態（B）")
-    os_ = q.add_subparsers(dest="ota_cmd", required=True)
-    qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
-    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
-    qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
-    qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
-    qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
-                    help="從 GitHub release 抓映像公告（版號只認 release tag，不做 hub 託管）")
-    qq.add_argument("--tag", default=None, help="指定 release tag（預設 latest）")
-    qq.add_argument("--asset-suffix", default=".bin", help="映像檔名尾綴（預設 .bin）")
-    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
-    qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
-    qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
-    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
