@@ -72,6 +72,8 @@ def load_config_file(path=None):
 
 def clean_sub(s):
     """任何來源的文字 → 鍵上的 sub：轉大寫、只留 ASCII 可顯示字元（A–Z 0–9 空格 . _ % + : / ? -）、壓縮空白、最多 8 字。空字串代表讀不到。"""
+    if s is None:
+        return ""
     s = SUB_CHARS.sub("", str(s).upper())
     return " ".join(s.split())[:SUB_MAX].strip()
 

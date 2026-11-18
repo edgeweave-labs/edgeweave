@@ -1,0 +1,371 @@
+"""host.actions 提供者（sim/hostactions.py）與它掛在模擬節點上的樣子（SPEC-HOST-ACTIONS.md）。
+
+命令執行的測試用真的行程（/usr/bin/touch、/bin/sh、sleep，只碰 /var/tmp 的暫存目錄）；
+其餘用假的 runner。不碰主機真正的設定檔（EDGEWEAVE_HOST_ACTIONS_CONFIG 在這裡指到暫存檔）。
+"""
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import contract
+from hub.client import Client, RpcError
+from sim import hostactions as H
+from sim.node import SimNode
+from tests.support import ROOT
+from tests.support_actions import Env, FakeHost, host_catalog
+from tests.support_async import TOKEN, asynctest
+
+HOST = "host services"
+
+
+def run(coro, t=20):
+    return asyncio.run(asyncio.wait_for(coro, t))
+
+
+def cfg(*actions, **top):
+    return {**top, "action": list(actions)}
+
+
+def act(aid="a", label="A", **kw):
+    return {"id": aid, "label": label, **kw}
+
+
+def is_dead(pid):
+    """行程不存在，或已經是殭屍（被砍了、只是還沒被 init 收走）。"""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+class TmpDir(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="hostactions-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+
+class ConfigTests(TmpDir):
+    def bad(self, raw, needle=None):
+        with self.assertRaises(H.ConfigError) as cm:
+            H.normalize_config(raw)
+        if needle:
+            self.assertIn(needle, str(cm.exception))
+
+    def test_no_config_means_no_actions(self):
+        async def go():
+            c = H.Catalog(None)
+            self.assertEqual((await c.list())["actions"], [])
+            self.assertEqual(c.refresh_seconds, 30)
+        run(go())
+        p = self.tmp / "nope.toml"
+        self.assertIsNone(H.load_config_file(p))
+        old = os.environ.get("EDGEWEAVE_HOST_ACTIONS_CONFIG")
+        os.environ["EDGEWEAVE_HOST_ACTIONS_CONFIG"] = str(p)
+        try:
+            self.assertEqual(H.default_config_path(), p)
+            self.assertEqual(H.from_environment().build()["actions"], [])
+        finally:
+            if old is None:
+                del os.environ["EDGEWEAVE_HOST_ACTIONS_CONFIG"]
+            else:
+                os.environ["EDGEWEAVE_HOST_ACTIONS_CONFIG"] = old
+
+    def test_shipped_configs_are_valid(self):
+        for name in ("host-actions.example.toml", "host-actions.local.toml"):
+            c = H.Catalog(H.load_config_file(ROOT / "config" / name))
+            self.assertGreaterEqual(len(c.actions), 3, name)
+
+    def test_one_bad_action_rejects_the_whole_file(self):
+        good = act("good", "GOOD", run=["/usr/bin/true"])
+        for broken in (act("Bad", "BAD"), act("x", "lower"), act("x", "NINECHARS"), act("x", "Ünï"),
+                       act("x", "X", run="not-a-list"), act("x", "X", run=[]), act("x", "X", run=["ok", 3]),
+                       act("x", "X", run=["ok", ""])):
+            self.bad(cfg(good, broken))
+        with self.assertRaises(H.ConfigError):
+            H.Catalog(cfg(good, act("x", "X", run="nope")))       # 不會只載入好的那個
+
+    def test_validation_rules_have_plain_messages(self):
+        self.bad(cfg(act("a", "A"), act("a", "B")), "重複")
+        self.bad(cfg(act("x" * 25, "A")), "id")
+        self.bad(cfg(act("a", "A", typo=1)), "不認得的欄位")
+        self.bad({"actoin": []}, "不認得的欄位")
+        self.bad(cfg(act("a", "A", status=["x"], status_regex="(")), "正規表示式")
+        self.bad(cfg(act("a", "A", status=["x"], timeout_seconds=9)), "不能超過")
+        self.bad(cfg(act("a", "A", timeout_seconds=0, status=["x"])), "正數")
+        self.bad(cfg(act("a", "A", status_regex="(\\d+)")), "沒有 status")
+        self.bad(cfg(act("a", "A", status=["x"], status_builtin="usage.ai")), "二選一")
+        self.bad(cfg(act("a", "A", status_builtin="shell")), "status_builtin")
+        self.bad(cfg(act("a", "A", status=["x"], status_map=[{"match": "x"}])), "match")
+        self.bad(cfg(act("a", "A", status=["x"], status_map=[{"match": "x", "text": "toolongtext"}])), "text")
+        self.bad(cfg(act("a", "A", status=["x"], sub_prefix="TOOLONG")), "sub_prefix")
+        self.bad(cfg(act("a", "A", confirm="yes")), "confirm")
+        self.bad(cfg(refresh_seconds=0), "正數")
+        with open(self.tmp / "broken.toml", "w") as f:
+            f.write("[[action\nid=")
+        with self.assertRaises(H.ConfigError):
+            H.load_config_file(self.tmp / "broken.toml")
+
+    def test_broken_config_keeps_the_node_up_and_says_why(self):
+        c = H.Catalog.broken("壞掉了")
+        self.assertEqual(c.build()["actions"], [])
+        r = run(c.run("x"))
+        self.assertEqual((r["ok"], r["error"]), (False, "bad_config"))
+
+
+class ParseTests(unittest.TestCase):
+    def parse(self, out, **kw):
+        a = H.normalize_config(cfg(act("a", "A", status=["x"], **kw)))["actions"][0]
+        return H.parse_status(a, out)
+
+    def test_first_line_is_the_default(self):
+        self.assertEqual(self.parse("\n  hello world, long line\nsecond"), "HELLO WO")
+
+    def test_regex_group_prefix_suffix(self):
+        self.assertEqual(self.parse("排隊中 31（根項目", status_regex="排隊中 (\\d+)", sub_prefix="Q"), "Q31")
+        self.assertEqual(self.parse("n:7", status_regex="n:\\d+"), "N:7")          # 沒有 group：整段吻合
+        self.assertIsNone(self.parse("nothing here", status_regex="排隊中 (\\d+)"))  # 抓不到＝讀不到
+
+    def test_scale(self):
+        self.assertEqual(self.parse("Volume: 0.45", status_regex="Volume: ([0-9.]+)", status_scale=100, sub_suffix="%"), "45%")
+        self.assertEqual(self.parse("Volume: 1.00", status_regex="Volume: ([0-9.]+)", status_scale=100, sub_suffix="%"), "100%")
+        self.assertIsNone(self.parse("Volume: abc", status_regex="Volume: (\\w+)", status_scale=100))
+
+    def test_map_wins_over_regex_and_is_fixed_text(self):
+        kw = dict(status_regex="Volume: ([0-9.]+)", status_scale=100, sub_suffix="%",
+                  status_map=[{"match": "\\[MUTED\\]", "text": "MUTED"}])
+        self.assertEqual(self.parse("Volume: 0.45 [MUTED]", **kw), "MUTED")
+        self.assertEqual(self.parse("Volume: 0.45", **kw), "45%")
+
+    def test_clean_sub_is_ascii_upper_max_eight(self):
+        self.assertEqual(H.clean_sub("日本語 abc"), "ABC")
+        self.assertEqual(H.clean_sub("  ok   fine  "), "OK FINE")
+        self.assertEqual(H.clean_sub("0123456789"), "01234567")
+        self.assertEqual(H.clean_sub("100%"), "100%")
+        self.assertEqual(H.clean_sub("中文"), "")
+        self.assertEqual(self.parse("   \n\n"), None)
+
+    def test_usage_headline_uses_first_readable_item(self):
+        snap = {"items": [{"ok": False, "used_percent": 99.0}, {"ok": True, "used_percent": 34.6},
+                          {"ok": True, "used_percent": 80.0}]}
+        self.assertEqual(H.usage_headline(snap), "35%")
+        self.assertIsNone(H.usage_headline({"items": [{"ok": False, "used_percent": 5.0}]}))
+        self.assertIsNone(H.usage_headline({"items": []}))
+
+
+class ExecutionTests(TmpDir):
+    """真的起行程。只碰這個測試自己的暫存目錄。"""
+
+    def catalog(self, *actions, **kw):
+        return H.Catalog(cfg(*actions), **kw)
+
+    def test_argv_is_not_parsed_by_a_shell(self):
+        async def go():
+            nasty = "a;b$(echo hi)`id`&|>*"            # 經 shell 的話會被拆開、展開；不經 shell 就只是一個檔名
+            c = self.catalog(act("t", "T", run=["/usr/bin/touch", "%s/%s" % (self.tmp, nasty)]))
+            r = await c.run("t")
+            self.assertEqual(r, {"ok": True, "message": "已執行"})
+            self.assertEqual([p.name for p in self.tmp.iterdir()], [nasty])      # 剛好一個檔案、名字原封不動
+        run(go())
+
+    def test_exit_code_missing_command_and_unknown_id(self):
+        async def go():
+            c = self.catalog(act("f", "F", run=["/bin/sh", "-c", "exit 3"]), act("m", "M", run=[str(self.tmp / "nope")]),
+                             act("d", "D"))
+            self.assertEqual((await c.run("f"))["message"], "結束碼 3")
+            self.assertEqual((await c.run("f"))["error"], "exit_code")
+            self.assertEqual((await c.run("m"))["error"], "spawn_failed")
+            self.assertEqual((await c.run("d"))["error"], "not_runnable")
+            self.assertEqual((await c.run("zzz"))["error"], "unknown_action")
+            self.assertEqual((await c.run({"id": "f"}))["error"], "unknown_action")      # 呼叫端只能傳 id 文字
+        run(go())
+
+    def test_timeout_kills_the_whole_process_group(self):
+        async def go():
+            pidfile = self.tmp / "pid"
+            script = "sleep 60 & echo $! > %s; wait" % pidfile        # 子行程在背景，主行程在等它
+            c = self.catalog(act("slow", "SLOW", run=["/bin/sh", "-c", script], timeout_seconds=0.6))
+            t0 = time.monotonic()
+            r = await c.run("slow")
+            self.assertLess(time.monotonic() - t0, 3)
+            self.assertEqual((r["ok"], r["error"], r["message"]), (False, "timeout", "逾時 0.6 秒"))
+            pid = int(pidfile.read_text())
+            for _ in range(40):
+                if is_dead(pid):
+                    break
+                await asyncio.sleep(0.05)
+            self.assertTrue(is_dead(pid), "逾時之後子行程還活著")
+            self.assertNotIn("slow", c.running)                          # 鎖放掉了，可以再按
+        run(go())
+
+    def test_output_is_never_leaked(self):
+        async def go():
+            secret = "SECRET-person@example.invalid"
+            noisy = ["/bin/sh", "-c", "echo %s; echo %s >&2; exit 2" % (secret, secret)]
+            c = self.catalog(act("n", "N", run=noisy,
+                                 status=["/bin/sh", "-c", "echo %s; echo Q5; echo %s >&2" % (secret, secret)],
+                                 status_regex="Q(\\d)"))
+            lst = await c.list()
+            res = await c.run("n")
+            blob = json.dumps(lst, ensure_ascii=False) + json.dumps(res, ensure_ascii=False)
+            self.assertNotIn("SECRET", blob)
+            self.assertNotIn("example", blob)
+            self.assertEqual(lst["actions"][0]["sub"], "5")
+            self.assertEqual(res["message"], "結束碼 2")
+        run(go())
+
+    def test_same_id_is_blocked_while_running_but_other_ids_are_not(self):
+        async def go():
+            c = self.catalog(act("a", "A", run=["/bin/sleep", "0.6"], timeout_seconds=5),
+                             act("b", "B", run=["/bin/sleep", "0.1"]))
+            first = asyncio.ensure_future(c.run("a"))
+            await asyncio.sleep(0.15)
+            second = await c.run("a")
+            self.assertEqual((second["ok"], second["error"], second["message"]), (False, "busy", "還在執行"))
+            self.assertTrue((await c.run("b"))["ok"])                    # 不同 id 不互擋
+            self.assertTrue((await first)["ok"])
+            self.assertTrue((await c.run("a"))["ok"])                    # 做完就能再按
+        run(go())
+
+
+class StatusCacheTests(unittest.TestCase):
+    def test_run_returns_the_status_read_after_the_action(self):
+        async def go():
+            host = FakeHost()
+            c = host_catalog(Env(), host)
+            await c.list()
+            self.assertEqual([a.get("sub") for a in c.build()["actions"]], ["Q31", None, "45%"])
+            r = await c.run("mute")
+            self.assertEqual(r, {"ok": True, "message": "已執行", "sub": "MUTED"})
+            self.assertEqual(host.count("get-volume"), 2)                # run 之後又讀了一次
+            self.assertEqual(c.build()["actions"][2]["sub"], "MUTED")
+        run(go())
+
+    def test_list_serves_the_cache_until_it_expires(self):
+        async def go():
+            runner = H.FixtureRunner({})
+            clock = [1000.0]
+            for _ in range(3):
+                await c.list()
+            self.assertEqual(len(runner.calls), 1)
+            clock[0] += 61
+            await c.list()
+            self.assertEqual(len(runner.calls), 2)
+        run(go())
+
+    def test_failed_status_is_not_ok_and_has_no_sub(self):
+        async def go():
+            host = FakeHost()
+            host.fail.add("get-volume")
+            c = host_catalog(Env(), host)
+            mute = [a for a in (await c.list())["actions"] if a["id"] == "mute"][0]
+            self.assertEqual((mute["ok"], "sub" in mute), (False, False))
+            self.assertTrue(mute["runnable"])
+        run(go())
+
+    def test_list_does_not_wait_longer_than_wait_seconds(self):
+        async def go():
+            runner = H.FixtureRunner({("slow",): (0, "Q 9")}, delay=0.8)
+            c = H.Catalog(cfg(act("s", "S", status=["slow"], status_regex="Q (\\d)", timeout_seconds=5),
+                              wait_seconds=0.1), runner=runner)
+            t0 = time.monotonic()
+            first = await c.list()
+            self.assertLess(time.monotonic() - t0, 0.6)                  # 沒有等滿 0.8 秒
+            self.assertEqual((first["actions"][0]["ok"], "sub" in first["actions"][0]), (False, False))
+            await asyncio.sleep(0.9)                                     # 背景讀完了
+            second = await c.list()
+            self.assertEqual(second["actions"][0]["sub"], "9")
+            self.assertEqual(len(runner.calls), 1)
+            await c.close()
+        run(go())
+
+    def test_builtin_status_source(self):
+        async def go():
+            async def usage():
+                return "35%"
+            c = H.Catalog(cfg(act("u", "U", status_builtin="usage.ai")), builtins={"usage.ai": usage})
+            self.assertEqual((await c.list())["actions"][0]["sub"], "35%")
+            nobody = H.Catalog(cfg(act("u", "U", status_builtin="usage.ai")))     # 沒有人提供內建來源
+            self.assertEqual((await nobody.list())["actions"][0]["ok"], False)
+        run(go())
+
+    def test_sandbox_catalog_never_touches_the_host(self):
+        async def go():
+            c = H.sandbox_catalog()
+            lst = await c.list()
+            self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE"])
+            self.assertTrue((await c.run("mute"))["ok"])
+            self.assertTrue(all(argv[0].startswith("demo-") for argv, _ in c._runner.calls))      # 只有假命令
+        run(go())
+
+
+class OnTheSimNodeTests(unittest.TestCase):
+    """提供者掛在模擬節點上：list／run 經過真的 TCP＋BorrowLink＋Hub 的 RPC。"""
+
+    async def setup(self, env, catalog, **hub_kw):
+        n = SimNode(HOST, "host", TOKEN, host_actions=catalog)
+        await n.connect("127.0.0.1", env.hub.port)
+        env.clients.append(n.client)
+        t = Client("tool", "tool", [], TOKEN)
+        await t.connect("127.0.0.1", env.hub.port)
+        env.clients.append(t)
+        await t.watch_directory()
+        return n, t
+
+    @asynctest
+    async def test_list_and_run_over_rpc(self, env):
+        host = FakeHost()
+        catalog = host_catalog(Env(), host)
+        n, t = await self.setup(env, catalog)
+        node = env.hub.directory.nodes[n.client.node_id]
+        cap = next(c for c in node["caps"] if c["kind"] == "host.actions")
+        self.assertEqual((cap["id"], cap["spec"]), ("actions", {"refresh_seconds": 30}))
+        self.assertEqual(sorted(cap["methods"]), ["list", "run"])
+        c = contract.load()
+        self.assertEqual(c["capabilities"]["host.actions"]["permission"], "control")
+        lst = await t.rpc(n.client.node_id, "actions", "list", {})
+        self.assertEqual([a["id"] for a in lst["actions"]], ["usage", "mute"])
+        self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE"])
+        self.assertEqual([a["runnable"] for a in lst["actions"]], [False, False, True])
+        self.assertEqual(lst["actions"][0]["sub"], "Q31")
+        self.assertEqual(lst["actions"][0]["zh"], "流程")
+        self.assertIsInstance(lst["now"], int)
+        r = await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
+        self.assertEqual(r, {"ok": True, "message": "已執行", "sub": "MUTED"})
+        self.assertTrue(host.muted)
+        self.assertEqual((r["ok"], r["error"]), (False, "not_runnable"))
+        # 呼叫端只能傳 id：多餘的參數（想塞指令）被契約檢查擋下，不會到達提供者
+        with self.assertRaises(RpcError):
+            await t.rpc(n.client.node_id, "actions", "run", {"id": "mute", "argv": ["/bin/true"]})
+
+    @asynctest
+    async def test_no_config_and_broken_config(self, env):
+        n, t = await self.setup(env, H.Catalog(None))
+        self.assertEqual((await t.rpc(n.client.node_id, "actions", "list", {}))["actions"], [])
+        r = await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
+        self.assertEqual((r["ok"], r["error"]), (False, "unknown_action"))
+        n2 = SimNode(HOST, "host2", TOKEN, host_actions=H.Catalog.broken("壞掉了"))
+        await n2.connect("127.0.0.1", env.hub.port)
+        env.clients.append(n2.client)
+        with self.assertRaises(RpcError) as cm:
+            await t.rpc(n2.client.node_id, "actions", "list", {})
+        self.assertIn("bad_config", str(cm.exception))
+
+    @asynctest
+    async def test_control_permission_gates_it(self, env):
+        env.hub.policy.set("control", "deny")
+        host = FakeHost()
+        n, t = await self.setup(env, host_catalog(Env(), host))
+        with self.assertRaises(RpcError) as cm:
+            await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
+        self.assertIn("permission_denied", str(cm.exception))
+        self.assertFalse(host.muted)
+
+
+if __name__ == "__main__":
+    unittest.main()
