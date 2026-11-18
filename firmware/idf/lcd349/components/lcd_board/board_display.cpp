@@ -4,6 +4,7 @@
 // 背光不驅動（V2 出廠就是亮的，推錯腳位反而黑屏）；TCA9554 一律不碰（EXIO1 會殺背光）。
 #include "board_display.hpp"
 #include "board_backlight.hpp"
+#include "board_i2c.hpp"
 #include "board_rotate.hpp"
 
 #include <cstring>
@@ -98,7 +99,11 @@ void pulse_reset() {
 
 bool display_init() {
   backlight_init();  // no-op（V2 不驅動背光，見標頭註解）
+  // 觸控診斷：AXS15231B 是 TDDI，觸控和顯示共用一條 RSTN（GPIO21）。逐階段探測觸控位址 0x3B 有沒有 ACK，
+  // 看它是哪一步消失／出現（2026-11-19 真機：整段開機之後 0x3B 都沒人回）。只讀、幾毫秒；只有最後一個階段會等。
+  i2c_probe_touch("boot", 0);  // 還沒碰 RSTN：晶片從上電以來的狀態
   pulse_reset();
+  i2c_probe_touch("after-gpio21-reset", 0);  // 硬體重置＋300 ms 之後（資料手冊：重置後至少 200 ms 才開始回應）
 
   spi_bus_config_t bus = {};
   bus.sclk_io_num = kSck;
@@ -139,10 +144,19 @@ bool display_init() {
     ESP_LOGE(kTag, "panel install failed");
     return false;
   }
-  if (esp_lcd_panel_reset(g_panel) != ESP_OK || esp_lcd_panel_init(g_panel) != ESP_OK) {
+  // 官方範例（waveshareteam 11_FactoryProgram）硬體重置後直接 esp_lcd_panel_init，沒有呼叫 esp_lcd_panel_reset；
+  // 這裡沒有 reset 腳（NC），esp_lcd_panel_reset 會送 SWRESET(0x01)，而資料手冊 §3.2.2.30 說 DRV soft reset 預設可能連觸控一起重置。
+  // 這一輪先不改行為，只量：SWRESET 之後最多等 400 ms 看觸控回不回來。
+  if (esp_lcd_panel_reset(g_panel) != ESP_OK) {
     ESP_LOGE(kTag, "panel init failed");
     return false;
   }
+  i2c_probe_touch("after-swreset", 400);
+  if (esp_lcd_panel_init(g_panel) != ESP_OK) {
+    ESP_LOGE(kTag, "panel init failed");
+    return false;
+  }
+  i2c_probe_touch("after-panel-init", 0);
   display_on();
   return true;
 }

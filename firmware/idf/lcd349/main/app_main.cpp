@@ -534,6 +534,12 @@ extern "C" void app_main(void) {
   if (!board::display_init()) {
     ESP_LOGE(TAG, "display init failed");
   }
+  // 開機診斷（只跑一次、只讀、幾十毫秒）：官方資料出現過的每一組 SDA/SCL 掃一遍，一行一組（清單在 boards/*.toml 的 [[i2c_scan]]）。
+  // 掃完匯流排就釋放，下面 touch_init 再照正式設定建觸控的匯流排。
+  {
+    static const board::I2cPair kScan[] = EDGEWEAVE_I2C_SCAN_LIST;
+    board::i2c_scan(kScan, EDGEWEAVE_I2C_SCAN_COUNT);
+  }
   if (!board::touch_init()) {
     ESP_LOGW(TAG, "touch init failed (display still works)");
   }
