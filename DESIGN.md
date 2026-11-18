@@ -1,6 +1,6 @@
 # EdgeWeave 設計
 
-日期：2026-11-15　狀態（2026-11-16 更新）：P1 最小閉環與 P2 的 BorrowLink session／Message／stream binding（Wi-Fi 範圍）已實作；P3 第一塊真板（S3 電子紙節點 `epaper-1`）已上線 ai-quota 並實測深睡循環；工作台的 vibe 迴圈與「裝到裝置」已實作並驗收（倒數計時器）。2026-11-16 加上：ai-quota 全部額度顯示（用光沉底打 X、快重置 `!`）、vibe 每句話的處理狀態（工作台頁＋`weave vibe status`）、`weave usage`（和 app 同一份 snapshot）。未完成：Molt OTA／救援（私有 repo 未取得）、P4 第二塊板與 BLE、正式場常駐化收編、P6 接 esp32-bench、P7 聚合進階。階段定義見第 8 節。
+日期：2026-11-15　狀態（2026-11-17 更新）：P1 最小閉環與 P2 的 BorrowLink session／Message／stream binding（Wi-Fi 範圍）已實作；P3 第一塊真板（S3 電子紙節點 `epaper-1`）已上線 ai-quota 並實測深睡循環；工作台的 vibe 迴圈與「裝到裝置」已實作並驗收（倒數計時器）。2026-11-16 加上：ai-quota 全部額度顯示（用光沉底打 X、快重置 `!`）、vibe 每句話的處理狀態（工作台頁＋`weave vibe status`）、`weave usage`（和 app 同一份 snapshot）。2026-11-17 加上：Molt OTA 接通（Hub-push 傳輸＋裝置端 `ota::Session` 寫入，真機驗證 v0.0.1→v0.1.1 切槽重開機＋mark_valid；版號只認 GitHub release，不做 hub 託管）、ai-quota 九宮格（真品牌圖示＋黃 bar）。未完成：Molt 救援演練（回滾路徑尚未在真機觸發過）、P4 第二塊板與 BLE、正式場常駐化收編、P6 接 esp32-bench、P7 聚合進階。階段定義見第 8 節。
 
 ## 1. 要做到什麼
 
@@ -136,7 +136,7 @@ owner 2026-11-16 定案：底層韌體可以 OTA 更新；vibe 出來的功能�
 
 韌體 OTA 的邊界：
 
-- Molt 是唯一主人（見第 7 節）。Molt 目前是私有 repo、這台主機讀不到，所以封包格式、分區細節、回復步驟以 Molt 的文件為準；拿到授權或本機 checkout 後才補進實作規格。在那之前，不自創第二套 OTA 格式或寫入方式冒充 Molt（風險見第 9 節）。
+- Molt 是唯一主人（見第 7 節）。2026-11-17 已拿到（`edgeweave-labs/molt` clone 在 `~/Projects/edgeweave-molt`；平台本身也已進 org）：封包用 BorrowLink session 分塊、寫入走 Molt `ota::Session`（先判頭、判過才抹槽）、回滾守衛照 Molt `rollback_decision` 的流程體現（宣告＋顯示成功才 mark_valid，失敗睡回去由 bootloader 回滾）。沒有第二套格式。
 - app 永遠不能改寫保留韌體與 factory 分區，也不能要求為了裝 app 去改分區表。
 - 更新前先確認目標裝置身分與歸屬；中途斷線的結果記為「不確定」，重新查詢身分後再決定，不自動重做一次寫入（做法見 5.1 的 Gateway 歸屬與證據規則）。
 
@@ -227,7 +227,7 @@ bin/weave     唯一的操作入口（人和 agent 都用它）
 ## 9. 風險與還沒確定的事
 
 - BorrowLink 的 BLE 部分從沒上過板：連線參數、耗電、手機背景限制都要實測（它自己的 §15.2 也這樣寫）。所以 P1–P3 先走 Wi-Fi 的 stream binding，BLE 排在 P4。
-- Molt 是私有 repo，這台主機目前讀不到（GitHub 憑證待重新授權）。P3 之前要確認拿得到。
+- Molt 已拿到（2026-11-17 owner 重授權 GitHub，`gh` 恢復有效；`edgeweave-labs/molt` 已 clone）。
 - C6 那塊板的舊專案目錄是空的（之前的檔案已遺失），P4 的驅動要重寫。
 - 會睡覺的電子紙和「即時互動」衝突：互動型 app 綁到它時只能用信箱模式，Hub 要在綁定時講清楚。
 - Lua 放到裝置上跑（P7）時的記憶體預算要實測，在那之前不承諾。
