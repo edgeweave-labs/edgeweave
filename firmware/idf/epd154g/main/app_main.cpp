@@ -25,6 +25,8 @@
 #include "esp_random.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
+#include "driver/usb_serial_jtag.h"
+#include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -33,6 +35,13 @@
 #include "lwip/sockets.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+
+#include <molt/ota.hpp>
+#include <molt/ota_layout.hpp>
+#include <molt/ota_session.hpp>
+
+#include <cstddef>
+#include <new>
 
 #include "edgeweave_config.h" /* Wi-Fi、Hub 位址、節點名稱與金鑰：bin/weave device build 產生，不在 repo 裡 */
 #include "fbstore.h"
@@ -317,6 +326,113 @@ void p_sleep(void *, uint32_t seconds) {
 
 void p_log(void *, const char *line) { ESP_LOGI(TAG, "%s", line); }
 
+// ---- 有線待命（A）：USB Serial/JTAG 接著 host 時不深睡，等序列魔術字喚醒
+
+int p_wired_present(void *) { return usb_serial_jtag_is_connected() ? 1 : 0; }
+
+int p_wired_wait(void *, int timeout_ms) {
+  static bool driver_ready = false;
+  static char acc[64];
+  static size_t acc_len = 0;
+  static bool btn = false;
+  if (!driver_ready) {
+    usb_serial_jtag_driver_config_t cfg = {};
+    cfg.rx_buffer_size = 1024;
+    cfg.tx_buffer_size = 256;
+    esp_err_t e = usb_serial_jtag_driver_install(&cfg);
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) {
+      return 0;   // 讀不到序列：照逾時處理，核心會再判斷 USB 在不在
+    }
+    driver_ready = true;
+  }
+  const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+  while (esp_timer_get_time() < deadline) {
+    if (!usb_serial_jtag_is_connected()) {
+      return -1;
+    }
+    uint8_t buf[64];
+    int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), pdMS_TO_TICKS(20));
+    if (n > 0) {
+      for (int i = 0; i < n; ++i) {
+        if (acc_len < sizeof(acc) - 1) {
+          acc[acc_len++] = (char)buf[i];
+          acc[acc_len] = '\0';
+        } else {
+          memmove(acc, acc + 1, sizeof(acc) - 2);
+          acc[sizeof(acc) - 2] = (char)buf[i];
+          acc[sizeof(acc) - 1] = '\0';
+        }
+        if (strstr(acc, "edgeweave-wake") != NULL) {
+          acc_len = 0;
+          acc[0] = '\0';
+          return 1;
+        }
+      }
+    }
+    if (board::boot_pressed()) {
+      btn = true;
+    } else if (btn) {
+      btn = false;
+      return 1;   // 待命中按一下 BOOT 也喚醒
+    }
+  }
+  return 0;
+}
+
+// ---- OTA（Molt）：寫入層走 ota::Session（先判頭、判過才抹槽；factory 永不寫入，中止安全）。
+// 傳輸層（分塊、sha256、全檔驗證、進度）在 node_core，版本比對在 Hub（只認 GitHub release）。
+// 進度回報沿用 node_core 的 10% 公告，不另設 Molt handler（設了會重複）。
+
+static ota::Session *g_session = nullptr;
+
+int p_ota_begin(void *, uint32_t size) {
+  if (g_session != nullptr) {
+    return -1;
+  }
+  // 槽不夠大直接拒收（和以前一樣的錯誤語意），免得收完才發現寫不下。
+  const ota::SlotLayout layout = ota::slot_layout();
+  if (!layout.can_receive_update || size > layout.min_slot_bytes) {
+    return -1;
+  }
+  g_session = new (std::nothrow) ota::Session(size);
+  return g_session != nullptr ? 0 : -1;
+}
+
+int p_ota_write(void *, uint32_t, const uint8_t *data, size_t len) {
+  return (g_session != nullptr && g_session->write(data, len) == ESP_OK) ? 0 : -1;
+}
+
+int p_ota_finish(void *) {
+  if (g_session == nullptr) {
+    return -1;
+  }
+  esp_err_t e = g_session->finish();  // 指向新槽；呼叫端（node_core）負責重開機
+  delete g_session;
+  g_session = nullptr;
+  return e == ESP_OK ? 0 : -1;
+}
+
+void p_ota_abort(void *) {
+  if (g_session != nullptr) {
+    g_session->abort();
+    delete g_session;
+    g_session = nullptr;
+  }
+}
+
+void p_ota_info(void *, char *slot, size_t cap, int *pending) {
+  const std::string name = ota::running_slot_name();
+  snprintf(slot, cap, "%s", name.empty() ? "unknown" : name.c_str());
+  bool readable = false;
+  *pending = ota::pending_verify(readable) ? 1 : 0;
+}
+
+void p_ota_mark_valid(void *) {
+  (void)ota::mark_valid();  // 只有 PENDING_VERIFY 時有意義，其他時候無害
+}
+
+void p_restart(void *) { esp_restart(); }
+
 int wake_reason() {
   switch (esp_sleep_get_wakeup_cause()) {
     case ESP_SLEEP_WAKEUP_TIMER:
@@ -375,6 +491,20 @@ extern "C" void app_main(void) {
   board::i2c_init();
   board::battery_init();
 
+  {
+    // Molt：開機先報槽位（能不能收更新、能不能回滾），看得見才不會在壞掉時才發現。
+    // 回滾守衛由流程體現：宣告＋顯示成功後 mark_valid（見 node_core），宣告失敗就睡回去，
+    // 下次喚醒（＝重開機）bootloader 自動回滾。這裡只留下拒收紀錄。
+    const ota::SlotLayout layout = ota::slot_layout();
+    ESP_LOGI(TAG, "molt slots=%d factory=%d rollback=%d receivable=%d min_bytes=%u",
+             layout.ota_slot_count, layout.has_factory ? 1 : 0,
+             layout.rollback_possible ? 1 : 0, layout.can_receive_update ? 1 : 0,
+             (unsigned)layout.min_slot_bytes);
+    if (ota::update_was_rejected()) {
+      ESP_LOGW(TAG, "molt: previous update was rejected by bootloader");
+    }
+  }
+
   node_config cfg;
   node_config_defaults(&cfg);
   cfg.board = &EDGEWEAVE_BOARD;
@@ -383,6 +513,7 @@ extern "C" void app_main(void) {
   cfg.key_len = sizeof(kNodeKey);
   cfg.deep = 1;
   cfg.awake_forever = 0;
+  cfg.fw_version = EW_FW_VERSION;
 
   node_platform plat;
   memset(&plat, 0, sizeof(plat));
@@ -400,6 +531,15 @@ extern "C" void app_main(void) {
   plat.poll_button = p_button;
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
+  plat.wired_present = p_wired_present;
+  plat.wired_wait = p_wired_wait;
+  plat.ota_begin = p_ota_begin;
+  plat.ota_write = p_ota_write;
+  plat.ota_finish = p_ota_finish;
+  plat.ota_abort = p_ota_abort;
+  plat.ota_info = p_ota_info;
+  plat.ota_mark_valid = p_ota_mark_valid;
+  plat.restart = p_restart;
 
   if (node_init(&g_node, &cfg, &plat, g_fb, sizeof(g_fb)) != 0) {
     ESP_LOGE(TAG, "node_init failed");
