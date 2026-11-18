@@ -36,7 +36,14 @@ int ble_recv_stream(uint8_t *buf, size_t cap, int timeout_ms);
 // GATT 還連著（不管有沒有訂閱；訂閱狀態另外看）。
 bool ble_connected();
 
-// 停廣播（要換 WiFi／要睡之前）：不斷已有的連線，只是不再接受新的。
+// 連著而且 Control＋Reliable 都訂閱了（= bridge 準備好轉框；ble_wait_link 等的就是這個）。
+bool ble_link_ready();
+
+// 第幾條 link（每次 central 連上加一）。待命時比對「這輪用的那條」和現在這條是不是同一條。
+uint32_t ble_link_gen();
+
+// 停廣播（要換 WiFi／要睡之前）：不斷已有的連線，只是不再接受新的；斷線後也不再自動重開。
+// ble_ensure_adv：開廣播，之後斷線會自動重開（直到 ble_shutdown）。
 void ble_shutdown();
 void ble_ensure_adv();
 

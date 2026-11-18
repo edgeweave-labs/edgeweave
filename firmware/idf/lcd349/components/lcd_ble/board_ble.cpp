@@ -66,13 +66,17 @@ struct Frame {
 uint16_t g_conn = kNoConn;
 bool g_sub_ctrl = false;
 bool g_sub_rel = false;
-bool g_indicate_busy = false;
+volatile bool g_indicate_busy = false;  // NimBLE task 與主迴圈都會碰：只做單純讀寫，不拿鎖
+bool g_adv_wanted = false;
+uint32_t g_link_gen = 0;         // 每次 central 連上就加一：待命時用來分辨「是不是一條新的 link」       // 想不想被連：ensure_adv／開機設 true，shutdown 設 false；斷線後照它決定要不要重開廣播
 uint16_t g_ctrl_val = 0;
 uint16_t g_rel_val = 0;
 
 QueueHandle_t g_rx = nullptr;    // Frame（central 寫進來的）
 QueueHandle_t g_tx = nullptr;    // Frame（要 indicate 出去的）
 SemaphoreHandle_t g_lock = nullptr;
+// NimBLE task → 主迴圈的「有事了」訊號（indication 被確認、收到一幀）。回呼裡只能 give 它，不能碰 g_lock（見 NOTIFY_TX）。
+SemaphoreHandle_t g_wake = nullptr;
 
 uint8_t g_staging[2048];         // net_send 進來的 stream 碎片暫存
 size_t g_staging_len = 0;
@@ -113,22 +117,47 @@ void pump_tx_locked() {
   if (om == nullptr) {
     return;
   }
+  // busy 要在送出前就立起來：確認（NOTIFY_TX＋EDONE）可能在這個呼叫回來之前就由 NimBLE task 處理掉，
+  // 送完才設 true 會蓋掉「已確認」，之後永遠不再送。
+  g_indicate_busy = true;
   int rc = ble_gatts_indicate_custom(g_conn, handle_of(f.channel), om);
-  if (rc == 0) {
-    g_indicate_busy = true;
-  } else {
+  if (rc != 0) {
+    g_indicate_busy = false;
     ESP_LOGW(kTag, "indicate failed: %d", rc);
   }
 }
 
 // ---- NimBLE 回呼（跑在 NimBLE task） ---------------------------------------
 
+void readvertise_if_wanted();
+
+// 每幀 indication 都要等對方確認，一來一回至少一個連線間隔：BlueZ 預設 30–50ms，
+// 讀回一張 110KB 的畫面（約 220 幀）就超過 Hub 10 秒的 RPC 逾時。請 central 改 7.5–15ms；
+// 對方不答應也沒關係（只是慢），所以失敗只記 log。
+void request_fast_interval(uint16_t conn) {
+  struct ble_gap_upd_params p = {};
+  p.itvl_min = 6;               // ×1.25ms ＝ 7.5ms
+  p.itvl_max = 12;              // 15ms
+  p.latency = 0;
+  p.supervision_timeout = 400;  // ×10ms ＝ 4 秒
+  p.min_ce_len = 0;
+  p.max_ce_len = 0;
+  int rc = ble_gap_update_params(conn, &p);
+  if (rc != 0) {
+    ESP_LOGW(kTag, "conn param update request: %d", rc);
+  }
+}
+
 int gap_event(struct ble_gap_event *event, void *) {
   switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
       if (event->connect.status == 0) {
         g_conn = event->connect.conn_handle;
+        g_link_gen++;
         ESP_LOGI(kTag, "central connected");
+        request_fast_interval(g_conn);
+      } else {
+        readvertise_if_wanted();
       }
       return 0;
     case BLE_GAP_EVENT_DISCONNECT:
@@ -139,6 +168,7 @@ int gap_event(struct ble_gap_event *event, void *) {
       xQueueReset(g_rx);
       xQueueReset(g_tx);
       ESP_LOGI(kTag, "disconnected, reason=%d", event->disconnect.reason);
+      readvertise_if_wanted();
       return 0;
     case BLE_GAP_EVENT_SUBSCRIBE:
       if (event->subscribe.attr_handle == g_ctrl_val) {
@@ -148,10 +178,16 @@ int gap_event(struct ble_gap_event *event, void *) {
       }
       return 0;
     case BLE_GAP_EVENT_NOTIFY_TX:
-      g_indicate_busy = false;
-      xSemaphoreTake(g_lock, portMAX_DELAY);
-      pump_tx_locked();
-      xSemaphoreGive(g_lock);
+      // 這裡絕對不能拿 g_lock：ble_gatts_indicate_custom 會在「呼叫它的 task」裡同步發一次 NOTIFY_TX
+      // （status 0＝已嘗試送出），而 pump_tx_locked 呼叫它時正握著 g_lock——FreeRTOS mutex 不可重入，
+      // 在這裡再拿就是自己鎖死自己，整個主迴圈停住、一行 log 都沒有（2026-11-19 真機）。
+      // 下一幀由主迴圈（ble_recv_stream／ble_send_stream 每輪都會 pump）接著送。
+      if (event->notify_tx.indication) {
+        if (event->notify_tx.status != 0) {
+          g_indicate_busy = false;  // BLE_HS_EDONE＝對方確認了；其他非 0＝失敗／逾時：都可以送下一幀
+          xSemaphoreGive(g_wake);   // 叫醒主迴圈馬上送下一幀（不用等 20ms 輪詢）
+        }
+      }
       return 0;
     default:
       return 0;
@@ -183,10 +219,21 @@ int gatt_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_acce
   if (xQueueSend(g_rx, &f, 0) != pdTRUE) {
     return BLE_ATT_ERR_INSUFFICIENT_RES;
   }
+  xSemaphoreGive(g_wake);
   return 0;
 }
 
+void advertise();
+
+void readvertise_if_wanted() {
+  // 連上時 NimBLE 會自己停廣播；斷線（或連線沒建成）後不重開的話，待命中的板子就再也連不上（2026-11-19 真機）。
+  if (g_adv_wanted && g_conn == kNoConn && !ble_gap_adv_active()) {
+    advertise();
+  }
+}
+
 void advertise() {
+  g_adv_wanted = true;
   struct ble_hs_adv_fields fields = {};
   fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
   fields.uuids128 = const_cast<ble_uuid128_t *>(&kSvcUuid);
@@ -273,7 +320,8 @@ bool ble_init() {
   g_rx = xQueueCreate(kQueueDepth, sizeof(Frame));
   g_tx = xQueueCreate(kQueueDepth, sizeof(Frame));
   g_lock = xSemaphoreCreateMutex();
-  if (g_rx == nullptr || g_tx == nullptr || g_lock == nullptr) {
+  g_wake = xSemaphoreCreateBinary();
+  if (g_rx == nullptr || g_tx == nullptr || g_lock == nullptr || g_wake == nullptr) {
     return false;
   }
   if (nimble_port_init() != ESP_OK) {
@@ -368,13 +416,16 @@ int ble_send_stream(const uint8_t *bytes, size_t n) {
       if (waited_ms >= 2000) {
         return -1;
       }
-      vTaskDelay(pdMS_TO_TICKS(20));
+      // 等確認回來（g_wake），最多 20ms；回來後自己推下一幀——回呼不再推（會死鎖），
+      // 這裡不推的話佇列永遠清不出來，大的回覆（例如讀回畫面）一定逾時。
+      xSemaphoreTake(g_wake, pdMS_TO_TICKS(20));
       waited_ms += 20;
       xSemaphoreTake(g_lock, portMAX_DELAY);
       if (g_conn == kNoConn) {
         xSemaphoreGive(g_lock);
         return -1;
       }
+      pump_tx_locked();
     }
   }
   pump_tx_locked();
@@ -412,7 +463,7 @@ int ble_recv_stream(uint8_t *buf, size_t cap, int timeout_ms) {
     if (timeout_ms >= 0 && waited >= timeout_ms) {
       return 0;
     }
-    vTaskDelay(pdMS_TO_TICKS(20));
+    xSemaphoreTake(g_wake, pdMS_TO_TICKS(20));  // 確認回來或收到一幀就醒，否則最多 20ms
     waited += 20;
     xSemaphoreTake(g_lock, portMAX_DELAY);
     pump_tx_locked();  // 讀的空檔也推一把發送（單 task 兩邊都要動）
@@ -423,13 +474,24 @@ int ble_recv_stream(uint8_t *buf, size_t cap, int timeout_ms) {
 
 bool ble_connected() { return g_conn != kNoConn; }
 
+uint32_t ble_link_gen() { return g_link_gen; }
+
+bool ble_link_ready() {
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  bool ok = g_conn != kNoConn && g_sub_ctrl && g_sub_rel;
+  xSemaphoreGive(g_lock);
+  return ok;
+}
+
 void ble_shutdown() {
+  g_adv_wanted = false;
   ble_gap_adv_stop();
 }
 
 void ble_ensure_adv() {
-  // 已在廣播就別重開（重開會報錯洗版）；停了才開，讓 bridge 隨時連得上。
-  if (!ble_gap_adv_active()) {
+  // 已在廣播（或已連著）就別重開（重開會報錯洗版）；停了才開，讓 bridge 隨時連得上。
+  g_adv_wanted = true;
+  if (g_conn == kNoConn && !ble_gap_adv_active()) {
     advertise();
   }
 }

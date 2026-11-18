@@ -108,6 +108,8 @@ def parser():
     p = sub.add_parser("ble-bridge", help="Host 端的 BLE 橋：把 BorrowLink GATT 節點接到 Hub（只轉框，不跑 session）")
     p.add_argument("device", help="裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）")
     p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
+    p.add_argument("--forever", action="store_true", help="常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）")
+    p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help="Hub 的區網 HMAC 監聽（預設讀 hub 連線檔的 lan_host／lan_port）")
     from vibe import cli as vibe_cli
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
@@ -222,7 +224,10 @@ async def _hub_main(apps, trace_path, port, as_json):
         print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
     control = HubControl(hub, ROOT / "apps")
-    hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}, a_hubfile[0])
+    info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
+    if hub.lan_port:
+        info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
+    hubfile.write(info, a_hubfile[0])
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -480,7 +485,9 @@ def cmd_ui(a):
 
 def cmd_ble_bridge(a):
     from link import ble_bridge
-    args = [a.device, "--scan-seconds", str(a.scan_seconds)]
+    args = [a.device, "--scan-seconds", str(a.scan_seconds)] + (["--forever"] if a.forever else [])
+    if a.hub_addr:
+        args += ["--hub-addr", a.hub_addr]
     if getattr(a, "hub_file", None):
         args += ["--hub-file", a.hub_file]
     return ble_bridge.main(args)

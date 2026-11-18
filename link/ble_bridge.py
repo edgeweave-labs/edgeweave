@@ -134,6 +134,90 @@ class BridgeError(Exception):
     pass
 
 
+class FatalBridgeError(BridgeError):
+    """重試也沒用的錯（沒配對、bond 上換了 node_id）：常駐模式遇到也要停下來叫人。"""
+
+
+def advertising_now(props):
+    """BlueZ Device1 的屬性 → 這次掃描期間真的看到它了嗎（或已經連著）。
+
+    已綁定的裝置永遠留在 BlueZ 的物件裡，「物件存在」不代表它在廣播；
+    RSSI 只有在掃描期間收到廣播才會出現（停掃就清掉）。拿快取物件直接 Connect，
+    板子沒在廣播時只會得到 le-connection-abort-by-local（2026-11-19 真機）。"""
+    if bool(props.get("Connected", False)):
+        return True
+    return "RSSI" in props
+
+
+class Relay:
+    """GATT <-> Hub 的轉框狀態：Hub 的 TCP 用到才連，Hub 斷線不影響 GATT。
+
+    深睡節點每輪結束都會關掉 session，Hub 那邊的 TCP 可能跟著斷；GATT link 還在，
+    下一輪節點又從同一條 link 說 HELLO。所以 Hub 斷了只把 socket 丟掉，
+    下一筆 GATT 來時再連（connect_hub 是可以換掉的工廠，測試用 socketpair）。"""
+
+    def __init__(self, connect_hub, write_gatt, binding=None, log=print):
+        self.connect_hub = connect_hub
+        self.write_gatt = write_gatt          # (channel, frame) -> None
+        self.binding = binding or BondBinding()
+        self.log = log
+        self.sock = None
+        self.buf = bytearray()
+
+    def check_bond(self, frame):
+        """只用在 GATT 進來的框（bonded peripheral 說的話）。"""
+        op = frame_opcode(frame)
+        if op is None:
+            return
+        ok, nid = self.binding.check(op, frame[3:])
+        if not ok:
+            raise FatalBridgeError("同一個 bond 上出現不同的 node_id（舊 %s，新 %s）：拒絕，可能是裝置被換掉了" % (
+                self.binding.node_id, nid))
+
+    def from_gatt(self, uuid, value):
+        self.check_bond(value)
+        if self.sock is None:
+            self.sock = self.connect_hub()
+            self.buf = bytearray()
+            self.log("兩邊都通了（GATT＋Hub），開始轉框。")
+        try:
+            self.sock.sendall(gatt_to_stream(uuid, value))
+        except OSError:
+            # Hub 剛好在這時關了這輪的連線（RST／broken pipe）：重連一次再送，GATT 不受影響
+            self.drop_hub()
+            self.sock = self.connect_hub()
+            self.log("Hub 連線剛斷，重連後再送。")
+            self.sock.sendall(gatt_to_stream(uuid, value))
+
+    def from_hub(self):
+        """Hub socket 可讀時呼叫。回 False＝Hub 斷了（socket 已關，GATT 照舊）。"""
+        try:
+            data = self.sock.recv(65536)
+        except OSError:
+            data = b""   # RST（對方關線時還有沒讀的資料）和正常關線一樣處理
+        if not data:
+            self.drop_hub()
+            self.log("Hub 這輪的連線關了；GATT 留著，等節點下一輪再連。")
+            return False
+        self.buf += data
+        frames, rest = split_stream(self.buf)
+        self.buf = bytearray(rest)
+        for channel, frame in frames:
+            # 不檢查 Hub 送出的框：那裡的 HELLO／ACCEPT 帶的是 Hub 自己的 node_id，
+            # bond 綁的是藍牙那頭的裝置（PROTOCOL.md §5；2026-11-19 真機：ACCEPT 被誤判成換了裝置）
+            self.write_gatt(channel, frame)
+        return True
+
+    def drop_hub(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+        self.buf = bytearray()
+
+
 SERVICE_UUID_L = SERVICE_UUID.lower()
 
 
@@ -161,7 +245,9 @@ class Bridge:
         self._bus = None
         self._notify_fds = {}      # uuid -> os fd
         self._write_fds = {}       # uuid -> (os fd, mtu)
-        self._sock = None
+        self._relay = None
+        self._dobj = None
+        self.linked_once = False
 
     # ---- BlueZ 小工具（全部同步呼叫，不需要主迴圈）
 
@@ -183,17 +269,18 @@ class Bridge:
         want = self.addr.replace(":", "_")
         for path, ifs in self._objects().items():
             if "org.bluez.Device1" in ifs and path.endswith("/dev_" + want):
-                return path
-        return None
+                return path, dict(ifs["org.bluez.Device1"])
+        return None, None
 
-    def _wait_device(self, deadline):
+    def _wait_advertising(self, deadline):
+        """掃描期間等到真的收到它的廣播（見 advertising_now）；物件存在不算。"""
         while time.monotonic() < deadline:
-            p = self._find_device()
-            if p is not None:
-                return p
-            time.sleep(1.0)
-        raise BridgeError("掃不到 %s（%d 秒）：裝置有開廣播嗎？位址對嗎？（bluetoothctl 裡 scan on 看看）"
-                          % (self.addr, self.scan_seconds))
+            path, props = self._find_device()
+            if path is not None and advertising_now(props):
+                return path
+            time.sleep(0.5)
+        raise BridgeError("%d 秒內沒收到 %s 的廣播：板子在睡、或廣播停了（插 USB 的話送 bin/weave device wake 叫它一輪）"
+                          % (self.scan_seconds, self.addr))
 
     def _wait_prop(self, path, iface, name, want=True, timeout=30):
         deadline = time.monotonic() + timeout
@@ -214,9 +301,31 @@ class Bridge:
         fd, mtu = fn(dbus.Dictionary({}, signature="sv"))
         return fd.take(), int(mtu)
 
+    def _connect(self, dev):
+        """連到 ServicesResolved；BlueZ 偶爾 abort（對方剛好換頻道、背景自動連線搶先），期限內重試。"""
+        dobj = self._bus.get_object("org.bluez", dev)
+        deadline = time.monotonic() + self.connect_timeout
+        last = None
+        while time.monotonic() < deadline:
+            try:
+                if not bool(self._prop(dev, "org.bluez.Device1", "Connected")):
+                    dobj.Connect(dbus_interface="org.bluez.Device1")
+                self._wait_prop(dev, "org.bluez.Device1", "ServicesResolved", True,
+                                max(1, int(deadline - time.monotonic())))
+                return dobj
+            except BridgeError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(1.0)
+        raise BridgeError(
+            "連線失敗：%s。反覆失敗多半是板子那邊沒有 bond（例如 bond 沒存進 NVS、或板子被重燒過）："
+            "bluetoothctl remove %s 後重新 pair＋trust（見 docs/ble-bridge.md）" % (last, self.addr))
+
     # ---- 主流程
 
     def run(self):
+        """接上一次：等廣播 → 連線 → 轉框，直到 GATT 斷線。Hub 那邊斷線不算結束（見 Relay）。"""
         dbus = _need_dbus()
         self._bus = dbus.SystemBus()
         adapter = self._adapter()
@@ -230,7 +339,7 @@ class Bridge:
             if "In Progress" not in str(e) and "Already" not in str(e):
                 raise BridgeError("開始掃描失敗：%s" % e) from e
         try:
-            dev = self._wait_device(time.monotonic() + self.scan_seconds)
+            dev = self._wait_advertising(time.monotonic() + self.scan_seconds)
         finally:
             try:
                 ad.StopDiscovery(dbus_interface="org.bluez.Adapter1")
@@ -238,28 +347,24 @@ class Bridge:
                 pass
         paired = bool(self._prop(dev, "org.bluez.Device1", "Paired"))
         if not paired:
-            raise BridgeError(
+            raise FatalBridgeError(
                 "還沒和 %s 配對（bonded＋encrypted 是連線前提）。先配對：\n"
                 "  bluetoothctl → scan on → pair %s → trust %s → quit\n"
                 "配好再跑一次。" % (self.addr, self.addr, self.addr))
-        dobj = self._bus.get_object("org.bluez", dev)
-        try:
-            if not bool(self._prop(dev, "org.bluez.Device1", "Connected")):
-                dobj.Connect(dbus_interface="org.bluez.Device1")
-        except Exception as e:  # noqa: BLE001
-            raise BridgeError("連線失敗：%s（bond 還在嗎？bluetoothctl 裡 info %s 看看）" % (e, self.addr)) from e
-        self._wait_prop(dev, "org.bluez.Device1", "ServicesResolved", True, self.connect_timeout)
+        self._dobj = self._connect(dev)
 
         chars = {}
         for path, ifs in self._objects().items():
             if "org.bluez.GattCharacteristic1" not in ifs:
+                continue
+            if not path.startswith(dev + "/"):
                 continue
             uuid = str(ifs["org.bluez.GattCharacteristic1"].get("UUID", "")).lower()
             if uuid in UUID_CHANNEL:
                 chars[uuid] = path
         for need in (CONTROL_UUID.lower(), RELIABLE_UUID.lower()):
             if need not in chars:
-                raise BridgeError("裝置上找不到 BorrowLink characteristic %s：它是 BorrowLink 節點嗎？" % need)
+                raise FatalBridgeError("裝置上找不到 BorrowLink characteristic %s：它是 BorrowLink 節點嗎？" % need)
         for uuid in (CONTROL_UUID.lower(), RELIABLE_UUID.lower()):
             fd, _m = self._acquire(chars[uuid], "notify")
             self._notify_fds[uuid] = fd
@@ -267,26 +372,22 @@ class Bridge:
             fd, mtu = self._acquire(chars[uuid], "write")
             self._write_fds[uuid] = (fd, mtu)
         cw, rw = self._write_fds[CONTROL_UUID.lower()][1], self._write_fds[RELIABLE_UUID.lower()][1]
-        print("已接上 %s（GATT MTU：control %d、reliable %d）。正在連 Hub %s:%d…" % (
+        print("已接上 %s（GATT MTU：control %d、reliable %d）。Hub %s:%d 等第一筆框再連。" % (
             self.addr, cw, rw, self.hub_host, self.hub_port), flush=True)
 
-        self._sock = socket.create_connection((self.hub_host, self.hub_port), timeout=15)
-        self._sock.setblocking(True)
-        print("兩邊都通了，開始轉框。Ctrl-C 結束（結束會斷開 GATT）。", flush=True)
-        buf = bytearray()
+        relay = Relay(lambda: socket.create_connection((self.hub_host, self.hub_port), timeout=15),
+                      self._send_gatt, binding=self.binding, log=lambda m: print(m, flush=True))
+        self._relay = relay
+        self.linked_once = True
         try:
             while True:
-                r, _, _ = select.select([self._sock] + list(self._notify_fds.values()), [], [], 60.0)
+                rlist = list(self._notify_fds.values())
+                if relay.sock is not None:
+                    rlist.append(relay.sock)
+                r, _, _ = select.select(rlist, [], [], 60.0)
                 for f in r:
-                    if f is self._sock:
-                        data = self._sock.recv(65536)
-                        if not data:
-                            raise BridgeError("Hub 那邊斷線了")
-                        buf += data
-                        frames, rest = split_stream(buf)
-                        buf = bytearray(rest)
-                        for channel, frame in frames:
-                            self._send_gatt(channel, frame)
+                    if f is relay.sock:
+                        relay.from_hub()
                     else:
                         uuid = next(u for u, fd in self._notify_fds.items() if fd == f)
                         try:
@@ -295,9 +396,26 @@ class Bridge:
                             raise BridgeError("GATT 斷線了（%s）" % e) from e
                         if not value:
                             raise BridgeError("GATT 斷線了（裝置走遠或睡著了）")
-                        self._send_tcp(uuid, value)
+                        relay.from_gatt(uuid, value)
         finally:
             self._close()
+
+    def run_forever(self, sleep=time.sleep, max_backoff=30.0):
+        """常駐：斷了就回頭等廣播再連。重試也沒用的錯（FatalBridgeError）才停。"""
+        backoff = 2.0
+        while True:
+            self.linked_once = False
+            try:
+                self.run()
+            except FatalBridgeError:
+                raise
+            except BridgeError as e:
+                print("這次斷了：%s；%d 秒後重新等廣播。" % (e, int(backoff)), flush=True)
+            if self.linked_once:
+                backoff = 2.0
+            sleep(backoff)
+            if not self.linked_once:
+                backoff = min(max_backoff, backoff * 2)
 
     def _send_gatt(self, channel, frame):
         try:
@@ -308,21 +426,7 @@ class Bridge:
         ok, limit = check_fit(mtu, len(frame))
         if not ok:
             raise BridgeError("frame %d bytes 超過 GATT 上限 %d（MTU %d）：session 層沒照 max_rx 切" % (len(frame), limit, mtu))
-        self._check_bond(frame)
         os.write(wfd, frame)
-
-    def _send_tcp(self, uuid, value):
-        self._check_bond(value)
-        self._sock.sendall(gatt_to_stream(uuid, value))
-
-    def _check_bond(self, frame):
-        op = frame_opcode(frame)
-        if op is None:
-            return
-        ok, nid = self.binding.check(op, frame[3:])
-        if not ok:
-            raise BridgeError("同一個 bond 上出現不同的 node_id（舊 %s，新 %s）：拒絕，可能是裝置被換掉了" % (
-                self.binding.node_id, nid))
 
     def _close(self):
         for fd in list(self._notify_fds.values()) + [w for w, _ in self._write_fds.values()]:
@@ -330,12 +434,31 @@ class Bridge:
                 os.close(fd)
             except OSError:
                 pass
-        if self._sock is not None:
+        self._notify_fds, self._write_fds = {}, {}
+        if self._relay is not None:
+            self._relay.drop_hub()     # GATT 沒了：Hub 那邊也要知道節點離線
+            self._relay = None
+        if self._dobj is not None:
             try:
-                self._sock.close()
-            except OSError:
+                self._dobj.Disconnect(dbus_interface="org.bluez.Device1")
+            except Exception:  # noqa: BLE001
                 pass
-            self._sock = None
+            self._dobj = None
+
+
+def hub_target(info, hub_addr=None):
+    """bridge 要接 Hub 的哪個位址：實體節點一定做 HMAC 認證，只有區網監聽收；
+    127.0.0.1 的 token 監聽會讓節點卡在 auth: hello not accepted（2026-11-19 真機）。
+    hub_addr（HOST:PORT）優先，其次連線檔的 lan_host／lan_port；都沒有就丟 ValueError 講清楚。"""
+    if hub_addr:
+        host, sep, port = str(hub_addr).rpartition(":")
+        if not sep or not host or not port.isdigit():
+            raise ValueError("--hub-addr 要是 HOST:PORT：%r" % hub_addr)
+        return host, int(port)
+    if info.get("lan_host") and info.get("lan_port"):
+        return info["lan_host"], int(info["lan_port"])
+    raise ValueError("Hub 連線檔裡沒有區網監聽（lan_host／lan_port）：實體節點要 HMAC 認證，token 監聽不收。"
+                     "Hub 要用 --listen-lan 起；舊的 Hub 用 --hub-addr HOST:PORT 指定")
 
 
 def main(argv=None):
@@ -348,6 +471,8 @@ def main(argv=None):
     p.add_argument("device", help="裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）")
     p.add_argument("--hub-file", default=None, help="Hub 連線檔（預設和 sim 一樣）")
     p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
+    p.add_argument("--forever", action="store_true", help="常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）")
+    p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help="Hub 的區網 HMAC 監聽（預設讀連線檔的 lan_host／lan_port）")
     a = p.parse_args(argv)
     try:
         from cli import hubfile
@@ -361,7 +486,13 @@ def main(argv=None):
         print(e, file=sys.stderr)
         return 1
     try:
-        Bridge(addr, info["host"], info["port"], scan_seconds=a.scan_seconds).run()
+        try:
+            host, port = hub_target(info, a.hub_addr)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+        b = Bridge(addr, host, port, scan_seconds=a.scan_seconds)
+        b.run_forever() if a.forever else b.run()
     except BridgeError as e:
         print("停了：%s" % e, file=sys.stderr)
         return 1

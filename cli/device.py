@@ -153,6 +153,27 @@ def default_env(board_key):
     return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
 
 
+def refresh_sdkconfig(project, out):
+    """sdkconfig.defaults 變了就丟掉 build 目錄裡舊的 sdkconfig，讓 idf.py 照新的 defaults 重產。
+    舊的 sdkconfig 裡「# X is not set」也算有值，defaults 新加的選項永遠不會生效
+    （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。"""
+    defaults = Path(project) / "sdkconfig.defaults"
+    if not defaults.exists():
+        return False
+    want = hashlib.sha256(defaults.read_bytes()).hexdigest()
+    stamp = Path(out) / "sdkconfig.defaults.sha256"
+    cfg = Path(out) / "sdkconfig"
+    have = stamp.read_text().strip() if stamp.exists() else None
+    if have == want and cfg.exists():
+        return False
+    redone = cfg.exists()
+    if redone:
+        cfg.unlink()
+    Path(out).mkdir(parents=True, exist_ok=True)
+    stamp.write_text(want + "\n")
+    return redone
+
+
 def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
     """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
     key, info = board_info(board)
@@ -178,6 +199,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
+    refresh_sdkconfig(ROOT / info["project"], out)
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
             "-DEW_CONFIG_DIR=%s" % (out / "config"), "build"]
     rc = idf_run(args, ROOT / info["project"], log)

@@ -96,8 +96,11 @@ async def _serve(a):
         from hub.firmware import FirmwareManager
         FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
         await deployer.start()
-        hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
-                       "state_dir": str(state.path)}, state.hub_file)
+        info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
+                "state_dir": str(state.path)}
+        if hub.lan_port:
+            info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
+        hubfile.write(info, state.hub_file)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):

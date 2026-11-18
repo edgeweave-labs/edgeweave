@@ -82,6 +82,7 @@ struct State {
 // 傳輸選擇（BLE 為主、Wi-Fi 按需）：開機先等 central，沒人來才開 Wi-Fi。
 static bool g_ble = false;
 static uint16_t g_ble_max = 0;
+static uint32_t g_ble_gen = 0;   // 這輪 session 用的是第幾條 BLE link（board::ble_link_gen）
 constexpr int kBleWaitMs = 8000;
 
 // ---- Wi-Fi
@@ -142,7 +143,13 @@ int p_connect(void *) {
   board::ble_ensure_adv();  // 每輪都確保有廣播（待命回來、suspend 恢復後也能被 bridge 找到）
   if (board::ble_wait_link(kBleWaitMs)) {
     g_ble = true;
+    g_ble_gen = board::ble_link_gen();
+    // link 剛好時 ATT MTU 可能還沒交換完（只有 23 → 每幀 17 bytes）：最多等 1.5 秒讓它談完。
     uint16_t m = board::ble_max_frame();
+    for (int w = 0; m <= 17u && w < 1500 && board::ble_connected(); w += 50) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+      m = board::ble_max_frame();
+    }
     g_ble_max = m != 0u ? m : 17u;  // 最小 ATT_MTU 23 一定有 17；再小就不合契約了
     ESP_LOGI(TAG, "ble link up, max frame %u", (unsigned)g_ble_max);
     return 0;
@@ -390,7 +397,12 @@ int p_wired_wait(void *, int timeout_ms) {
       }
     }
     if (g_ble && !board::ble_connected()) {
-      return -1;  // BLE 斷了：不要在這裡空等，回深睡重開乾淨的 session
+      g_ble = false;  // 這輪用的 BLE link 斷了：廣播會自己重開（lcd_ble），等 bridge 再連上
+    }
+    if (board::ble_link_ready() && (!g_ble || board::ble_link_gen() != g_ble_gen)) {
+      // 待命中有一條「新的」link 準備好了（bridge 剛連上並訂閱；或舊的斷了、在上一輪還沒結束時就重連）：
+      // 馬上跑一輪，這輪 p_connect 會直接走 BLE。只看 g_ble 不夠：重連快過上一輪收尾時 g_ble 還是 true（2026-11-19 真機）。
+      return 1;
     }
     if (board::boot_pressed()) {
       btn = true;
