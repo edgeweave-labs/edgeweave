@@ -5,6 +5,7 @@
 
 #include "board_display.hpp"
 #include "board_i2c.hpp"
+#include "board_rotate.hpp"
 #include "driver/i2c_master.h"
 #include "esp_lcd_axs15231b.h"
 #include "esp_lcd_panel_io.h"
@@ -18,27 +19,16 @@ constexpr const char *kTag = "touch";
 constexpr gpio_num_t kSda = GPIO_NUM_17;
 constexpr gpio_num_t kScl = GPIO_NUM_18;
 constexpr uint8_t kAddr = 0x3B;
+constexpr uint32_t kI2cHz = 400 * 1000;
 
 esp_lcd_touch_handle_t g_tp = nullptr;
 bool g_was_down = false;
 int g_last_x = 0;
 int g_last_y = 0;
 
-// 面板原生 (tx, ty) → 場景 (x, y)。和 display 的 kRotation 對應：
-// kRotation=0 時 display 是 scene(W-1-row, col)，反解回來就是 x=touch_y、y=171-touch_x。
-void to_scene(int tx, int ty, int *x, int *y) {
-  if (kRotation == 0) {
-    *x = ty;
-    *y = 171 - tx;
-  } else {
-    *x = 639 - ty;
-    *y = tx;
-  }
-  if (*x < 0) *x = 0;
-  if (*y < 0) *y = 0;
-  if (*x > 639) *x = 639;
-  if (*y > 171) *y = 171;
-}
+// 面板原生 (tx=col, ty=row) → 場景 (x, y)：和 display 用同一份旋轉（board_rotate.hpp）。
+// 2026-11-19 以前這裡手寫反解，kRotation=0 時用的其實是方向 1 的公式，左右上下全反（x 變成 ty 而不是 639-ty）。
+void to_scene(int tx, int ty, int *x, int *y) { scene_from_panel<kRotation>(tx, ty, x, y); }
 
 }  // namespace
 
@@ -56,7 +46,10 @@ bool touch_init() {
     return false;
   }
   esp_lcd_panel_io_handle_t io = nullptr;
-  esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG();
+  // IDF 5.5 的 i2c_master 驅動要求每個裝置自己給 scl_speed_hz（0 會被 i2c_master_bus_add_device 以
+  // "invalid scl frequency" 拒絕，2026-11-19 開機 log）；舊的 ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG() 沒填。
+  // 400 kHz：官方 esp_lcd_axs15231b 的 test_apps（TEST_I2C_CLK_SPEED）用的值，AXS15231B 觸控的快速模式上限。
+  esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz);
   io_cfg.dev_addr = kAddr;
   if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) != ESP_OK) {
     ESP_LOGE(kTag, "touch io failed");

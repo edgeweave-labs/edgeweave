@@ -22,6 +22,8 @@ bool display_init();
 void display_on();
 void display_off();
 bool display_is_on();
+// 螢幕關了多久（毫秒）；亮著回 -1。有線待命的 USB 診斷用（見 app_main.cpp 的 usb_note_*）。
+int32_t display_off_age_ms(uint32_t now_ms);
 // indexed framebuffer（palette 索引，每像素 1 byte，640×172）→ 轉向＋RGB565 → 推上屏。失敗回 false。
 bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const *palette, int palette_count);
 void display_mark_activity();
