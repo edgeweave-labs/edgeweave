@@ -135,6 +135,7 @@ class Hub:
             hub_auth.check_listen(lan_listen[0], keys)
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
+        self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.T = self.c["topics"]
 
@@ -369,6 +370,11 @@ class Hub:
                         caps=[{"id": g["id"], "kind": g["kind"]} for g in good])
         if changed:
             self._after_directory_change()
+        for cb in list(self.node_up_hooks):
+            try:
+                cb(ep, manifest)
+            except Exception as e:  # noqa: BLE001 hook 壞掉不能拖垮宣告處理
+                self.trace.emit("node_up_hook_error", node_id=ep.node_id, error=str(e)[:200])
 
     def register_app(self, ep):
         rec = Rec(ep.node_id, ep.name, "app", kind="app")
