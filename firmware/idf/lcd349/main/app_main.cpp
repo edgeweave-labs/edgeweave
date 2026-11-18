@@ -32,6 +32,7 @@
 #include "esp_timer.h"
 #include "driver/rtc_io.h"
 #include "driver/usb_serial_jtag.h"
+#include "hal/usb_serial_jtag_ll.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
@@ -466,6 +467,10 @@ extern "C" void app_main(void) {
     nvs_flash_init();
   }
   board::i2c_init();
+  // 有線待命的 USB 判斷靠 SOF（連線監控每 tick 看一次 SOF 有沒有來）。
+  // SOF 中斷預設沒開：不開的話永遠判成沒接、有線也照樣深睡，桌上放著還要等計時醒來。
+  // 這裡只開原始狀態位給監控看，不裝驅動、不影響 console 輸出。
+  usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SOF);
   if (!board::display_init()) {
     ESP_LOGE(TAG, "display init failed");
   }
