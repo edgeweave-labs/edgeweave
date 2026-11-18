@@ -18,6 +18,7 @@ frame（seq 2 bytes＋opcode 1 byte＋payload），ATT_MTU 決定上限。
 import os
 import re
 import select
+import signal
 import socket
 import struct
 import time
@@ -132,6 +133,30 @@ def norm_addr(a):
 
 class BridgeError(Exception):
     pass
+
+
+class Terminated(BaseException):
+    """收到 SIGTERM／SIGINT：轉成例外讓 finally（Device1.Disconnect、關 Hub socket）跑完再離開。
+    刻意繼承 BaseException：程式裡有好幾處 `except Exception` 在重試，不能被它們吞掉。"""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def install_stop_handlers(sigmod=signal):
+    """SIGTERM／SIGINT → 丟 Terminated。只攔第一次：之後的訊號恢復預設（清理卡住時再按一次 Ctrl-C 或 kill 能直接結束）。
+
+    沒有這個，kill 掉 bridge 時 finally 不會跑，Device1.Disconnect 沒送出，BlueZ 那條 link 留著，
+    板子以為 bridge 還在、HELLO 沒人讀（2026-11-19）。回傳舊的 handler，測試用來還原。"""
+    stops = (sigmod.SIGTERM, sigmod.SIGINT)
+
+    def handler(signum, _frame):
+        for s_ in stops:
+            sigmod.signal(s_, sigmod.SIG_DFL)
+        raise Terminated(signum)
+
+    return {s_: sigmod.signal(s_, handler) for s_ in stops}
 
 
 class FatalBridgeError(BridgeError):
@@ -304,6 +329,7 @@ class Bridge:
     def _connect(self, dev):
         """連到 ServicesResolved；BlueZ 偶爾 abort（對方剛好換頻道、背景自動連線搶先），期限內重試。"""
         dobj = self._bus.get_object("org.bluez", dev)
+        self._dobj = dobj       # 一開始 Connect 就要記下來：中途被 kill 或失敗時 _close 才知道要 Disconnect
         deadline = time.monotonic() + self.connect_timeout
         last = None
         while time.monotonic() < deadline:
@@ -351,7 +377,14 @@ class Bridge:
                 "還沒和 %s 配對（bonded＋encrypted 是連線前提）。先配對：\n"
                 "  bluetoothctl → scan on → pair %s → trust %s → quit\n"
                 "配好再跑一次。" % (self.addr, self.addr, self.addr))
-        self._dobj = self._connect(dev)
+        try:
+            self._session(dev)
+        finally:
+            self._close()      # 不管是 GATT 斷線、錯誤還是 SIGTERM：Disconnect＋關 Hub socket 一定要做到
+
+    def _session(self, dev):
+        """連上 → 取 characteristic → 轉框，直到 GATT 斷線。清理由呼叫者（run）的 finally 負責。"""
+        self._connect(dev)
 
         chars = {}
         for path, ifs in self._objects().items():
@@ -379,30 +412,40 @@ class Bridge:
                       self._send_gatt, binding=self.binding, log=lambda m: print(m, flush=True))
         self._relay = relay
         self.linked_once = True
+        while True:
+            rlist = list(self._notify_fds.values())
+            if relay.sock is not None:
+                rlist.append(relay.sock)
+            r, _, _ = select.select(rlist, [], [], 60.0)
+            for f in r:
+                if f is relay.sock:
+                    relay.from_hub()
+                else:
+                    uuid = next(u for u, fd in self._notify_fds.items() if fd == f)
+                    try:
+                        value = os.read(f, 4096)
+                    except OSError as e:
+                        raise BridgeError("GATT 斷線了（%s）" % e) from e
+                    if not value:
+                        raise BridgeError("GATT 斷線了（裝置走遠或睡著了）")
+                    relay.from_gatt(uuid, value)
+
+    def device_connected(self):
+        """BlueZ 那邊這個裝置現在是不是 Connected（背景自動重連會讓它在 bridge 還沒動作前就連上）。"""
         try:
-            while True:
-                rlist = list(self._notify_fds.values())
-                if relay.sock is not None:
-                    rlist.append(relay.sock)
-                r, _, _ = select.select(rlist, [], [], 60.0)
-                for f in r:
-                    if f is relay.sock:
-                        relay.from_hub()
-                    else:
-                        uuid = next(u for u, fd in self._notify_fds.items() if fd == f)
-                        try:
-                            value = os.read(f, 4096)
-                        except OSError as e:
-                            raise BridgeError("GATT 斷線了（%s）" % e) from e
-                        if not value:
-                            raise BridgeError("GATT 斷線了（裝置走遠或睡著了）")
-                        relay.from_gatt(uuid, value)
-        finally:
-            self._close()
+            _path, props = self._find_device()
+        except Exception:  # noqa: BLE001 — 查不到就當沒連，照原本的退避
+            return False
+        return bool(props) and bool(props.get("Connected", False))
 
     def run_forever(self, sleep=time.sleep, max_backoff=30.0):
-        """常駐：斷了就回頭等廣播再連。重試也沒用的錯（FatalBridgeError）才停。"""
+        """常駐：斷了就回頭等廣播再連。重試也沒用的錯（FatalBridgeError）才停。
+
+        GATT 斷線後如果 BlueZ 已經把裝置重新連上（trusted 裝置會背景自動重連，板子那邊 CCCD 也已還原），
+        不要再等退避——退避期間板子的 HELLO 沒人讀，開機第一輪 session 就是這樣開不起來（2026-11-19）。
+        只放行「剛剛真的接上過」或「上一次沒跳過」的情況，避免連得上卻總是接不起來時空轉。"""
         backoff = 2.0
+        skipped_last = False
         while True:
             self.linked_once = False
             try:
@@ -410,7 +453,13 @@ class Bridge:
             except FatalBridgeError:
                 raise
             except BridgeError as e:
+                if self.device_connected() and (self.linked_once or not skipped_last):
+                    print("這次斷了：%s；BlueZ 那邊裝置已經連著，馬上接。" % e, flush=True)
+                    skipped_last = True
+                    backoff = 2.0
+                    continue
                 print("這次斷了：%s；%d 秒後重新等廣播。" % (e, int(backoff)), flush=True)
+            skipped_last = False
             if self.linked_once:
                 backoff = 2.0
             sleep(backoff)
@@ -461,6 +510,23 @@ def hub_target(info, hub_addr=None):
                      "Hub 要用 --listen-lan 起；舊的 Hub 用 --hub-addr HOST:PORT 指定")
 
 
+def run_bridge(bridge, forever, install=install_stop_handlers):
+    """跑 bridge 到結束；收到 SIGTERM／SIGINT 時讓 bridge 的 finally 清完（Disconnect、關 Hub）再回傳 128+訊號。"""
+    old = install()
+    try:
+        bridge.run_forever() if forever else bridge.run()
+    except Terminated as t:
+        print("收到訊號 %d：已斷開 BLE 連線並關閉 Hub 連線，結束。" % t.signum, flush=True)
+        return 128 + t.signum
+    finally:
+        for sig_, h in (old or {}).items():
+            try:
+                signal.signal(sig_, h)
+            except (ValueError, OSError, TypeError):
+                pass
+    return 0
+
+
 def main(argv=None):
     """bin/weave ble-bridge 的進入點（只做參數與錯誤訊息，邏輯全在上面，測試不碰這裡）。"""
     import argparse
@@ -492,7 +558,9 @@ def main(argv=None):
             print(e, file=sys.stderr)
             return 1
         b = Bridge(addr, host, port, scan_seconds=a.scan_seconds)
-        b.run_forever() if a.forever else b.run()
+        rc = run_bridge(b, a.forever)
+        if rc:
+            return rc
     except BridgeError as e:
         print("停了：%s" % e, file=sys.stderr)
         return 1
