@@ -452,10 +452,9 @@ extern "C" void app_main(void) {
     nvs_flash_init();
   }
   board::i2c_init();
-  // 有線待命的 USB 判斷靠 SOF（連線監控每 tick 看一次 SOF 有沒有來）。
-  // SOF 中斷預設沒開：不開的話永遠判成沒接、有線也照樣深睡，桌上放著還要等計時醒來。
-  // 這裡只開原始狀態位給監控看，不裝驅動、不影響 console 輸出。
-  usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SOF);
+  // 有線待命的 USB 判斷靠 IDF 連線監控（讀 SOF 原始狀態位，每 tick 清一次）。
+  // 注意：千萬不要開 SOF 中斷 mask——IDF 自己的 ISR 不清 SOF，會變成 1kHz 中斷風暴，
+  // CPU0 一直卡在 ISR 裡，最後 interrupt wdt panic（真機已驗證會炸）。
   if (!board::display_init()) {
     ESP_LOGE(TAG, "display init failed");
   }
