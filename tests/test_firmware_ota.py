@@ -127,6 +127,36 @@ class WiredStandby(unittest.TestCase):
         run(go())
 
 
+class FirmwareRestart(unittest.TestCase):
+    def test_restart_reboots_node(self):
+        # 遠端重開機（燒完韌體不用再按鍵）：跟 OTA finish 同一條路，先回覆再重開。
+        async def go():
+            from hub import ids
+            from hub.firmware import _Caller
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = _Caller(hub)
+            hub.register_app(caller)
+            # wait_ms 要夠長（第一輪要等它滿才會進待命；太短的話 RPC 來時節點已經睡回去不 pump）。
+            # 第一輪約 wait_ms 後印 standby（read_event 上限 30 秒），usbwake 後第二輪還有約 wait_ms 的窗口。
+            node = FwNode("rst1", hub.port, deep=True, wait_ms=15000, extra=("--usb", "--fw-version", "v1"))
+            await node.start()
+            try:
+                ev = await read_event(node)
+                self.assertEqual(ev["event"], "standby", ev)
+                await node.send("usbwake")                                # 跑一輪（會 pump，主迴圈才收得到 RPC）
+                await asyncio.sleep(3.0)
+                r = await caller.call(ids.node_id_for("rst1"), "fw", "restart", {})
+                self.assertTrue(r.get("ok"), r)
+                ev = await read_event(node)
+                self.assertEqual(ev["event"], "restart", ev)
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
+
+
 class DeviceOtaCli(unittest.TestCase):
     def test_publish_and_status(self):
         from cli import device
