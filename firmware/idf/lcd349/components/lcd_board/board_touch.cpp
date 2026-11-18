@@ -11,17 +11,20 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "touch_backoff.h"
 
 namespace board {
 namespace {
 
 constexpr const char *kTag = "touch";
-constexpr gpio_num_t kSda = GPIO_NUM_17;
-constexpr gpio_num_t kScl = GPIO_NUM_18;
-constexpr uint8_t kAddr = 0x3B;
+constexpr gpio_num_t kSda = static_cast<gpio_num_t>(kTouchSda);  // 腳位與位址的定義在 board_i2c.hpp（診斷共用）
+constexpr gpio_num_t kScl = static_cast<gpio_num_t>(kTouchScl);
+constexpr uint8_t kAddr = kTouchAddr;
 constexpr uint32_t kI2cHz = 400 * 1000;
 
 esp_lcd_touch_handle_t g_tp = nullptr;
+ew_touch_backoff g_backoff;  // 讀失敗時的退避與 log 降頻（touch_backoff.h）
 bool g_was_down = false;
 int g_last_x = 0;
 int g_last_y = 0;
@@ -29,6 +32,19 @@ int g_last_y = 0;
 // 面板原生 (tx=col, ty=row) → 場景 (x, y)：和 display 用同一份旋轉（board_rotate.hpp）。
 // 2026-11-19 以前這裡手寫反解，kRotation=0 時用的其實是方向 1 的公式，左右上下全反（x 變成 ty 而不是 639-ty）。
 void to_scene(int tx, int ty, int *x, int *y) { scene_from_panel<kRotation>(tx, ty, x, y); }
+
+uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+
+// 觸控讀失敗時，IDF 的 I2C 面板 IO 與 AXS15231B 驅動各印一行 E（每次讀一對）。退避把次數降到每 5 秒一次，
+// 仍然會洗版：失敗期間把這兩個 tag 關掉，改由我們自己的 log（每分鐘最多一行，帶累計次數）說話；讀成功再還原。
+// 這兩個 tag 在失敗期間也不會報面板的錯，但畫面送出失敗有 board_display 自己的 ESP_LOGE，不靠它們。
+constexpr const char *kQuietTags[] = {"lcd_panel.io.i2c", "lcd_panel.axs15231b"};
+
+void set_driver_logs(esp_log_level_t level) {
+  for (const char *t : kQuietTags) {
+    esp_log_level_set(t, level);
+  }
+}
 
 }  // namespace
 
@@ -45,6 +61,7 @@ bool touch_init() {
     ESP_LOGE(kTag, "i2c bus failed");
     return false;
   }
+  ew_tb_init(&g_backoff);
   esp_lcd_panel_io_handle_t io = nullptr;
   // IDF 5.5 的 i2c_master 驅動要求每個裝置自己給 scl_speed_hz（0 會被 i2c_master_bus_add_device 以
   // "invalid scl frequency" 拒絕，2026-11-19 開機 log）；舊的 ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG() 沒填。
@@ -74,8 +91,23 @@ bool touch_poll(int *kind, int *x, int *y) {
   if (g_tp == nullptr || kind == nullptr || x == nullptr || y == nullptr) {
     return false;
   }
-  if (esp_lcd_touch_read_data(g_tp) != ESP_OK) {
+  const uint32_t now = now_ms();
+  if (!ew_tb_due(&g_backoff, now)) {
     return false;
+  }
+  esp_err_t err = esp_lcd_touch_read_data(g_tp);
+  if (err != ESP_OK) {
+    if (ew_tb_fail(&g_backoff, now)) {
+      ESP_LOGW(kTag, "touch read failed: %s (%u failures in a row, retry every %u ms; sda=%d scl=%d addr=0x%02x)",
+               esp_err_to_name(err), static_cast<unsigned>(g_backoff.fails), static_cast<unsigned>(g_backoff.interval_ms),
+               kTouchSda, kTouchScl, kAddr);
+    }
+    set_driver_logs(ESP_LOG_NONE);
+    return false;
+  }
+  if (uint32_t n = ew_tb_ok(&g_backoff)) {
+    set_driver_logs(ESP_LOG_INFO);
+    ESP_LOGI(kTag, "touch read recovered after %u failures", static_cast<unsigned>(n));
   }
   if (!esp_lcd_touch_get_coordinates(g_tp, &tx, &ty, &strength, &count, 1) || count == 0) {
     if (g_was_down) {  // 手指離開：報 up，app 用不到但語意完整
