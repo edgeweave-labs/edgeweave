@@ -100,6 +100,8 @@ void wifi_event(void *, esp_event_base_t base, int32_t id, void *) {
   }
 }
 
+int p_wired_present(void *);  // 定義在後面（USB Serial/JTAG 連線判斷）；p_connect 要用
+
 bool wifi_up() {
   if (!S.wifi_inited) {
     S.events = xEventGroupCreate();
@@ -137,6 +139,7 @@ bool wifi_up() {
 
 int p_connect(void *) {
   // BLE 優先：central（host 的 bridge）已經連上並訂閱就走 BLE，Wi-Fi 完全不開。
+  board::ble_ensure_adv();  // 每輪都確保有廣播（待命回來、suspend 恢復後也能被 bridge 找到）
   if (board::ble_wait_link(kBleWaitMs)) {
     g_ble = true;
     uint16_t m = board::ble_max_frame();
@@ -145,7 +148,11 @@ int p_connect(void *) {
     return 0;
   }
   g_ble = false;
-  board::ble_shutdown();  // 沒人連：關廣播省電，之後走 Wi-Fi
+  // 沒人連：有插 USB 就繼續廣播（桌上供電，bridge 隨時可連，不用等開機那幾秒）；
+  // 沒插 USB 才關廣播省電，之後走 Wi-Fi。
+  if (!p_wired_present(nullptr)) {
+    board::ble_shutdown();
+  }
   ESP_LOGI(TAG, "no BLE central, falling back to Wi-Fi");
   if (!wifi_up()) {
     ESP_LOGW(TAG, "wi-fi did not come up");

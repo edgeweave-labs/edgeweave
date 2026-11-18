@@ -38,6 +38,7 @@ bool ble_connected();
 
 // 停廣播（要換 WiFi／要睡之前）：不斷已有的連線，只是不再接受新的。
 void ble_shutdown();
+void ble_ensure_adv();
 
 // session 結束：丟掉半包，下個 session 從乾淨的 stream 開始。
 void ble_reset_stream();

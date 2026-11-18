@@ -424,6 +424,13 @@ void ble_shutdown() {
   ble_gap_adv_stop();
 }
 
+void ble_ensure_adv() {
+  // 已在廣播就別重開（重開會報錯洗版）；停了才開，讓 bridge 隨時連得上。
+  if (!ble_gap_adv_active()) {
+    advertise();
+  }
+}
+
 void ble_reset_stream() {
   xSemaphoreTake(g_lock, portMAX_DELAY);
   g_staging_len = 0;
