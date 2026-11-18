@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "board_backlight.hpp"
+#include "board_ble.hpp"
 #include "board_battery.hpp"
 #include "board_buttons.hpp"
 #include "board_display.hpp"
@@ -81,6 +82,11 @@ struct State {
   bool button_down = false;
 } S;
 
+// 傳輸選擇（BLE 為主、Wi-Fi 按需）：開機先等 central，沒人來才開 Wi-Fi。
+static bool g_ble = false;
+static uint16_t g_ble_max = 0;
+constexpr int kBleWaitMs = 8000;
+
 // ---- Wi-Fi
 
 void wifi_event(void *, esp_event_base_t base, int32_t id, void *) {
@@ -133,6 +139,17 @@ bool wifi_up() {
 // ---- 平台函式表
 
 int p_connect(void *) {
+  // BLE 優先：central（host 的 bridge）已經連上並訂閱就走 BLE，Wi-Fi 完全不開。
+  if (board::ble_wait_link(kBleWaitMs)) {
+    g_ble = true;
+    uint16_t m = board::ble_max_frame();
+    g_ble_max = m != 0u ? m : 17u;  // 最小 ATT_MTU 23 一定有 17；再小就不合契約了
+    ESP_LOGI(TAG, "ble link up, max frame %u", (unsigned)g_ble_max);
+    return 0;
+  }
+  g_ble = false;
+  board::ble_shutdown();  // 沒人連：關廣播省電，之後走 Wi-Fi
+  ESP_LOGI(TAG, "no BLE central, falling back to Wi-Fi");
   if (!wifi_up()) {
     ESP_LOGW(TAG, "wi-fi did not come up");
     esp_wifi_stop();
@@ -173,6 +190,9 @@ int p_connect(void *) {
 }
 
 int p_send(void *, const uint8_t *b, size_t n) {
+  if (g_ble) {
+    return board::ble_send_stream(b, n) == 0 ? 0 : -1;
+  }
   while (n != 0) {
     int w = send(S.fd, b, n, 0);
     if (w < 0) {
@@ -188,6 +208,13 @@ int p_send(void *, const uint8_t *b, size_t n) {
 }
 
 int p_recv(void *, uint8_t *buf, size_t cap, int timeout_ms) {
+  if (g_ble) {
+    int r = board::ble_recv_stream(buf, cap, timeout_ms);
+    if (r > 0) {
+      return r;
+    }
+    return r < 0 ? -1 : NODE_RECV_TIMEOUT;
+  }
   fd_set rd;
   FD_ZERO(&rd);
   FD_SET(S.fd, &rd);
@@ -204,6 +231,10 @@ int p_recv(void *, uint8_t *buf, size_t cap, int timeout_ms) {
 }
 
 void p_close(void *) {
+  if (g_ble) {
+    board::ble_reset_stream();  // 下個 session 從乾淨的 stream 開始（link 留著）
+    return;
+  }
   if (S.fd >= 0) {
     close(S.fd);
     S.fd = -1;
@@ -272,6 +303,8 @@ int p_sensor(void *, int which, double *v) {
 }
 
 int p_wake(void *) { return S.wake; }
+
+uint16_t p_max_frame(void *) { return g_ble ? g_ble_max : 0u; }  // BLE 才回報小上限；Wi-Fi 走預設
 
 // BOOT：放開算一次 click（和電子紙同一個去彈跳寫法）。醒著等 app 的時候才會被呼叫。
 int p_button(void *) {
@@ -351,6 +384,9 @@ int p_wired_wait(void *, int timeout_ms) {
           return 1;
         }
       }
+    }
+    if (g_ble && !board::ble_connected()) {
+      return -1;  // BLE 斷了：不要在這裡空等，回深睡重開乾淨的 session
     }
     if (board::boot_pressed()) {
       btn = true;
@@ -478,6 +514,9 @@ extern "C" void app_main(void) {
     ESP_LOGW(TAG, "touch init failed (display still works)");
   }
   board::battery_init();
+  if (!board::ble_init()) {
+    ESP_LOGW(TAG, "ble init failed; Wi-Fi only");
+  }
 
   {
     const ota::SlotLayout layout = ota::slot_layout();
@@ -522,6 +561,7 @@ extern "C" void app_main(void) {
   plat.wake_reason = p_wake;
   plat.poll_button = p_button;
   plat.poll_touch = p_touch;
+  plat.transport_max_frame = p_max_frame;
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
   plat.wired_present = p_wired_present;

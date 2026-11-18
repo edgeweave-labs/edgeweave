@@ -12,8 +12,8 @@ list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/borrowlink")
 list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/molt")
 
 # 只編用得到的元件（預設會編幾乎整個框架）
-set(COMPONENTS main edgeweave_node lcd_board borrowlink molt esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
-               esp_timer driver esp_adc esp_partition)
+set(COMPONENTS main edgeweave_node lcd_board lcd_ble borrowlink molt esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
+               esp_timer driver esp_adc esp_partition bt)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(edgeweave_lcd349)
