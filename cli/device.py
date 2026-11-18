@@ -21,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IDF_VERSION = "v5.5.2"
-SECRETS = Path.home() / ".config" / "edgeweave" / "edgeweave.env"
+SECRETS_DIR = Path.home() / ".config" / "edgeweave"
+SECRETS = SECRETS_DIR / "edgeweave.env"
 TEST_ENV = ROOT / "firmware" / "idf" / "test-build.env"
 REQUIRED_FIELDS = ["EDGEWEAVE_WIFI_SSID", "EDGEWEAVE_WIFI_PASSWORD", "EDGEWEAVE_HUB_HOST", "EDGEWEAVE_HUB_PORT",
                    "EDGEWEAVE_NODE_NAME", "EDGEWEAVE_NODE_KEY"]
@@ -32,6 +33,7 @@ BOARDS = {
         "chip": "esp32s3",
         "flash_bytes": 0x800000,
         "mac_prefix": "70:04:1d",           # 這塊板子（ESP32-S3-PICO-1）量過的 MAC 前綴（電子紙專案的 dev skill）
+        "env": "edgeweave.env",
     },
     "lcd349": {
         "board": "waveshare-esp32-s3-touch-lcd-3.49",
@@ -39,6 +41,7 @@ BOARDS = {
         "chip": "esp32s3",
         "flash_bytes": 0x1000000,
         "mac_prefix": "28:84:85",           # 2026-11-18 真機 chip_id 量到（MAC 02:00:5e:00:01:05）
+        "env": "edgeweave-touchbar-1.env",
     },
 }
 
@@ -145,10 +148,15 @@ def default_fw_version():
     return ("git-" + g) if g else "unknown"
 
 
+def default_env(board_key):
+    """這塊板子預設的 secrets 檔（--env 沒給時用；不用全板共用一份，免得燒錯身分）。"""
+    return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
+
+
 def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
     """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
     key, info = board_info(board)
-    v = load_values(test_values, env_path)
+    v = load_values(test_values, env_path or default_env(key))
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
         raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
@@ -225,11 +233,12 @@ def doctor_checks():
                     "把使用者加進 dialout／uucp 群組（需要人來做，不要自己 sudo）"))
     else:
         out.append(("序列埠", "warn", "目前沒有任何 /dev/ttyACM*、/dev/ttyUSB*（沒有接板子；A 段正常）", "B 段把電子紙用 USB 接上"))
-    sec = SECRETS
-    if not sec.exists():
-        out.append(("secrets 檔", "warn", "%s 不存在（A 段用 --test-values 的假值建置，不需要它）" % sec,
-                    "B 段前：複製 config/edgeweave.env.example 過去、填好、chmod 600"))
-    else:
+    for bkey, binfo in BOARDS.items():
+        sec = SECRETS_DIR / binfo.get("env", SECRETS.name)
+        if not sec.exists():
+            out.append(("secrets 檔（%s）" % bkey, "warn", "%s 不存在（A 段用 --test-values 的假值建置，不需要它）" % sec,
+                        "B 段前：複製 config/edgeweave.env.example 過去、填好、chmod 600"))
+            continue
         mode = sec.stat().st_mode & 0o777
         try:
             from hub import auth
@@ -238,11 +247,11 @@ def doctor_checks():
         except Exception as e:  # noqa: BLE001
             env, missing = {}, ["（讀不了：%s）" % e]
         if mode & 0o077:
-            out.append(("secrets 檔", "missing", "%s 權限 %o 太寬" % (sec, mode), "chmod 600 %s" % sec))
+            out.append(("secrets 檔（%s）" % bkey, "missing", "%s 權限 %o 太寬" % (sec, mode), "chmod 600 %s" % sec))
         elif missing:
-            out.append(("secrets 檔", "missing", "%s 缺欄位：%s" % (sec, "、".join(missing)), "照 config/edgeweave.env.example 補上"))
+            out.append(("secrets 檔（%s）" % bkey, "missing", "%s 缺欄位：%s" % (sec, "、".join(missing)), "照 config/edgeweave.env.example 補上"))
         else:
-            out.append(("secrets 檔", "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
+            out.append(("secrets 檔（%s）" % bkey, "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
     out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout firmware/idf/test-build.env"))
     bi = build_dir("epd154g") / "build-info.json"
     if bi.exists():
@@ -646,7 +655,7 @@ def add_parser(sub):
     q = mk("build", "建置韌體（ESP-IDF）")
     q.add_argument("board", help="板子（epd154g）")
     q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
-    q.add_argument("--env", default=None, help="secrets 檔路徑（預設 ~/.config/edgeweave/edgeweave.env）")
+    q.add_argument("--env", default=None, help="secrets 檔路徑（預設按板子分流：lcd349 用 edgeweave-touchbar-1.env，其餘用 edgeweave.env）")
     q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
     q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
     q.add_argument("board", help="板子（epd154g）")
