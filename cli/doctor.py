@@ -57,4 +57,16 @@ def checks():
     fresh = gen.exists() and gen.stat().st_mtime >= src.stat().st_mtime
     out.append(("契約產生檔", "ok" if fresh else "missing", "build/gen/ 是最新的" if fresh else "build/gen/ 不存在或比契約舊",
                 "make gen"))
+    try:
+        import dbus  # noqa: F401
+        import gi  # noqa: F401
+        from dbus.mainloop.glib import DBusGMainLoop  # noqa: F401
+        ble, ble_why = "ok", "dbus-python＋pygobject 都在（ble-bridge 用 BlueZ D-Bus）"
+        ble_fix = ""
+    except ImportError as e:
+        ble, ble_why, ble_fix = "warn", "ble-bridge 要用的 D-Bus 套件不齊：%s" % e, "裝 dbus-python 與 pygobject（系統套件）"
+    out.append(("BLE 橋接", ble, ble_why, ble_fix))
+    bt = shutil.which("bluetoothctl")
+    out.append(("BlueZ", "ok" if bt else "warn", ("bluetoothctl " + (_ver(["bluetoothctl", "--version"]) or "")) if bt
+                else "沒有 bluetoothctl：ble-bridge 掃描與配對要用它", "裝 bluez"))
     return out

@@ -105,6 +105,9 @@ def parser():
     p.add_argument("--no-vibe", action="store_true", help="不要掛上「說一句話做出功能」（vibe）")
 
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
+    p = sub.add_parser("ble-bridge", help="Host 端的 BLE 橋：把 BorrowLink GATT 節點接到 Hub（只轉框，不跑 session）")
+    p.add_argument("device", help="裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）")
+    p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
     from vibe import cli as vibe_cli
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
@@ -475,6 +478,14 @@ def cmd_ui(a):
                                    say=lambda m: print(m, flush=True)))
 
 
+def cmd_ble_bridge(a):
+    from link import ble_bridge
+    args = [a.device, "--scan-seconds", str(a.scan_seconds)]
+    if getattr(a, "hub_file", None):
+        args += ["--hub-file", a.hub_file]
+    return ble_bridge.main(args)
+
+
 def cmd_vibe(a):
     from vibe import cli as vibe_cli
     return vibe_cli.run(a)
@@ -493,6 +504,7 @@ def main(argv=None):
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "usage": cmd_usage, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
-                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe}[a.cmd](a)
+                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
+                "ble-bridge": cmd_ble_bridge}[a.cmd](a)
     except KeyboardInterrupt:
         return 130
