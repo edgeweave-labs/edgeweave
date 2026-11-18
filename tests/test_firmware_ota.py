@@ -89,7 +89,7 @@ class OtaHost(unittest.TestCase):
 
 
 class WiredStandby(unittest.TestCase):
-    def test_usb_present_standby_then_wake_then_usb_gone_sleeps(self):
+    def test_usb_present_standby_then_wake(self):
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
@@ -101,10 +101,26 @@ class WiredStandby(unittest.TestCase):
                 await node.send("usbwake")                               # host 送喚醒 → 再跑一輪
                 ev = await read_event(node)
                 self.assertEqual(ev["event"], "standby", ev)
-                await node.send("usbout")                                # USB 離開 → 照原本間隔深睡
+            finally:
+                await node.close()
+                await hub.stop()
+        run(go())
+
+    def test_usb_glitch_does_not_sleep(self):
+        # 真機教訓：host 把閒置序列埠 suspend 會讓 SOF 暫停幾十秒，板子若立刻深睡就會掉線、
+        # 還得按鍵才回得來。SOF 消失後 5 分鐘內回來（usbwake）要還在待命，不能睡回去。
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            node = FwNode("wired2", hub.port, deep=True, wait_ms=500, extra=("--usb", "--fw-version", "v1"))
+            await node.start()
+            try:
                 ev = await read_event(node)
-                self.assertEqual(ev["event"], "cycle", ev)
-                self.assertEqual(ev["connected"], 1)
+                self.assertEqual(ev["event"], "standby", ev)
+                await node.send("usbout")                                # SOF 消失（suspend／瞬斷）
+                await node.send("usbwake")                               # 寬限期內回來 → 還在待命，再跑一輪
+                ev = await read_event(node)
+                self.assertEqual(ev["event"], "standby", ev)
             finally:
                 await node.close()
                 await hub.stop()
