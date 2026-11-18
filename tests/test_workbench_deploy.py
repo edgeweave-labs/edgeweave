@@ -235,17 +235,20 @@ class WorkbenchDeployTests(Base):
                 sse = Stream()
                 t.wb.streams.add(sse)
                 await t.http.post("/api/deploy/stop", {"app": "hello"})
-                got = None
-                for _ in range(80):
+                # 等「狀態是 stopped 的那個 deploy 事件」：DeployView 是變了才推、而且是輪詢，上一步 retry 還在路上的
+                # 舊快照（applying）可能比 stop 的事件先到（偶發 'applying' != 'stopped'）；所以讀到條件成立為止，不是只看第一個。
+                got, seen = None, []
+                deadline = asyncio.get_running_loop().time() + 20
+                while got is None and asyncio.get_running_loop().time() < deadline:
                     try:
                         ev_, obj = await asyncio.wait_for(sse.q.get(), 0.25)
                     except asyncio.TimeoutError:
                         continue
                     if ev_ == "deploy":
-                        got = obj
-                        break
-                self.assertIsNotNone(got, "沒有收到 deploy 事件")
-                self.assertEqual(got["deployments"][0]["state"], "stopped")
+                        seen.append(obj["deployments"][0]["state"])
+                        if seen[-1] == "stopped":
+                            got = obj
+                self.assertIsNotNone(got, "沒有收到 stopped 的 deploy 事件，只收到 %s" % seen)
         run(go())
 
     def test_refusals_come_back_as_plain_results_conflict_confirm_and_unfit_devices(self):
