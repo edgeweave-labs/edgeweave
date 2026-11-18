@@ -56,9 +56,21 @@ bool IRAM_ATTR on_strip_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_d
   return woken == pdTRUE;
 }
 
-// 具名色 → RGB565（和 boards/*.toml 的 [colors] 對齊）。
+// 面板的初始化：只要「離開睡眠」和「開顯示」。不能用驅動內建的預設序列——那一份是別款面板的整套暫存器設定，
+// 結尾還是 0x22（ALL PIXELS OFF，所有像素強制全黑，之後沒有人解除），面板收到再多像素也是黑的
+// （2026-11-19 owner 回報實體面板什麼都沒顯示；顯示讀回只讀了 framebuffer，面板從來沒驗過）。
+// Waveshare 官方 3.49 範例（Examples/ESP-IDF/10_LVGL_V9_Test）和 aiken 實際跑得動的 kids-calendar 都是這兩條，延遲各 100 ms。
+const uint8_t kNoParam[] = {0x00};
+const axs15231b_lcd_init_cmd_t kInitCmds[] = {
+    {0x11, kNoParam, 0, 100},  // SLPOUT
+    {0x29, kNoParam, 0, 100},  // DISPON
+};
+
+// 具名色 → RGB565（和 boards/*.toml 的 [colors] 對齊）。QSPI 面板要高位元組在前（big-endian），ESP32 是 little-endian，
+// 所以存進去的值先交換位元組（官方範例在 flush 裡用 lv_draw_sw_rgb565_swap 做同一件事；沒交換的話黑白看起來對、其他顏色全錯）。
 uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
-  return static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  uint16_t v = static_cast<uint16_t>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  return static_cast<uint16_t>((v << 8) | (v >> 8));
 }
 
 uint16_t color_of(const char *name) {
@@ -116,6 +128,8 @@ bool display_init() {
   }
   axs15231b_vendor_config_t vendor = {};
   vendor.flags.use_qspi_interface = 1;
+  vendor.init_cmds = kInitCmds;
+  vendor.init_cmds_size = sizeof(kInitCmds) / sizeof(kInitCmds[0]);
   esp_lcd_panel_dev_config_t panel_cfg = {};
   panel_cfg.reset_gpio_num = GPIO_NUM_NC;  // 已經手動脈衝過了
   panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;

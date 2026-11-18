@@ -289,6 +289,30 @@ class DisplayGuards(unittest.TestCase):
         self.assertGreaterEqual(body.count("wait_idle()"), 2)                  # 開始前＋送完後各等一次
         self.assertIn("esp_err_to_name(e)", body)                              # 失敗時留下真正的錯誤碼
 
+    def test_panel_init_is_sleep_out_and_display_on_only(self):
+        # 驅動內建預設序列結尾是 0x22（ALL PIXELS OFF），面板永遠全黑；官方範例與 kids-calendar 都只送 0x11、0x29
+        m = re.search(r"kInitCmds\[\] = \{(.*?)\};", self.src, re.S)
+        self.assertIsNotNone(m)
+        cmds = re.findall(r"\{(0x[0-9A-Fa-f]+),", m.group(1))
+        self.assertEqual(cmds, ["0x11", "0x29"])
+        self.assertIn("vendor.init_cmds = kInitCmds;", self.src)
+        self.assertIn("vendor.init_cmds_size = sizeof(kInitCmds) / sizeof(kInitCmds[0]);", self.src)
+
+    def test_default_vendor_sequence_really_ends_all_pixels_off(self):
+        # 證明「不能用預設」不是猜的：managed component 的預設序列最後一條是 0x22
+        drv = ROOT / "firmware" / "idf" / "lcd349" / "managed_components" / "espressif__esp_lcd_axs15231b" / "esp_lcd_axs15231b.c"
+        if not drv.exists():
+            self.skipTest("managed_components 還沒下載（bin/weave device build 會抓）")
+        t = drv.read_text()
+        m = re.search(r"vendor_specific_init_default\[\] = \{(.*?)\n\};", t, re.S)
+        self.assertIsNotNone(m)
+        last = re.findall(r"\{(0x[0-9A-Fa-f]+),", m.group(1))[-1]
+        self.assertEqual(last.lower(), "0x22")
+
+    def test_colors_are_byte_swapped_for_the_big_endian_panel(self):
+        m = re.search(r"uint16_t rgb565\(.*?\n\}", self.src, re.S)
+        self.assertIn("(v << 8) | (v >> 8)", m.group(0))
+
     def test_strips_tile_the_panel(self):
         m = re.search(r"kStripRows = (\d+);", self.src)
         self.assertEqual(640 % int(m.group(1)), 0)
