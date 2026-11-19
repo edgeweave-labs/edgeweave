@@ -32,3 +32,7 @@ CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
 # bond 一定要存進 NVS：這塊板子每次醒來都是重開機，bond 只放 RAM 的話醒來就沒了，
 # 主機拿舊 LTK 加密會收到 PIN or Key Missing 被拒（2026-11-19 真機）。
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
+# NimBLE 只留 WARN 以上：每次 indicate 都會印一行 INFO「GATT procedure initiated: indicate」，
+# 遠端 log 的環形緩衝（`weave device log`）會被它塞滿，真正的開機／session 訊息被擠掉（2026-11-19 真機）。
+# 這是 NimBLE 編譯期的等級（BT_NIMBLE_LOG_LEVEL），不是 ESP_LOG 的執行期等級，所以放這裡而不是 ew_compat。
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y

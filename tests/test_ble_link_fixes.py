@@ -8,6 +8,7 @@
 6. NOTIFY_TX 回呼拿 g_lock：indicate 在呼叫者 task 裡同步發 NOTIFY_TX，FreeRTOS mutex 不可重入 → 自己鎖死。
 7. 斷線後不重開廣播，待命中的板子再也連不上。
 8. Hub 重啟的那幾秒，Relay 懶連線拿到 ConnectionRefusedError，整個 bridge 行程掛掉（GATT 也跟著斷）。
+9. NimBLE 的 INFO（每次 indicate 一行 GATT procedure initiated）塞滿遠端 log 的環形緩衝。
 """
 import re
 import shutil
@@ -222,6 +223,14 @@ class FirmwareGuards(unittest.TestCase):
     def test_bonds_persist_in_nvs(self):
         defaults = (LCD / "sdkconfig.defaults").read_text()
         self.assertRegex(defaults, r"(?m)^CONFIG_BT_NIMBLE_NVS_PERSIST=y$")
+
+    def test_nimble_log_is_warning_or_above_on_every_board(self):
+        # 編譯期等級（BT_NIMBLE_LOG_LEVEL）：INFO 會在每次 indicate 印一行，遠端 log 環形緩衝被塞滿。
+        for board in ("lcd349", "epd154g"):
+            defaults = (ROOT / "firmware" / "idf" / board / "sdkconfig.defaults").read_text()
+            self.assertRegex(defaults, r"(?m)^CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y$", board)
+            for lvl in ("INFO", "DEBUG"):
+                self.assertNotRegex(defaults, r"(?m)^CONFIG_BT_NIMBLE_LOG_LEVEL_%s=y$" % lvl, board)
 
     def test_notify_tx_callback_never_takes_the_lock(self):
         body = self.case_body("BLE_GAP_EVENT_NOTIFY_TX")
