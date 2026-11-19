@@ -1,0 +1,146 @@
+"""2026-11-20 真機：owner 在觸控條點了三下之後，節點每約 2 秒跑一整輪 session（boot_id 每輪都換）持續好幾分鐘，板子沒重開機。
+去彈跳只擋 120 ms 內的抖動；手指壓著或晶片斷斷續續回報時，每隔幾百毫秒就是一個「新的按下」，一輪結束立刻又被叫醒。
+規則（firmware/idf/lcd349/main/touch_wake.h）：只有完整放開之後的新按下才叫醒一輪；一輪結束時還在按著或在抖就不能再開下一輪；
+叫醒這一輪的 tap 由這一輪交給 app。
+
+這裡把「觸控讀值 → 去彈跳 → 喚醒判斷 → 一輪（2 秒）」整條用 gcc 編的純函式模擬一遍，數喚醒了幾輪。舊行為（每個 tap 都叫醒、
+只受 300 ms 間隔限制）在持續按壓或抖動時會一直開新的一輪，下面的測試在那種行為下會失敗。
+"""
+import re
+import unittest
+from pathlib import Path
+
+from tests.test_ble_followup import CompiledCase
+
+ROOT = Path(__file__).resolve().parent.parent
+LCD = ROOT / "firmware" / "idf" / "lcd349"
+FLAGS = ["-std=c11", "-Wall", "-Werror", "-I", str(LCD / "main"), "-I", str(LCD / "components" / "lcd_board" / "include")]
+
+# 模擬器：每 20 ms 讀一次觸控（contact 由 pattern 決定）。待命中新的按下（armed）→ 開一輪，這一輪 2000 ms，
+# 期間照樣讀觸控並餵進同一個判斷（和 p_touch 一樣）；一輪結束回待命。old=1 時用舊規則（每個 tap 都叫醒）。
+SIM = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include "touch_debounce.h"
+#include "touch_wake.h"
+
+static int pattern(int kind, unsigned t_ms) {
+  switch (kind) {
+    case 0: return t_ms >= 100;                              /* 按下之後一直壓著（晶片一直回報有接觸） */
+    case 1: return t_ms >= 100 && ((t_ms / 150) % 2 == 0);   /* 抖動：150 ms 有、150 ms 沒有，一直持續 */
+    case 2: return t_ms >= 100 && t_ms < 220;                /* 一次正常的點擊 */
+    case 3: return (t_ms >= 100 && t_ms < 220) || (t_ms >= 6000 && t_ms < 6120); /* 兩次點擊，隔 6 秒 */
+    case 4: return t_ms >= 100 && ((t_ms / 700) % 2 == 0);   /* 較慢的抖動：700 ms 有、700 ms 沒有 */
+    default: return 0;
+  }
+}
+
+int main(int argc, char **argv) {
+  int kind = atoi(argv[1]), old = atoi(argv[2]);
+  unsigned total = (unsigned)atoi(argv[3]) * 1000u;
+  ew_touch_deb deb; ew_touch_wake tw;
+  unsigned t = 0, wakes = 0, cycle_until = 0, delivered_taps = 0;
+  int in_cycle = 0, have_wake_tap = 0;
+  ew_td_init(&deb); ew_tw_init(&tw);
+  for (; t < total; t += 20) {
+    int ev = ew_td_step(&deb, pattern(kind, t), t);
+    int fresh = 0;
+    if (in_cycle && t >= cycle_until) { in_cycle = 0; }
+    if (ev) fresh = old ? (ev == EW_TD_TAP) : ew_tw_event(&tw, ev, t);
+    if (in_cycle) {
+      if (ev == EW_TD_TAP) delivered_taps++;                 /* 跑一輪的過程中 node_core 輪詢到的 tap */
+      continue;
+    }
+    if (ev == EW_TD_TAP && fresh) {
+      wakes++; in_cycle = 1; cycle_until = t + 2000u;
+      have_wake_tap = 1; delivered_taps++;                   /* 叫醒的那一下 tap 由這一輪交給 app */
+    }
+  }
+  printf("%u %u %d\n", wakes, delivered_taps, have_wake_tap);
+  return 0;
+}
+"""
+
+
+class TouchWakeSim(CompiledCase):
+    def sim(self, kind, old=0, seconds=300):
+        # 一個 exe 跑多個情境，所以在同一個暫存目錄重複編譯一次就好
+        if not hasattr(self, "_exe"):
+            from subprocess import run
+            src = self.d / "sim.c"
+            src.write_text(SIM)
+            self._exe = self.d / "sim"
+            r = run(["gcc"] + FLAGS + [str(src), "-o", str(self._exe)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        from subprocess import run
+        r = run([str(self._exe), str(kind), str(old), str(seconds)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        w, d, _ = map(int, r.stdout.split())
+        return w, d
+
+    def test_held_down_touch_wakes_exactly_one_round(self):
+        wakes, _ = self.sim(0)                                    # 壓著 5 分鐘
+        self.assertEqual(wakes, 1)
+
+    def test_jittering_touch_for_five_minutes_wakes_exactly_one_round(self):
+        wakes, _ = self.sim(1)
+        self.assertEqual(wakes, 1)
+        wakes, _ = self.sim(4)                                    # 慢一點的抖動（700 ms 一次）也一樣
+        self.assertEqual(wakes, 1)
+
+    def test_old_rule_spins_on_the_same_inputs(self):
+        # 舊規則（每個去彈跳後的 tap 都叫醒）：同樣的輸入不停開新的一輪＝這個測試保護的行為
+        wakes, _ = self.sim(1, old=1)
+        self.assertGreater(wakes, 50)
+        wakes, _ = self.sim(4, old=1)
+        self.assertGreater(wakes, 50)
+
+    def test_a_clean_tap_wakes_one_round_and_the_round_gets_the_tap(self):
+        wakes, delivered = self.sim(2, seconds=30)
+        self.assertEqual(wakes, 1)
+        self.assertEqual(delivered, 1)                            # 沒有因為同一次接觸再開一輪、也沒有重複交給 app
+
+    def test_a_second_tap_after_a_full_release_wakes_again(self):
+        wakes, delivered = self.sim(3, seconds=30)
+        self.assertEqual(wakes, 2)
+        self.assertEqual(delivered, 2)
+
+    def test_pure_function_edges(self):
+        out = self.build_run("gcc", r"""
+            #include <stdio.h>
+            #include "touch_wake.h"
+            int main(void) {
+              ew_touch_wake s; ew_tw_init(&s);
+              unsigned t = 4294966000u;                          /* 32 位元繞回也要對 */
+              printf("%d", ew_tw_event(&s, 1, t));               /* 開機後第一下：新的按下 */
+              t += 300; printf("%d", ew_tw_event(&s, 4, t));      /* up 不叫醒 */
+              t += 500; printf("%d", ew_tw_event(&s, 1, t));      /* 放開才 500 ms：還沒就緒 */
+              t += 300; printf("%d", ew_tw_event(&s, 4, t));
+              t += 1000; printf("%d", ew_tw_event(&s, 1, t));     /* 放開後安靜 1 秒：新的按下 */
+              t += 5000; printf("%d", ew_tw_event(&s, 1, t));     /* 沒有 up 的第二個 tap（還壓著）：不是新的 */
+              return 0;
+            }
+        """, FLAGS)
+        self.assertEqual(out, "100010")
+
+
+class BoardUsesIt(unittest.TestCase):
+    src = "\n".join(l.split("//")[0] for l in (LCD / "main" / "app_main.cpp").read_text().splitlines())
+
+    def test_standby_and_cycle_both_feed_the_same_tracker(self):
+        body = self.src[self.src.index("int p_wired_wait"):self.src.index("int wake_reason")]
+        self.assertIn("ew_tw_event(&g_tw", body)
+        self.assertRegex(body, r"kind == 1 && fresh")
+        poll = self.src[self.src.index("int p_touch"):]
+        poll = poll[:poll.index("\n}\n")]
+        self.assertIn("ew_tw_event(&g_tw", poll)
+
+    def test_the_waking_tap_goes_to_the_round_not_a_second_round(self):
+        poll = self.src[self.src.index("int p_touch"):]
+        poll = poll[:poll.index("\n}\n")]
+        self.assertIn("g_wake_touch.valid", poll)
+        self.assertIn("g_touch_wake_pending = false", poll)
+
+
+if __name__ == "__main__":
+    unittest.main()

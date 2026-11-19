@@ -26,6 +26,7 @@
 #include "board_i2c.hpp"
 #include "board_touch.hpp"
 #include "ble_retry.h"
+#include "touch_wake.h"
 #include "ew_compat.h"
 #include "driver/gpio.h"
 #include "esp_event.h"
@@ -94,6 +95,14 @@ static uint32_t g_cycle_no = 0;      // p_connect 的第幾次呼叫（每輪一
 static uint32_t g_standby_cycle = 0; // 已經記過「這一輪結束」的輪次
 static uint32_t g_cycle_end_ms = 0;  // 最近一輪結束（進入待命）的時間
 static uint32_t g_fail_streak = 0;   // 連續幾輪沒有成功開起 session 並宣告（成功歸零）；喚醒間隔的退避用（ble_retry.h）
+// 觸控喚醒：只認「完整放開之後的新按下」（touch_wake.h）；叫醒這一輪的那一下 tap 存在 g_wake_touch，由這一輪交給 app。
+static ew_touch_wake g_tw;
+static bool g_touch_wake_pending = false;  // 有一個新的按下在等喚醒間隔過去（不丟掉人按的那一下）
+struct WakeTouch {
+  bool valid;
+  int x, y;
+};
+static WakeTouch g_wake_touch = {};
 constexpr int kBleWaitMs = 8000;
 
 // ---- USB 診斷（有線待命誤判拔掉，2026-11-19）：USB 消失後 console 輸出會被 IDF 丟掉（is_connected 為 false 時 vfs 直接略過），
@@ -193,13 +202,13 @@ bool wifi_up() {
 // ---- 平台函式表
 
 int p_connect(void *) {
+  ++g_cycle_no;  // 每輪一次（BLE 或 Wi-Fi 都算）：待命的輪次記帳（結束時間、失敗連續次數）要涵蓋定時 check-in 走 Wi-Fi 的那一輪
   // BLE 優先：central（host 的 bridge）已經連上並訂閱就走 BLE，Wi-Fi 完全不開。
   board::ble_ensure_adv();  // 每輪都確保有廣播（待命回來、suspend 恢復後也能被 bridge 找到）
   if (board::ble_wait_link(kBleWaitMs)) {
     g_ble = true;
     g_ble_gen = board::ble_link_gen();
     g_ble_try_ms = p_now(nullptr);
-    ++g_cycle_no;
     // link 剛好時 ATT MTU 可能還沒交換完（只有 23 → 每幀 17 bytes）：最多等 1.5 秒讓它談完。
     uint16_t m = board::ble_max_frame();
     for (int w = 0; m <= 17u && w < 1500 && board::ble_connected(); w += 50) {
@@ -397,7 +406,19 @@ int p_button(void *) {
 }
 
 int p_touch(void *, int *kind, int *x, int *y) {
-  return board::touch_poll(kind, x, y) ? 1 : 0;
+  if (g_wake_touch.valid) {  // 叫醒這一輪的那一下 tap：這一輪交給 app，之後就不為同一次接觸再開一輪
+    g_wake_touch.valid = false;
+    g_touch_wake_pending = false;
+    *kind = 1;
+    *x = g_wake_touch.x;
+    *y = g_wake_touch.y;
+    return 1;
+  }
+  if (!board::touch_poll(kind, x, y)) {
+    return 0;
+  }
+  (void)ew_tw_event(&g_tw, *kind, p_now(nullptr));  // 跑一輪的過程中也要記：結束時手指還壓著或在抖，就還沒放開
+  return 1;
 }
 
 // 睡到某時：先關螢幕（省電，面板留著亮就是白耗）：BL_EN 關＋DISPOFF。TCA9554 在 ESP 深睡時仍有電，BL_EN 的輸出狀態會保留，
@@ -426,7 +447,6 @@ int p_wired_wait(void *, int timeout_ms) {
   static char acc[64];
   static size_t acc_len = 0;
   static bool btn = false;
-  static bool touch_wake_pending = false;
   if (!driver_ready) {
     usb_serial_jtag_driver_config_t cfg = {};
     cfg.rx_buffer_size = 1024;
@@ -442,7 +462,8 @@ int p_wired_wait(void *, int timeout_ms) {
     g_standby_cycle = g_cycle_no;
     g_cycle_end_ms = p_now(nullptr);
     g_fail_streak = g_node.result.connected ? 0u : g_fail_streak + 1u;
-    touch_wake_pending = false;  // 上一輪裡的觸控已經由 node_core 處理過
+    g_touch_wake_pending = false;  // 上一輪裡的觸控已經由 node_core 處理過
+    g_wake_touch.valid = false;
   }
   const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
   while (esp_timer_get_time() < deadline) {
@@ -499,13 +520,18 @@ int p_wired_wait(void *, int timeout_ms) {
     int kind = 0, x = 0, y = 0;
     if (board::touch_poll(&kind, &x, &y)) {
       board::display_mark_activity();
-      if (kind == 1) {  // 只有「按下」叫醒；放開（up）不叫醒（以前每個觸控事件都叫醒一輪）
+      // 只有「完整放開之後的新按下」叫醒；放開（up）不叫醒、壓著不放或一直抖也不叫醒（touch_wake.h）
+      const bool fresh = ew_tw_event(&g_tw, kind, p_now(nullptr)) != 0;
+      if (kind == 1 && fresh) {
         board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
-        touch_wake_pending = true;
+        g_wake_touch.valid = true;  // 這一下 tap 由叫醒的這一輪交給 app（p_touch）
+        g_wake_touch.x = x;
+        g_wake_touch.y = y;
+        g_touch_wake_pending = true;
       }
     }
-    if (touch_wake_pending && ew_wake_allowed(p_now(nullptr), g_cycle_end_ms, g_fail_streak, 0)) {
-      touch_wake_pending = false;  // 間隔還沒到的話留著，到了再叫醒（不丟掉人按的那一下）
+    if (g_touch_wake_pending && ew_wake_allowed(p_now(nullptr), g_cycle_end_ms, g_fail_streak, 0)) {
+      g_touch_wake_pending = false;  // 間隔還沒到的話留著，到了再叫醒（不丟掉人按的那一下）
       return 1;
     }
   }
