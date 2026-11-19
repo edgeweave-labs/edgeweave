@@ -1,8 +1,9 @@
 """2026-11-19 觸控條真機第三輪：觸控 I2C 位址 0x3B 沒有任何裝置回 ACK，輪詢每 20 ms 失敗一次（15 秒 763 對錯誤 log）。
 這一輪只做兩件事，各自釘測試（沒做之前這裡全部會失敗）：
 
-1. 開機診斷：touch_init 之前把官方資料出現過的每一組 SDA/SCL 掃一遍（腳位只在 boards/*.toml 有一份，gen_board.py 產生清單），
-   一行一組；硬體重置前後逐階段探測 0x3B。診斷只讀、不寫任何裝置。
+1. 開機診斷：touch_init 之前把觸控匯流排（17/18）的兩個方向掃一遍（腳位只在 boards/*.toml 有一份，gen_board.py 產生清單），
+   一行一組；面板重置前後逐階段探測 0x3B。系統匯流排（47/48）用常駐匯流排掃。診斷只讀、不寫任何裝置。
+   （2026-11-19 後段：面板重置改走 TCA9554 EXIO5，見 tests/test_v2_bringup.py；after-gpio21-reset 階段與 47/48 的獨立掃描已拿掉。）
 2. 錯誤降頻：讀失敗時間隔加倍到最多 5 秒、我們自己的 log 每分鐘最多一行並帶累計次數；成功就恢復。
 """
 import re
@@ -182,17 +183,19 @@ class ScanLine(CompiledCase):
 
 
 class BootDiagnostics(unittest.TestCase):
-    def test_every_official_pair_is_in_the_scan_list_with_the_swapped_ones(self):
+    def test_touch_pair_is_in_the_scan_list_with_the_swapped_one(self):
         b = tomllib.loads(TOML.read_text(encoding="utf-8"))
         pairs = {(e["sda"], e["scl"]) for e in b["i2c_scan"]}
-        self.assertEqual(pairs, {(17, 18), (47, 48), (18, 17), (48, 47)})
+        # 只有觸控匯流排的兩個方向：系統匯流排 47/48 由 i2c_init 的常駐匯流排掃（另開一條會搶走 TCA9554 的腳位路由）
+        self.assertEqual(pairs, {(17, 18), (18, 17)})
         self.assertEqual(len({e["name"] for e in b["i2c_scan"]}), len(b["i2c_scan"]))
 
     def test_generated_header_carries_the_list(self):
         h = gen_board.generate("waveshare-esp32-s3-touch-lcd-3.49")
-        self.assertIn("EDGEWEAVE_I2C_SCAN_COUNT 4", h)
+        self.assertIn("EDGEWEAVE_I2C_SCAN_COUNT 2", h)
         self.assertIn('{"touch", 17, 18}', h)
-        self.assertIn('{"shared", 47, 48}', h)
+        self.assertIn('{"touch-swapped", 18, 17}', h)
+        self.assertNotIn("47, 48", h)
 
     def test_toml_is_the_single_source_for_the_touch_pins(self):
         b = tomllib.loads(TOML.read_text(encoding="utf-8"))["pins"]["touch"]
@@ -206,10 +209,11 @@ class BootDiagnostics(unittest.TestCase):
 
     def test_toml_has_sources_for_every_pin_it_lists(self):
         text = TOML.read_text(encoding="utf-8")
-        for tag in ("[S]", "[D]", "[W]"):
+        for tag in ("[V2]", "[B]"):
             self.assertIn(tag, text)
-        self.assertIn("Schematic.pdf", text)
-        self.assertIn("waveshareteam/ESP32-S3-Touch-LCD-3.49", text)
+        self.assertIn("waveshareteam/ESP32-S3-Touch-LCD-3.49-V2", text)
+        self.assertIn("edgeweave-labs/esp32-s3-touch-lcd-3.49", text)
+        self.assertNotIn("[S]", text)                          # 沒有標版次的原理圖不再是出處（V1 的接法）
 
     def test_app_scans_before_touch_init_exactly_once(self):
         app = strip_comments((LCD / "main" / "app_main.cpp").read_text())
@@ -218,25 +222,27 @@ class BootDiagnostics(unittest.TestCase):
         self.assertLess(app.index("board::i2c_scan("), app.index("board::touch_init()"))
         self.assertLess(app.index("board::display_init()"), app.index("board::i2c_scan("))
 
-    def test_stage_probes_cover_reset_and_init(self):
+    def test_stage_probes_cover_boot_and_panel_init(self):
         disp = strip_comments((BOARD / "board_display.cpp").read_text())
-        order = [disp.index('i2c_probe_touch("%s"' % s) for s in ("boot", "after-gpio21-reset", "after-panel-init")]
+        order = [disp.index('i2c_probe_touch("%s"' % s) for s in ("boot", "after-panel-init")]
         self.assertEqual(order, sorted(order))
-        self.assertNotIn("after-swreset", disp)                          # SWRESET 已拿掉（見 tests/test_panel_readback.py），這個階段沒有意義
+        self.assertNotIn("after-gpio21-reset", disp)                     # 重置不再是 GPIO21（V2 是 EXIO5），這個階段沒有意義
+        self.assertNotIn("after-swreset", disp)                          # SWRESET 已拿掉
 
     def test_diagnostics_never_write_a_device(self):
         i2c = strip_comments((BOARD / "board_i2c.cpp").read_text())
         self.assertNotIn("i2c_master_transmit(", i2c)                    # 只有 probe 與（TCA9554 暫存器）transmit_receive
         self.assertIn("i2c_master_transmit_receive(", i2c)
         self.assertIn("i2c_master_bus_rm_device(", i2c)
-        self.assertEqual(i2c.count("i2c_del_master_bus(bus)"), 2)        # 掃描與階段探測都會釋放匯流排
+        self.assertEqual(i2c.count("i2c_del_master_bus(bus)"), 2)        # 觸控匯流排的掃描與階段探測都會釋放匯流排（常駐的系統匯流排不釋放）
         # 掃描範圍 0x08–0x77、探測逾時有上限
         self.assertIn("a = 0x08; a <= 0x77", i2c)
+        self.assertNotIn("i2c_master_transmit(", i2c)
 
     def test_normal_touch_bus_is_still_built_after_the_scan(self):
         touch = strip_comments((BOARD / "board_touch.cpp").read_text())
         self.assertIn("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz)", touch)
-        self.assertIn("bus_cfg.i2c_port = I2C_NUM_0;", touch)
+        self.assertIn("bus_cfg.i2c_port = I2C_NUM_1;", touch)           # I2C_NUM_0 是系統匯流排（47/48）
         self.assertIn("cfg.i2c_port = -1;", strip_comments((BOARD / "board_i2c.cpp").read_text()))
 
 
