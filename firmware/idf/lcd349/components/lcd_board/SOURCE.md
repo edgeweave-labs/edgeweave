@@ -1,73 +1,78 @@
 # 來源
 
-這個目錄的驅動是全新手寫（不是從別的 repo 複製的），腳位與行為的依據：
+這個目錄的驅動是全新手寫（不是從別的 repo 複製的）。板子是 **Waveshare ESP32-S3-Touch-LCD-3.49 V2**
+（owner 的 SKILL.md「Which board this is」：絲印 Rev1.1、2026-06-08 後出貨；V1→V2 改了四件事：TP_INT 引出、充電電流、
+**LCD_TE 與 LCD_RESET 對調 IO、LCD_BL 與 EXIO_INT 對調 IO**）。**不同版次的資料不能混用**：只拿 V2 的。
 
-- 腳位表：https://github.com/aiken/esp32-s3-touch-lcd-3.49 `Examples/ESP-IDF/10_LVGL_V9_Test/main/user_config.h`
-  （V2／PCB Rev2.0：QSPI CS=9、PCLK=10、D0-D3=11-14；RST 用 GPIO21 手動脈衝；TE 不用；
-  觸控 I2C SDA=17、SCL=18、位址 0x3B，不接中斷腳；背光腳：該檔寫 GPIO42，已被原理圖更正為 GPIO8，見最後一節「2026-11-19 背光」）。
-- 面板與觸控驅動：Component Manager 的 `espressif/esp_lcd_axs15231b`（QSPI＋I2C 觸控同一個包，
-  用法見它的 readme：`AXS15231B_PANEL_IO_QSPI_CONFIG`、`esp_lcd_touch_new_i2c_axs15231b`）。
-- 背光：原本寫「不驅動」（kids-calendar 的 `lcd_bl_pwm_bsp` 沒呼叫、用錯腳位 GPIO42 螢幕黑屏）；這個說法已作廢，現在驅動 GPIO8，見最後一節「2026-11-19 背光」。
-- TCA9554 一律不碰：Techpad 的 bring-up 紀錄（http://www.techpad.in/2026/08/building-a-unified-firmware-for-the-waveshare-esp32-s3-touch-lcd-3.49/）
-  動到 EXIO1 背光會死；Waveshare 自己的 ADC 範例和背光範例在這支腳上互相矛盾。
-- 面板原生 172×640、RGB565：aiken 的 AGENTS.md（SPI3_HOST 40MHz、300ms 前置延遲＋GPIO21 reset 脈衝）。
-- 電池 ADC1_CH3（GPIO4）、3:1 分壓：同一個 AGENTS.md 的技術棧表格。
-- BOOT＝GPIO0：ESP32-S3 的標準 strapping／下載鍵，B 段要在真機確認（安全模式＋深睡喚醒都靠它）。
+## 唯一依據（2026-11-19 逐檔打開核對）
 
-沒有拿：LVGL（EdgeWeave 的場景是自己的宣告式格式，走 `scene/` 渲染器，不經 LVGL）、
-語音／IMU／RTC／SD（Touch Bar 用不到）、OTA 以外的產品功能。
+1. **V2 官方 repo**：https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.49-V2（commit `1c157e6`，2026-06-09），
+   `ESP-IDF/11_FactoryProgram/`＝這塊板子出貨時跑的韌體：
+   - `main/user_config.h`：腳位表（CS 9、PCLK 10、DATA0-3 11-14、TE 21、**LCD_RST -1**、**BK_LIGHT 42**、系統 I2C SDA 47／SCL 48、觸控 I2C SDA 17／SCL 18、
+     觸控位址 0x3b、EXIO_INT 8、TCA9554 位元表 TOUCH_INT 0／BL_EN 1／IMU_INT 2,3／RTC_INT 4／LCD_RST 5／SYS_EN 6／NS_MODE 7）。
+     （該檔的註解把 GPIO0／8／4／16 寫成 “from V1.1 schematic”，但數值與 owner 的實測一致，且 GPIO8＝EXIO_INT 與 V2 的改版說明相符，所以採用。）
+   - `main/main.cpp`：`example_lcd_pwm_off_early`（GPIO42 輸出＋下拉、拉低一次）、`example_lcd_exio_init`（TOUCH_INT 輸入，BL_EN｜LCD_RST 輸出，BL_EN 0、LCD_RST 1）、
+     `example_lcd_reset`（EXIO5：高 30 ms、低 250 ms、高 30 ms）、`example_lcd_backlight_set`（BL_EN on/off，第一幀畫好後才開）、
+     `lcd_init_cmds`（只有 0x11、0x29，各 100 ms）、`use_qspi_interface = 1`、`reset_gpio_num = -1`、`LCD_RGB_ELEMENT_ORDER_RGB`、
+     flush 把整幀分成 64 行一條、每條複製進內部 DMA 緩衝再 `esp_lcd_panel_draw_bitmap`。
+   - `components/i2c_bsp/i2c_bsp.c`：系統匯流排 I2C_NUM_0（SCL 48／SDA 47），觸控匯流排 I2C_NUM_1（SCL 18／SDA 17），都是內部上拉、glitch 7；裝置 300 kHz。
+2. **owner 在這塊實體板上實測過的參考**：https://github.com/edgeweave-labs/esp32-s3-touch-lcd-3.49
+   （`board_lcd349/board_pins.h`、`display.c`、`expander.c`、`.agents/skills/esp32-s3-touchlcd349-dev/SKILL.md`）。
+   用途是交叉核對和撤回紀錄；上面 V2 官方韌體沒寫、而 owner 在真機量到的只有 `SYS_EN`（電池鎖存，見下）。
+   腳位與官方 V2 逐條核對過，一致。
+3. 面板與觸控驅動：Component Manager 的 `espressif/esp_lcd_axs15231b`（owner 的 repo 鎖 1.0.1，這裡是 >=2.0.0，實際 2.1.1；
+   尚未在真機驗證兩版行為相同）。TCA9554：`espressif/esp_io_expander_tca9554`（^2.0.1，實際 2.0.3；owner 的 repo 同款）。
 
-## 2026-11-19 補充：腳位以 Waveshare 原理圖為準（觸控第三輪）
+腳位表與出處行號的機器可讀版在 `boards/waveshare-esp32-s3-touch-lcd-3.49.toml`（每個 `[pins.*]` 標了 `[V2]`／`[B]`），
+tests/test_v2_bringup.py 核對韌體常數與它一致。
 
-- 上面引用的 aiken `10_LVGL_V9_Test/user_config.h` 的「V2 pinout」註解（LCD_RST＝EXIO5、背光 GPIO42）和 Waveshare 官方原理圖不符：
-  原理圖（https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.49/ESP32-S3-Touch-LCD-3.49-Schematic.pdf）是
-  LCD_RST＝IO21（R27 0R）、LCD_BL＝IO8、TP_SDA/TP_SCL＝IO17/IO18、TP_INT＝TCA9554 的 EXIO0、LCD_TE＝EXIO5、BL_EN＝EXIO1。
-  aiken 自己的 AGENTS.md 與 kids-calendar 也已改回 RST＝21、BK＝8。
-- 完整腳位表與出處行號在 `boards/waveshare-esp32-s3-touch-lcd-3.49.toml`（`[pins.*]`、`[[i2c_scan]]`）；韌體的開機 I2C 掃描清單由它產生。
-- AXS15231B 資料手冊 V0.5（https://files.waveshare.com/wiki/common/AXS15231B_Datasheet_V0.5.pdf）：§1.5.1 觸控與顯示共用同一條 RSTN；
-  §4.1.2 重置後至少 200 ms 才開始回報（重置寬度至少 5 ms）；§3.2.2.30 SWRESET(0x01) 在預設下可能連觸控一起重置；
-  §1.5.1 外部 flash 存觸控韌體與 LCD 初始化碼，主機只需送 Sleep out 與 Display on。
+## 開機流程（與 V2 官方／owner 的 repo 一致）
 
-## 2026-11-19 背光：IO8、低電位有效（取代上面「背光不驅動」）
+`app_main`：`i2c_init`（系統匯流排 I2C_NUM_0、47/48）→ `expander_init`（TCA9554 0x20）→ `SYS_EN` 拉高 → NVS → `display_init`：
+1. GPIO42 輸出＋下拉、拉低，只這一次，之後不碰；沒有 PWM。
+2. QSPI 匯流排（SPI3_HOST，40 MHz）、panel io、面板物件（`reset_gpio_num = -1`）。
+3. 面板重置：TCA9554 EXIO5，高 30 ms → 低 250 ms → 高 30 ms；不呼叫 `esp_lcd_panel_reset`（它會改送 SWRESET）。
+4. `esp_lcd_panel_init`：只送 0x11（SLPOUT）、0x29（DISPON），各 100 ms。
+5. 把面板清成黑（EdgeWeave 加的一步：節點開機到第一幀可能要數秒，不清的話背光一亮就是面板記憶體的雜訊；官方也是第一幀畫好才開背光）。
+6. `display_on`：DISPON 再 BL_EN 拉高。`display_off`：BL_EN 拉低再 DISPOFF。深睡前 BL_EN 拉低（TCA9554 深睡時仍有電，狀態保留，不需要 GPIO hold）。
 
-起因：真機序列埠 log 出現 `display off 18877499 ms at that time`（韌體約 5 小時前就因閒置呼叫了 display_off），
-但面板一直是亮的。原因：display_off 只送 DISPOFF（`esp_lcd_panel_disp_on_off false`），背光是獨立的 LED 升壓，DISPOFF 管不到；
-而 backlight_* 原本全是 no-op。
+TCA9554 開機輸出遮罩只有 BL_EN（EXIO1）和 LCD_RST（EXIO5），TOUCH_INT（EXIO0）輸入；不驅動 NS_MODE（EXIO7，喇叭功放）。
+`SYS_EN`（EXIO6）是電池鎖存：官方出貨韌體沒有驅動它，owner 的 repo 在擴充器就緒後立刻拉高（在真機靠電池時量到：沒有這一寫，板子只在按住 PWR 時活著），這裡照抄理由與時機。沒有關機路徑。
+RGB565 位元組交換：`rgb565()` 存進條緩衝時就交換（官方 lv_conf 的 `LV_COLOR_16_SWAP` 同義）。
+送畫面：全寬、64 行一條、由上而下連續，每條複製進內部 DMA RAM（官方 `LVGL_DMA_BUFF_LEN = 172*64*2`）。
 
-- 腳位：Waveshare 原理圖 https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.49/ESP32-S3-Touch-LCD-3.49-Schematic.pdf
-  LCD_BL＝IO8；BL_EN＝TCA9554 的 EXIO1（照舊不碰，只用 GPIO8）。
-- 參數：aiken/esp32-s3-touch-lcd-3.49 的 `Examples/Arduino/10_LVGL_V9_Test`：`user_config.h` 的 `EXAMPLE_PIN_NUM_BK_LIGHT GPIO_NUM_8`；
-  `src/lcd_bl_bsp/lcd_bl_pwm_bsp.c` 用 LEDC：LOW_SPEED、8 bit、50 kHz、LEDC_SLOW_CLK_RC_FAST、TIMER_3、CHANNEL_1。
-- 極性：`lcd_bl_pwm_bsp.h` 定義 `LCD_PWM_MODE_x = 0xff - x`，sketch 用 `lcd_bl_pwm_bsp_init(LCD_PWM_MODE_255)` 全亮，也就是 duty 0。
-  結論：低電位有效，duty 0（腳位低）全亮、duty 255（腳位高）全暗。沒驅動時面板是亮的，和「浮接或低電位＝亮」一致。
-- 實作：`board_backlight.cpp`（LEDC，專案內沒有別的 LEDC，所以沿用 TIMER_3／CHANNEL_1）。`display_off` 先關背光再 DISPOFF；`display_on` 先 DISPON 再開背光。
-  `backlight_init` 初始 duty 0（開機不閃黑）。
-- 深睡：`p_sleep` 睡前 `backlight_hold_for_sleep()`：關背光、LEDC idle level 設 1（腳位真的停在高電位，duty 255 還有 1/256 的低電位），
-  `gpio_hold_en(GPIO8)` ＋ `gpio_deep_sleep_hold_en()`；醒來 `backlight_init` 先 `gpio_hold_dis` ＋ `gpio_deep_sleep_hold_dis` 再交給 LEDC。
-- 這一輪沒有在真機驗證（板子在跑、不燒錄）；真機要看：閒置 2 分鐘後面板真的黑、碰一下會亮、深睡期間是黑的。
+## 已撤回（不要再用，原因寫在這裡，免得下一個人重新推導一次）
 
-## 2026-11-19 面板讀回、重置時序與觸控 I2C 對齊官方
+- ~~面板重置＝GPIO21（R27 0R、「RST 用 GPIO21 手動脈衝」）。~~ 出處是 aiken fork 的 `10_LVGL_V9_Test` 與未標版次的 Waveshare wiki 原理圖，那是 **V1** 的接法。
+  V2 把 LCD_TE 與 LCD_RESET 對調：GPIO21 是 **LCD_TE**，重置在 **TCA9554 EXIO5**（V2 官方 `EXAMPLE_PIN_NUM_LCD_TE = GPIO_NUM_21`、`EXAMPLE_PIN_NUM_LCD_RST = -1`）。
+  拉 GPIO21 等於對 TE 腳亂驅動，面板完全沒被重置。
+- ~~背光＝GPIO8，LEDC PWM 50 kHz／8 bit、低電位有效、duty 0 全亮、`0xff - x`。~~ 同樣是 V1 接法。V2 的 **GPIO8 是 TCA9554 的中斷腳（EXIO_INT）**，不是背光。
+  `0xff - x` 來自 V2 官方包裡 `components/lcd_bl_pwm_bsp/` 的範例，但 11_FactoryProgram 的 `main.cpp` 從不呼叫它；背光是 BL_EN（EXIO1）的 on/off，GPIO42 只被拉低一次
+  （owner 的 SKILL.md 2026-08-24 也撤回過同一個 `0xff - level` 解讀）。拿掉了 `board_backlight.cpp` 的 LEDC 與 GPIO8 hold／深睡 hold。
+- ~~「TCA9554 一律不碰（動 EXIO1 會殺背光）」（Techpad 的紀錄）。~~ 官方和 owner 的 repo 都用 EXIO1 當背光電源、EXIO5 當重置；沒有它們就沒有背光也沒有重置。
+- ~~QSPI 面板讀回診斷（`board_panel_read.cpp`：RDDID／RDDPM…，5 MHz io、0x03／0x0B 讀框架）。~~ 讀回全 0xFF，而讀取方式（資料出在 D1、有沒有 dummy）從沒被證實過；
+  它只證明「讀的方式沒驗證」，不能當面板沒活著的證據。整組（含 `panel_read_fmt.h`、`after-reset`／`after-init` 階段、拆掉重建 io）已移除，不在開機路徑上。
+- ~~`after-gpio21-reset` 的 I2C 探測階段。~~ 隨 GPIO21 重置一起作廢；`boot` 與 `after-panel-init` 兩個只讀探測保留。
+- ~~開機 I2C 掃描 47/48 與 48/47 的獨立匯流排。~~ 系統匯流排現在常駐（I2C_NUM_0），另開一條在同一對腳上會搶走 TCA9554 的腳位路由；改由 `i2c_scan_system` 在常駐匯流排上掃。
+- ~~觸控 I2C 用 I2C_NUM_0。~~ 改 I2C_NUM_1（V2 官方：系統 NUM_0、觸控 NUM_1）。觸控邏輯本身不動；觸控 0x3B 在 owner 的韌體上同樣 I2C 失敗，這次不處理。
+- ~~重置後再補 200 ms 才送 SLPOUT（資料手冊 §4.1.2）。~~ 官方時序是高 30／低 250／高 30 後直接 init；照官方，不加。
 
-起因：面板從來沒被證實真的在顯示（QSPI 寫入沒有回應訊號，draw 不報錯不代表面板活著），觸控 0x3B 在 GPIO17/18 上所有階段都 NACK。
+## 沒拿
 
-**對齊的官方範例**（aiken/esp32-s3-touch-lcd-3.49 `Examples/Arduino/10_LVGL_V9_Test`，2026-11-19 逐行核對過原始檔）：
-- `lvgl_port.c` 第 231–236 行：硬體重置 RST(GPIO21) 先拉高 30 ms → 拉低 250 ms → 拉高 30 ms，再 `esp_lcd_panel_init`；`reset_gpio_num = -1` 且**沒有**呼叫 `esp_lcd_panel_reset`
-  （reset 腳是 -1 時那個函式會送 SWRESET 0x01，資料手冊 §3.2.2.30：預設可能連觸控一起重置）。`pulse_reset()` 現在照這個時序，之後補到資料手冊 §4.1.2 的 200 ms；`esp_lcd_panel_reset` 已拿掉，`after-swreset` 探測階段隨之刪除。
-  LCD init 指令一樣只有 0x11、0x29（各 100 ms）；io 是 spi_mode 3、40 MHz、lcd_cmd_bits 32、param 8、quad_mode（`AXS15231B_PANEL_IO_QSPI_CONFIG` 本來就是這組）。
-- `i2c_bsp.c` 第 22–42 行：觸控 I2C 匯流排 `enable_internal_pullup = true`、`glitch_ignore_cnt = 7`、裝置 `scl_speed_hz = 300000`（我們原本用 400 kHz，已改 300 kHz）；
-  讀觸控用 `i2c_master_transmit_receive`（重複起始，中間沒有 STOP）。匯流排的內部上拉與 glitch 7 我們本來就有（`board_touch.cpp`、`board_i2c.cpp` 的掃描／探測都是），這一輪只是用測試釘住。
-  尚未對齊：Espressif `esp_lcd_touch` 驅動的觸控讀取是「寫 11 位元組、STOP、再讀」兩段，官方是一段 `transmit_receive`；位址現在連 ACK 都沒有，這一點等 0x3B 有回應再處理。
+LVGL（EdgeWeave 的場景是自己的宣告式格式，走 `scene/` 渲染器，不經 LVGL）、語音／IMU／RTC／SD（Touch Bar 用不到）、OTA 以外的產品功能。
+電池 ADC1_CH3（GPIO4）、BOOT＝GPIO0：官方 `user_config.h` 的 `EXAMPLE_PIN_NUM_BAT_ADC`／`EXAMPLE_PIN_NUM_BOOT0`。
 
-**面板讀回（`board_panel_read.cpp`、`panel_read_fmt.h`）**：
-- 讀取框架：AXS15231B 資料手冊 V0.5 §4.4.2 Read Cycle Sequence（第 82–83 頁圖）：CS 拉低後主機在 D0 送 `{0x03, 0x00, <暫存器>, 0x00}`，晶片接著在 D1（DIN_SDA；腳位表：`cr_qspi_diomode=1` 預設時是 MISO）回資料，
-  命令與資料之間沒有 dummy，CS 整段不放開。寫入是同一個框架、第一個位元組 0x02（Espressif 驅動 `tx_param`：`(0x02<<24)|(reg<<8)`），所以讀取指令字 = `(0x03<<24)|(reg<<8)`。
-  Espressif 驅動檔頭有定義 `LCD_OPCODE_READ_CMD 0x0B` 但沒有用到；資料手冊寫 0x03，所以先用 0x03，整組沒回應時再試 0x0B＋1 個位元組 dummy（兩種的原始位元組都印）。
-- IDF 5.5.2 `esp_lcd_panel_io_rx_param` 在 SPI panel io 上可用（`components/esp_lcd/spi/esp_lcd_panel_io_spi.c`：先 polling 送 32 位元命令並保持 CS，再 half-duplex 讀）。
-  不另開 spi_device：同一支 CS 腳（GPIO9）不能同時掛兩個 SPI 裝置（移除任一個會把 CS 腳 `gpio_reset_pin`）。
-- 時脈：資料手冊 §5.4.4 讀取的 TSCYCR（時脈週期）≥ 150 ns（≈ 6.6 MHz 以下）、讀的 CS 建立 ≥ 60 ns、保持 ≥ 65 ns；寫入的 40 MHz 讀不到。
-  所以開機流程是：5 MHz io → 讀回 `after-reset`（尚未送任何指令）→ `esp_lcd_panel_init` → 讀回 `after-init` → 拆掉重建成 40 MHz 的寫入 io（面板狀態在晶片裡，不重新初始化）。
-- 讀的暫存器與位元（資料手冊 §3.2.2.13–18）：RDDID 04h（4 個參數：製造商、驅動版本、驅動 ID、保留；指令表寫 3 個、內文寫 4 個）、RDDST 09h（4 個參數）、
-  RDDPM 0Ah（D7 booster、D6 idle、D5 partial、D4 sleep out、D3 normal、D2 display on）、RDDMADCTL 0Bh（36h 的讀回）、RDDCOLMOD 0Ch（預設 0x55＝16 bit）。
-- 判讀：全部位元組都是 0x00 或都是 0xFF＝`verdict=no-response`（晶片沒回應）；有回應且 RDDPM 為 sleep out＋display on＝`awake`；有回應但 sleep in 或 display off＝`asleep`。
-- log 一律以 `panel-read stage=<after-reset|after-init> ` 開頭：`mode=…` 原始位元組、`decode:` 位元解讀、`verdict=` 結論。
-- 沒有在真機驗證：不確定的點是資料出在 D1 而不是 D0（資料手冊圖上標 Slave D1，腳位表也是 D1＝MISO）、0x03 是否真的不需要 dummy、5 MHz 是否足夠；看第一輪 raw 行再決定。
+## 沒在真機驗證（板子在跑，這一輪不燒錄）
+
+預期序列埠要看到（照順序）：
+```
+exio: tca9554 ready (outputs: BL_EN=EXIO1 LCD_RST=EXIO5, input: TOUCH_INT=EXIO0)
+edgeweave: SYS_EN held
+i2c: i2c scan sda=47 scl=48: 0x18 0x20 0x40 0x51 0x6b
+backlight: gpio42 held low (output, pull-down); brightness is BL_EN on/off only
+lcd: panel reset through EXIO5 (high 30, low 250, high 30 ms)
+lcd_panel.axs15231b: send init commands success
+lcd: panel up, 172x640, backlight BL_EN on
+```
+風險：`esp_io_expander_new_i2c_tca9554` 建立時會把整顆擴充器重設成輸入、輸出暫存器全 1，所以軟體重置或深睡醒來時 SYS_EN 會短暫放開、BL_EN 會短暫（毫秒）拉高，之後才被我們寫回；
+owner 的 repo 同款驅動同樣如此（它沒有深睡）。靠電池並用深睡時要在真機看有沒有掉電。
