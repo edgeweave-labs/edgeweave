@@ -13,6 +13,7 @@ from pathlib import Path
 
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
+from tests.support import build
 from tests.support_aiq import TOKEN
 from tests.support_fw import EPD_BOARD, FwNode, LCD349_BOARD, fake_app_image, publish_latest
 
@@ -360,6 +361,86 @@ class ResumeAndRetry(unittest.TestCase):
             run(mgr.maybe_update(nid, "n"))
             offsets = [o for m, o in fake.calls if m == "chunk"]
             self.assertEqual(offsets[:3], [0, 3840, 7680])           # peer_max_rx=506（BLE）→ 3840 一塊
+
+
+class InterruptedOta(unittest.TestCase):
+    """2026-11-19 真機：OTA 中途連線被 RESET；下一輪 node_core 把 ota_active 歸零卻沒叫 ota_abort，
+    平台（Molt PushUpdate）那份還開著，之後每次 begin 都被判忙碌拒絕。主機版 OTA 寫入器現在照 Molt 一樣：開著一份就拒絕再 begin。"""
+
+    def test_a_dropped_connection_mid_update_does_not_block_the_next_begin(self):
+        async def go():
+            from hub import ids
+            from hub.firmware import _Caller
+            from link import wire
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = _Caller(hub)
+            hub.register_app(caller)
+            node = FwNode("intr1", hub.port, deep=True, wait_ms=30000)
+            await node.start()
+            try:
+                await node.wait_in_pool(hub)
+                nid = ids.node_id_for("intr1")
+                data = fake_app_image(size=4000)
+                args = {"version": "v2", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                r = await caller.call(nid, "fw", "begin", args)
+                self.assertTrue(r["ok"])
+                r = await caller.call(nid, "fw", "chunk", {"offset": 0, "data": data[:1000]})
+                self.assertEqual((r["ok"], r["received"]), (True, 1000))
+                await hub.registry[nid].ep.session.reset(wire.RESET_UPSTREAM_FAILED)      # 連線在更新中途斷了
+                ev = await read_event(node)
+                self.assertEqual(ev["event"], "cycle", ev)                                 # 這一輪失敗收尾，沒有重開機
+                await node.send("wake timer")                                              # 下一輪醒來
+                for _ in range(200):
+                    await asyncio.sleep(0.02)
+                    if nid in hub.directory.nodes:
+                        break
+                r = await caller.call(nid, "fw", "begin", args)
+                self.assertTrue(r["ok"], r)                                               # 舊行為：ota_begin_failed（平台說忙碌）
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
+
+
+class NoBestEffortEventsDuringOta(unittest.TestCase):
+    """OTA 收韌體時節點不輪詢觸控／按鈕（見 node_core 的註解）：觸控抖動的事件不會跟 OTA 搶送出佇列，OTA 結束後才送。"""
+
+    def test_touch_waits_until_the_update_is_over(self):
+        async def go():
+            from hub import ids
+            from hub.firmware import _Caller
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = _Caller(hub)
+            hub.register_app(caller)
+            node = FwNode("tq1", hub.port, binary=build("build/fw/edgeweave-node-host-349"))     # 有觸控的板子（3.49）
+            await node.start()
+            try:
+                await node.wait_in_pool(hub)
+                nid = ids.node_id_for("tq1")
+                data = fake_app_image(size=4000)
+                r = await caller.call(nid, "fw", "begin", {"version": "v2", "size": len(data),
+                                                           "sha256": hashlib.sha256(data).hexdigest()})
+                self.assertTrue(r["ok"])
+                await node.touch("tap", 10, 10)
+                await asyncio.sleep(0.6)                       # 節點的主迴圈每 50 ms 一圈：夠多圈了
+                touches = [e for e in hub.trace.events if e["ev"] == "publish" and e.get("data") == "event"]
+                self.assertEqual(touches, [], "OTA 進行中不該輪詢觸控")
+                r = await caller.call(nid, "fw", "abort", {})
+                self.assertTrue(r["ok"])
+                for _ in range(100):
+                    await asyncio.sleep(0.05)
+                    touches = [e for e in hub.trace.events if e["ev"] == "publish" and e.get("data") == "event"]
+                    if touches:
+                        break
+                self.assertEqual([t["value"]["kind"] for t in touches], ["tap"], "更新結束後事件要送出，不能丟")
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
 
 
 class ReceivedOnMismatch(unittest.TestCase):
