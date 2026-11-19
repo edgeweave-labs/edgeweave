@@ -7,7 +7,7 @@
 - **一件事一個主人**
   - 線格式（frame、session、profile 的位元組）只在 `deps/borrowlink` 的上游 repo 改，這裡不另寫第二份定義。Python 端的實作要用 BorrowLink `docs/PROTOCOL.md` 的 golden vector 測。
   - 能力的種類、方法、數據點、topic 只在 `contract/capabilities.toml` 定義。其他地方要用就從產生的檔案讀，不抄數字。
-  - 板子資料只在 `boards/*.toml`，每一筆要寫來源；腳位沿用 `~/Projects/esp32-bench/bench/boards.py` 核對過的資料，不猜。
+  - 板子資料只在 `boards/*.toml`，每一筆要寫來源（檔案＋版次）。動腳位或 bring-up 前先讀 `.agents/skills/board-bringup/SKILL.md`：先確認板子版次，再照「該版次的官方資料 → owner 實測過的 repo（edgeweave-labs/*）→ esp32-bench 核對過的資料」的順序取資料，不混用版次、不從第三方 fork 推論、不猜。驅動回報成功不算硬體有動；先用官方韌體在確定有電的狀態下做對照組。
 - **場景驗不過就整份拒絕**，不裁切、不夾限。每加一種元素，驗證規則和渲染要一起加。
 - **渲染器和 validator 是純函式**，沒有全域狀態，裝置和模擬器編同一份 C。
 - app 不直接碰某一塊板子，只用 `weave.need()` 拿到的能力。

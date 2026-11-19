@@ -8,6 +8,8 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 節點韌體 = 可攜的節點核心（`firmware/node_core/`，Linux 與 ESP-IDF 同一份）＋平台層（`firmware/host/` 是 Linux 版、`firmware/idf/epd154g/` 是 ESP-IDF 版）。
 行為規格：`SPEC-P3.md`、`docs/sleep-cycle.md`（醒來的流程）、`docs/auth.md`（區網認證）。
 
+新板子、新版次，或黑屏、只有背光、I2C NACK 這類「驅動說成功、硬體沒反應」的情況，先讀 [`board-bringup`](../board-bringup/SKILL.md)，以及它底下該板子的實測資料（例如 3.49 要先長按 PWR，面板才有電）。
+
 ## 鐵則
 
 1. **一切經過 `bin/weave device …`。** 不要直接用 `esptool`、`idf.py flash`、`esptool.py`，不要猜 flash 位址。
