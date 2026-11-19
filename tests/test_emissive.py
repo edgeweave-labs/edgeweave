@@ -136,7 +136,7 @@ class TouchBarThemeTests(unittest.TestCase):
                 await env.settle()
                 sc = self.last_scene(env)
                 fills = [e for e in sc["elements"] if e["kind"] == "rect" and e.get("filled")]
-                self.assertEqual([e["color"] for e in fills], ["white"])        # 選取的鍵：白底、黑字（反白）
+                self.assertEqual([e["color"] for e in fills], ["gray"])         # 選取的鍵：灰底黑字（不是一大塊白）
                 self.assertIn("black", {e["color"] for e in sc["elements"] if e["kind"] == "text"})
                 self.assertEqual(sc["background"], "black")
         run(go())
