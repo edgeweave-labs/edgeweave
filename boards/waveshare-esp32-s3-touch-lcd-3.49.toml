@@ -103,3 +103,7 @@ kind = "node.sleep"
 [[capability]]
 id   = "fw"
 kind = "sys.firmware"
+
+[[capability]]
+id   = "log"
+kind = "sys.log"

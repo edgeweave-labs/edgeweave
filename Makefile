@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349
 
 gen:
 	$(PY) contract/gen.py
@@ -26,6 +26,12 @@ clean:
 build/libborrowlink_wire.so: deps/borrowlink/src/wire.c deps/borrowlink/include/borrowlink/borrowlink.h
 	@mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -fPIC -shared -Ideps/borrowlink/include $< -o $@
+
+# ---- 遠端 log 的環形緩衝在 Molt（deps/molt/src/logring.c）：編成 .so，給測試用 ctypes 和 sim 的 Python 版逐一比對
+MOLT_LOGRING = deps/molt/src/logring.c
+build/libmolt_logring.so: $(MOLT_LOGRING) deps/molt/include/molt/logring.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ideps/molt/include $< -o $@
 
 # ---- 場景（C）：同一份原始碼之後編進韌體；這裡編成 .so 給 Python 與模擬器
 SCENE_SRC = scene/weave_scene.c scene/font_data.c
@@ -57,26 +63,28 @@ build/weave-rt: runtime/weave_rt.c runtime/wcbor.c runtime/wcbor.h build/rt_embe
 FW_BOARD = waveshare-esp32-s3-epaper-1.54g
 BL = deps/borrowlink
 FW_CORE_SRC = $(wildcard firmware/node_core/*.c)
+# 平台層（firmware/host）用 Molt 的 log 環形緩衝；node_core 本身不認識 Molt。
+FW_MOLT_SRC = deps/molt/src/logring.c
 FW_BL_SRC = $(BL)/src/wire.c $(BL)/src/session.c $(BL)/src/binding.c $(BL)/profiles/message.c $(BL)/adapters/common/bl_driver.c
-FW_INC = -Ifirmware/node_core -Iscene -Ibuild/gen -I$(BL)/include -I$(BL)/adapters/common
+FW_INC = -Ifirmware/node_core -Iscene -Ibuild/gen -I$(BL)/include -I$(BL)/adapters/common -Ideps/molt/include
 
 build/gen/board_epd154g.h: boards/$(FW_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
 	$(PY) firmware/tools/gen_board.py $(FW_BOARD) $@
 
-build/fw/edgeweave-node-host: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_epd154g.h firmware/node_core/node_core.h
+build/fw/edgeweave-node-host: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_epd154g.h firmware/node_core/node_core.h
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_epd154g.h"' $(FW_INC) \
-	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 LCD349_BOARD = waveshare-esp32-s3-touch-lcd-3.49
 
 build/gen/board_lcd349.h: boards/$(LCD349_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
 	$(PY) firmware/tools/gen_board.py $(LCD349_BOARD) $@
 
-build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
+build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
-	  firmware/host/host_node.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
 firmware: all

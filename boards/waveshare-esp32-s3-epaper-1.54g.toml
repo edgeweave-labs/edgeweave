@@ -42,6 +42,10 @@ id   = "fw"
 kind = "sys.firmware"
 
 [[capability]]
+id   = "log"
+kind = "sys.log"
+
+[[capability]]
 id   = "sleep"
 kind = "node.sleep"
   [capability.spec]
