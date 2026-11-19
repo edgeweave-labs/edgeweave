@@ -43,6 +43,7 @@ C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的�
 
 節點睡覺期間不在線，讀不到畫面。驗收時：工具先連上 Hub、看著能力池，節點一出現（`boot_id` 變了）就呼叫 `node.sleep.hold`（最多 600 秒），
 再 `display.scene.snapshot`。（tests/test_node_fw.py 的 `grab` 就是這樣做的。）
+讀遠端 log 同一個做法：`weave device log <節點> --wait 秒`（`--follow` 期間持續 hold，結束時把 hold 改成 1 秒＝放開；契約沒有獨立的 release，`hold` 是覆蓋不是取最大值）。
 
 ## 安全模式
 

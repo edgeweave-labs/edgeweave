@@ -723,9 +723,89 @@ def _log_cap(node):
     return caps[0]["id"]
 
 
-async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, note, stop=None):
+HOLD_SECONDS = 60           # --wait 時每次 hold 請節點多醒著幾秒（上限 600，節點自己也有上限）
+HOLD_REFRESH_S = 20.0       # --follow 期間每隔幾秒重新 hold 一次（要遠小於 HOLD_SECONDS）
+HOLD_RELEASE_SECONDS = 1    # 放開＝把 hold 改成 1 秒：hold_until 是被覆蓋不是取最大，節點讀完就睡（契約沒有獨立的 release 方法）
+
+
+class SleepHolder:
+    """--wait 用：節點一出現就用 node.sleep.hold 留住它（深睡節點一輪只醒一下，慢了就睡回去）。
+    只經 Hub 的 RPC，不碰序列埠。節點沒有 node.sleep 就什麼都不做（只等它出現）。"""
+
+    def __init__(self, client, hold_s, refresh_s, note):
+        self.c = client
+        self.hold_s = max(1, min(int(hold_s), 600))
+        self.refresh_s = refresh_s
+        self.note = note
+        self.boot_id = None
+        self.at = None
+        self.held = False
+
+    @staticmethod
+    def _cap(node):
+        return next((x["id"] for x in node.get("caps", []) if x["kind"] == "node.sleep"), None)
+
+    async def ensure(self, node):
+        """新的一輪（boot_id 變了）或快到期就 hold；回傳 True＝這次真的送了 hold。"""
+        cap = self._cap(node)
+        if cap is None:
+            return False
+        fresh = node.get("boot_id") != self.boot_id
+        if not fresh and time.monotonic() - self.at < self.refresh_s:
+            return False
+        try:
+            r = await self.c.rpc(node["node_id"], cap, "hold", {"seconds": self.hold_s}, timeout=10.0)
+        except Exception as e:  # noqa: BLE001 節點剛好睡了：下一輪再試，不要讓讀 log 整個失敗
+            self.note("hold 沒成功（%s）；節點可能已經睡了" % e)
+            return False
+        if isinstance(r, dict) and r.get("ok") is False:
+            self.note("節點拒絕 hold：%s" % r.get("error"))
+            return False
+        self.boot_id = node.get("boot_id")
+        self.at = time.monotonic()
+        self.held = True
+        if fresh:
+            self.note("節點 %s 出現了，已 hold %d 秒（讀完或結束時放開）" % (node["name"], self.hold_s))
+        return True
+
+    async def release(self, node_ref):
+        if not self.held:
+            return
+        self.held = False
+        node = self.c.find_node(node_ref)
+        cap = self._cap(node) if node else None
+        if cap is None:
+            return                          # 節點已經不在線：hold 隨這一輪結束，沒有東西要放
+        try:
+            await self.c.rpc(node["node_id"], cap, "hold", {"seconds": HOLD_RELEASE_SECONDS}, timeout=5.0)
+        except Exception:  # noqa: BLE001 放開是盡力而為
+            pass
+
+
+async def _wait_for_node(c, node_ref, wait_s, note, poll_s=0.1):
+    """等節點出現在能力池（Hub 的目錄是訂閱推送的，這裡只是看本機副本）。逾時丟 DeviceError。"""
+    import asyncio
+    deadline = time.monotonic() + wait_s
+    announced = False
+    while True:
+        node = c.find_node(node_ref)
+        if node is not None:
+            return node
+        if time.monotonic() >= deadline:
+            raise DeviceError("等了 %g 秒，節點 %s 都沒出現在能力池（深睡中？沒接 USB 資料線的節點要等它下一次醒來；"
+                              "有線待命的節點可以用 `weave device wake` 叫它）" % (wait_s, node_ref))
+        if not announced:
+            note("節點 %s 現在不在能力池，最多等 %g 秒，出現就先 hold 再讀" % (node_ref, wait_s))
+            announced = True
+        await asyncio.sleep(poll_s)
+
+
+async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, note, stop=None,
+                   wait_s=0, hold_s=HOLD_SECONDS, hold_refresh_s=HOLD_REFRESH_S):
     """經 Hub 讀節點的 sys.log（不碰序列埠）。節點要醒著：深睡中 Hub 回 offline。
-    follow：一直讀到被中斷；節點離線時只提醒一次、之後安靜地等它醒來。回傳印了幾行。"""
+    follow：一直讀到被中斷；節點離線時只提醒一次、之後安靜地等它醒來。回傳印了幾行。
+    wait_s > 0：節點不在能力池就等它出現（最多 wait_s 秒）；一出現先 node.sleep.hold 留住再讀，
+    --follow 期間持續 hold（每次醒來都重新 hold），結束時放開。沒有 node.sleep 的節點只等它出現。"""
     import asyncio
     from cli import hubfile
     from hub.client import RpcError
@@ -733,20 +813,30 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
     c = await hubfile.tool_client(info)
     cur = LogCursor(tail, from_start)
     printed, waiting = 0, False
+    holder = SleepHolder(c, hold_s, hold_refresh_s, note) if wait_s > 0 else None
+    deadline = time.monotonic() + wait_s
     try:
+        if holder is not None:
+            await _wait_for_node(c, node_ref, wait_s, note)
         while True:
             node = c.find_node(node_ref)
             try:
                 if node is None:
                     raise RpcError("offline: 能力池裡沒有節點 %s" % node_ref)
+                if holder is not None:
+                    await holder.ensure(node)       # 先留住再讀：節點收到答覆後只多等 1 秒就睡
                 reply = await c.rpc(node["node_id"], _log_cap(node), "tail", cur.args(), timeout=15.0)
             except RpcError as e:
-                if not str(e).startswith(("offline", "timeout")) or not follow:
-                    raise DeviceError("讀不到 %s 的 log：%s（節點深睡時讀不到，醒著才行；插 USB 時用 `weave device wake` 叫它）" % (node_ref, e)) from None
+                transient = str(e).startswith(("offline", "timeout"))
+                if transient and holder is not None and not follow and time.monotonic() < deadline:
+                    await asyncio.sleep(0.1)        # 一次性讀取：在 --wait 的時限內，節點剛好睡走就等下一次
+                    continue
+                if not transient or not follow:
+                    raise DeviceError("讀不到 %s 的 log：%s（節點深睡時讀不到，醒著才行；插 USB 時用 `weave device wake` 叫它，或加 `--wait 秒` 等它下一次醒來）" % (node_ref, e)) from None
                 if not waiting:
                     note("節點 %s 現在離線（深睡中？），醒來我就接著讀" % node_ref)
                     waiting = True
-                await asyncio.sleep(interval)
+                await asyncio.sleep(interval if holder is None else min(interval, 0.2))
                 continue
             if waiting:
                 note("節點回來了")
@@ -764,7 +854,11 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
             if not more:
                 await asyncio.sleep(interval)
     finally:
-        await c.close()
+        try:
+            if holder is not None:
+                await holder.release(node_ref)
+        finally:
+            await c.close()
 
 
 # ---------------------------------------------------------------- CLI
@@ -809,6 +903,9 @@ def add_parser(sub):
     q.add_argument("--lines", "-n", type=int, default=LOG_MAX_LINES, help="先印最後幾行（預設與上限都是 %d）" % LOG_MAX_LINES)
     q.add_argument("--all", action="store_true", help="從緩衝裡最舊的一行讀起（讀到沒有更新的為止）")
     q.add_argument("--interval", type=float, default=1.5, help="--follow 時多久問一次（秒）")
+    q.add_argument("--wait", type=float, default=0, metavar="秒",
+                   help="節點不在能力池就等它下一次出現（最多這麼多秒；深睡節點一輪一輪連線）。一出現先用 node.sleep.hold 留住再讀，"
+                        "--follow 期間持續 hold，結束時放開；沒有 node.sleep 的節點只等它出現。不碰序列埠")
     q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
     mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
     mk("ports", "列出序列埠（不開啟）")
@@ -845,7 +942,8 @@ def run(a):
             def note(t):
                 print("# " + t, file=_sys.stderr, flush=True)
             try:
-                n = asyncio.run(read_log(hub_file_for(a.hub_file), a.node, a.follow, a.lines, a.all, a.interval, out, note))
+                n = asyncio.run(read_log(hub_file_for(a.hub_file), a.node, a.follow, a.lines, a.all, a.interval, out, note,
+                                      wait_s=a.wait))
             except KeyboardInterrupt:
                 return 0
             except Exception as e:  # noqa: BLE001 NoHub 之類

@@ -31,9 +31,11 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 bin/weave device ota publish --board lcd349      # 公告最近一次「真值」建置的映像（一種板子一份；映像的專案名要相符）
 bin/weave device ota status                      # 公告版與各節點進度
 bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RAM 環形緩衝），不碰序列埠
+bin/weave device log <節點名> --wait 600 [--follow] # 節點不在能力池就等它下一次出現；一出現先 node.sleep.hold 再讀
 ```
 
-節點醒著才讀得到（深睡中 Hub 回 offline；插 USB 待命時一直醒著）。OTA 的版本判斷只推「release 明確比較新」的版號（`--fw-version v0.1.1` 這種，`git-xxxx` 開發版不會被推）。
+節點醒著才讀得到（深睡中 Hub 回 offline；插 USB 待命時一直醒著）。節點是一輪一輪連線的（有線待命時每輪結束就離開能力池；只有電源或電池時會深睡、只在醒來那一輪在線），
+所以用 `--wait 秒`：一出現就 hold 住它（`--follow` 期間每 20 秒重新 hold、節點每醒一次也重新 hold），結束時放開（hold 改 1 秒，節點讀完就睡）；沒有 `node.sleep` 的節點只等它出現。OTA 的版本判斷只推「release 明確比較新」的版號（`--fw-version v0.1.1` 這種，`git-xxxx` 開發版不會被推）。
 BLE 上傳 1 MB 映像（lcd349 約 1.05 MB）的時間**只是估算、沒有實測**：一塊約 3.8 KB（8 個 frame），共約 275 塊，每塊要等一次回覆（約 2 個連線間隔）和寫一次 flash；
 最佳（連線間隔 7.5–15 ms、有 data length extension）約 40 秒，一般約 1–2 分鐘，最差（central 不肯縮短連線間隔、frame 被切成 27 bytes）約 3 分鐘；另加第一塊要抹整個槽的幾秒。
 中途斷線：節點端的半份更新直接丟掉（舊版照常、factory 不動），下次醒來從頭再來；單塊逾時或回覆掉了則 Hub 依節點回報的 received 位置接著送（最多重試 3 次）。

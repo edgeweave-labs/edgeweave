@@ -256,5 +256,120 @@ class ReadLogViaHub(unittest.TestCase):
         run(go())
 
 
+class ReadLogWait(unittest.TestCase):
+    """--wait：節點一輪一輪連線，不在能力池時等它出現，先 hold 再讀，結束放開（只走 Hub，不碰序列埠）。"""
+
+    def harness(self, body, board=EPAPER, no_sleep=False):
+        from cli import hubfile
+
+        async def go():
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+                hub = Hub(TOKEN)
+                await hub.start()
+                n = SimNode(board, "waitsim", TOKEN)
+                if no_sleep:
+                    n.caps = [c for c in n.caps if c["kind"] != "node.sleep"]
+                events = []
+                tail = n.providers[next(c["id"] for c in n.caps if c["kind"] == "sys.log")]
+                orig_tail = tail.m_tail
+                tail.m_tail = lambda args: (events.append("tail"), orig_tail(args))[1]
+                if not no_sleep:
+                    sl = n.sleep_provider()
+                    orig_hold = sl.m_hold
+                    sl.m_hold = lambda args: (events.append("hold%d" % args["seconds"]), orig_hold(args))[1]
+                hf = Path(td) / "hub.json"
+                import os
+                hubfile.write({"pid": os.getpid(), "host": "127.0.0.1", "port": hub.port, "token": TOKEN}, hf)
+                try:
+                    await body(n, hub, hf, events)
+                finally:
+                    await n.close()
+                    await hub.stop()
+        run(go())
+
+    def test_waits_for_the_node_holds_first_reads_then_releases(self):
+        async def body(n, hub, hf, events):
+            out, notes = [], []
+            task = asyncio.ensure_future(read_log(hf, "waitsim", False, 10, False, 0.1, out.append, notes.append, wait_s=5))
+            await asyncio.sleep(0.4)
+            self.assertFalse(task.done())               # 節點還沒出現：沒有報 offline，在等
+            self.assertEqual(events, [])
+            n.log("woke up once")
+            await n.connect("127.0.0.1", hub.port)      # 節點這一輪醒來了
+            printed = await asyncio.wait_for(task, 10)
+            self.assertGreaterEqual(printed, 1)
+            self.assertIn("woke up once", out)
+            self.assertEqual(events[0], "hold60")       # 先 hold、才讀
+            self.assertEqual(events[1], "tail")
+            self.assertEqual(events[-1], "hold1")       # 結束時放開
+            self.assertLessEqual(n.hold_until - n.clock(), 1.01)
+        self.harness(body)
+
+    def test_old_behaviour_without_wait_still_fails_fast_as_offline(self):
+        from cli.device import DeviceError
+
+        async def body(n, hub, hf, events):
+            with self.assertRaises(DeviceError) as cm:
+                await read_log(hf, "waitsim", False, 10, False, 0.1, lambda t: None, lambda t: None)
+            self.assertIn("offline", str(cm.exception))
+            self.assertEqual(events, [])
+        self.harness(body)
+
+    def test_gives_up_after_the_wait_with_a_clear_message(self):
+        from cli.device import DeviceError
+
+        async def body(n, hub, hf, events):
+            with self.assertRaises(DeviceError) as cm:
+                await read_log(hf, "waitsim", False, 10, False, 0.1, lambda t: None, lambda t: None, wait_s=0.5)
+            self.assertIn("等了", str(cm.exception))
+            self.assertIn("waitsim", str(cm.exception))
+        self.harness(body)
+
+    def test_node_without_node_sleep_is_only_waited_for(self):
+        async def body(n, hub, hf, events):
+            out = []
+            task = asyncio.ensure_future(read_log(hf, "waitsim", False, 10, False, 0.1, out.append, lambda t: None, wait_s=5))
+            await asyncio.sleep(0.3)
+            n.log("no sleep cap")
+            await n.connect("127.0.0.1", hub.port)
+            await asyncio.wait_for(task, 10)
+            self.assertIn("no sleep cap", out)
+            self.assertEqual(events, ["tail"])          # 沒有 hold 也沒有 release
+        self.harness(body, no_sleep=True)
+
+    def test_follow_keeps_holding_and_releases_at_the_end(self):
+        async def body(n, hub, hf, events):
+            out = []
+            n.log("first")
+            await n.connect("127.0.0.1", hub.port)
+            task = asyncio.ensure_future(read_log(hf, "waitsim", True, 10, False, 0.05, out.append, lambda t: None,
+                                                  wait_s=5, hold_refresh_s=0.2))
+            await asyncio.sleep(1.0)
+            self.assertGreaterEqual(events.count("hold60"), 3)      # 持續 hold（0.2 秒一次）
+            task.cancel()                                           # 等於 Ctrl-C
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(events[-1], "hold1")                   # 結束時放開
+        self.harness(body)
+
+    def test_follow_holds_again_when_the_node_comes_back_as_a_new_boot(self):
+        async def body(n, hub, hf, events):
+            out = []
+            await n.connect("127.0.0.1", hub.port)
+            task = asyncio.ensure_future(read_log(hf, "waitsim", True, 10, False, 0.05, out.append, lambda t: None,
+                                                  wait_s=5, hold_refresh_s=60))
+            await asyncio.sleep(0.5)
+            self.assertEqual(events.count("hold60"), 1)             # 還沒到更新時間：不重複 hold
+            await n.client.close()                                  # 節點睡著了
+            await asyncio.sleep(0.3)
+            await n.connect("127.0.0.1", hub.port)                  # 下一輪：新的 boot_id
+            await asyncio.sleep(0.8)
+            self.assertEqual(events.count("hold60"), 2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.harness(body)
+
+
 if __name__ == "__main__":
     unittest.main()
