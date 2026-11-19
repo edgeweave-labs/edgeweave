@@ -273,7 +273,8 @@ class BacklightIsOnOff(Base):
         self.assertEqual(self.app.count("backlight_on("), 0)
         self.assertLess(init.index("esp_lcd_panel_init(g_panel)"), init.index("display_on()"))
         self.assertLess(init.index("clear_to_black()"), init.index("display_on()"))      # 面板內容清掉了才亮
-        self.assertIn("memset(g_strip[0], 0, kStripBytes)", func_body(self.disp, "static void clear_to_black()"))
+        self.assertIn("memset(out, 0, kStripBytes)", func_body(self.disp, "static void fill_black("))
+        self.assertIn('draw_strips("clear", fill_black)', func_body(self.disp, "static void clear_to_black()"))
 
     def test_deep_sleep_turns_bl_en_off_and_has_no_gpio_hold(self):
         sleep = func_body(self.app, "void p_sleep(")
@@ -281,6 +282,44 @@ class BacklightIsOnOff(Base):
         self.assertLess(sleep.index("board::backlight_off()"), sleep.index("esp_deep_sleep_start()"))
         for name, code in all_board_code().items():
             self.assertNotRegex(code, r"gpio_hold_en|gpio_hold_dis|gpio_deep_sleep_hold|backlight_hold_for_sleep", name)
+
+
+class DriverPinAndDiagnostics(Base):
+    """2026-11-19 面板驅動對齊 owner 的實測韌體（1.0.1）、開機測試圖、present 計數 log。"""
+
+    def test_panel_driver_is_pinned_to_the_version_that_works_on_the_owners_firmware(self):
+        yml = (LCD / "main" / "idf_component.yml").read_text()
+        self.assertRegex(yml, r'espressif/esp_lcd_axs15231b:\s*"(==|~)1\.0\.1"')
+        self.assertNotIn(">=2", yml)
+
+    def test_touch_io_config_avoids_the_1_0_1_macro_that_does_not_compile(self):
+        touch = code_of(BOARD / "board_touch.cpp")
+        self.assertNotIn("_CONFIG_EX", touch)        # 1.0.1 的 _EX 巨集參數名＝欄位名，展開成 .kI2cHz 編不過
+        self.assertIn("io_cfg.scl_speed_hz = kI2cHz;", touch)
+
+    def test_boot_test_pattern_is_drawn_after_backlight_through_the_present_path(self):
+        init = func_body(self.disp, "bool display_init()")
+        self.assertLess(init.index("display_on()"), init.index('draw_strips("test pattern", fill_test_pattern)'))
+        self.assertIn('"boot test pattern shown (R/G/B/W bands)"', Path(BOARD / "board_display.cpp").read_text())
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(kTestPatternHoldMs))", init)
+        self.assertEqual(int(re.search(r"kTestPatternHoldMs = (\d+);", self.disp).group(1)), 3000)
+        # 同一個送法：全寬、y 從 0、64 行一條、整幀；清黑與測試圖共用 draw_strips
+        body = func_body(self.disp, "static bool draw_strips(")
+        self.assertIn("for (int r0 = 0; r0 < kPanelH; r0 += kStripRows)", body)
+        self.assertIn("esp_lcd_panel_draw_bitmap(g_panel, 0, r0, kPanelW, r0 + kStripRows, g_strip[0])", body)
+        pattern = func_body(self.disp, "static void fill_test_pattern(")
+        for c in ("0xFF, 0x00, 0x00", "0x00, 0xFF, 0x00", "0x00, 0x00, 0xFF", "0xFF, 0xFF, 0xFF"):   # R／G／B／W，經 rgb565 位元組交換
+            self.assertIn("rgb565(" + c + ")", pattern)
+        self.assertEqual(int(re.search(r"kBandRows = kPanelH / (\d+);", self.disp).group(1)), 4)
+
+    def test_present_logs_first_five_frames_then_at_most_once_a_minute(self):
+        self.assertEqual(int(re.search(r"kPresentLogFirst = (\d+);", self.disp).group(1)), 5)
+        self.assertIn("kPresentLogEveryUs = 60LL * 1000 * 1000", self.disp)
+        body = func_body(self.disp, "bool display_present_indexed(")
+        self.assertIn("present #%u ok (%u ms)", Path(BOARD / "board_display.cpp").read_text())
+        self.assertIn("g_present_ok <= kPresentLogFirst || now_us - g_present_logged_us >= kPresentLogEveryUs", body)
+        self.assertLess(body.index("if (!wait_idle())"), body.index("++g_present_ok"))   # 只在送完且成功才計數
+        self.assertIn("if (ok) {", body)
 
 
 if __name__ == "__main__":

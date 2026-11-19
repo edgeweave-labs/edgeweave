@@ -4,6 +4,7 @@
 // 開機順序：GPIO42 拉低 → QSPI 匯流排與面板物件 → TCA9554 EXIO5 重置（高 30／低 250／高 30 ms）→ esp_lcd_panel_init
 // （只送 0x11、0x29，各 100 ms）→ 清成黑 → 背光（BL_EN）。重置腳不是 GPIO，是擴充器的 EXIO5。
 // EdgeWeave 場景 640×172 → 面板原生 172×640：這裡轉 90 度（kRotation 選邊，B 段讀回畫面確認）。
+// 開機背光亮起後先畫 3 秒 R/G/B/W 測試圖（走和 present 同一條送法），用來分辨「面板驅動壞」和「正式畫面沒送到」。
 // 背光是 BL_EN 的 on/off（board_backlight）；display_off 先關背光再 DISPOFF，display_on 先 DISPON 再開背光。
 #include "board_display.hpp"
 #include "board_backlight.hpp"
@@ -53,6 +54,11 @@ SemaphoreHandle_t g_free = nullptr;                     // 計數號誌：還沒
 bool g_on = false;
 uint32_t g_last_active = 0;
 uint32_t g_off_at = 0;  // display_off 發生的時間（毫秒）；亮著時沒意義
+// present 成功次數（累計）與上一次印 log 的時間。前 5 幀每幀印，之後每 60 秒最多印一行。
+constexpr uint32_t kPresentLogFirst = 5;
+constexpr int64_t kPresentLogEveryUs = 60LL * 1000 * 1000;
+uint32_t g_present_ok = 0;
+int64_t g_present_logged_us = 0;
 
 // SPI 傳完一條（ISR 內）：還一塊緩衝。每條都是單一 chunk，所以每條剛好回呼一次。
 bool IRAM_ATTR on_strip_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
@@ -131,28 +137,47 @@ bool reset_panel() {
 
 }  // namespace
 
-// 把整個面板清成黑再開背光：重置後面板記憶體的內容沒有保證，背光先亮就會看到雜訊，直到第一幀送到
-// （節點開機到第一幀可能要好幾秒）。官方也是等第一幀畫好才開背光（main.cpp：lv_timer_handler 後才 example_lcd_backlight_set）。
-// 0x0000 位元組交換前後都是黑。走和 display_present_indexed 同一條送法，失敗只記 log，不擋開機。
+// 整幀分條送：每條 64 行全寬、y 從 0 由上而下，一塊緩衝；fill 把這一條（從面板第 r0 行起）填進緩衝。
+// 清黑與開機測試圖共用，走和 display_present_indexed 同一條送法（RAMWR 起頭、之後 RAMWRC 接續）。失敗只記 log，回傳 false。
 static bool wait_idle();
-static void clear_to_black() {
+static bool draw_strips(const char *what, void (*fill)(uint16_t *out, int r0)) {
   for (int r0 = 0; r0 < kPanelH; r0 += kStripRows) {
     if (xSemaphoreTake(g_free, pdMS_TO_TICKS(1000)) != pdTRUE) {
-      ESP_LOGW(kTag, "clear: strip buffer never came back (row %d)", r0);
-      return;
+      ESP_LOGW(kTag, "%s: strip buffer never came back (row %d)", what, r0);
+      return false;
     }
-    memset(g_strip[0], 0, kStripBytes);
+    fill(g_strip[0], r0);
     esp_err_t e = esp_lcd_panel_draw_bitmap(g_panel, 0, r0, kPanelW, r0 + kStripRows, g_strip[0]);
     if (e != ESP_OK) {
-      ESP_LOGW(kTag, "clear: draw strip at row %d failed: %s", r0, esp_err_to_name(e));
+      ESP_LOGW(kTag, "%s: draw strip at row %d failed: %s", what, r0, esp_err_to_name(e));
       xSemaphoreGive(g_free);
-      return;
+      return false;
     }
   }
   if (!wait_idle()) {
-    ESP_LOGW(kTag, "clear: frame did not finish within 1 s");
+    ESP_LOGW(kTag, "%s: frame did not finish within 1 s", what);
+    return false;
+  }
+  return true;
+}
+
+// 把整個面板清成黑再開背光：重置後面板記憶體的內容沒有保證，背光先亮就會看到雜訊，直到第一幀送到
+// （節點開機到第一幀可能要好幾秒）。官方也是等第一幀畫好才開背光（main.cpp：lv_timer_handler 後才 example_lcd_backlight_set）。
+// 0x0000 位元組交換前後都是黑。
+static void fill_black(uint16_t *out, int) { memset(out, 0, kStripBytes); }
+static void clear_to_black() { draw_strips("clear", fill_black); }
+
+// 開機測試圖：沿面板長邊（640 行）分四段，各 160 行，由上而下紅／綠／藍／白。顏色用純色，位元組交換和 present 一樣。
+// 160 不是 64 的倍數，所以一條裡可能跨兩種顏色，逐行決定。
+constexpr int kBandRows = kPanelH / 4;
+static void fill_test_pattern(uint16_t *out, int r0) {
+  const uint16_t bands[4] = {rgb565(0xFF, 0x00, 0x00), rgb565(0x00, 0xFF, 0x00), rgb565(0x00, 0x00, 0xFF), rgb565(0xFF, 0xFF, 0xFF)};
+  for (int r = 0; r < kStripRows; ++r) {
+    const uint16_t c = bands[(r0 + r) / kBandRows];
+    for (int x = 0; x < kPanelW; ++x) out[r * kPanelW + x] = c;
   }
 }
+constexpr uint32_t kTestPatternHoldMs = 3000;
 
 bool display_init() {
   backlight_init();  // 最開頭：GPIO42 輸出＋下拉、拉低，之後不再碰（V2 官方 example_lcd_pwm_off_early）
@@ -204,6 +229,10 @@ bool display_init() {
   clear_to_black();
   display_on();  // 先 DISPON 再開背光（BL_EN）：面板完全起來之後才亮
   ESP_LOGI(kTag, "panel up, %dx%d, backlight BL_EN on", kPanelW, kPanelH);
+  if (draw_strips("test pattern", fill_test_pattern)) {
+    ESP_LOGI(kTag, "boot test pattern shown (R/G/B/W bands)");
+    vTaskDelay(pdMS_TO_TICKS(kTestPatternHoldMs));  // 停 3 秒：肉眼看得到；之後第一次 present 會蓋掉它
+  }
   return true;
 }
 
@@ -269,6 +298,7 @@ bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const 
   for (int i = 0; i < palette_count && i < 16; ++i) {
     cmap[i] = color_of(palette[i]);
   }
+  const int64_t t0_us = esp_timer_get_time();
   display_on();  // 有新畫面＝有動靜：先確保開著
   if (!wait_idle()) {  // 上一幀還沒送完（不該發生）：不要疊上去
     ESP_LOGE(kTag, "present: previous frame still in flight");
@@ -302,6 +332,14 @@ bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const 
   if (!wait_idle()) {
     ESP_LOGE(kTag, "present: frame did not finish within 1 s");
     ok = false;
+  }
+  if (ok) {
+    const int64_t now_us = esp_timer_get_time();
+    ++g_present_ok;
+    if (g_present_ok <= kPresentLogFirst || now_us - g_present_logged_us >= kPresentLogEveryUs) {
+      g_present_logged_us = now_us;
+      ESP_LOGI(kTag, "present #%u ok (%u ms)", static_cast<unsigned>(g_present_ok), static_cast<unsigned>((now_us - t0_us) / 1000));
+    }
   }
   return ok;
 }
