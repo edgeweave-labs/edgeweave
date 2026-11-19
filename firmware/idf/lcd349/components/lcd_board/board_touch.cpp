@@ -21,7 +21,7 @@ constexpr const char *kTag = "touch";
 constexpr gpio_num_t kSda = static_cast<gpio_num_t>(kTouchSda);  // 腳位與位址的定義在 board_i2c.hpp（診斷共用）
 constexpr gpio_num_t kScl = static_cast<gpio_num_t>(kTouchScl);
 constexpr uint8_t kAddr = kTouchAddr;
-constexpr uint32_t kI2cHz = 400 * 1000;
+constexpr uint32_t kI2cHz = 300 * 1000;
 
 esp_lcd_touch_handle_t g_tp = nullptr;
 ew_touch_backoff g_backoff;  // 讀失敗時的退避與 log 降頻（touch_backoff.h）
@@ -65,7 +65,8 @@ bool touch_init() {
   esp_lcd_panel_io_handle_t io = nullptr;
   // IDF 5.5 的 i2c_master 驅動要求每個裝置自己給 scl_speed_hz（0 會被 i2c_master_bus_add_device 以
   // "invalid scl frequency" 拒絕，2026-11-19 開機 log）；舊的 ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG() 沒填。
-  // 400 kHz：官方 esp_lcd_axs15231b 的 test_apps（TEST_I2C_CLK_SPEED）用的值，AXS15231B 觸控的快速模式上限。
+  // 300 kHz：Waveshare 官方範例（Arduino/10_LVGL_V9_Test/src/i2c_bsp/i2c_bsp.c）的觸控匯流排值（之前用 Espressif test_apps 的 400 kHz）。
+  // 匯流排同官方：enable_internal_pullup＝true、glitch_ignore_cnt＝7（下面 bus_cfg）。
   esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz);
   io_cfg.dev_addr = kAddr;
   if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) != ESP_OK) {
