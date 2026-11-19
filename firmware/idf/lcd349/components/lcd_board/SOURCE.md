@@ -20,8 +20,11 @@
    （`board_lcd349/board_pins.h`、`display.c`、`expander.c`、`.agents/skills/esp32-s3-touchlcd349-dev/SKILL.md`）。
    用途是交叉核對和撤回紀錄；上面 V2 官方韌體沒寫、而 owner 在真機量到的只有 `SYS_EN`（電池鎖存，見下）。
    腳位與官方 V2 逐條核對過，一致。
-3. 面板與觸控驅動：Component Manager 的 `espressif/esp_lcd_axs15231b`（owner 的 repo 鎖 1.0.1，這裡是 >=2.0.0，實際 2.1.1；
-   尚未在真機驗證兩版行為相同）。TCA9554：`espressif/esp_io_expander_tca9554`（^2.0.1，實際 2.0.3；owner 的 repo 同款）。
+3. 面板與觸控驅動：Component Manager 的 `espressif/esp_lcd_axs15231b`（鎖 1.0.1，和 owner 的 repo 同版；2026-11-19 從 >=2.0.0（實際 2.1.1）改回，
+   原因是真機上 2.1.1 背光亮、有 `send init commands success` 卻沒畫面，而 1.0.1 在 owner 的韌體上能顯示。
+   讀碼比對兩版：初始化、tx_param、tx_color、draw_bitmap 的像素路徑完全相同，差別只在 2.x 會把 tx_color 的錯誤傳回 draw_bitmap、
+   多了 MIPI-DSI 路徑、`rgb_ele_order`（1.0.1 叫 `color_space`，同一個 union 欄位）；
+   1.0.1 的 `ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX` 巨集參數名撞到欄位名編不過，board_touch.cpp 改用 `_CONFIG()` 再自己填 scl_speed_hz）。TCA9554：`espressif/esp_io_expander_tca9554`（^2.0.1，實際 2.0.3；owner 的 repo 同款）。
 
 腳位表與出處行號的機器可讀版在 `boards/waveshare-esp32-s3-touch-lcd-3.49.toml`（每個 `[pins.*]` 標了 `[V2]`／`[B]`），
 tests/test_v2_bringup.py 核對韌體常數與它一致。

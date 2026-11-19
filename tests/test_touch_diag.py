@@ -241,7 +241,8 @@ class BootDiagnostics(unittest.TestCase):
 
     def test_normal_touch_bus_is_still_built_after_the_scan(self):
         touch = strip_comments((BOARD / "board_touch.cpp").read_text())
-        self.assertIn("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz)", touch)
+        self.assertIn("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG()", touch)   # 1.0.1 的 _EX 巨集編不過，速度自己填
+        self.assertIn("io_cfg.scl_speed_hz = kI2cHz;", touch)
         self.assertIn("bus_cfg.i2c_port = I2C_NUM_1;", touch)           # I2C_NUM_0 是系統匯流排（47/48）
         self.assertIn("cfg.i2c_port = -1;", strip_comments((BOARD / "board_i2c.cpp").read_text()))
 

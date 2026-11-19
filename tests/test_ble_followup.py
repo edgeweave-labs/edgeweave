@@ -95,11 +95,12 @@ class TouchRotation(CompiledCase):
 
     def test_i2c_device_gets_a_nonzero_scl_speed(self):
         touch = strip_comments((BOARD / "board_touch.cpp").read_text())
-        self.assertIn("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz)", touch)
+        self.assertIn("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG()", touch)   # 1.0.1 的 _EX 巨集編不過，速度自己填
+        self.assertIn("io_cfg.scl_speed_hz = kI2cHz;", touch)
         m = re.search(r"kI2cHz = (\d+) \* 1000;", touch)
         self.assertIsNotNone(m)
         self.assertTrue(0 < int(m.group(1)) * 1000 <= 400000)
-        self.assertNotRegex(touch, r"ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG\(\)")   # 舊巨集沒有 scl_speed_hz
+        self.assertLess(touch.index("ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG()"), touch.index("io_cfg.scl_speed_hz = kI2cHz;"))  # 巨集不帶速度，緊接著自己填
 
 
 class BleRetryPolicy(CompiledCase):

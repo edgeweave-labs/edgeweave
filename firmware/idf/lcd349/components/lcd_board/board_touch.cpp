@@ -67,7 +67,10 @@ bool touch_init() {
   // "invalid scl frequency" 拒絕，2026-11-19 開機 log）；舊的 ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG() 沒填。
   // 300 kHz：Waveshare 官方範例（Arduino/10_LVGL_V9_Test/src/i2c_bsp/i2c_bsp.c）的觸控匯流排值（之前用 Espressif test_apps 的 400 kHz）。
   // 匯流排同官方：enable_internal_pullup＝true、glitch_ignore_cnt＝7（下面 bus_cfg）。
-  esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG_EX(kI2cHz);
+  // 驅動 1.0.1 的 _CONFIG_EX 巨集參數名和欄位名都叫 scl_speed_hz，展開成 ".kI2cHz = kI2cHz" 編不過（2.x 才修），
+  // 所以用不帶速度的 _CONFIG()，速度自己填，結果和 2.x 的 _CONFIG_EX(kI2cHz) 一樣。
+  esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG();
+  io_cfg.scl_speed_hz = kI2cHz;
   io_cfg.dev_addr = kAddr;
   if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) != ESP_OK) {
     ESP_LOGE(kTag, "touch io failed");
