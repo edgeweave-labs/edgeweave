@@ -75,6 +75,7 @@ kind = "display.scene"
   max_mask_bytes = 13760    # 滿版 640×172 的 1 bpp
   refresh = "fast"
   sleepy = false            # 桌上 USB 供電的 Touch Bar 預設不睡；深睡等韌體階段再決定
+  emissive = true           # IPS 背光螢幕自己發光；背光只能開關（TCA9554 BL_EN，見 [pins.lcd]）不能調暗，所以亮度要靠 app 選深色配色
 
 [[capability]]
 id   = "touch"

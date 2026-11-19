@@ -57,7 +57,7 @@ def spec_zh(kind, spec):
         refresh = "快速刷新" if spec.get("refresh") == "fast" else "整頁慢速刷新"
         mono = len(spec["palette"]) == 2
         return "%d×%d　%s%s　%s%s" % (spec["width"], spec["height"], "單色" if mono else "%d 色" % len(spec["palette"]),
-                                      "（" + palette_zh(spec["palette"]) + "）", refresh, "　會睡覺" if spec.get("sleepy") else "")
+                                      "（" + palette_zh(spec["palette"]) + "）", refresh, "　會睡覺" if spec.get("sleepy") else "") + ("　自己發光" if spec.get("emissive") else "")
     if kind == "input.touch":
         return "%d×%d 觸控面板" % (spec["width"], spec["height"])
     if kind == "input.button":

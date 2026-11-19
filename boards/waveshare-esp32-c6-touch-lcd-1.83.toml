@@ -19,6 +19,7 @@ kind = "display.scene"
   max_mask_bytes = 8520     # 滿版 240×284 的 1 bpp
   refresh = "fast"
   sleepy = false
+  emissive = true           # LCD 背光螢幕自己發光
 
 [[capability]]
 id   = "touch"
