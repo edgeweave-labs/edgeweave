@@ -110,6 +110,8 @@ def parser():
     p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
     p.add_argument("--forever", action="store_true", help="常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）")
     p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help="Hub 的區網 HMAC 監聽（預設讀 hub 連線檔的 lan_host／lan_port）")
+    p.add_argument("--write-mode", choices=("request", "command"), default="request",
+                   help="Host→節點的寫入方式：request（預設，Write With Response，節點塞車時重送）；command（舊的 write-without-response，沒有流量控制）")
     from vibe import cli as vibe_cli
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
@@ -488,6 +490,7 @@ def cmd_ble_bridge(a):
     args = [a.device, "--scan-seconds", str(a.scan_seconds)] + (["--forever"] if a.forever else [])
     if a.hub_addr:
         args += ["--hub-addr", a.hub_addr]
+    args += ["--write-mode", a.write_mode]
     if getattr(a, "hub_file", None):
         args += ["--hub-file", a.hub_file]
     return ble_bridge.main(args)

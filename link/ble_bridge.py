@@ -120,6 +120,42 @@ class BondBinding:
         return self.node_id == nid, nid
 
 
+# Host -> 節點 的寫入方式。PROTOCOL.md §6 規定 Control／Reliable Data 都用 Write With Response：節點用 ATT 回應
+# 控制流量（它的接收佇列滿了就回 INSUFFICIENT_RESOURCES，橋等一下再送同一個 frame，不掉任何一個）。
+# BlueZ 的 AcquireWrite（fd 式 IO）只支援 write-without-response：沒有回應就沒有流量控制，節點塞車時 frame 靜靜被丟，
+# Reliable session 收到不連續 seq 就 RESET（2026-11-19 真機：OTA 兩次都死在第 4 塊）。所以預設用 WriteValue type=request。
+# "command" 是舊的 fd 寫法，只留給比較的時候用。
+WRITE_MODES = ("request", "command")
+WRITE_RETRY_SECONDS = 5.0       # 節點一直回「忙」超過這麼久就當它壞了：丟出 BridgeError，常駐模式會重連
+WRITE_RETRY_PAUSE = 0.02        # 忙的時候等一下再送（約一個連線間隔）
+_WRITE_FATAL = ("NotConnected", "Not connected", "UnknownObject", "Does Not Exist", "NotAuthorized",
+                "NotPermitted", "NotSupported", "Disconnected")
+
+
+def write_with_retry(write_once, sleep=time.sleep, clock=time.monotonic, seconds=WRITE_RETRY_SECONDS,
+                     pause=WRITE_RETRY_PAUSE):
+    """把一個 frame 用 Write With Response 寫出去；節點回忙（任何非致命的錯）就等一下重送同一個 frame。
+
+    write_once() 成功回傳、失敗丟例外（BlueZ 的 D-Bus 錯誤）。連線已經沒了之類的致命錯，或忙了 seconds 秒還不放，
+    丟 BridgeError（呼叫端把它當 GATT 斷線）。回傳實際重送了幾次。"""
+    deadline = clock() + seconds
+    retries = 0
+    while True:
+        try:
+            write_once()
+            return retries
+        except BridgeError:
+            raise
+        except Exception as e:  # noqa: BLE001 — dbus.DBusException 沒有共同的基底可以接，用訊息分辨
+            text = "%s %s" % (type(e).__name__, e)
+            if any(m in text for m in _WRITE_FATAL):
+                raise BridgeError("GATT 寫入失敗（連線沒了）：%s" % e) from e
+            if clock() >= deadline:
+                raise BridgeError("節點 %.0f 秒都沒有接收我們的 frame（接收佇列一直是滿的）：%s" % (seconds, e)) from e
+            retries += 1
+            sleep(pause)
+
+
 def norm_uuid(u):
     return str(u).lower()
 
@@ -233,6 +269,13 @@ class Relay:
     def from_gatt(self, uuid, value):
         """回 True＝已送進 Hub；False＝Hub 連不上，這個 frame 丟掉了。"""
         self.check_bond(value)
+        if self.sock is not None and uuid.lower() == CONTROL_UUID and frame_opcode(value) == OP_HELLO:
+            # 節點每說一次 HELLO 就是一個新的 session（BorrowLink 一條 link 一次一個 session），Hub 那頭也要是一條新的連線。
+            # 舊連線留著的話，新的 HELLO 會落在 Hub 上一個還沒結束的 session 裡（節點放棄上一輪時沒有關它），
+            # Hub 回 RESET，舊 session 的殘餘 frame 又會寫進下一輪（2026-11-19 真機：節點每 130 ms 開一次 session、
+            # 每次都被打斷，九千多輪）。
+            self.drop_hub()
+            self.log("節點開了新的 session（HELLO）：換一條新的 Hub 連線。")
         if self.sock is None:
             if not self._connect():
                 self.dropped += 1
@@ -301,7 +344,10 @@ class Bridge:
     一定要是已經配對過的裝置（先用 bluetoothctl pair 好；見 docs/ble-bridge.md）。
     """
 
-    def __init__(self, addr, hub_host, hub_port, scan_seconds=30, connect_timeout=30):
+    def __init__(self, addr, hub_host, hub_port, scan_seconds=30, connect_timeout=30, write_mode="request"):
+        if write_mode not in WRITE_MODES:
+            raise ValueError("write_mode 要是 %s 其中之一：%r" % ("／".join(WRITE_MODES), write_mode))
+        self.write_mode = write_mode
         self.addr = norm_addr(addr)
         self.hub_host = hub_host
         self.hub_port = hub_port
@@ -310,7 +356,8 @@ class Bridge:
         self.binding = BondBinding()
         self._bus = None
         self._notify_fds = {}      # uuid -> os fd
-        self._write_fds = {}       # uuid -> (os fd, mtu)
+        self._write_fds = {}       # uuid -> (os fd 或 None（request 模式沒有 fd）, mtu)
+        self._char_paths = {}      # uuid -> BlueZ characteristic 物件路徑（WriteValue 用）
         self._relay = None
         self._dobj = None
         self.linked_once = False
@@ -439,15 +486,22 @@ class Bridge:
         for need in (CONTROL_UUID.lower(), RELIABLE_UUID.lower()):
             if need not in chars:
                 raise FatalBridgeError("裝置上找不到 BorrowLink characteristic %s：它是 BorrowLink 節點嗎？" % need)
+        self._char_paths = dict(chars)
+        notify_mtu = {}
         for uuid in (CONTROL_UUID.lower(), RELIABLE_UUID.lower()):
-            fd, _m = self._acquire(chars[uuid], "notify")
+            fd, m = self._acquire(chars[uuid], "notify")
             self._notify_fds[uuid] = fd
+            notify_mtu[uuid] = m
         for uuid in (CONTROL_UUID.lower(), RELIABLE_UUID.lower()):
-            fd, mtu = self._acquire(chars[uuid], "write")
+            if self.write_mode == "command":
+                fd, mtu = self._acquire(chars[uuid], "write")
+            else:
+                # request 模式不能 AcquireWrite（BlueZ 會鎖死 WriteValue）；MTU 取 AcquireNotify 回來的那個（同一條連線）
+                fd, mtu = None, notify_mtu[uuid]
             self._write_fds[uuid] = (fd, mtu)
         cw, rw = self._write_fds[CONTROL_UUID.lower()][1], self._write_fds[RELIABLE_UUID.lower()][1]
-        print("已接上 %s（GATT MTU：control %d、reliable %d）。Hub %s:%d 等第一筆框再連。" % (
-            self.addr, cw, rw, self.hub_host, self.hub_port), flush=True)
+        print("已接上 %s（GATT MTU：control %d、reliable %d；寫入方式 %s）。Hub %s:%d 等第一筆框再連。" % (
+            self.addr, cw, rw, self.write_mode, self.hub_host, self.hub_port), flush=True)
 
         relay = Relay(lambda: socket.create_connection((self.hub_host, self.hub_port), timeout=15),
                       self._send_gatt, binding=self.binding, log=lambda m: print(m, flush=True))
@@ -516,10 +570,21 @@ class Bridge:
         ok, limit = check_fit(mtu, len(frame))
         if not ok:
             raise BridgeError("frame %d bytes 超過 GATT 上限 %d（MTU %d）：session 層沒照 max_rx 切" % (len(frame), limit, mtu))
-        os.write(wfd, frame)
+        if wfd is None:
+            write_with_retry(lambda: self._write_value(uuid, frame))
+        else:
+            os.write(wfd, frame)
+
+    def _write_value(self, uuid, frame):
+        """GattCharacteristic1.WriteValue（type=request）：節點的 ATT 回應回來才返回；節點忙就丟 D-Bus 錯誤。"""
+        dbus = _need_dbus()
+        obj = self._bus.get_object("org.bluez", self._char_paths[uuid])
+        obj.WriteValue(dbus.Array([dbus.Byte(b) for b in frame], signature="y"),
+                       dbus.Dictionary({"type": "request"}, signature="sv"),
+                       dbus_interface="org.bluez.GattCharacteristic1")
 
     def _close(self):
-        for fd in list(self._notify_fds.values()) + [w for w, _ in self._write_fds.values()]:
+        for fd in list(self._notify_fds.values()) + [w for w, _ in self._write_fds.values() if w is not None]:
             try:
                 os.close(fd)
             except OSError:
@@ -580,6 +645,9 @@ def main(argv=None):
     p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
     p.add_argument("--forever", action="store_true", help="常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）")
     p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help="Hub 的區網 HMAC 監聽（預設讀連線檔的 lan_host／lan_port）")
+    p.add_argument("--write-mode", choices=WRITE_MODES, default="request",
+                   help="Host→節點的寫入方式：request（預設，Write With Response，節點塞車時重送，不掉 frame）；"
+                        "command（舊的 fd 式 write-without-response，沒有流量控制）")
     a = p.parse_args(argv)
     try:
         from cli import hubfile
@@ -598,7 +666,7 @@ def main(argv=None):
         except ValueError as e:
             print(e, file=sys.stderr)
             return 1
-        b = Bridge(addr, host, port, scan_seconds=a.scan_seconds)
+        b = Bridge(addr, host, port, scan_seconds=a.scan_seconds, write_mode=a.write_mode)
         rc = run_bridge(b, a.forever)
         if rc:
             return rc
