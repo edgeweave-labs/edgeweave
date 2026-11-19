@@ -384,11 +384,13 @@ int p_touch(void *, int *kind, int *x, int *y) {
   return board::touch_poll(kind, x, y) ? 1 : 0;
 }
 
-// 睡到某時：先關螢幕（省電，面板留著亮就是白耗），再鎖 BOOT 的 RTC 上拉，最後深睡。
+// 睡到某時：先關螢幕（省電，面板留著亮就是白耗），把背光腳 GPIO8 鎖在高電位（暗；不鎖的話睡著時浮接、背光會亮起來），
+// 再鎖 BOOT 的 RTC 上拉，最後深睡。醒來後 backlight_init 會先解除 GPIO8 的鎖。
 // RTC 上拉不鎖的話，GPIO0 睡著會浮空，ext1 一直看到喚醒條件，板子會開關機循環把電池耗光（電子紙踩過的坑）。
 void p_sleep(void *, uint32_t seconds) {
   ESP_LOGI(TAG, "sleeping %u s", static_cast<unsigned>(seconds));
   board::display_off();
+  board::backlight_hold_for_sleep();  // display_off 在螢幕已關時不動作，所以這裡無條件再關一次並鎖住
   rtc_gpio_pullup_en(GPIO_NUM_0);
   rtc_gpio_pulldown_dis(GPIO_NUM_0);
   esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);

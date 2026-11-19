@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS
+        "board_backlight.cpp"
         "board_display.cpp"
         "board_touch.cpp"
         "board_battery.cpp"
@@ -10,6 +11,8 @@ idf_component_register(
         "."
     PRIV_REQUIRES
         driver
+        esp_driver_gpio
+        esp_driver_ledc
         esp_lcd
         espressif__esp_lcd_axs15231b
         espressif__esp_lcd_touch

@@ -1,7 +1,7 @@
 // 3.49 觸控 LCD 的面板：AXS15231B，QSPI（SPI3_HOST，40MHz），驅動走 Component Manager 的官方包。
 // 腳位與行為的來源見 SOURCE.md（aiken 的 V2 pinout＋Waveshare 文件）。
 // EdgeWeave 場景 640×172 → 面板原生 172×640：這裡轉 90 度（kRotation 選邊，B 段讀回畫面確認）。
-// 背光不驅動（V2 出廠就是亮的，推錯腳位反而黑屏）；TCA9554 一律不碰（EXIO1 會殺背光）。
+// 背光由 board_backlight 驅動 GPIO8（低電位有效；DISPOFF 關不掉背光，所以 display_off／on 要一起動它）；TCA9554 一律不碰（EXIO1 會殺背光）。
 #include "board_display.hpp"
 #include "board_backlight.hpp"
 #include "board_i2c.hpp"
@@ -98,7 +98,7 @@ void pulse_reset() {
 }  // namespace
 
 bool display_init() {
-  backlight_init();  // no-op（V2 不驅動背光，見標頭註解）
+  backlight_init();  // GPIO8 LEDC，初始全亮（從深睡醒來會先解除 hold），見 board_backlight.hpp
   // 觸控診斷：AXS15231B 是 TDDI，觸控和顯示共用一條 RSTN（GPIO21）。逐階段探測觸控位址 0x3B 有沒有 ACK，
   // 看它是哪一步消失／出現（2026-11-19 真機：整段開機之後 0x3B 都沒人回）。只讀、幾毫秒；只有最後一個階段會等。
   i2c_probe_touch("boot", 0);  // 還沒碰 RSTN：晶片從上電以來的狀態
@@ -163,7 +163,8 @@ bool display_init() {
 
 void display_on() {
   if (g_panel != nullptr && !g_on) {
-    esp_lcd_panel_disp_on_off(g_panel, true);
+    esp_lcd_panel_disp_on_off(g_panel, true);  // 先 DISPON 再開背光：不要亮出一片沒內容的面板
+    backlight_on();
     g_on = true;
   }
   display_mark_activity();
@@ -171,7 +172,8 @@ void display_on() {
 
 void display_off() {
   if (g_panel != nullptr && g_on) {
-    esp_lcd_panel_disp_on_off(g_panel, false);   // 只送一個 DISPOFF 指令（SPI），不碰電源、GPIO、時脈、PM，和 USB 無關
+    backlight_off();                             // 先關背光（DISPOFF 管不到背光，只送 DISPOFF 面板看起來還是亮的），再 DISPOFF
+    esp_lcd_panel_disp_on_off(g_panel, false);   // 面板本身一個 SPI 指令；背光是 GPIO8 的 LEDC，不碰電源、時脈、PM，和 USB 無關
     g_on = false;
     g_off_at = static_cast<uint32_t>(esp_timer_get_time() / 1000);
   }
