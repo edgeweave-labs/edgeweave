@@ -35,6 +35,22 @@ bin/weave ble-bridge AA:BB:CC:DD:EE:FF
 想常駐就包成 systemd user unit（和 Hub 一樣），斷線要人重跑——自動重連
 是產品政策，以後再決定。
 
+## 寫入方式與流量控制
+
+PROTOCOL.md §6：Host→節點的 Control／Reliable Data 都是 **Write With Response**——節點用 ATT 回應控制流量。
+橋預設就這樣寫（`GattCharacteristic1.WriteValue`，`type=request`）：節點的接收佇列滿了會回 INSUFFICIENT_RESOURCES，
+橋等 ~20 ms 重送同一個 frame（最多 5 秒；連線沒了或忙太久就當 GATT 斷線，常駐模式會重連）。一個 frame 都不會掉。
+
+`--write-mode command` 是舊的 fd 寫法（BlueZ `AcquireWrite`，只支援 write-without-response）：沒有任何流量控制，
+節點塞車時 frame 靜靜被丟，Reliable session 看到 seq 斷號就 RESET（2026-11-19 真機：OTA 兩次都死在第 4 塊）。只在比較行為時用。
+
+## 一個 HELLO＝一條新的 Hub 連線
+
+BorrowLink 一條 link 一次只有一個 session，所以節點每送一次 HELLO，橋就把上一條 Hub TCP 關掉、為這個 session 開新的。
+否則節點放棄上一個 session 時（沒關它），新的 HELLO 會落在 Hub 上一個還沒結束的 session 裡，上一輪的殘餘 frame 又漏進下一輪
+（2026-11-19 真機：節點每 130 ms 開一次 session、每次都被打斷）。Hub 的 trace 現在也會照實寫原因
+（`認證途中對方送來 RESET`／`對方關掉了連線`／`沒有在時限內完成認證`），不再一律寫逾時。
+
 ## 驗證（還沒有真板子時）
 
 轉框邏輯有單元測試：`python3 -m unittest tests.test_ble_bridge`

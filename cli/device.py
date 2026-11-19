@@ -861,6 +861,51 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
             await c.close()
 
 
+async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
+    """經 Hub 呼叫節點的 sys.firmware.status：目前在哪個槽、發行版號、映像自己的版本字串、有沒有待確認、有沒有被回滾過。
+    wait_s > 0：節點不在能力池就等它出現，一出現先 hold 住再問（深睡節點一輪只醒一下）。"""
+    from cli import hubfile
+    from hub.client import RpcError
+    info = hubfile.read(hub_file)
+    c = await hubfile.tool_client(info)
+    holder = SleepHolder(c, hold_s, HOLD_REFRESH_S, lambda t: None) if wait_s > 0 else None
+    try:
+        node = await _wait_for_node(c, node_ref, wait_s, lambda t: print("# " + t, file=sys.stderr, flush=True)) \
+            if wait_s > 0 else c.find_node(node_ref)
+        if node is None:
+            raise DeviceError("能力池裡沒有節點 %s（深睡中？加 `--wait 秒` 等它下一次醒來）" % node_ref)
+        caps = [x for x in node.get("caps", []) if x["kind"] == "sys.firmware"]
+        if not caps:
+            raise DeviceError("節點 %s 沒有 sys.firmware 能力（韌體太舊）" % node_ref)
+        if holder is not None:
+            await holder.ensure(node)
+        try:
+            r = await c.rpc(node["node_id"], caps[0]["id"], "status", {}, timeout=15.0)
+        except RpcError as e:
+            raise DeviceError("讀不到 %s 的韌體狀態：%s" % (node_ref, e)) from None
+        r = dict(r)
+        r.update(node=node["name"], node_id=node["node_id"], boot_id=node.get("boot_id"))
+        return r
+    finally:
+        try:
+            if holder is not None:
+                await holder.release(node_ref)
+        finally:
+            await c.close()
+
+
+def format_firmware_identity(r):
+    """一眼看出 OTA 有沒有生效：slot 是不是換了、version 是不是新的、有沒有被回滾。"""
+    lines = ["節點 %s（boot_id %s）" % (r["node"], r.get("boot_id")),
+             "  執行中的槽：%s" % r.get("slot"),
+             "  發行版號 version：%s" % r.get("version"),
+             "  映像自己的版本 image：%s" % r.get("image", "（舊韌體沒有回報）"),
+             "  待確認 pending：%s（是＝新版還沒連上 Hub 確認，重開機前沒確認就回滾）" % ("是" if r.get("pending") else "否")]
+    if "rejected" in r:
+        lines.append("  回滾過 rejected：%s（是＝有一個槽被 bootloader 判定過壞，更新曾被退回）" % ("是" if r["rejected"] else "否"))
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- CLI
 
 def add_parser(sub):
@@ -906,6 +951,10 @@ def add_parser(sub):
     q.add_argument("--wait", type=float, default=0, metavar="秒",
                    help="節點不在能力池就等它下一次出現（最多這麼多秒；深睡節點一輪一輪連線）。一出現先用 node.sleep.hold 留住再讀，"
                         "--follow 期間持續 hold，結束時放開；沒有 node.sleep 的節點只等它出現。不碰序列埠")
+    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
+    q = mk("fw", "經 Hub 問節點現在跑的韌體（sys.firmware.status）：槽、版號、映像版本、待確認、有沒有被回滾（不碰序列埠）")
+    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
+    q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再問")
     q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
     mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
     mk("ports", "列出序列埠（不開啟）")
@@ -953,6 +1002,17 @@ def run(a):
             if not a.follow:
                 note("%d 行" % n)
             return 0
+        if a.dev_cmd == "fw":
+            import asyncio
+            try:
+                r = asyncio.run(read_firmware_identity(hub_file_for(a.hub_file), a.node, wait_s=a.wait))
+            except Exception as e:  # noqa: BLE001 NoHub 之類
+                if isinstance(e, DeviceError):
+                    raise
+                raise DeviceError(str(e)) from None
+            rep.data.update(r)
+            rep.say(format_firmware_identity(r))
+            return rep.finish()
         if a.dev_cmd == "ota":
             if a.ota_cmd == "publish":
                 if a.from_github:

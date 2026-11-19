@@ -256,6 +256,43 @@ class ReadLogViaHub(unittest.TestCase):
         run(go())
 
 
+class ReadFirmwareIdentityViaHub(unittest.TestCase):
+    """weave device fw：經 Hub 問節點現在跑的槽、版號、映像版本、待確認、回滾痕跡（端到端，模擬節點，不碰序列埠）。"""
+
+    def test_prints_the_five_facts_and_explains_a_missing_node(self):
+        from cli import hubfile
+        from cli.device import DeviceError, format_firmware_identity, read_firmware_identity
+
+        async def go():
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+                hub = Hub(TOKEN)
+                await hub.start()
+                n = SimNode(EPAPER, "fwsim", TOKEN)
+                await n.connect("127.0.0.1", hub.port)
+                hf = Path(td) / "hub.json"
+                import os
+                hubfile.write({"pid": os.getpid(), "host": "127.0.0.1", "port": hub.port, "token": TOKEN}, hf)
+                try:
+                    r = await read_firmware_identity(hf, "fwsim")
+                    text = format_firmware_identity(r)
+                    for want in ("fwsim", "執行中的槽：sim", "version：sim-0", "image：sim-image", "待確認 pending：否", "回滾過 rejected：否"):
+                        self.assertIn(want, text)
+                    with self.assertRaises(DeviceError) as cm:
+                        await read_firmware_identity(hf, "no-such-node")
+                    self.assertIn("no-such-node", str(cm.exception))
+                finally:
+                    await n.close()
+                    await hub.stop()
+        run(go())
+
+    def test_a_rolled_back_node_is_called_out(self):
+        from cli.device import format_firmware_identity
+        text = format_firmware_identity({"node": "n", "boot_id": "b", "slot": "ota_0", "version": "v0.1.1", "image": "da929c4",
+                                         "pending": True, "rejected": True})
+        self.assertIn("待確認 pending：是", text)
+        self.assertIn("回滾過 rejected：是", text)
+
+
 class ReadLogWait(unittest.TestCase):
     """--wait：節點一輪一輪連線，不在能力池時等它出現，先 hold 再讀，結束放開（只走 Hub，不碰序列埠）。"""
 

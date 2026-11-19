@@ -443,6 +443,45 @@ class NoBestEffortEventsDuringOta(unittest.TestCase):
         run(go())
 
 
+class FirmwareIdentity(unittest.TestCase):
+    """2026-11-19：開機 log 只印 app 的 git hash（v0.1.0 與 v0.1.1 都是 da929c4），看不出跑的是哪個槽、哪一版、有沒有被回滾。
+    現在開機一行＋sys.firmware.status 都帶：fw_version（發行版號）、slot、image（映像自己的版本）、pending、rejected。"""
+
+    def test_boot_log_and_status_say_which_firmware_is_running(self):
+        async def go():
+            from hub import ids
+            from hub.firmware import _Caller
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = _Caller(hub)
+            hub.register_app(caller)
+            node = FwNode("ident1", hub.port, extra=("--fw-version", "v0.1.1"))
+            await node.start()
+            try:
+                await node.wait_in_pool(hub)
+                nid = ids.node_id_for("ident1")
+                st = await caller.call(nid, "fw", "status", {})
+                self.assertEqual(st, {"version": "v0.1.1", "slot": "host", "pending": False, "image": "host-image",
+                                      "rejected": False})
+                tail = await caller.call(nid, "log", "tail", {"after": -1, "epoch": 0, "lines": 40})
+                boot = [l["text"] for l in tail["lines"] if l["text"].startswith("firmware:")]
+                self.assertEqual(boot, ["firmware: fw_version=v0.1.1 slot=host image=host-image pending_verify=0 "
+                                        "previous_update_rejected=0"])
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
+
+    def test_contract_and_sim_agree_on_the_status_fields(self):
+        import contract
+        from sim.node import SysFirmware
+        spec = contract.load()["capabilities"]["sys.firmware"]["methods"]["status"]["result"]
+        self.assertEqual(set(spec), {"version", "slot", "pending", "image", "rejected"})
+        sim = SysFirmware(None, "fw", "sys.firmware", None).m_status({})
+        self.assertEqual(set(sim), set(spec))
+
+
 class ReceivedOnMismatch(unittest.TestCase):
     def test_c_node_tells_hub_where_it_really_is_when_an_offset_is_wrong(self):
         async def go():
