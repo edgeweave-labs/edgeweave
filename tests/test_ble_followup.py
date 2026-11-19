@@ -283,9 +283,9 @@ class DisplayGuards(unittest.TestCase):
         self.assertRegex(self.src, r"bus\.max_transfer_sz = kStripBytes;")  # 不是整幀 220160
 
     def test_completion_callback_is_wired_and_frame_waits_for_it(self):
-        # 回呼經 make_panel 的參數帶進 io 設定；正常送畫面的 io（40 MHz）一定要掛 on_strip_done（開機診斷用的低速 io 不送畫面，不掛）
+        # 回呼經 make_panel 的參數帶進 io 設定；送畫面的 io（40 MHz）一定要掛 on_strip_done（面板讀回診斷與它的低速 io 已移除，只剩這一個 io）
         self.assertRegex(self.src, r"AXS15231B_PANEL_IO_QSPI_CONFIG\(\s*kCs, on_done, nullptr\)")
-        self.assertIn("make_panel(kPclkHz, on_strip_done, &io, &g_panel)", self.src)
+        self.assertIn("make_panel(on_strip_done, &g_panel)", self.src)
         self.assertIn("xSemaphoreGiveFromISR", self.src)
         body = self.src[self.src.index("bool display_present_indexed"):]
         self.assertGreaterEqual(body.count("wait_idle()"), 2)                  # 開始前＋送完後各等一次
