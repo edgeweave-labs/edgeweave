@@ -20,7 +20,7 @@ d1 = 12
 d2 = 13
 d3 = 14
 rst = 21              # [S] LCD_RST 經 R27(0R) 接 IO21；R35(NC) 是 LCD_TE 的選項。同一條 RSTN 也重置觸控（[D] §1.5.1「only one rstn-pin, shared by driver and touch」）
-backlight_pwm = 8     # [S] LCD_BL＝IO8；背光升壓的 EN 腳是 TCA9554 的 EXIO1（BL_EN）。目前韌體不驅動：出廠狀態就亮（見 firmware/idf/lcd349/components/lcd_board/SOURCE.md）
+backlight_pwm = 8     # [S] LCD_BL＝IO8，低電位有效（duty 0 全亮、255 全暗）；韌體用 LEDC 驅動（2026-11-19，見 firmware/idf/lcd349/components/lcd_board/SOURCE.md）。背光升壓的 EN 腳是 TCA9554 的 EXIO1（BL_EN）：不碰
 
 [pins.touch]          # [S] 對照表 IO17/IO18＝TP_SDA/TP_SCL，經 R44/R42(0R) 接 MCU；外部 10K 上拉到 3V3（R40/R39）
 sda = 17
