@@ -31,6 +31,8 @@ Hub 沒有新增信箱。睡覺期間 app 來的 `show`／`hint` 不會被存起
 | `hold` 上限 | 600 秒 | `max_hold_s` |
 | 收到答覆後再多等（C 節點） | 1 秒 | `linger_ms`：讓 `hold` 之類的指令來得及 |
 
+| 有線待命的 check-in 上限 `standby_checkin_s` | 300 秒（0＝不跑） | `node_config.standby_checkin_s`（預設在 `node_config_defaults`，板子要改才在 `app_main` 設，不寫死板子） |
+
 C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的醒著）。
 
 ## 持久的狀態（NVS）
@@ -59,6 +61,20 @@ C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的�
 - USB Serial/JTAG 當 console（`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`）在這塊板子上是否如預期。
 - 主任務堆疊（12 KB）夠不夠、NVS 與 `fbstore` 的實際讀寫。
 
+## 有線待命的定時 check-in（node_core，2026-11-20）
+
+USB 接著、進了有線待命，以前只有 tap、BOOT、新的 BLE link 或 USB `weave device wake` 才會再跑一輪，所以 Hub 公告的 OTA 和 app 要推的新畫面
+要等有人碰板子才送得進去（真機：公告 v0.1.4 後等了 8 分鐘，節點都沒有出現）。現在待命時也有「下次醒來」，和電池深睡的定時醒來是**同一個概念、同一個數字**，不是第二套：
+
+- 一輪結束時算出 `result.sleep_seconds`（app 的 `hint`／`next_wake_seconds`、沒人理就是上次的間隔、連線失敗就是指數退避）。深睡就睡這麼久；
+  有線待命就等這麼久，但**最多等 `standby_checkin_s`（預設 300 秒＝5 分鐘）**，**不低於 `min_sleep_s`**（預設 30 秒）。
+- 時間到：node_core 在待命迴圈裡自己再跑一輪（`wired_again`，醒來原因 `timer`）：連上 Hub、認證、宣告、發「醒了」，Hub 趁這時候推 OTA 和新畫面，做完回待命。
+- 失敗：連不上就走原本的退避（60 秒起、每次加倍、上限 3600 秒），但待命時同樣被 `standby_checkin_s` 封頂，下限 `min_sleep_s`，所以最緊也是每 30 秒一次，不會緊密迴圈；
+  成功一次就歸零（和深睡共用 `failures`）。
+- 設定：`node_config.standby_checkin_s`。預設值在 `node_config_defaults`（300）；某塊板子要不同就在它的 `app_main` 設，0 關掉。主機版節點用 `--standby-checkin S`（另有 `--min-sleep`、`--backoff-base`、`--backoff-max`，測試縮短時間用）。
+- 板子層只提供時間（`now_ms`）與待命（`wired_present`／`wired_wait`），排程判斷全在 node_core（`standby_due_s`），主機可測：`tests/test_standby_checkin.py`。
+- USB 離開之後仍是原本的 5 分鐘寬限、再照 `sleep_seconds` 深睡；check-in 那一輪在寬限期間也會跑。
+
 ## 有線待命時的喚醒節流（lcd349，`firmware/idf/lcd349/main/ble_retry.h`）
 
 待命中任何自動喚醒（觸控、BLE 重試、bridge 重連的新 link）都要隔過「上一輪結束後的最短間隔」：上一輪成功隔 300 ms；
@@ -66,5 +82,10 @@ C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的�
 觸控只有「按下」（tap）叫醒，放開（up）不叫醒；按下／放開在 `touch_debounce.h` 去彈跳（沒接觸要連續 120 ms 才算放開，
 兩次 tap 至少隔 250 ms）。同一條 BLE link 的第二輪起，開 session 前先清掉上一個 session 的殘餘 frame（丟到連續 120 ms 沒有新 frame）。
 2026-11-19 真機：沒有這些，觸控抖動讓板子每 130 ms 重跑一輪、每輪 25 ms 內失敗，221 次／35 秒。
+
+觸控喚醒只認「完整放開之後的新按下」（`firmware/idf/lcd349/main/touch_wake.h`，`tests/test_touch_wake.py`）：收到 up 之後還要安靜 1 秒沒有新的 tap／up 才算放開。
+手指壓著不放（沒有 up）或一直抖（tap／up 之間不到 1 秒）時，一輪結束也不會再被叫醒；跑一輪的過程中輪詢到的觸控事件照樣記進同一個判斷。
+叫醒這一輪的那一下 tap 由這一輪交給 app（`g_wake_touch`），不會因為同一次接觸再開一輪。
+2026-11-20 真機：owner 點了三下，板子之後每約 2 秒跑一整輪（boot_id 每輪都換）持續好幾分鐘；沒有重開機，是觸控喚醒不斷觸發。
 
 OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 結束後才送）：每個事件是一則兩個 frame 的訊息，抖動時會拖慢主迴圈的收訊。
