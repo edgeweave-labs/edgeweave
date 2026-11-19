@@ -166,6 +166,49 @@ class Handshake(unittest.TestCase):
                 await hub.stop()
         run(go())
 
+    def test_giving_up_before_authenticating_is_not_reported_as_a_timeout(self):
+        """2026-11-19 真機：節點一開 session 就在幾十毫秒內 RESET，trace 九千多筆都寫「沒有在時限內完成認證」，
+        被誤導成逾時。原因要照實寫：RESET／關線／逾時各是各的。"""
+        async def go():
+            hub = await lan_hub()
+            nid = ids.node_id_for("scr")
+            try:
+                sess = await raw_session(hub.lan_port, nid)
+                await sess.reset(wire.RESET_PROTOCOL_ERROR)                  # 開完 session 立刻放棄
+                sess2 = await raw_session(hub.lan_port, nid)
+                await sess2.close()                                          # 或乾脆關線
+                for _ in range(100):
+                    await asyncio.sleep(0.02)
+                    if len(hub.trace.find("link_rejected")) >= 2:
+                        break
+                reasons = [e["reason"] for e in hub.trace.find("link_rejected")]
+                self.assertEqual(len(reasons), 2, reasons)
+                self.assertTrue(any("RESET" in r for r in reasons), reasons)
+                self.assertTrue(any("關掉了連線" in r for r in reasons), reasons)
+                self.assertFalse(any("時限" in r for r in reasons), reasons)
+            finally:
+                await hub.stop()
+        run(go())
+
+    def test_a_silent_peer_is_still_a_timeout(self):
+        async def go():
+            hub = Hub(TOKEN, keys={"scr": KEY}, lan_listen=("127.0.0.1", 0))
+            hub.first_message_timeout = 0.3
+            await hub.start()
+            nid = ids.node_id_for("scr")
+            try:
+                quiet = await raw_session(hub.lan_port, nid)                 # 開了 session 然後什麼都不說（連線握著，不讓它被回收）
+                for _ in range(100):
+                    await asyncio.sleep(0.05)
+                    if hub.trace.find("link_rejected"):
+                        break
+                reasons = [e["reason"] for e in hub.trace.find("link_rejected")]
+                self.assertEqual(reasons, ["沒有在時限內完成認證"])
+                self.assertFalse(quiet.closed)
+            finally:
+                await hub.stop()
+        run(go())
+
     def test_a_token_node_cannot_use_the_lan_port(self):
         async def go():
             hub = await lan_hub()

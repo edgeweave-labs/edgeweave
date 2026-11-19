@@ -101,6 +101,18 @@ class KeyTable:
 
 # ---------------------------------------------------------------- Hub 端
 
+def _gave_up(exc, timeout_text):
+    """認證途中收不到訊息的原因，照實寫進 trace：逾時才叫逾時。
+    2026-11-19 真機：對方在 25 ms 內就 RESET，trace 卻寫「沒有在時限內完成認證」，九千多筆都誤導成逾時，真正的問題（節點一開 session 就被打斷）看不出來。"""
+    if isinstance(exc, asyncio.TimeoutError):
+        return timeout_text
+    if isinstance(exc, session.LinkReset):
+        return "認證途中對方送來 RESET：%s" % exc
+    if isinstance(exc, session.LinkClosed):
+        return "認證途中對方關掉了連線：%s" % exc
+    return "認證途中收到格式錯誤的訊息：%s" % exc
+
+
 async def hub_handshake(hub, sess, timeout):
     """session 剛建立、宣告之前呼叫。通過回傳節點名稱；不通過就 RESET: SECURITY_ERROR 並回傳 None。
     在通過之前不處理任何其他訊息（任何不是 AuthHello 的第一則訊息都直接拒絕）。"""
@@ -116,8 +128,8 @@ async def hub_handshake(hub, sess, timeout):
 
     try:
         cmd = await recv()
-    except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, M.MessageError):
-        hub.trace.emit("link_rejected", node_id=sess.peer_node_id, reason="沒有在時限內完成認證")
+    except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, M.MessageError) as e:
+        hub.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=_gave_up(e, "沒有在時限內完成認證"))
         await sess.close()
         return None
     if cmd["cmd"] != "PUBLISH" or cmd["topic"] != T["auth"]:
@@ -138,8 +150,8 @@ async def hub_handshake(hub, sess, timeout):
     while True:
         try:
             cmd = await recv()
-        except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, M.MessageError):
-            hub.trace.emit("link_rejected", node_id=sess.peer_node_id, reason="認證沒有完成")
+        except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, M.MessageError) as e:
+            hub.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=_gave_up(e, "認證沒有完成"))
             await sess.close()
             return None
         if cmd["cmd"] == "ACK":                       # 對我們那則 DELIVER 的確認
