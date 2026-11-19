@@ -26,6 +26,7 @@
 #include "board_i2c.hpp"
 #include "board_touch.hpp"
 #include "ble_retry.h"
+#include "ew_compat.h"
 #include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -520,6 +521,7 @@ bool safe_mode_requested() {
 }  // namespace
 
 extern "C" void app_main(void) {
+  ew_compat_init();   // 先於任何 log：遠端 log 緩衝掛上 ESP_LOG，並報告 OTA 分區（兼容層→Molt）
   usb_note_report_previous();   // 上次開機最後看到的 USB 狀態（見 UsbNote）
   board::buttons_init();
   S.wake = wake_reason();
@@ -584,6 +586,7 @@ extern "C" void app_main(void) {
   cfg.key_len = sizeof(kNodeKey);
   cfg.deep = 1;
   cfg.awake_forever = 0;
+  cfg.fw_version = EW_FW_VERSION;
 
   node_platform plat;
   memset(&plat, 0, sizeof(plat));
@@ -605,6 +608,7 @@ extern "C" void app_main(void) {
   plat.log = p_log;
   plat.wired_present = p_wired_present;
   plat.wired_wait = p_wired_wait;
+  ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
   if (node_init(&g_node, &cfg, &plat, g_fb, EDGEWEAVE_FB_BYTES) != 0) {
     ESP_LOGE(TAG, "node_init failed");

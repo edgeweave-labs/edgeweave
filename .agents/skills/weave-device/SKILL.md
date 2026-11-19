@@ -6,6 +6,7 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 # 節點韌體（weave device）
 
 節點韌體 = 可攜的節點核心（`firmware/node_core/`，Linux 與 ESP-IDF 同一份）＋平台層（`firmware/host/` 是 Linux 版、`firmware/idf/epd154g/` 是 ESP-IDF 版）。
+韌體分層（板子層／兼容層／Molt／node_core 各管什麼、新能力放哪一層）見 [`DESIGN.md` 的「韌體分層與外部函式庫的規矩」](../../../DESIGN.md#46-韌體分層與外部函式庫的規矩owner-2026-11-19)：OTA 與遠端 log 的實作在 Molt，板子的 app_main 不碰。
 行為規格：`SPEC-P3.md`、`docs/sleep-cycle.md`（醒來的流程）、`docs/auth.md`（區網認證）。
 
 新板子、新版次，或黑屏、只有背光、I2C NACK 這類「驅動說成功、硬體沒反應」的情況，先讀 [`board-bringup`](../board-bringup/SKILL.md)，以及它底下該板子的實測資料（例如 3.49 要先長按 PWR，面板才有電）。
@@ -23,6 +24,20 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 6. **機密不進 repo、log、commit、回報。** Wi-Fi 名稱與密碼、節點金鑰只在 `~/.config/edgeweave/edgeweave.env`（0600）。
    不要去找或讀取真的 Wi-Fi 密碼；沒有檔案就明確報錯並請人放。燒進板子的映像內含它們，映像與 flash 備份都當機密。
 7. 指令輸出預設只有摘要，完整 log 在 `out/logs/`，用 `grep` 依關鍵字讀，不要整份讀進來。
+
+## 遠端更新與遠端 log（不用 USB 資料線）
+
+```
+bin/weave device ota publish --board lcd349      # 公告最近一次「真值」建置的映像（一種板子一份；映像的專案名要相符）
+bin/weave device ota status                      # 公告版與各節點進度
+bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RAM 環形緩衝），不碰序列埠
+```
+
+節點醒著才讀得到（深睡中 Hub 回 offline；插 USB 待命時一直醒著）。OTA 的版本判斷只推「release 明確比較新」的版號（`--fw-version v0.1.1` 這種，`git-xxxx` 開發版不會被推）。
+BLE 上傳 1 MB 映像（lcd349 約 1.05 MB）的時間**只是估算、沒有實測**：一塊約 3.8 KB（8 個 frame），共約 275 塊，每塊要等一次回覆（約 2 個連線間隔）和寫一次 flash；
+最佳（連線間隔 7.5–15 ms、有 data length extension）約 40 秒，一般約 1–2 分鐘，最差（central 不肯縮短連線間隔、frame 被切成 27 bytes）約 3 分鐘；另加第一塊要抹整個槽的幾秒。
+中途斷線：節點端的半份更新直接丟掉（舊版照常、factory 不動），下次醒來從頭再來；單塊逾時或回覆掉了則 Hub 依節點回報的 received 位置接著送（最多重試 3 次）。
+新版第一次連上 Hub 並宣告後才算有效（`mark_valid`），否則下次重開機 bootloader 自動回滾；factory 分區永遠不寫。
 
 ## 流程
 

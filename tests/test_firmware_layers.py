@@ -1,0 +1,263 @@
+"""韌體分層（DESIGN.md「韌體分層」）的原始碼守衛。韌體在主機上跑不了，分層規則用原始碼釘住：
+
+  Molt（deps/molt）      OTA 與遠端 log 的所有實作；不認識 edgeweave。
+  兼容層（ew_compat）    只把 node_core 的 platform hook 接到 Molt API；不寫邏輯、不碰 esp_ota_*。
+  板子層                 腳位、分區、驅動；不碰 OTA、不碰 Molt。
+  node_core              可攜核心；不認識 Molt。
+依賴只能由上往下。也釘住 OTA 的安全性質（factory 永不寫、mark_valid 的時機、分區表）。
+"""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+IDF = ROOT / "firmware" / "idf"
+COMPAT = IDF / "common" / "ew_compat"
+MOLT = ROOT / "deps" / "molt"
+BOARDS = ("epd154g", "lcd349")
+
+
+def strip_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return "\n".join(l.split("//")[0] for l in text.splitlines())
+
+
+def code(path):
+    return strip_comments(Path(path).read_text(encoding="utf-8"))
+
+
+def sources(root, exts=(".c", ".cc", ".cpp", ".h", ".hpp")):
+    return [p for p in sorted(Path(root).rglob("*")) if p.is_file() and p.suffix in exts]
+
+
+def board_layer_files():
+    """板子層：每塊板子的 main 與它自己的元件（board、ble…）；edgeweave_node 只是把 node_core 編進來的包裝。"""
+    out = []
+    for b in BOARDS:
+        out += sources(IDF / b)
+    return out
+
+
+def cmake_files():
+    out = []
+    for b in BOARDS:
+        out += [p for p in sorted((IDF / b).rglob("CMakeLists.txt"))]
+    return out
+
+
+class DesignDocument(unittest.TestCase):
+    def test_design_md_has_the_firmware_layering_section_with_the_rules(self):
+        t = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+        self.assertRegex(t, r"(?m)^#{2,3} .*韌體分層")
+        sec = t[t.index("韌體分層"):]
+        sec = sec[:sec.index("## 5.")]
+        for needle in ("Molt", "BorrowLink", "Hub", "兼容層", "板子層", "node_core", "esp_ota_", "依賴", "golden vector",
+                       "負責", "不准", "怎麼改", "判斷規則", "遠端 log", "子模組指標", "PROTOCOL.md"):
+            self.assertIn(needle, sec, needle)
+        self.assertIn("┌", sec)              # 有依賴圖
+
+    def test_the_other_docs_point_at_that_section(self):
+        for rel in (".agents/skills/weave-device/SKILL.md", "firmware/README.md", "AGENTS.md"):
+            self.assertIn("DESIGN.md", (ROOT / rel).read_text(encoding="utf-8"), rel)
+            self.assertIn("韌體分層", (ROOT / rel).read_text(encoding="utf-8"), rel)
+
+
+class BoardLayerStaysOutOfOta(unittest.TestCase):
+    FORBIDDEN = [r"\besp_ota_\w*", r"\bota::", r"\bremote_log::", r"molt/", r"\besp_app_format\b", r"esp_https_ota",
+                 r"\besp_log_set_vprintf\b", r"\bplat(?:form)?\.(?:ota_\w+|restart|log_tail)\b", r"\bplat->(?:ota_\w+|restart|log_tail)\b"]
+
+    def test_no_board_source_touches_ota_molt_or_the_log_hook(self):
+        bad = []
+        for p in board_layer_files():
+            c = code(p)
+            for pat in self.FORBIDDEN:
+                for m in re.finditer(pat, c):
+                    bad.append("%s: %s" % (p.relative_to(ROOT), m.group(0)))
+        self.assertEqual(bad, [], "板子層不准碰 OTA／Molt／log 掛勾（那是兼容層的事，見 DESIGN.md「韌體分層」）")
+
+    def test_board_build_files_do_not_depend_on_molt_or_app_update(self):
+        bad = []
+        for p in cmake_files():
+            for line in strip_comments(p.read_text(encoding="utf-8")).replace("#", "//").splitlines():
+                if re.search(r"\b(app_update|molt)\b", line) and "EXTRA_COMPONENT_DIRS" not in line:
+                    bad.append("%s: %s" % (p.relative_to(ROOT), line.strip()))
+        self.assertEqual(bad, [])
+
+    def test_every_board_gets_ota_and_log_only_through_the_compat_layer(self):
+        for b in BOARDS:
+            c = code(IDF / b / "main" / "app_main.cpp")
+            self.assertIn("ew_compat_init(", c, b)
+            self.assertIn("ew_compat_attach(&plat)", c, b)
+            self.assertIn("ew_compat", (IDF / b / "main" / "CMakeLists.txt").read_text(), b)
+            self.assertIn("firmware/idf/common", (IDF / b / "CMakeLists.txt").read_text(), b)
+
+    def test_compat_init_runs_before_anything_else_is_logged(self):
+        for b in BOARDS:
+            c = code(IDF / b / "main" / "app_main.cpp")
+            body = c[c.index("void app_main(void)"):]
+            self.assertLess(body.index("ew_compat_init("), body.index("ESP_LOG"), b)
+            first_stmt = body[body.index("{") + 1:].strip().splitlines()[0]
+            self.assertIn("ew_compat_init(", first_stmt, b)
+
+
+class CompatLayerIsThinGlue(unittest.TestCase):
+    def test_compat_layer_only_calls_molts_public_api(self):
+        c = code(COMPAT / "ew_compat.cpp")
+        for pat in (r"\besp_ota_\w*", r"\bota::Session\b", r"\besp_partition_\w*", r"\besp_log_set_vprintf\b", r"\besp_flash\w*",
+                    r"\bnvs_\w+", r"\bheap_caps\w*"):
+            self.assertIsNone(re.search(pat, c), pat)
+        self.assertRegex(c, r"#include \"molt/ota_push\.hpp\"")
+        self.assertRegex(c, r"#include \"molt/remote_log\.hpp\"")
+        cm = (COMPAT / "CMakeLists.txt").read_text()
+        self.assertNotIn("app_update", cm)
+        self.assertIn("REQUIRES edgeweave_node molt", cm)
+
+    def test_compat_layer_has_no_control_flow_beyond_the_hook_mapping(self):
+        # 「不寫邏輯」的粗略量法：沒有迴圈、switch、try；if 只出現在 hook 的 0／-1 轉換（三元式）以外就不允許。
+        c = code(COMPAT / "ew_compat.cpp")
+        for pat in (r"\bfor\s*\(", r"\bwhile\s*\(", r"\bswitch\s*\(", r"\btry\b", r"\bif\s*\("):
+            self.assertIsNone(re.search(pat, c), pat)
+        self.assertLess(len(c.splitlines()), 80)
+
+    def test_ota_hooks_map_one_to_one_onto_pushupdate(self):
+        c = code(COMPAT / "ew_compat.cpp")
+        for hook, call in (("ota_begin", "g_push.begin("), ("ota_write", "g_push.write("), ("ota_finish", "g_push.finish("),
+                           ("ota_abort", "g_push.abort("), ("ota_mark_valid", "ota::PushUpdate::confirm()"),
+                           ("ota_info", "ota::PushUpdate::status()")):
+            self.assertIn("plat->%s = %s;" % (hook, hook), c)
+            self.assertIn(call, c, hook)
+        self.assertIn("plat->log_tail = log_tail;", c)
+        self.assertIn("remote_log::read(", c)
+
+    def test_mark_valid_is_confirmed_in_exactly_one_place_and_only_via_molt(self):
+        hits = []
+        for p in sources(ROOT / "firmware") + sources(IDF):
+            if re.search(r"ota::PushUpdate::confirm\(\)|esp_ota_mark_app_valid|ota::mark_valid", code(p)):
+                hits.append(str(p.relative_to(ROOT)))
+        self.assertEqual(sorted(set(hits)), ["firmware/idf/common/ew_compat/ew_compat.cpp"])
+
+
+class NodeCoreDoesNotKnowMolt(unittest.TestCase):
+    def test_node_core_has_no_molt_includes_or_identifiers(self):
+        for p in sources(ROOT / "firmware" / "node_core"):
+            c = code(p)
+            self.assertIsNone(re.search(r"molt|\bota::|\bremote_log::|\besp_", c, re.I), p.name)
+
+    def test_node_core_reaches_the_log_only_through_the_platform_hook(self):
+        c = code(ROOT / "firmware" / "node_core" / "node_core.c")
+        self.assertIn("n->plat.log_tail(", c)
+        self.assertEqual(sorted(p.name for p in (ROOT / "firmware" / "node_core").glob("*log*")), [])    # 環形緩衝不在 node_core
+
+
+BORROWLINK = ROOT / "deps" / "borrowlink"
+# 外部函式庫不准認識 edgeweave：專案名、node_core、weave、Hub、Molt（BorrowLink 也不認識 Molt）、能力名稱、OTA／log 語意。
+LIB_FORBIDDEN = r"edgeweave|node_core|\bweave|\bhub\b|sys\.(?:log|firmware)|display\.scene|node\.sleep|input\.(?:button|touch)|sense\.|\bcapabilit"
+
+
+class BorrowLinkStaysGeneric(unittest.TestCase):
+    """BorrowLink 只做傳輸與編解碼。守衛只掃函式庫本體（include/、src/、profiles/、adapters/）；
+    docs/、examples/、tests/interop 本來就提到 EdgeWeave（示範與互通測試），是已知的歷史例外。"""
+
+    def test_library_sources_do_not_know_edgeweave_molt_or_ota_and_log_semantics(self):
+        bad = []
+        for d in ("include", "src", "profiles", "adapters"):
+            for p in sources(BORROWLINK / d):
+                for m in re.finditer(LIB_FORBIDDEN + r"|\bmolt\b|\bota\b|\bfirmware\b|manifest", strip_comments(p.read_text(encoding="utf-8")), re.I):
+                    bad.append("%s: %s" % (p.relative_to(BORROWLINK), m.group(0)))
+        self.assertEqual(bad, [], "BorrowLink 函式庫本體不准認識 edgeweave／Molt／OTA／log 語意（見 DESIGN.md 4.6）")
+
+    def test_comments_in_library_sources_do_not_name_the_consumers_either(self):
+        bad = []
+        for d in ("include", "src", "profiles", "adapters"):
+            for p in sources(BORROWLINK / d):
+                for m in re.finditer(r"edgeweave|node_core|\bmolt\b|\bhub\b", p.read_text(encoding="utf-8"), re.I):
+                    bad.append("%s: %s" % (p.relative_to(BORROWLINK), m.group(0)))
+        self.assertEqual(bad, [])
+
+    def test_the_wire_format_has_one_home_upstream(self):
+        # edgeweave 裡不另外定義線格式：link/wire.py 只該引用 PROTOCOL.md 的 golden vector 來驗，這裡確認文件還在、
+        # 而且 edgeweave 沒有複製一份 PROTOCOL.md。
+        self.assertTrue((BORROWLINK / "docs" / "PROTOCOL.md").exists())
+        self.assertEqual([p for p in ROOT.rglob("PROTOCOL.md") if "deps" not in p.parts and "build" not in p.parts], [])
+
+
+class MoltStaysGeneric(unittest.TestCase):
+    def test_molt_does_not_know_edgeweave(self):
+        bad = []
+        for p in sources(MOLT / "include") + sources(MOLT / "src") + sources(MOLT / "tests") + sources(MOLT / "examples", (".cpp", ".hpp", ".h", ".c")):
+            if "managed_components" in p.parts or "build" in p.parts:
+                continue
+            c = code(p)
+            for m in re.finditer(LIB_FORBIDDEN + r"|borrowlink|weave_|#include\s+[\"<](?:node|weave|bl_)", c, re.I):
+                bad.append("%s: %s" % (p.relative_to(MOLT), m.group(0)))
+        self.assertEqual(bad, [], "Molt 是通用的裝置函式庫：不准出現 edgeweave 的東西")
+
+    def test_molt_headers_for_the_new_features_use_no_edgeweave_types(self):
+        for rel in ("include/molt/logring.h", "include/molt/remote_log.hpp", "include/molt/ota_push.hpp",
+                    "include/molt/ota_push_decision.hpp"):
+            t = (MOLT / rel).read_text(encoding="utf-8")
+            self.assertNotRegex(t, r"#include\s+\"(?!molt/)[a-z_]+\.h", rel)
+
+
+class OtaSafety(unittest.TestCase):
+    def test_partition_tables_keep_factory_and_two_equal_ota_slots(self):
+        for b in BOARDS:
+            rows = {}
+            for l in (IDF / b / "partitions.csv").read_text().splitlines():
+                if l.strip() and not l.startswith("#"):
+                    f = [x.strip() for x in l.rstrip(",").split(",")]
+                    rows[f[0]] = f
+            self.assertEqual(rows["factory"][2], "factory", b)
+            self.assertEqual(rows["factory"][3], "0x20000", b)             # 有線燒錄放這裡；ROM 在 otadata 壞掉時開它
+            self.assertEqual(rows["ota_0"][5 - 1], rows["ota_1"][5 - 1], b)  # 兩個槽一樣大
+            self.assertEqual(rows["ota_0"][4], "0x200000", b)
+            self.assertIn("otadata", rows, b)
+
+    def test_rollback_is_enabled_in_both_boards(self):
+        for b in BOARDS:
+            self.assertIn("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", (IDF / b / "sdkconfig.defaults").read_text(), b)
+
+    def test_molt_session_never_writes_factory_and_picks_its_slot_from_the_ota_list(self):
+        for rel in ("src/ota_session.cpp", "src/ota_push.cpp"):
+            c = code(MOLT / rel)
+            self.assertNotRegex(c, r"APP_FACTORY|\"factory\"|esp_partition_write|esp_partition_erase", rel)
+        c = code(MOLT / "src/ota_session.cpp")
+        self.assertIn("esp_ota_get_next_update_partition(nullptr)", c)       # 永遠是「目前不跑的 OTA 槽」
+        self.assertLess(c.index("image_verdict_message"), c.index("open_slot()") if "return opened" not in c else c.index("const esp_err_t opened"))
+
+    def test_molt_judges_the_header_before_it_erases_the_slot(self):
+        c = code(MOLT / "src/ota_session.cpp")
+        w = c[c.index("esp_err_t Session::write("):]
+        self.assertLess(w.index("prefix_.feed("), w.index("open_slot()"))
+        self.assertLess(w.index("ImageVerdict::Ok"), w.index("open_slot()"))
+
+    def test_confirm_marks_valid_only_while_pending(self):
+        c = code(MOLT / "src/ota_push.cpp")
+        self.assertRegex(c, r"if \(pending_verify\(readable\)\) \(void\)mark_valid\(\);")
+
+    def test_node_core_confirms_only_after_the_hub_accepted_the_manifest(self):
+        c = code(ROOT / "firmware" / "node_core" / "node_core.c")
+        cyc = c[c.index("static int node_cycle_once"):]
+        i_ok = cyc.index("publish_wait(n, WEAVE_TOPIC_MANIFEST")
+        i_fail = cyc.index("manifest was not accepted")
+        i_valid = cyc.index("n->plat.ota_mark_valid(")
+        self.assertLess(i_ok, i_valid)
+        self.assertLess(i_fail, i_valid)                     # 宣告被拒絕的路徑（goto sleep_now）在 mark_valid 之前就離開了
+        self.assertEqual(len(re.findall(r"ota_mark_valid\(", c)), 1)
+        between = cyc[i_fail:i_valid]
+        self.assertIn("goto sleep_now", between)              # 沒被接受就睡回去，下次重開機 bootloader 回滾
+        self.assertIn("n->result.connected = 1;", between)
+
+    def test_lcd349_announces_its_firmware_version(self):
+        # sys.firmware.status 回報的版本來自 cfg.fw_version；沒設就是 "unknown"，Hub 永遠不會推更新。
+        c = code(IDF / "lcd349" / "main" / "app_main.cpp")
+        self.assertIn("cfg.fw_version = EW_FW_VERSION;", c)
+
+    def test_hub_only_pushes_matching_boards(self):
+        c = code(ROOT / "hub" / "firmware.py")
+        self.assertIn("read_latest(self.dir, rec.board)", c)
+        self.assertIn('d.get("board") == board', c)
+
+
+if __name__ == "__main__":
+    unittest.main()

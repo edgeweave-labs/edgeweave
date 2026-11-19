@@ -137,7 +137,7 @@ owner 2026-11-16 定案：底層韌體可以 OTA 更新；vibe 出來的功能�
 
 韌體 OTA 的邊界：
 
-- Molt 是唯一主人（見第 7 節）。2026-11-17 已拿到（`edgeweave-labs/molt` clone 在 `~/Projects/edgeweave-molt`；平台本身也已進 org）：封包用 BorrowLink session 分塊、寫入走 Molt `ota::Session`（先判頭、判過才抹槽）、回滾守衛照 Molt `rollback_decision` 的流程體現（宣告＋顯示成功才 mark_valid，失敗睡回去由 bootloader 回滾）。沒有第二套格式。
+- Molt 是唯一主人（見第 7 節）。2026-11-17 已拿到（`edgeweave-labs/molt` clone 在 `~/Projects/edgeweave-molt`；平台本身也已進 org）：封包用 BorrowLink session 分塊、寫入走 Molt（`ota::PushUpdate` 包 `ota::Session`：先判頭、判過才抹槽、factory 永不寫；分層見 4.6）、回滾守衛照 Molt `rollback_decision` 的流程體現（宣告＋顯示成功才 mark_valid，失敗睡回去由 bootloader 回滾）。沒有第二套格式。
 - app 永遠不能改寫保留韌體與 factory 分區，也不能要求為了裝 app 去改分區表。
 - 更新前先確認目標裝置身分與歸屬；中途斷線的結果記為「不確定」，重新查詢身分後再決定，不自動重做一次寫入（做法見 5.1 的 Gateway 歸屬與證據規則）。
 
@@ -153,6 +153,63 @@ app 發布契約（第一版）：
 - **簽章先不做**：第一版只有自己人安裝，不做簽章與公開來源信任。之後若要給別人裝，先補來源信任與簽章的決定，再開放，不要默默把自用封裝當成可公開散布的格式。
 - **更新與退回**：更新＝安裝同一個 app 的較新版號並重新走一次上面的檢查與綁定；退回＝裝回舊版號（內容取自該版的 commit），產生一筆新的異動紀錄，不改寫歷史。
 - **app 放到裝置上跑（P7）還未定**：同一份 Lua 之後送上裝置執行的方式、記憶體預算、離線時的更新與退回，都要在 P7 實測後才寫進契約；在那之前不承諾裝置端發布格式，也不要為了它先改 Hub 版的封裝。
+
+### 4.6 韌體分層與外部函式庫的規矩（owner 2026-11-19）
+
+EdgeWeave 自己的程式只做「edgeweave 專屬的語意」；通用的東西住在兩個外部函式庫，各有各的 repo、測試與規矩。**依賴只能由上往下，外部函式庫不認識 edgeweave。**
+
+```
+ ┌─ host（Hub 端，edgeweave）─────────────────────────────────────────────────────┐
+ │  Hub／CLI／app：hub/、cli/、apps/        ← 能力語意在 contract/capabilities.toml │
+ │      │ 用                                    （sys.firmware、sys.log 的方法、型別） │
+ │      ▼                                                                          │
+ │  link/（BorrowLink 的 Python 實作，照 deps/borrowlink 的 PROTOCOL.md 與 golden vector）│
+ └──────┬──────────────────────────────────────────────────────────────────────────┘
+        │ BorrowLink 線格式（TCP stream binding／BLE GATT），語意不在這一層
+ ┌──────┴─ 裝置端（edgeweave）───────────────────────────────────────────────────┐
+ │  板子層 firmware/idf/<板子>/   腳位、分區表、驅動、各板子的差異                 │
+ │      │ ew_compat_init()、ew_compat_attach(&plat)                                │
+ │      ▼                                                                          │
+ │  兼容層 firmware/idf/common/ew_compat/   只把 node_core 的 hook 接到 Molt API    │
+ │      │ 實作 node_platform 函式表                │ 呼叫 Molt 公開 API              │
+ │      ▼                                          │                               │
+ │  node_core firmware/node_core   可攜核心：        │                               │
+ │  宣告、RPC（含 sys.firmware／sys.log 協定面）、    │                               │
+ │  認證、睡眠循環；不認識 Molt                      │                               │
+ │      │ 用 bl_driver（連線層）                    │                               │
+ └──────┼──────────────────────────────────────────┼───────────────────────────────┘
+        ▼                                          ▼
+ ┌────────────────────────────┐        ┌─────────────────────────────────────────┐
+ │ BorrowLink（deps/borrowlink）│        │ Molt（deps/molt）                        │
+ │ 傳輸與編解碼：session、frame、│        │ OTA 的所有實作＋其他可重用的裝置能力       │
+ │ Message profile、stream      │        │ （遠端 log 環形緩衝與 ESP_LOG 掛勾）       │
+ │ binding、BLE GATT 承載        │        │ 通用，不認識 edgeweave                    │
+ └────────────────────────────┘        └─────────────────────────────────────────┘
+        （兩個函式庫彼此不認識，也都不認識上面任何一層）
+```
+
+Linux 平台層 `firmware/host` 和兼容層同一層：它也是 node_core 的 platform 實作，允許 include Molt 的純 C 部分來測試。
+
+#### 各層與外部函式庫
+
+| | 負責 | 不准 | 怎麼改 |
+| --- | --- | --- | --- |
+| **Molt** | OTA 的所有細節：分槽判斷、判頭、抹槽、寫入、驗證、切換開機分區、回滾與 mark valid、推送式更新的拒絕條件（`ota::PushUpdate`）；以及之後其他可重用的裝置能力。遠端 log 的環形緩衝（`molt/logring.h`）與 `esp_log_set_vprintf` 掛勾（`molt/remote_log.hpp`）也在這裡 | 認識 edgeweave：node_core、BorrowLink、Hub、能力名稱、板子名稱、edgeweave 的標頭或序列化格式；API 預留沒人用的參數或擴充點 | 在它自己的 repo（本機 `~/Projects/edgeweave-molt`，上游 `edgeweave-labs/molt`）小步 commit。純邏輯盡量是 host 能跑的純 C／C++，要附 Molt 自己的主機測試（`tests/host/run.sh`），IDF 才編得過的部分要過 `examples/component-smoke`，README 同步更新。完成後 edgeweave 只更新 `deps/molt` 的子模組指標，不複製程式碼 |
+| **BorrowLink** | 傳輸與編解碼：session（HELLO／ACCEPT／seq／RESET）、frame、Message profile、stream binding、BLE GATT 承載，以及通用的傳輸功能（例如通用的大資料分段、流量控制） | 認識 edgeweave 的能力、Hub、板子、Molt；認識 OTA 或 log 的語意（chunk 是韌體、log 的序號都是語意，不是傳輸） | 只在上游 repo（本機 `~/Projects/edgeweave-borrowlink`）改。線格式只在上游的 `docs/PROTOCOL.md` 定義，改線格式要附 golden vector 測試；edgeweave 這邊的 Python 實作（`link/`）與 C driver 都用同一組 golden vector 驗。完成後 edgeweave 只更新 `deps/borrowlink` 子模組指標。不需要動就不要動 |
+| **兼容層** `ew_compat` | 把 node_core 的 hook（`ota_begin／write／finish／abort／info／mark_valid`、`restart`、`log_tail`）對到 Molt API，一個 hook 一個呼叫；開機時裝上 Molt 的 log 掛勾 | 寫任何 OTA 或 log 的邏輯；直接呼叫 `esp_ota_*`、`esp_partition_*` 或 ESP-IDF 裡同類的 API；多一層判斷、重試、狀態 | 在 edgeweave repo；只動對應關係，邏輯一律回去改 Molt |
+| **板子層** | 腳位、分區表（`partitions.csv`）、驅動、各板子的差異設定 | 碰 OTA、碰 Molt、設定 `plat.ota_*`／`plat.log_tail`、呼叫 `esp_ota_*` 或 `ota::`／`remote_log::`；板子只呼叫兼容層兩個函式 | 在 edgeweave repo；`board-bringup` 技能的規矩 |
+| **node_core** | 可攜核心：用 BorrowLink 的 bl_driver 收發，做認證、能力宣告、RPC 協定面（`sys.firmware`、`sys.log` 的編解碼）、display.scene、睡眠循環 | 認識 Molt：不 include Molt 標頭、不用 `ota::`／`molt_`／`remote_log::`；環形緩衝、檔案寫入等實作不放這裡；自己定義線格式 | 在 edgeweave repo；契約只在 `contract/capabilities.toml` |
+| **Hub／CLI** | 能力池、RPC 路由、權限、版本比對與韌體推送的**語意**（哪塊板子收哪個映像、chunk 多大、逾時、續傳、log 的游標）、`bin/weave` | 把語意塞進 BorrowLink 或 Molt | 在 edgeweave repo |
+
+**判斷規則：新功能的通用部分進對應的外部函式庫，edgeweave 專屬的語意留在 edgeweave。** 做一個新功能時依序問：
+1. 它的演算法、狀態與 ESP-IDF 呼叫，換一個專案也用得上嗎？是 → 寫進 **Molt**（裝置端）。
+2. 它是傳輸或編解碼的通用能力（換一種上層協定也要）嗎？是 → 寫進 **BorrowLink**（上游 repo、改 `docs/PROTOCOL.md`、附 golden vector）。
+3. 它的名字、欄位、序號、版本比對、哪塊板子要什麼，是 edgeweave 才有的意思嗎？是 → 留在 edgeweave：契約寫在 `contract/capabilities.toml`，協定面在 node_core，Hub 端語意在 `hub/`。node_core 需要通用部分時，只在 `node_platform` 加一個 hook（型別用 node_core 自己的，不引入外部函式庫）。
+4. 兼容層加一行 hook ↔ Molt API 的對應；板子層不動。
+
+遠端 log 照這個分法：環形緩衝、序號、溢位、色碼清理、`esp_log_set_vprintf` 掛勾在 Molt；`sys.log.tail` 的 RPC 編解碼在 node_core；游標與 `weave device log` 在 Hub／CLI；`log_tail` hook 對 `remote_log::read` 在兼容層；板子只在 `app_main` 最前面呼叫 `ew_compat_init()`。OTA 也一樣：寫槽與驗證全在 Molt 的 `ota::Session`／`ota::PushUpdate`，chunk 大小與續傳在 Hub，兼容層轉接，板子的差異只有 `partitions.csv`。BLE 上傳大映像沒有動 BorrowLink：chunk 切多大是語意層的選擇（依對方 HELLO 的 max_rx 決定），frame 切分本來就是 BorrowLink session 的事。
+
+這些規則由 `tests/test_firmware_layers.py` 用原始碼守衛釘住（板子層與兼容層不准出現 `esp_ota_*`、Molt 與 BorrowLink 的原始碼不准出現 edgeweave／node_core／weave／Hub／能力名稱、node_core 不准出現 Molt、本節必須存在）；守衛失敗代表有人把東西放錯層，不是守衛太嚴。已知的歷史例外：BorrowLink 的 `docs/`、`examples/`、`tests/interop` 本來就提到 EdgeWeave（它們是示範與互通測試，不是函式庫本體），守衛只掃函式庫本體（`include/`、`src/`、`profiles/`、`adapters/`）。
 
 ## 5. Mosaico 的每一項，對到我們怎麼做
 
@@ -206,7 +263,7 @@ scene/        場景型別、validator、渲染器（C，裝置與模擬器共�
 runtime/      weave-rt：Lua VM＋weave API（Linux 版先做，之後 ESP-IDF 元件、wasm）
 sim/          模擬節點（由 boards/*.toml 產生假板子）
 boards/       板子描述：晶片、提供哪些能力、規格、來源
-firmware/     節點韌體（ESP-IDF，P3 起）
+firmware/     節點韌體（ESP-IDF，P3 起）；分層見 4.6：板子層 firmware/idf/<板子>、兼容層 firmware/idf/common/ew_compat、可攜核心 firmware/node_core
 apps/         vibe 出來的 app
 bin/weave     唯一的操作入口（人和 agent 都用它）
 ```
