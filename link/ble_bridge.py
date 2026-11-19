@@ -181,13 +181,22 @@ class Relay:
     下一輪節點又從同一條 link 說 HELLO。所以 Hub 斷了只把 socket 丟掉，
     下一筆 GATT 來時再連（connect_hub 是可以換掉的工廠，測試用 socketpair）。"""
 
-    def __init__(self, connect_hub, write_gatt, binding=None, log=print):
+    # Hub 連不上時的退避（秒）：第一次失敗等 1 秒，之後加倍，最多 8 秒。
+    # 退避期間進來的 GATT frame 直接丟掉（節點下一輪會重來），不去敲一個正在重啟的 Hub。
+    HUB_BACKOFF_START = 1.0
+    HUB_BACKOFF_MAX = 8.0
+
+    def __init__(self, connect_hub, write_gatt, binding=None, log=print, clock=time.monotonic):
         self.connect_hub = connect_hub
         self.write_gatt = write_gatt          # (channel, frame) -> None
         self.binding = binding or BondBinding()
         self.log = log
+        self.clock = clock
         self.sock = None
         self.buf = bytearray()
+        self.retry_at = 0.0                   # 在這個時間點之前不重連 Hub
+        self.backoff = self.HUB_BACKOFF_START
+        self.dropped = 0                      # 連不上 Hub 期間丟掉的 frame 數
 
     def check_bond(self, frame):
         """只用在 GATT 進來的框（bonded peripheral 說的話）。"""
@@ -199,20 +208,52 @@ class Relay:
             raise FatalBridgeError("同一個 bond 上出現不同的 node_id（舊 %s，新 %s）：拒絕，可能是裝置被換掉了" % (
                 self.binding.node_id, nid))
 
+    def _connect(self):
+        """連 Hub。連不上（Hub 重啟中）回 False：GATT 不動，退避後下一筆 frame 再試。"""
+        now = self.clock()
+        if now < self.retry_at:
+            return False
+        try:
+            self.sock = self.connect_hub()
+        except OSError as e:
+            self.sock = None
+            self.retry_at = now + self.backoff
+            self.log("Hub 連不上（%s）；GATT 留著，%d 秒後再試，這一輪的 frame 丟掉（節點下一輪會重來）。" % (
+                e.__class__.__name__, int(self.backoff)))
+            self.backoff = min(self.HUB_BACKOFF_MAX, self.backoff * 2)
+            return False
+        self.buf = bytearray()
+        self.retry_at = 0.0
+        self.backoff = self.HUB_BACKOFF_START
+        if self.dropped:
+            self.log("Hub 回來了；斷線期間丟掉 %d 個 frame。" % self.dropped)
+            self.dropped = 0
+        return True
+
     def from_gatt(self, uuid, value):
+        """回 True＝已送進 Hub；False＝Hub 連不上，這個 frame 丟掉了。"""
         self.check_bond(value)
         if self.sock is None:
-            self.sock = self.connect_hub()
-            self.buf = bytearray()
+            if not self._connect():
+                self.dropped += 1
+                return False
             self.log("兩邊都通了（GATT＋Hub），開始轉框。")
         try:
             self.sock.sendall(gatt_to_stream(uuid, value))
         except OSError:
             # Hub 剛好在這時關了這輪的連線（RST／broken pipe）：重連一次再送，GATT 不受影響
             self.drop_hub()
-            self.sock = self.connect_hub()
+            if not self._connect():
+                self.dropped += 1
+                return False
             self.log("Hub 連線剛斷，重連後再送。")
-            self.sock.sendall(gatt_to_stream(uuid, value))
+            try:
+                self.sock.sendall(gatt_to_stream(uuid, value))
+            except OSError:
+                self.drop_hub()
+                self.dropped += 1
+                return False
+        return True
 
     def from_hub(self):
         """Hub socket 可讀時呼叫。回 False＝Hub 斷了（socket 已關，GATT 照舊）。"""

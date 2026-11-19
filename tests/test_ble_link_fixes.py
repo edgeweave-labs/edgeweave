@@ -7,6 +7,7 @@
 5. 韌體 bond 只在 RAM（NVS_PERSIST 沒開），每次醒來就掉；而且 defaults 改了，build 目錄裡舊的 sdkconfig 照樣蓋過去。
 6. NOTIFY_TX 回呼拿 g_lock：indicate 在呼叫者 task 裡同步發 NOTIFY_TX，FreeRTOS mutex 不可重入 → 自己鎖死。
 7. 斷線後不重開廣播，待命中的板子再也連不上。
+8. Hub 重啟的那幾秒，Relay 懶連線拿到 ConnectionRefusedError，整個 bridge 行程掛掉（GATT 也跟著斷）。
 """
 import re
 import shutil
@@ -95,6 +96,75 @@ class RelayHubLifecycle(unittest.TestCase):
         r.from_gatt(bb.CONTROL_UUID.lower(), hello(1))
         with self.assertRaises(bb.FatalBridgeError):
             r.from_gatt(bb.CONTROL_UUID.lower(), hello(2))
+
+
+class RelayHubDown(unittest.TestCase):
+    """Hub 重啟期間：保留 GATT、丟這一輪的 frame、退避後重試（舊行為是 ConnectionRefusedError 往外丟）。"""
+
+    def setUp(self):
+        self.now = 100.0
+        self.hub_up = False
+        self.attempts = 0
+        self.pairs = []
+        self.logs = []
+        self.r = bb.Relay(self.factory, lambda ch, fr: None, log=self.logs.append, clock=lambda: self.now)
+
+    def tearDown(self):
+        for a, b in self.pairs:
+            a.close()
+            b.close()
+
+    def factory(self):
+        self.attempts += 1
+        if not self.hub_up:
+            raise ConnectionRefusedError(111, "Connection refused")
+        a, b = socket.socketpair()
+        self.pairs.append((a, b))
+        return a
+
+    def send(self):
+        return self.r.from_gatt(bb.CONTROL_UUID.lower(), hello(1))
+
+    def test_refused_hub_does_not_raise_and_drops_the_frame(self):
+        self.assertFalse(self.send())              # 舊行為：ConnectionRefusedError 直接丟出來
+        self.assertIsNone(self.r.sock)
+        self.assertEqual(self.r.dropped, 1)
+
+    def test_backoff_then_retry_and_recover(self):
+        self.assertFalse(self.send())
+        self.assertEqual(self.attempts, 1)
+        self.assertFalse(self.send())              # 退避期間：不去敲 Hub
+        self.assertEqual(self.attempts, 1)
+        self.hub_up = True
+        self.now += 0.5
+        self.assertFalse(self.send())              # 還沒到時間，即使 Hub 已經回來
+        self.assertEqual(self.attempts, 1)
+        self.now += 1.0
+        self.assertTrue(self.send())               # 退避過了：連上、送出
+        self.assertEqual(self.attempts, 2)
+        self.assertTrue(self.pairs[0][1].recv(4096))
+        self.assertTrue(any("丟掉 3 個" in m for m in self.logs))
+
+    def test_backoff_grows_and_is_capped(self):
+        waits = []
+        for _ in range(6):
+            self.send()
+            waits.append(self.r.retry_at - self.now)
+            self.now = self.r.retry_at
+        self.assertEqual(waits, [1.0, 2.0, 4.0, 8.0, 8.0, 8.0])
+
+    def test_gatt_stays_up_bond_still_checked(self):
+        self.send()
+        with self.assertRaises(bb.FatalBridgeError):   # Hub 掛著也照樣守 bond
+            self.r.from_gatt(bb.CONTROL_UUID.lower(), hello(2))
+
+    def test_reconnect_after_send_failure_refused_drops_instead_of_raising(self):
+        self.hub_up = True
+        self.assertTrue(self.send())
+        self.pairs[0][1].close()                   # Hub 掛了：下一次 sendall 先壞
+        self.hub_up = False
+        self.assertFalse(self.send())
+        self.assertIsNone(self.r.sock)
 
 
 class HubTarget(unittest.TestCase):
