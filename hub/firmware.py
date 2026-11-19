@@ -1,6 +1,8 @@
 """韌體 OTA 的 Hub 端（B）：公告最新版、節點醒來時比對、經 BorrowLink session 分塊推送、回報進度。
 
-公告放在 <state-dir>/firmware/latest.json（由 `weave device ota publish` 寫入），映像本體也在同目錄。
+公告放在 <state-dir>/firmware/latest-<板子 id>.json（由 `weave device ota publish` 寫入，一種板子一份；映像本體也在同目錄）。
+節點只會收到「自己那種板子」的公告：宣告裡的 board 要和公告的 board 一樣。沒有 board 欄位的舊版 latest.json 一律不推（不知道它是哪種板子的映像，
+推錯板子比不更新糟）。
 節點每次完成宣告（node_up）就檢查一次：它宣告了 sys.firmware 且方法齊全、版本和公告不同 → 在同一個
 醒著的連線裡 begin → chunk×N → finish；節點驗 sha256 後自己切槽重開機。進度寫
 ota-status-<節點名>.json（state／received／total／from／to），trace 也留事件。
@@ -19,8 +21,11 @@ from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
 
-CHUNK = 8192
-RPC_TIMEOUT = 30.0
+CHUNK_MAX = 8192
+CHUNK_MIN = 1024
+FRAMES_PER_CHUNK = 8
+RPC_TIMEOUT = 60.0          # 不小於 hub.KIND_RPC_TIMEOUT["sys.firmware"]：Hub 那邊先逾時，這邊才讀得到原因
+MAX_RETRIES = 3
 
 
 class _Caller(Endpoint):
@@ -65,21 +70,52 @@ class _Caller(Endpoint):
         return rep.get("result") or {}
 
 
-def read_latest(firmware_dir):
-    """公告檔。沒有或壞掉回傳 None（不推送）。"""
-    p = Path(firmware_dir) / "latest.json"
+def chunk_for(peer_max_rx, frames=FRAMES_PER_CHUNK):
+    """依對方的 frame 上限決定一塊多大（見模組說明）。不知道對方的上限就用最小的。"""
+    if not isinstance(peer_max_rx, int) or peer_max_rx <= 16:
+        return CHUNK_MIN
+    n = frames * (peer_max_rx - 16)
+    return max(CHUNK_MIN, min(CHUNK_MAX, n // 256 * 256))
+
+
+def latest_name(board):
+    return "latest-%s.json" % board
+
+
+def _is_timeout(e):
+    """Hub 的 RPC 逾時（"timeout: …"）或 _Caller 自己等不到（"…沒有回覆"）。"""
+    m = str(e)
+    return m.startswith("timeout") or "沒有回覆" in m
+
+
+def read_latest(firmware_dir, board):
+    """這種板子的公告檔（latest-<board>.json）。沒有、壞掉、或裡面的 board 對不上都回傳 None（不推送）。"""
+    p = Path(firmware_dir) / latest_name(board)
     try:
         d = json.loads(p.read_text())
         img = Path(firmware_dir) / d["file"]
-        if img.exists() and img.stat().st_size == d["size"]:
+        if d.get("board") == board and img.exists() and img.stat().st_size == d["size"]:
             return d
     except (OSError, ValueError, KeyError):
         pass
     return None
 
 
+def has_unscoped_latest(firmware_dir):
+    """舊版 latest.json（沒有 board 欄位）還在：提醒操作的人重新公告，但絕不推。"""
+    try:
+        d = json.loads((Path(firmware_dir) / "latest.json").read_text())
+        return isinstance(d, dict) and not d.get("board")
+    except (OSError, ValueError):
+        return False
+
+
 class FirmwareManager:
-    def __init__(self, hub, firmware_dir):
+    def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES):
+        """chunk：固定的一塊大小（None＝依連線決定，見 chunk_for）。rpc_timeout：每個 begin／chunk／finish 等多久。"""
+        self.chunk = chunk
+        self.rpc_timeout = rpc_timeout
+        self.max_retries = max_retries
         self.hub = hub
         self.dir = Path(firmware_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -113,8 +149,11 @@ class FirmwareManager:
         decl = next((d for d in rec.caps if d["kind"] == "sys.firmware"), None)
         if decl is None or not {"status", "begin", "chunk", "finish"} <= set(decl["methods"]):
             return                      # 沒有完整 OTA 方法（例如模擬節點只有 status）：不推
-        latest = read_latest(self.dir)
+        latest = read_latest(self.dir, rec.board)
         if latest is None:
+            if has_unscoped_latest(self.dir):
+                self._status(name, state="skipped", error="latest.json 沒有 board 欄位，不知道是哪種板子的映像，沒有推送；"
+                             "用 `weave device ota publish --board …` 重新公告")
             return
         self.busy.add(node_id)
         cap = decl["id"]
@@ -133,21 +172,36 @@ class FirmwareManager:
                 return
             self._status(name, state="downloading", received=0, total=len(data),
                          **{"from": cur, "to": latest["version"]})
+            t = self.rpc_timeout
             r = await self.caller.call(node_id, cap, "begin",
-                                       {"version": latest["version"], "size": len(data), "sha256": latest["sha256"]})
+                                       {"version": latest["version"], "size": len(data), "sha256": latest["sha256"]},
+                                       timeout=t)
             if not r.get("ok"):
                 raise RuntimeError(r.get("error") or "begin 被拒絕")
-            off = 0
+            chunk = self.chunk or chunk_for(getattr(getattr(rec.ep, "session", None), "peer_max_rx", None))
+            off, retries, last_status = 0, 0, -1
             while off < len(data):
-                part = data[off:off + CHUNK]
-                r = await self.caller.call(node_id, cap, "chunk", {"offset": off, "data": part})
+                part = data[off:off + chunk]
+                try:
+                    r = await self.caller.call(node_id, cap, "chunk", {"offset": off, "data": part}, timeout=t)
+                except RuntimeError as e:
+                    if not _is_timeout(e) or retries >= self.max_retries:
+                        raise
+                    retries += 1            # 回覆可能掉了：同一塊再送，節點若已經收過會用 received 告訴我們它在哪
+                    continue
                 if not r.get("ok"):
+                    got = r.get("received")
+                    if isinstance(got, int) and 0 <= got <= len(data) and got != off and retries < self.max_retries:
+                        retries += 1
+                        off = got           # 節點說它真正收到哪：從那裡接
+                        continue
                     raise RuntimeError(r.get("error") or "chunk 被拒絕")
                 off += len(part)
-                if off % (CHUNK * 16) < CHUNK or off == len(data):
+                if off - last_status >= chunk * 16 or off == len(data):
+                    last_status = off
                     self._status(name, state="downloading", received=off, total=len(data),
                                  **{"from": cur, "to": latest["version"]})
-            r = await self.caller.call(node_id, cap, "finish", {})
+            r = await self.caller.call(node_id, cap, "finish", {}, timeout=t)
             if not r.get("ok"):
                 raise RuntimeError(r.get("error") or "finish 被拒絕")
             self._status(name, state="rebooting", received=off, total=len(data),

@@ -620,10 +620,21 @@ def state_dir_for(arg=None):
     return Path.home() / ".local" / "state" / "edgeweave"
 
 
+def project_name_for(key):
+    """板子的 IDF 專案名（firmware/idf/<key>/CMakeLists.txt 的 project(...)）；映像的 esp_app_desc 會帶這個名字。"""
+    text = (ROOT / BOARDS[key]["project"] / "CMakeLists.txt").read_text()
+    m = re.search(r"^project\(([A-Za-z0-9_]+)\)", text, re.M)
+    if not m:
+        raise DeviceError("找不到 %s 的 project() 名稱" % BOARDS[key]["project"])
+    return m.group(1)
+
+
 def ota_publish(image, version, state_dir, key="epd154g"):
-    """把映像公告到 <state>/firmware/latest.json。預設映像取最近一次真值建置；假值建置拒絕公告。"""
+    """把映像公告到 <state>/firmware/latest-<board id>.json（一種板子一份）。預設映像取最近一次真值建置；假值建置拒絕公告。
+    映像的 IDF 專案名要和這塊板子的專案相符，否則拒絕（不把 A 板的映像公告成 B 板的）。"""
+    from hub.molt_release import MoltReleaseError, app_image_info, write_latest
+    key, info = board_info(key)
     sd = state_dir_for(state_dir)
-    fwdir = sd / "firmware"
     if image is None or version is None:
         bi_path = build_dir(key) / "build-info.json"
         if not bi_path.exists():
@@ -639,29 +650,121 @@ def ota_publish(image, version, state_dir, key="epd154g"):
             image = str(apps[0])
     if not version:
         raise DeviceError("不知道版本：用 --version 或先建置")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version):
+        raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
     src = Path(image)
     if not src.exists():
         raise DeviceError("映像不存在：%s" % src)
     data = src.read_bytes()
-    fwdir.mkdir(parents=True, exist_ok=True)
-    dst = fwdir / ("%s.bin" % version)
-    dst.write_bytes(data)
-    meta = {"version": version, "file": dst.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "published_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    (fwdir / "latest.json").write_text(json.dumps(meta, indent=1))
+    try:
+        got, built = app_image_info(data)
+    except MoltReleaseError as e:
+        raise DeviceError("%s：%s" % (src, e)) from None
+    want = project_name_for(key)
+    if got != want:
+        raise DeviceError("映像是專案「%s」，板子 %s 要的是「%s」：不公告" % (got, key, want))
+    meta = write_latest(sd / "firmware", version, data, info["board"])
+    meta["project"] = got
     return meta
 
 
 def ota_status(state_dir):
     sd = state_dir_for(state_dir)
     fwdir = sd / "firmware"
-    out = {"firmware_dir": str(fwdir), "latest": None, "nodes": []}
-    p = fwdir / "latest.json"
-    if p.exists():
-        out["latest"] = json.loads(p.read_text())
+    out = {"firmware_dir": str(fwdir), "latest": [], "legacy_unscoped": None, "nodes": []}
+    for p in sorted(fwdir.glob("latest-*.json")) if fwdir.exists() else []:
+        out["latest"].append(json.loads(p.read_text()))
+    legacy = fwdir / "latest.json"
+    if legacy.exists():
+        d = json.loads(legacy.read_text())
+        if not d.get("board"):
+            out["legacy_unscoped"] = d
     for f in sorted(fwdir.glob("ota-status-*.json")) if fwdir.exists() else []:
         out["nodes"].append(json.loads(f.read_text()))
     return out
+
+
+# ---------------------------------------------------------------- 遠端 log（sys.log）
+
+LOG_MAX_LINES = 40          # 和契約 sys.log.tail、node_core 的上限一樣
+
+
+class LogCursor:
+    """讀遠端 log 的游標邏輯（純函式風格，沒有網路）：每次回覆進來，決定要印哪些行、要提醒什麼、下次帶什麼。
+    節點的 sys.log 是 RAM 環形緩衝：after＝上次最後一行的序號、epoch＝緩衝的身分（重開機會換）。"""
+
+    def __init__(self, tail=LOG_MAX_LINES, from_start=False):
+        self.after = 0 if from_start else -1      # -1：先取最後 tail 行
+        self.epoch = 0
+        self.tail = max(1, min(int(tail), LOG_MAX_LINES))
+        self.seen = False
+
+    def args(self):
+        return {"after": self.after, "epoch": self.epoch, "lines": self.tail if self.after < 0 else LOG_MAX_LINES}
+
+    def feed(self, reply):
+        """回 (要印的文字行, 提醒, 這次的緩衝還有沒有更新的行)。"""
+        notes = []
+        if reply.get("reset") and self.seen:
+            notes.append("節點重開機了（log 緩衝換新，序號從頭來）：從頭讀")
+        if reply.get("dropped"):
+            notes.append("漏了 %d 行：讀得比節點寫得慢，被環形緩衝擠掉了" % reply["dropped"])
+        out = [l["text"] for l in reply.get("lines", [])]
+        self.after = reply["next"]
+        self.epoch = reply["epoch"]
+        self.seen = True
+        return out, notes, bool(reply.get("more"))
+
+
+def _log_cap(node):
+    caps = [x for x in node.get("caps", []) if x["kind"] == "sys.log"]
+    if not caps:
+        raise DeviceError("節點 %s 沒有 sys.log 能力（韌體太舊：先把這版韌體用 USB 燒上去一次，之後才能遠端讀 log）" % node["name"])
+    return caps[0]["id"]
+
+
+async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, note, stop=None):
+    """經 Hub 讀節點的 sys.log（不碰序列埠）。節點要醒著：深睡中 Hub 回 offline。
+    follow：一直讀到被中斷；節點離線時只提醒一次、之後安靜地等它醒來。回傳印了幾行。"""
+    import asyncio
+    from cli import hubfile
+    from hub.client import RpcError
+    info = hubfile.read(hub_file)
+    c = await hubfile.tool_client(info)
+    cur = LogCursor(tail, from_start)
+    printed, waiting = 0, False
+    try:
+        while True:
+            node = c.find_node(node_ref)
+            try:
+                if node is None:
+                    raise RpcError("offline: 能力池裡沒有節點 %s" % node_ref)
+                reply = await c.rpc(node["node_id"], _log_cap(node), "tail", cur.args(), timeout=15.0)
+            except RpcError as e:
+                if not str(e).startswith(("offline", "timeout")) or not follow:
+                    raise DeviceError("讀不到 %s 的 log：%s（節點深睡時讀不到，醒著才行；插 USB 時用 `weave device wake` 叫它）" % (node_ref, e)) from None
+                if not waiting:
+                    note("節點 %s 現在離線（深睡中？），醒來我就接著讀" % node_ref)
+                    waiting = True
+                await asyncio.sleep(interval)
+                continue
+            if waiting:
+                note("節點回來了")
+                waiting = False
+            lines, notes, more = cur.feed(reply)
+            for n in notes:
+                note(n)
+            for t in lines:
+                out(t)
+            printed += len(lines)
+            if stop is not None and stop(printed):
+                return printed
+            if not follow and not (from_start and more):
+                return printed
+            if not more:
+                await asyncio.sleep(interval)
+    finally:
+        await c.close()
 
 
 # ---------------------------------------------------------------- CLI
@@ -689,6 +792,7 @@ def add_parser(sub):
     os_ = q.add_subparsers(dest="ota_cmd", required=True)
     qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
+    qq.add_argument("--board", default="epd154g", help="映像是哪種板子的（epd154g、lcd349）：Hub 只推給同一種板子的節點，映像的專案名也要相符")
     qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
     qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
     qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
@@ -699,6 +803,13 @@ def add_parser(sub):
     qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
     qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
+    q = mk("log", "經 Hub 讀節點的遠端 log（sys.log：裝置 RAM 環形緩衝，不碰序列埠；節點要醒著）")
+    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
+    q.add_argument("--follow", "-f", action="store_true", help="一直讀下去（Ctrl-C 結束）；節點睡著就等它醒")
+    q.add_argument("--lines", "-n", type=int, default=LOG_MAX_LINES, help="先印最後幾行（預設與上限都是 %d）" % LOG_MAX_LINES)
+    q.add_argument("--all", action="store_true", help="從緩衝裡最舊的一行讀起（讀到沒有更新的為止）")
+    q.add_argument("--interval", type=float, default=1.5, help="--follow 時多久問一次（秒）")
+    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
     mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
     mk("ports", "列出序列埠（不開啟）")
     for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
@@ -724,23 +835,47 @@ def run(a):
             rep.data.update(r)
             rep.say("節點 %s 已醒來上線：node_id 0x%016x，boot_id %s" % (r["node"], r["node_id"], r["boot_id"]))
             return rep.finish()
+        if a.dev_cmd == "log":
+            import asyncio
+            import sys as _sys
+
+            def out(t):
+                print(t, flush=True)
+
+            def note(t):
+                print("# " + t, file=_sys.stderr, flush=True)
+            try:
+                n = asyncio.run(read_log(hub_file_for(a.hub_file), a.node, a.follow, a.lines, a.all, a.interval, out, note))
+            except KeyboardInterrupt:
+                return 0
+            except Exception as e:  # noqa: BLE001 NoHub 之類
+                if isinstance(e, DeviceError):
+                    raise
+                raise DeviceError(str(e)) from None
+            if not a.follow:
+                note("%d 行" % n)
+            return 0
         if a.dev_cmd == "ota":
             if a.ota_cmd == "publish":
                 if a.from_github:
                     from hub.molt_release import publish_from_github
-                    r = publish_from_github(a.from_github, a.state_dir, tag=a.tag,
-                                            asset_suffix=a.asset_suffix)
+                    bkey, binfo = board_info(a.board)
+                    r = publish_from_github(a.from_github, a.state_dir, binfo["board"], tag=a.tag,
+                                            asset_suffix=a.asset_suffix, project=project_name_for(bkey))
                 else:
-                    r = ota_publish(a.image, a.version, a.state_dir)
+                    r = ota_publish(a.image, a.version, a.state_dir, a.board)
                 rep.data.update(r)
-                rep.say("已公告韌體 %s（%d bytes，sha256 %s…）：節點下次醒來自動檢查更新" % (r["version"], r["size"], r["sha256"][:16]))
+                rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：該板子的節點下次醒來（連上 Hub 宣告後）自動檢查更新" % (
+                    r["version"], r["board"], r["size"], r["sha256"][:16]))
             else:
                 r = ota_status(a.state_dir)
                 rep.data.update(r)
-                if r["latest"]:
-                    rep.say("公告版：%s（%d bytes）" % (r["latest"]["version"], r["latest"]["size"]))
-                else:
+                for l in r["latest"]:
+                    rep.say("公告版（%s）：%s（%d bytes）" % (l.get("board"), l["version"], l["size"]))
+                if not r["latest"]:
                     rep.say("還沒有公告任何韌體版")
+                if r["legacy_unscoped"]:
+                    rep.say("注意：還有舊版 latest.json（沒有 board 欄位），Hub 不會推它；用 `weave device ota publish --board …` 重新公告")
                 for n in r["nodes"]:
                     rep.say("  %s：%s %s→%s（%s/%s）%s" % (n.get("node"), n.get("state"), n.get("from"), n.get("to"),
                                                              n.get("received"), n.get("total"), n.get("error", "")))

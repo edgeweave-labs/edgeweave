@@ -95,21 +95,39 @@ def pick_asset(release, suffix=".bin"):
     raise MoltReleaseError("release %s 沒有尾綴 %s 的映像" % (release.get("tag"), suffix))
 
 
-def write_latest(fwdir, version, data):
-    """寫 latest.json＋映像檔（和 `weave device ota publish` 同一格式）。"""
+def app_image_info(data):
+    """從 ESP-IDF 應用映像的 esp_app_desc_t 讀出 (專案名, 版本)；不是應用映像就丟 MoltReleaseError。
+    位移和 Molt 的 ota_image.hpp 一樣（實際建出來的映像量過）：0xE9 在 0、描述符魔術字 0xABCD5432 在 32、版本在 48、專案名在 80。"""
+    if len(data) < 112 or data[0] != 0xE9:
+        raise MoltReleaseError("這不是 ESP 應用映像（開頭不是 0xE9 或太短）")
+    if data[32:36] != bytes((0x32, 0x54, 0xCD, 0xAB)):
+        raise MoltReleaseError("映像沒有 IDF 應用描述符（可能是 bootloader、分區表或整顆 flash 的備份）")
+    def text(b):
+        return b.split(b"\0", 1)[0].decode("ascii", "replace")
+    return text(data[80:112]), text(data[48:80])
+
+
+def latest_name(board):
+    return "latest-%s.json" % board
+
+
+def write_latest(fwdir, version, data, board):
+    """寫 latest-<board>.json＋映像檔（和 `weave device ota publish` 同一格式）。
+    board 是板子 id（boards/*.toml 的 id）：Hub 只把這份推給宣告同一個 board 的節點。"""
     fwdir = Path(fwdir)
     fwdir.mkdir(parents=True, exist_ok=True)
-    dst = fwdir / ("%s.bin" % version)
+    dst = fwdir / ("%s-%s.bin" % (board, version))
     dst.write_bytes(data)
-    meta = {"version": version, "file": dst.name, "size": len(data),
+    meta = {"board": board, "version": version, "file": dst.name, "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "published_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    (fwdir / "latest.json").write_text(json.dumps(meta, indent=1))
+    (fwdir / latest_name(board)).write_text(json.dumps(meta, indent=1))
     return meta
 
 
-def publish_from_github(owner_repo, state_dir, tag=None, asset_suffix=".bin", runner=None):
-    """從 GitHub release 發布：抓 release→下載映像→寫 latest.json。回傳 meta。"""
+def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".bin", runner=None, project=None):
+    """從 GitHub release 發布：抓 release→下載映像→寫 latest-<board>.json。回傳 meta。
+    project 給了就檢查映像的 IDF 專案名要相符（不符不公告：下載到別種板子的映像）。"""
     release = fetch_release(owner_repo, tag, runner)
     asset = pick_asset(release, asset_suffix)
     if runner is not None:
@@ -131,7 +149,11 @@ def publish_from_github(owner_repo, state_dir, tag=None, asset_suffix=".bin", ru
             data = got[0].read_bytes()
     if asset["size"] and len(data) != asset["size"]:
         raise MoltReleaseError("映像大小 %d 和 release 記載 %d 對不上" % (len(data), asset["size"]))
-    return write_latest(Path(state_dir) / "firmware", release["tag"], data)
+    if project is not None:
+        got, _ver = app_image_info(data)
+        if got != project:
+            raise MoltReleaseError("映像是專案「%s」，這塊板子要的是「%s」：不公告" % (got, project))
+    return write_latest(Path(state_dir) / "firmware", release["tag"], data, board)
 
 
 def should_update(running_version, latest_version):

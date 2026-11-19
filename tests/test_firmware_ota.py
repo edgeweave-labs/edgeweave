@@ -14,7 +14,7 @@ from pathlib import Path
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from tests.support_aiq import TOKEN
-from tests.support_fw import FwNode
+from tests.support_fw import EPD_BOARD, FwNode, LCD349_BOARD, fake_app_image, publish_latest
 
 
 def run(coro):
@@ -29,13 +29,7 @@ async def read_event(node, timeout=30.0):
 
 
 def publish(fwdir, data, version="v2", sha=None):
-    fwdir = Path(fwdir)
-    fwdir.mkdir(parents=True, exist_ok=True)
-    (fwdir / ("%s.bin" % version)).write_bytes(data)
-    meta = {"version": version, "file": "%s.bin" % version, "size": len(data),
-            "sha256": sha or hashlib.sha256(data).hexdigest()}
-    (fwdir / "latest.json").write_text(json.dumps(meta))
-    return meta
+    return publish_latest(fwdir, data, version, sha=sha)
 
 
 class OtaHost(unittest.TestCase):
@@ -157,16 +151,290 @@ class FirmwareRestart(unittest.TestCase):
         run(go())
 
 
+class BoardScoping(unittest.TestCase):
+    """公告是一種板子一份：只有宣告同一個 board 的節點會被推。推錯板子的映像會寫進槽、開不起來（只能靠回滾）。"""
+
+    def run_node(self, td, name, binary=None, **kw):
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            FirmwareManager(hub, Path(td) / "fw")
+            node = FwNode(name, hub.port, deep=True, wait_ms=3000, extra=("--fw-version", "v1"),
+                          **({"binary": binary} if binary else {}))
+            await node.start()
+            try:
+                ev = await read_event(node)
+                ota = Path(node.state_dir) / "ota.bin"
+                return ev, (ota.read_bytes() if ota.exists() else None)       # close() 會把節點的暫存目錄清掉，先讀
+            finally:
+                await node.close()
+                await hub.stop()
+        return run(go())
+
+    def test_another_boards_announcement_is_not_pushed(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            publish_latest(Path(td) / "fw", fake_app_image("edgeweave_lcd349", "v2"), "v2", board=LCD349_BOARD)
+            ev, written = self.run_node(td, "scope1")               # 這個節點是電子紙板
+            self.assertEqual(ev["event"], "cycle", ev)              # 沒被推：照常睡回去
+            self.assertIsNone(written)
+            self.assertFalse((Path(td) / "fw" / "ota-status-scope1.json").exists())
+
+    def test_matching_board_is_pushed(self):
+        from tests.support import build
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            data = fake_app_image("edgeweave_lcd349", "v2", 30000)
+            publish_latest(Path(td) / "fw", data, "v2", board=LCD349_BOARD)
+            ev, written = self.run_node(td, "scope2", binary=build("build/fw/edgeweave-node-host-349"))
+            self.assertEqual(ev["event"], "restart", ev)
+            self.assertEqual(written, data)
+
+    def test_legacy_latest_json_without_board_is_never_pushed(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fw = Path(td) / "fw"
+            data = fake_app_image("edgeweave_epd154g", "v2")
+            fw.mkdir(parents=True)
+            (fw / "v2.bin").write_bytes(data)
+            (fw / "latest.json").write_text(json.dumps({"version": "v2", "file": "v2.bin", "size": len(data),
+                                                        "sha256": hashlib.sha256(data).hexdigest()}))
+            ev, written = self.run_node(td, "scope3")
+            self.assertEqual(ev["event"], "cycle", ev)
+            self.assertIsNone(written)
+            st = json.loads((fw / "ota-status-scope3.json").read_text())
+            self.assertEqual(st["state"], "skipped")
+            self.assertIn("board", st["error"])
+
+    def test_announcement_whose_board_field_disagrees_with_its_file_name_is_ignored(self):
+        from hub.firmware import read_latest
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            meta = publish_latest(Path(td), fake_app_image(), "v2", board=EPD_BOARD)
+            (Path(td) / ("latest-%s.json" % LCD349_BOARD)).write_text(json.dumps(meta))      # epd 的內容放在 lcd349 的檔名下
+            self.assertIsNone(read_latest(td, LCD349_BOARD))
+            self.assertIsNotNone(read_latest(td, EPD_BOARD))
+
+
+class TransportTuning(unittest.TestCase):
+    def test_chunk_follows_the_peers_frame_size(self):
+        from hub.firmware import CHUNK_MAX, CHUNK_MIN, FRAMES_PER_CHUNK, chunk_for
+        ble = chunk_for(506)                      # ATT_MTU 512 → 每幀 payload 最多 506
+        self.assertEqual(ble, 3840)               # 8 幀（＝節點收幀佇列的深度），取 256 的倍數
+        self.assertEqual(FRAMES_PER_CHUNK, 8)
+        self.assertEqual(chunk_for(1024), 7936)   # Wi-Fi 的節點（NODE_MY_MAX_RX）
+        self.assertEqual(chunk_for(2048), CHUNK_MAX)
+        self.assertEqual(chunk_for(20), CHUNK_MIN)
+        self.assertEqual(chunk_for(None), CHUNK_MIN)
+        self.assertEqual(chunk_for(0), CHUNK_MIN)
+        for m in (17, 100, 244, 506, 1024, 4000):
+            c = chunk_for(m)
+            self.assertTrue(CHUNK_MIN <= c <= CHUNK_MAX and c % 256 == 0, (m, c))
+
+    def test_hub_gives_firmware_rpcs_a_longer_timeout_than_ordinary_ones(self):
+        from hub.firmware import RPC_TIMEOUT
+        from hub.hub import KIND_RPC_TIMEOUT, RPC_TIMEOUT as HUB_DEFAULT
+        self.assertGreater(KIND_RPC_TIMEOUT["sys.firmware"], HUB_DEFAULT)     # 第一塊要等節點抹槽
+        self.assertGreaterEqual(RPC_TIMEOUT, KIND_RPC_TIMEOUT["sys.firmware"])  # 讓 Hub 先逾時，才讀得到原因
+
+    def test_slow_firmware_rpc_survives_where_an_ordinary_one_would_time_out(self):
+        from sim.node import SysFirmware
+
+        async def go(timeouts):
+            hub = Hub(TOKEN, rpc_timeout=0.4, rpc_timeouts=timeouts)
+            await hub.start()
+            caller = __import__("hub.firmware", fromlist=["_Caller"])._Caller(hub)
+            hub.register_app(caller)
+            orig = SysFirmware.m_status
+
+            async def slow(self, args):
+                await asyncio.sleep(1.0)            # 像是第一塊要抹整個槽
+                return orig(self, args)
+            SysFirmware.m_status = slow
+            from sim.node import SimNode
+            n = SimNode(EPD_BOARD_NAME, "slow1", TOKEN)
+            await n.connect("127.0.0.1", hub.port)
+            try:
+                return await caller.call(n.client.node_id, "fw", "status", {}, timeout=5.0)
+            finally:
+                SysFirmware.m_status = orig
+                await n.close()
+                await hub.stop()
+        ok = run(go({"sys.firmware": 5.0}))
+        self.assertEqual(ok["version"], "sim-0")
+        with self.assertRaises(RuntimeError) as cm:
+            run(go({}))
+        self.assertIn("timeout", str(cm.exception))
+
+
+EPD_BOARD_NAME = EPD_BOARD
+
+
+class ResumeAndRetry(unittest.TestCase):
+    """FirmwareManager 對「回覆掉了」與「節點說它收到哪」的反應。用腳本化的假節點回覆，不經網路。"""
+
+    class FakeNode:
+        def __init__(self, total, lose_reply_at=None, mismatch_at=None):
+            self.total, self.received, self.calls = total, 0, []
+            self.lose_reply_at, self.mismatch_at = lose_reply_at, mismatch_at
+            self.fired = set()
+
+        async def call(self, node_id, cap, method, args=None, timeout=None):
+            args = args or {}
+            self.calls.append((method, args.get("offset")))
+            if method == "status":
+                return {"version": "v1", "slot": "ota_0", "pending": False}
+            if method in ("begin", "abort"):
+                return {"ok": True, "received": 0} if method == "begin" else {"ok": True}
+            if method == "finish":
+                return {"ok": self.received == self.total}
+            off, data = args["offset"], args["data"]
+            if off != self.received:
+                return {"ok": False, "error": "bad_ota: chunk offset or length does not match progress", "received": self.received}
+            self.received += len(data)
+            if self.lose_reply_at == off and off not in self.fired:
+                self.fired.add(off)
+                raise RuntimeError("timeout: 節點在 60.0 秒內沒有回覆")      # 節點收了，回覆掉了
+            return {"ok": True, "received": self.received}
+
+    def manager(self, td, fake, data, chunk=1000, board=EPD_BOARD):
+        from types import SimpleNamespace
+        hub = Hub(TOKEN)
+        mgr = FirmwareManager(hub, Path(td) / "fw", chunk=chunk, max_retries=3)
+        mgr.caller = fake
+        nid = 77
+        hub.registry[nid] = SimpleNamespace(
+            ep=SimpleNamespace(session=SimpleNamespace(peer_max_rx=506)), board=board,
+            caps=[{"kind": "sys.firmware", "id": "fw", "methods": ["status", "begin", "chunk", "finish", "abort"]}])
+        publish_latest(Path(td) / "fw", data, "v2", board=board)
+        return hub, mgr, nid
+
+    def test_lost_reply_is_resynced_from_what_the_node_actually_received(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.FakeNode(len(data), lose_reply_at=2000)
+            hub, mgr, nid = self.manager(td, fake, data)
+            run(mgr.maybe_update(nid, "n"))
+            st = json.loads((Path(td) / "fw" / "ota-status-n.json").read_text())
+            self.assertEqual(st["state"], "rebooting", st)
+            self.assertEqual(fake.received, len(data))
+            offsets = [o for m, o in fake.calls if m == "chunk"]
+            self.assertEqual(offsets.count(2000), 2)                 # 同一塊送了兩次，第二次節點說它已經有了
+
+    def test_too_many_retries_gives_up_and_aborts(self):
+        data = fake_app_image(size=5000)
+
+        class Dead(self.FakeNode):
+            async def call(self, node_id, cap, method, args=None, timeout=None):
+                if method == "chunk":
+                    self.calls.append((method, args["offset"]))
+                    raise RuntimeError("timeout: 節點在 60.0 秒內沒有回覆")
+                return await super().call(node_id, cap, method, args, timeout)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = Dead(len(data))
+            hub, mgr, nid = self.manager(td, fake, data)
+            run(mgr.maybe_update(nid, "n"))
+            st = json.loads((Path(td) / "fw" / "ota-status-n.json").read_text())
+            self.assertEqual(st["state"], "failed", st)
+            self.assertEqual(len([1 for m, _ in fake.calls if m == "chunk"]), 4)    # 1 次＋重試 3 次
+            self.assertIn("abort", [m for m, _ in fake.calls])                      # 放棄就叫節點丟掉半份
+
+    def test_a_node_that_rejects_for_a_real_reason_is_not_retried(self):
+        data = fake_app_image(size=3000)
+
+        class Refuses(self.FakeNode):
+            async def call(self, node_id, cap, method, args=None, timeout=None):
+                if method == "chunk":
+                    self.calls.append((method, args["offset"]))
+                    return {"ok": False, "error": "ota_write_failed"}
+                return await super().call(node_id, cap, method, args, timeout)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = Refuses(len(data))
+            hub, mgr, nid = self.manager(td, fake, data)
+            run(mgr.maybe_update(nid, "n"))
+            st = json.loads((Path(td) / "fw" / "ota-status-n.json").read_text())
+            self.assertEqual((st["state"], st["error"]), ("failed", "ota_write_failed"))
+            self.assertEqual(len([1 for m, _ in fake.calls if m == "chunk"]), 1)
+
+    def test_chunk_size_comes_from_the_connection_unless_fixed(self):
+        data = fake_app_image(size=10000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.FakeNode(len(data))
+            hub, mgr, nid = self.manager(td, fake, data, chunk=None)
+            run(mgr.maybe_update(nid, "n"))
+            offsets = [o for m, o in fake.calls if m == "chunk"]
+            self.assertEqual(offsets[:3], [0, 3840, 7680])           # peer_max_rx=506（BLE）→ 3840 一塊
+
+
+class ReceivedOnMismatch(unittest.TestCase):
+    def test_c_node_tells_hub_where_it_really_is_when_an_offset_is_wrong(self):
+        async def go():
+            from hub import ids
+            from hub.firmware import _Caller
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = _Caller(hub)
+            hub.register_app(caller)
+            node = FwNode("mis1", hub.port)
+            await node.start()
+            try:
+                await node.wait_in_pool(hub)
+                nid = ids.node_id_for("mis1")
+                data = fake_app_image(size=4000)
+                r = await caller.call(nid, "fw", "begin", {"version": "v2", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                self.assertTrue(r["ok"])
+                r = await caller.call(nid, "fw", "chunk", {"offset": 0, "data": data[:1000]})
+                self.assertEqual((r["ok"], r["received"]), (True, 1000))
+                r = await caller.call(nid, "fw", "chunk", {"offset": 500, "data": data[500:1500]})    # 重送了舊的一塊
+                self.assertFalse(r["ok"])
+                self.assertEqual(r["received"], 1000)                                              # 節點說它在 1000
+                r = await caller.call(nid, "fw", "chunk", {"offset": r["received"], "data": data[1000:2000]})
+                self.assertEqual((r["ok"], r["received"]), (True, 2000))
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
+
+
 class DeviceOtaCli(unittest.TestCase):
     def test_publish_and_status(self):
         from cli import device
         with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
             img = Path(td) / "app.bin"
-            img.write_bytes(b"\x01\x02" * 100)
-            meta = device.ota_publish(str(img), "v9", td)
-            self.assertEqual(meta["sha256"], hashlib.sha256(b"\x01\x02" * 100).hexdigest())
+            data = fake_app_image("edgeweave_epd154g", "v9", 5000)
+            img.write_bytes(data)
+            meta = device.ota_publish(str(img), "v9", td, "epd154g")
+            self.assertEqual(meta["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(meta["board"], EPD_BOARD)
             st = device.ota_status(td)
-            self.assertEqual(st["latest"]["version"], "v9")
+            self.assertEqual([l["version"] for l in st["latest"]], ["v9"])
+            self.assertEqual(st["latest"][0]["board"], EPD_BOARD)
+
+    def test_publish_is_per_board_so_two_boards_do_not_overwrite_each_other(self):
+        from cli import device
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            for key, project in (("epd154g", "edgeweave_epd154g"), ("lcd349", "edgeweave_lcd349")):
+                img = Path(td) / (key + ".bin")
+                img.write_bytes(fake_app_image(project, "v3", 5000))
+                device.ota_publish(str(img), "v3", td, key)
+            boards = sorted(l["board"] for l in device.ota_status(td)["latest"])
+            self.assertEqual(boards, sorted([EPD_BOARD, LCD349_BOARD]))
+
+    def test_publish_refuses_another_boards_image(self):
+        # 把 lcd349 的映像公告成 epd154g：Hub 之後會推給電子紙，板子寫進去就開不起來（只能靠回滾）。
+        from cli import device
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            img = Path(td) / "app.bin"
+            img.write_bytes(fake_app_image("edgeweave_lcd349", "v3", 5000))
+            with self.assertRaises(device.DeviceError) as cm:
+                device.ota_publish(str(img), "v3", td, "epd154g")
+            self.assertIn("edgeweave_lcd349", str(cm.exception))
+            self.assertFalse((Path(td) / "firmware").exists() and list((Path(td) / "firmware").glob("latest-*.json")))
+
+    def test_publish_refuses_a_file_that_is_not_an_app_image(self):
+        from cli import device
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            img = Path(td) / "app.bin"
+            img.write_bytes(b"\x01\x02" * 100)
+            with self.assertRaises(device.DeviceError):
+                device.ota_publish(str(img), "v9", td, "epd154g")
 
     def test_wake_magic(self):
         from cli import device

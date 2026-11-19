@@ -14,6 +14,34 @@ from tests.support import ROOT, build
 from tests.support_aiq import TOKEN, AiqEnv, EPAPER
 
 HOST_BIN = "build/fw/edgeweave-node-host"
+EPD_BOARD = "waveshare-esp32-s3-epaper-1.54g"            # C 節點（host 版）編的是這塊板子的描述
+LCD349_BOARD = "waveshare-esp32-s3-touch-lcd-3.49"
+
+
+def fake_app_image(project="edgeweave_epd154g", version="v2", size=40000, chip=9):
+    """長得像 ESP-IDF 應用映像的假檔：0xE9 開頭、chip id、0xABCD5432 描述符（版本在 48、專案名在 80）。內容不能燒。"""
+    head = bytearray(112)
+    head[0] = 0xE9
+    head[12] = chip
+    head[32:36] = bytes((0x32, 0x54, 0xCD, 0xAB))
+    head[48:48 + len(version)] = version.encode()
+    head[80:80 + len(project)] = project.encode()
+    body = bytes((i * 7 + 3) % 256 for i in range(max(0, size - len(head))))
+    return bytes(head) + body
+
+
+def publish_latest(fwdir, data, version="v2", board=EPD_BOARD, sha=None):
+    """寫一份該板子的公告（latest-<board>.json）＋映像，和 `weave device ota publish` 同一格式。"""
+    import hashlib
+    from pathlib import Path
+    fwdir = Path(fwdir)
+    fwdir.mkdir(parents=True, exist_ok=True)
+    name = "%s-%s.bin" % (board, version)
+    (fwdir / name).write_bytes(data)
+    meta = {"board": board, "version": version, "file": name, "size": len(data),
+            "sha256": sha or hashlib.sha256(data).hexdigest()}
+    (fwdir / ("latest-%s.json" % board)).write_text(__import__("json").dumps(meta))
+    return meta
 
 
 def host_binary():

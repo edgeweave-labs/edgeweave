@@ -12,7 +12,7 @@ from pathlib import Path
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from tests.support_aiq import TOKEN
-from tests.support_fw import FwNode
+from tests.support_fw import FwNode, publish_latest
 
 
 def run(coro):
@@ -32,13 +32,7 @@ async def wait_ota_status(hub, name, timeout=25.0):
 
 
 def publish(fwdir, data, version):
-    fwdir = Path(fwdir)
-    fwdir.mkdir(parents=True, exist_ok=True)
-    (fwdir / ("%s.bin" % version)).write_bytes(data)
-    meta = {"version": version, "file": "%s.bin" % version, "size": len(data),
-            "sha256": hashlib.sha256(data).hexdigest()}
-    (fwdir / "latest.json").write_text(json.dumps(meta))
-    return meta
+    return publish_latest(fwdir, data, version)
 
 
 def status_of(td):

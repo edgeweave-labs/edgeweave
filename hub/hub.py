@@ -22,6 +22,9 @@ from link import session, wire
 FIRST_MESSAGE_TIMEOUT = 5.0     # 測試會改小
 OUTQ_MAX = 4096
 RPC_TIMEOUT = 10.0
+# 有些能力的方法本來就慢，不能和一般方法共用 10 秒：sys.firmware 的第一塊要等節點抹整個 OTA 槽（約幾秒），
+# finish 要驗整個映像，BLE 上每塊還要多個連線間隔。能力種類 → 秒數（Hub(rpc_timeouts=…) 可以改）。
+KIND_RPC_TIMEOUT = {"sys.firmware": 60.0}
 
 
 class Endpoint:
@@ -104,7 +107,7 @@ class Pending:
 
 class Hub:
     def __init__(self, token, trace=None, policy=None, clock=time.monotonic, host="127.0.0.1", port=0,
-                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None):
+                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None, rpc_timeouts=None):
         """keys：{節點名稱: 金鑰 bytes}。lan_listen：(位址, port)，另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；
         一定要有 keys，位址不可以是「所有介面」）。127.0.0.1 上的 token 監聽照舊，給本機的工具與 app 用。"""
         self.c = contract.load()
@@ -118,6 +121,7 @@ class Hub:
         self.clock = clock
         self.host, self.port = host, port
         self.rpc_timeout = rpc_timeout
+        self.rpc_timeouts = dict(KIND_RPC_TIMEOUT if rpc_timeouts is None else rpc_timeouts)
         self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
         self.max_rx = max_rx
         self.broker = Broker()
@@ -583,16 +587,17 @@ class Hub:
         self._rpc_seq += 1
         hid = self._rpc_seq
         loop = asyncio.get_event_loop()
-        timer = loop.call_later(self.rpc_timeout, self._rpc_timeout, hid)
+        timeout = self.rpc_timeouts.get(decl["kind"], self.rpc_timeout)
+        timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer)
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base)
         fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
         return M.ACK_ACCEPTED
 
-    def _rpc_timeout(self, hid):
+    def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:
-            self._finish_pending(hid, ok=False, error="timeout: 節點在 %.1f 秒內沒有回覆" % self.rpc_timeout)
+            self._finish_pending(hid, ok=False, error="timeout: 節點在 %.1f 秒內沒有回覆" % seconds)
 
     def _finish_pending(self, hid, ok, result=None, error=None):
         p = self.pending.pop(hid, None)

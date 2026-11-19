@@ -86,10 +86,12 @@ class GithubTests(unittest.TestCase):
 
     def test_publish_from_github_writes_latest_json(self):
         with tempfile.TemporaryDirectory() as d:
-            meta = publish_from_github("edgeweave-labs/edgeweave", d, runner=self.fake_runner(RELEASE_JSON))
+            meta = publish_from_github("edgeweave-labs/edgeweave", d, "waveshare-esp32-s3-epaper-1.54g",
+                                       runner=self.fake_runner(RELEASE_JSON))
             self.assertEqual(meta["version"], "v0.2.0")
             self.assertEqual(meta["size"], 4)
-            disk = json.loads((Path(d) / "firmware" / "latest.json").read_text())
+            self.assertEqual(meta["board"], "waveshare-esp32-s3-epaper-1.54g")
+            disk = json.loads((Path(d) / "firmware" / "latest-waveshare-esp32-s3-epaper-1.54g.json").read_text())
             self.assertEqual(disk["sha256"], meta["sha256"])
             self.assertTrue((Path(d) / "firmware" / disk["file"]).exists())
 
@@ -98,7 +100,8 @@ class GithubTests(unittest.TestCase):
                           "assets": [{"name": "edgeweave_epd154g.bin", "size": 999}]})
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(MoltReleaseError):
-                publish_from_github("edgeweave-labs/edgeweave", d, runner=self.fake_runner(bad))
+                publish_from_github("edgeweave-labs/edgeweave", d, "waveshare-esp32-s3-epaper-1.54g",
+                                    runner=self.fake_runner(bad))
 
 
 if __name__ == "__main__":
