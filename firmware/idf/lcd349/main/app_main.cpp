@@ -89,6 +89,11 @@ static uint16_t g_ble_max = 0;
 static uint32_t g_ble_gen = 0;   // 這輪 session 用的是第幾條 BLE link（board::ble_link_gen）
 static uint32_t g_ble_ok_gen = 0;    // 最近一次「session 真的開起來」的那條 link 世代（0＝還沒有；見 ble_retry.h）
 static uint32_t g_ble_try_ms = 0;    // 這條 link 最近一次開始嘗試的時間
+static uint32_t g_ble_used_gen = 0;  // 已經跑過 session 的最後一條 link 世代：同一條 link 第二輪起，開 session 前要先清殘餘 frame
+static uint32_t g_cycle_no = 0;      // p_connect 的第幾次呼叫（每輪一次）
+static uint32_t g_standby_cycle = 0; // 已經記過「這一輪結束」的輪次
+static uint32_t g_cycle_end_ms = 0;  // 最近一輪結束（進入待命）的時間
+static uint32_t g_fail_streak = 0;   // 連續幾輪沒有成功開起 session 並宣告（成功歸零）；喚醒間隔的退避用（ble_retry.h）
 constexpr int kBleWaitMs = 8000;
 
 // ---- USB 診斷（有線待命誤判拔掉，2026-11-19）：USB 消失後 console 輸出會被 IDF 丟掉（is_connected 為 false 時 vfs 直接略過），
@@ -194,6 +199,7 @@ int p_connect(void *) {
     g_ble = true;
     g_ble_gen = board::ble_link_gen();
     g_ble_try_ms = p_now(nullptr);
+    ++g_cycle_no;
     // link 剛好時 ATT MTU 可能還沒交換完（只有 23 → 每幀 17 bytes）：最多等 1.5 秒讓它談完。
     uint16_t m = board::ble_max_frame();
     for (int w = 0; m <= 17u && w < 1500 && board::ble_connected(); w += 50) {
@@ -201,7 +207,15 @@ int p_connect(void *) {
       m = board::ble_max_frame();
     }
     g_ble_max = m != 0u ? m : 17u;  // 最小 ATT_MTU 23 一定有 17；再小就不合契約了
-    ESP_LOGI(TAG, "ble link up, max frame %u", (unsigned)g_ble_max);
+    // 同一條 link 的第二輪起：上一個 session 在 Hub／bridge 那頭的殘餘 frame 可能還在路上，先清掉（丟到安靜 120 ms 為止），
+    // 否則晚到的 frame 落進這一輪的 HELLO_SENT，被當成協定錯誤 RESET（2026-11-19 真機）。新 link 不會有殘餘，不用等。
+    int stale = 0;
+    if (g_ble_used_gen == g_ble_gen) {
+      stale = board::ble_flush_stale(120, 600);
+    }
+    g_ble_used_gen = g_ble_gen;
+    ESP_LOGI(TAG, "ble link up, max frame %u, link #%u, %d stale frames dropped, rx refused so far %u", (unsigned)g_ble_max,
+             (unsigned)g_ble_gen, stale, (unsigned)board::ble_rx_lost());
     return 0;
   }
   g_ble = false;
@@ -412,6 +426,7 @@ int p_wired_wait(void *, int timeout_ms) {
   static char acc[64];
   static size_t acc_len = 0;
   static bool btn = false;
+  static bool touch_wake_pending = false;
   if (!driver_ready) {
     usb_serial_jtag_driver_config_t cfg = {};
     cfg.rx_buffer_size = 1024;
@@ -421,6 +436,13 @@ int p_wired_wait(void *, int timeout_ms) {
       return 0;  // 讀不到序列：照逾時處理，核心會再判斷 USB 在不在
     }
     driver_ready = true;
+  }
+  // 每一輪只在進入待命的第一次呼叫記一次：這一輪什麼時候結束、成功還是失敗（喚醒間隔的退避，見 ble_retry.h）。
+  if (g_standby_cycle != g_cycle_no) {
+    g_standby_cycle = g_cycle_no;
+    g_cycle_end_ms = p_now(nullptr);
+    g_fail_streak = g_node.result.connected ? 0u : g_fail_streak + 1u;
+    touch_wake_pending = false;  // 上一輪裡的觸控已經由 node_core 處理過
   }
   const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
   while (esp_timer_get_time() < deadline) {
@@ -461,8 +483,10 @@ int p_wired_wait(void *, int timeout_ms) {
     // 待命中該不該為 BLE 再跑一輪（判斷在 ble_retry.h）：新 link（bridge 剛連上；或舊的斷了、重連快過上一輪收尾，
     // 只看 g_ble 不夠，2026-11-19 真機），或這條 link 還沒成功開過 session（開機第一輪 HELLO 時 bridge 還在退避；
     // 「已訂閱」≠「bridge 準備好」，BlueZ 重寫同值 CCCD 不會再有 SUBSCRIBE 事件）→ 每 10 秒補一輪。
-    if (ble_standby_wake_due(board::ble_link_ready() ? 1 : 0, (g_ble && board::ble_link_gen() == g_ble_gen) ? 1 : 0,
-                             board::ble_link_gen(), g_ble_ok_gen, g_ble_try_ms, p_now(nullptr))) {
+    const bool new_link = !(g_ble && board::ble_link_gen() == g_ble_gen);
+    const bool wake_ok = ew_wake_allowed(p_now(nullptr), g_cycle_end_ms, g_fail_streak, new_link ? 1 : 0);
+    if (wake_ok && ble_standby_wake_due(board::ble_link_ready() ? 1 : 0, new_link ? 0 : 1, board::ble_link_gen(),
+                                        g_ble_ok_gen, g_ble_try_ms, p_now(nullptr))) {
       return 1;
     }
     if (board::boot_pressed()) {
@@ -475,7 +499,13 @@ int p_wired_wait(void *, int timeout_ms) {
     int kind = 0, x = 0, y = 0;
     if (board::touch_poll(&kind, &x, &y)) {
       board::display_mark_activity();
-      board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
+      if (kind == 1) {  // 只有「按下」叫醒；放開（up）不叫醒（以前每個觸控事件都叫醒一輪）
+        board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
+        touch_wake_pending = true;
+      }
+    }
+    if (touch_wake_pending && ew_wake_allowed(p_now(nullptr), g_cycle_end_ms, g_fail_streak, 0)) {
+      touch_wake_pending = false;  // 間隔還沒到的話留著，到了再叫醒（不丟掉人按的那一下）
       return 1;
     }
   }

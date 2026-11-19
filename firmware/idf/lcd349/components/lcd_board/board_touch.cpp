@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "touch_backoff.h"
+#include "touch_debounce.h"
 
 namespace board {
 namespace {
@@ -25,7 +26,7 @@ constexpr uint32_t kI2cHz = 300 * 1000;
 
 esp_lcd_touch_handle_t g_tp = nullptr;
 ew_touch_backoff g_backoff;  // 讀失敗時的退避與 log 降頻（touch_backoff.h）
-bool g_was_down = false;
+ew_touch_deb g_deb;  // 按下／放開去彈跳（touch_debounce.h）
 int g_last_x = 0;
 int g_last_y = 0;
 
@@ -62,6 +63,7 @@ bool touch_init() {
     return false;
   }
   ew_tb_init(&g_backoff);
+  ew_td_init(&g_deb);
   esp_lcd_panel_io_handle_t io = nullptr;
   // IDF 5.5 的 i2c_master 驅動要求每個裝置自己給 scl_speed_hz（0 會被 i2c_master_bus_add_device 以
   // "invalid scl frequency" 拒絕，2026-11-19 開機 log）；舊的 ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG() 沒填。
@@ -113,24 +115,25 @@ bool touch_poll(int *kind, int *x, int *y) {
     set_driver_logs(ESP_LOG_INFO);
     ESP_LOGI(kTag, "touch read recovered after %u failures", static_cast<unsigned>(n));
   }
-  if (!esp_lcd_touch_get_coordinates(g_tp, &tx, &ty, &strength, &count, 1) || count == 0) {
-    if (g_was_down) {  // 手指離開：報 up，app 用不到但語意完整
-      g_was_down = false;
+  const bool contact = esp_lcd_touch_get_coordinates(g_tp, &tx, &ty, &strength, &count, 1) && count != 0;
+  if (contact) {
+    g_last_x = tx;
+    g_last_y = ty;
+  }
+  // 這裡不直接看「這一次有沒有點」：有點算按下（第一次報 tap，Touch Bar 的鍵只要這個），
+  // 沒點要連續一小段時間才算放開（touch_debounce.h：抖動的觸控不會變成一串 tap／up）。
+  switch (ew_td_step(&g_deb, contact ? 1 : 0, now)) {
+    case EW_TD_TAP:
+      to_scene(g_last_x, g_last_y, x, y);
+      *kind = 1;
+      return true;
+    case EW_TD_UP:  // 手指離開：報 up，app 用不到但語意完整
       to_scene(g_last_x, g_last_y, x, y);
       *kind = 4;
       return true;
-    }
-    return false;
+    default:
+      return false;
   }
-  g_last_x = tx;
-  g_last_y = ty;
-  if (!g_was_down) {  // 按下的邊緣：報一次 tap（Touch Bar 的鍵只要這個）
-    g_was_down = true;
-    to_scene(tx, ty, x, y);
-    *kind = 1;
-    return true;
-  }
-  return false;
 }
 
 }  // namespace board

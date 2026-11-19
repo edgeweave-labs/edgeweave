@@ -20,6 +20,7 @@
 #include <cstring>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -55,7 +56,12 @@ static const ble_uuid128_t kRelUuid =
 constexpr const char *kTag = "ble";
 constexpr uint16_t kNoConn = 0xffff;
 constexpr size_t kMaxFrame = 512 + 16;  // ATT 上限 512 的餘裕；實際以連線 MTU 為準
-constexpr int kQueueDepth = 8;
+// 接收佇列要裝得下 Hub 一次送來的量：一塊 OTA 是 8 個 frame（hub/firmware.py FRAMES_PER_CHUNK），app 的 show 再 3–4 個，
+// 主迴圈忙的時候（flash 寫入、畫面渲染、送出佇列塞車）這些會一起堆在這裡。8 格時 2026-11-19 的 OTA 兩次都溢位掉 frame
+// （write-without-response 沒有任何錯誤回報），Reliable session 看到 seq 斷號就 RESET。每格 ~530 bytes，24 格約 12.7 KB。
+// 送出佇列維持 8：它只裝本機自己的訊息，滿了 ble_send_stream 會等。
+constexpr int kRxQueueDepth = 24;
+constexpr int kTxQueueDepth = 8;
 
 struct Frame {
   uint8_t channel;
@@ -71,6 +77,11 @@ bool g_adv_wanted = false;
 uint32_t g_link_gen = 0;         // 每次 central 連上就加一：待命時用來分辨「是不是一條新的 link」       // 想不想被連：ensure_adv／開機設 true，shutdown 設 false；斷線後照它決定要不要重開廣播
 uint16_t g_ctrl_val = 0;
 uint16_t g_rel_val = 0;
+volatile uint32_t g_rx_lost = 0;      // 接收佇列滿了、被拒收的 frame 累計（只增不減；NimBLE task 寫、node task 讀）
+volatile uint32_t g_rx_lost_logged = 0;
+volatile uint32_t g_last_rx_ms = 0;   // 最近一次收到 frame 的時間（ble_flush_stale 判斷「安靜了」用）
+
+uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
 QueueHandle_t g_rx = nullptr;    // Frame（central 寫進來的）
 QueueHandle_t g_tx = nullptr;    // Frame（要 indicate 出去的）
@@ -217,8 +228,16 @@ int gatt_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_acce
     return BLE_ATT_ERR_UNLIKELY;
   }
   if (xQueueSend(g_rx, &f, 0) != pdTRUE) {
+    // 滿了：Write With Response 的對方（bridge）收到這個錯誤會等一下重送同一個 frame；write-without-response 的對方
+    // 就是掉了。不管哪種都要留下證據：累計次數＋第一次與之後每 100 次印一行，遠端 log 一眼看得出是不是溢位。
+    uint32_t lost = ++g_rx_lost;
+    if (lost == 1 || lost - g_rx_lost_logged >= 100) {
+      g_rx_lost_logged = lost;
+      ESP_LOGW(kTag, "rx queue full (%d frames): refused a frame, %u refused so far", kRxQueueDepth, (unsigned)lost);
+    }
     return BLE_ATT_ERR_INSUFFICIENT_RES;
   }
+  g_last_rx_ms = now_ms();
   xSemaphoreGive(g_wake);
   return 0;
 }
@@ -317,8 +336,8 @@ bool ble_init() {
   if (done) {
     return true;
   }
-  g_rx = xQueueCreate(kQueueDepth, sizeof(Frame));
-  g_tx = xQueueCreate(kQueueDepth, sizeof(Frame));
+  g_rx = xQueueCreate(kRxQueueDepth, sizeof(Frame));
+  g_tx = xQueueCreate(kTxQueueDepth, sizeof(Frame));
   g_lock = xSemaphoreCreateMutex();
   g_wake = xSemaphoreCreateBinary();
   if (g_rx == nullptr || g_tx == nullptr || g_lock == nullptr || g_wake == nullptr) {
@@ -500,6 +519,40 @@ void ble_reset_stream() {
   xSemaphoreTake(g_lock, portMAX_DELAY);
   g_staging_len = 0;
   xSemaphoreGive(g_lock);
+}
+
+uint32_t ble_rx_lost() { return g_rx_lost; }
+
+// 新 session 開始前，把上一個 session 留下來的 frame 清掉：同一條 link 上節點放棄一個 session 時 Hub 那頭可能還有
+// 回覆在路上（ACCEPT、app 的 show……），晚到的 frame 落進下一個 session，節點在 HELLO_SENT 收到別人的 frame 就 RESET，
+// RESET 又讓 Hub 再多送一輪，變成每 130 ms 一次的連鎖（2026-11-19 真機，九千多輪）。
+// 做法：一直丟到「連續 quiet_ms 沒有新 frame」為止（在途的都落地了），最多等 max_ms。回傳丟掉幾個 frame。
+int ble_flush_stale(int quiet_ms, int max_ms) {
+  int dropped = 0;
+  const uint32_t start = now_ms();
+  uint32_t quiet_from = start;
+  for (;;) {
+    Frame f;
+    bool got = false;
+    while (xQueueReceive(g_rx, &f, 0) == pdTRUE) {
+      ++dropped;
+      got = true;
+    }
+    const uint32_t t = now_ms();
+    if (got) {
+      quiet_from = t;
+    } else if (g_last_rx_ms != 0 && static_cast<int32_t>(g_last_rx_ms - quiet_from) > 0) {
+      quiet_from = g_last_rx_ms;   // 剛有 frame 進來又被我們拿走之前的空檔：安靜從最後一個 frame 起算
+    }
+    if (static_cast<int>(t - quiet_from) >= quiet_ms || static_cast<int>(t - start) >= max_ms || g_conn == kNoConn) {
+      break;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  g_staging_len = 0;
+  xSemaphoreGive(g_lock);
+  return dropped;
 }
 
 uint16_t ble_max_frame() {

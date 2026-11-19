@@ -58,3 +58,13 @@ C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的�
 - 長按 BOOT 進安全模式（按住 BOOT 喚醒時，ROM 會不會把它當成下載模式，要上機看）。
 - USB Serial/JTAG 當 console（`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`）在這塊板子上是否如預期。
 - 主任務堆疊（12 KB）夠不夠、NVS 與 `fbstore` 的實際讀寫。
+
+## 有線待命時的喚醒節流（lcd349，`firmware/idf/lcd349/main/ble_retry.h`）
+
+待命中任何自動喚醒（觸控、BLE 重試、bridge 重連的新 link）都要隔過「上一輪結束後的最短間隔」：上一輪成功隔 300 ms；
+失敗隔 1 秒起每次加倍，上限 30 秒（新 link 只受 300 ms 限制）。人下的指令（序列魔術字、按 BOOT）不受限。
+觸控只有「按下」（tap）叫醒，放開（up）不叫醒；按下／放開在 `touch_debounce.h` 去彈跳（沒接觸要連續 120 ms 才算放開，
+兩次 tap 至少隔 250 ms）。同一條 BLE link 的第二輪起，開 session 前先清掉上一個 session 的殘餘 frame（丟到連續 120 ms 沒有新 frame）。
+2026-11-19 真機：沒有這些，觸控抖動讓板子每 130 ms 重跑一輪、每輪 25 ms 內失敗，221 次／35 秒。
+
+OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 結束後才送）：每個事件是一則兩個 frame 的訊息，抖動時會拖慢主迴圈的收訊。

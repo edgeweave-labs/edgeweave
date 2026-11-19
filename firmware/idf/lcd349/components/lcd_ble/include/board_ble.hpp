@@ -50,6 +50,12 @@ void ble_ensure_adv();
 // session 結束：丟掉半包，下個 session 從乾淨的 stream 開始。
 void ble_reset_stream();
 
+// 接收佇列滿了而拒收的 frame 累計（0＝從沒溢位）。
+uint32_t ble_rx_lost();
+
+// 新 session 開始前清掉上一個 session 的殘餘 frame：丟到連續 quiet_ms 沒有新 frame，最多等 max_ms。回傳丟掉幾個。
+int ble_flush_stale(int quiet_ms, int max_ms);
+
 // 目前連線的 ATT_MTU - 6（session 宣告 max_rx 用；沒連線回 0）。
 uint16_t ble_max_frame();
 

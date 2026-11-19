@@ -35,6 +35,38 @@ static inline int ble_standby_wake_due(int link_ready, int session_on_this_link,
     return (uint32_t)(now_ms - last_try_ms) >= EW_BLE_RETRY_MS;
 }
 
+/* ---- 待命中「這一輪結束到下一輪開始」之間的最短間隔（所有自動喚醒共用）
+ *
+ * 為什麼要有：2026-11-19 真機，待命中的板子每 ~130 ms 就為觸控抖動重跑一整輪 BLE session（221 次／35 秒），每輪都在 25 ms 內失敗：
+ * 失敗的輪次之間完全沒有退避。上一個 session 在 Hub／bridge 那頭的殘餘 frame 還在路上（往返要幾十毫秒），新的一輪就開始了，
+ * 殘餘 frame 又打斷新的一輪，互相製造下一次失敗。
+ * 規則：上一輪成功 → 至少隔 EW_WAKE_MIN_GAP_MS；上一輪失敗 → 隔 EW_WAKE_BACKOFF_FIRST_MS 起每次加倍，上限 EW_WAKE_BACKOFF_MAX_MS。
+ * bridge 剛連上的新 link 只受最短間隔限制（失敗是上一條 link 的事，不該拖慢新 link 的第一輪）。
+ * 人下的指令（序列魔術字、按 BOOT）不受這個限制。 */
+#define EW_WAKE_MIN_GAP_MS 300u
+#define EW_WAKE_BACKOFF_FIRST_MS 1000u
+#define EW_WAKE_BACKOFF_MAX_MS 30000u
+
+static inline uint32_t ew_wake_min_gap_ms(uint32_t fail_streak, int new_link)
+{
+    uint32_t gap = EW_WAKE_BACKOFF_FIRST_MS;
+    uint32_t k;
+
+    if (fail_streak == 0 || new_link) {
+        return EW_WAKE_MIN_GAP_MS;
+    }
+    for (k = 1; k < fail_streak && gap < EW_WAKE_BACKOFF_MAX_MS; ++k) {
+        gap *= 2u;
+    }
+    return gap < EW_WAKE_BACKOFF_MAX_MS ? gap : EW_WAKE_BACKOFF_MAX_MS;
+}
+
+/* 現在可以為自動喚醒（觸控、BLE 重試、新 link）再跑一輪嗎？cycle_end_ms：上一輪結束（進入待命）的時間。 */
+static inline int ew_wake_allowed(uint32_t now_ms, uint32_t cycle_end_ms, uint32_t fail_streak, int new_link)
+{
+    return (uint32_t)(now_ms - cycle_end_ms) >= ew_wake_min_gap_ms(fail_streak, new_link);
+}
+
 #ifdef __cplusplus
 }
 #endif
