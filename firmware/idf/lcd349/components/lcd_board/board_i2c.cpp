@@ -16,6 +16,7 @@ constexpr const char *kTag = "i2c";
 constexpr int kProbeTimeoutMs = 10;
 constexpr int kStuckAfterTimeouts = 4;  // 一個 NACK 都沒見過、連續逾時這麼多次＝匯流排卡住，不用掃完 112 個位址
 constexpr uint8_t kTca9554 = 0x20;
+i2c_master_bus_handle_t g_system_bus = nullptr;
 
 bool open_bus(int sda, int scl, i2c_master_bus_handle_t *bus) {
   i2c_master_bus_config_t cfg = {};
@@ -67,6 +68,24 @@ void dump_tca9554(i2c_master_bus_handle_t bus, const I2cPair &p) {
   i2c_master_bus_rm_device(dev);
 }
 
+// 0x08–0x77 逐一探測。一個 NACK 都沒見過、連續逾時 kStuckAfterTimeouts 次＝匯流排卡住，就不掃完 112 個位址。
+void probe_range(i2c_master_bus_handle_t bus, uint8_t *found, int *count, int *timeouts) {
+  int nacks = 0;
+  for (int a = 0x08; a <= 0x77; ++a) {
+    esp_err_t e = i2c_master_probe(bus, static_cast<uint16_t>(a), kProbeTimeoutMs);
+    if (e == ESP_OK) {
+      found[(*count)++] = static_cast<uint8_t>(a);
+    } else if (e == ESP_ERR_TIMEOUT) {
+      ++*timeouts;
+      if (nacks == 0 && *count == 0 && *timeouts >= kStuckAfterTimeouts) {
+        break;
+      }
+    } else {
+      ++nacks;
+    }
+  }
+}
+
 void scan_one(const I2cPair &p) {
   log_idle_levels(p);
   i2c_master_bus_handle_t bus = nullptr;
@@ -75,20 +94,8 @@ void scan_one(const I2cPair &p) {
     return;
   }
   uint8_t found[112];
-  int count = 0, timeouts = 0, nacks = 0;
-  for (int a = 0x08; a <= 0x77; ++a) {
-    esp_err_t e = i2c_master_probe(bus, static_cast<uint16_t>(a), kProbeTimeoutMs);
-    if (e == ESP_OK) {
-      found[count++] = static_cast<uint8_t>(a);
-    } else if (e == ESP_ERR_TIMEOUT) {
-      ++timeouts;
-      if (nacks == 0 && count == 0 && timeouts >= kStuckAfterTimeouts) {
-        break;
-      }
-    } else {
-      ++nacks;
-    }
-  }
+  int count = 0, timeouts = 0;
+  probe_range(bus, found, &count, &timeouts);
   char line[160];
   ew_i2c_scan_line(line, sizeof(line), p.sda, p.scl, found, count, timeouts);
   ESP_LOGI(kTag, "%s", line);
@@ -102,7 +109,40 @@ void scan_one(const I2cPair &p) {
 
 }  // namespace
 
-bool i2c_init() { return true; }
+bool i2c_init() {
+  if (g_system_bus != nullptr) {
+    return true;
+  }
+  // V2 官方 i2c_bsp.c：I2C_NUM_0、SCL=48、SDA=47、glitch 7、內部上拉。
+  i2c_master_bus_config_t sys = {};
+  sys.i2c_port = I2C_NUM_0;
+  sys.sda_io_num = static_cast<gpio_num_t>(kSysSda);
+  sys.scl_io_num = static_cast<gpio_num_t>(kSysScl);
+  sys.clk_source = I2C_CLK_SRC_DEFAULT;
+  sys.glitch_ignore_cnt = 7;
+  sys.flags.enable_internal_pullup = true;
+  if (i2c_new_master_bus(&sys, &g_system_bus) != ESP_OK) {
+    g_system_bus = nullptr;
+    ESP_LOGE(kTag, "system i2c bus failed (sda=%d scl=%d)", kSysSda, kSysScl);
+    return false;
+  }
+  ESP_LOGI(kTag, "system i2c bus up on sda=%d scl=%d (I2C_NUM_0)", kSysSda, kSysScl);
+  return true;
+}
+
+i2c_master_bus_handle_t system_bus() { return g_system_bus; }
+
+void i2c_scan_system() {
+  if (g_system_bus == nullptr) {
+    return;
+  }
+  uint8_t found[112];
+  int count = 0, timeouts = 0;
+  probe_range(g_system_bus, found, &count, &timeouts);
+  char line[160];
+  ew_i2c_scan_line(line, sizeof(line), kSysSda, kSysScl, found, count, timeouts);
+  ESP_LOGI(kTag, "%s", line);
+}
 
 void i2c_scan(const I2cPair *pairs, int count) {
   if (pairs == nullptr) {

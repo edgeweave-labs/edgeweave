@@ -51,7 +51,7 @@ void set_driver_logs(esp_log_level_t level) {
 bool touch_init() {
   i2c_master_bus_handle_t bus = nullptr;
   i2c_master_bus_config_t bus_cfg = {};
-  bus_cfg.i2c_port = I2C_NUM_0;
+  bus_cfg.i2c_port = I2C_NUM_1;  // 系統匯流排（47/48，TCA9554 等）佔 I2C_NUM_0；觸控是獨立的第二條（V2 官方 i2c_bsp.c 同）
   bus_cfg.sda_io_num = kSda;
   bus_cfg.scl_io_num = kScl;
   bus_cfg.clk_source = I2C_CLK_SRC_DEFAULT;

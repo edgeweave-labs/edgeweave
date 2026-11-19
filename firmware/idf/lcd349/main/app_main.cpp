@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "board_backlight.hpp"
+#include "board_expander.hpp"
 #include "board_ble.hpp"
 #include "board_battery.hpp"
 #include "board_buttons.hpp"
@@ -384,13 +385,14 @@ int p_touch(void *, int *kind, int *x, int *y) {
   return board::touch_poll(kind, x, y) ? 1 : 0;
 }
 
-// 睡到某時：先關螢幕（省電，面板留著亮就是白耗），把背光腳 GPIO8 鎖在高電位（暗；不鎖的話睡著時浮接、背光會亮起來），
-// 再鎖 BOOT 的 RTC 上拉，最後深睡。醒來後 backlight_init 會先解除 GPIO8 的鎖。
+// 睡到某時：先關螢幕（省電，面板留著亮就是白耗）：BL_EN 關＋DISPOFF。TCA9554 在 ESP 深睡時仍有電，BL_EN 的輸出狀態會保留，
+// 所以睡前關掉就整段睡眠都是暗的，不需要 GPIO hold；醒來後 display_init 在面板完全起來之前不會打開 BL_EN。
+// 再鎖 BOOT 的 RTC 上拉，最後深睡。
 // RTC 上拉不鎖的話，GPIO0 睡著會浮空，ext1 一直看到喚醒條件，板子會開關機循環把電池耗光（電子紙踩過的坑）。
 void p_sleep(void *, uint32_t seconds) {
   ESP_LOGI(TAG, "sleeping %u s", static_cast<unsigned>(seconds));
   board::display_off();
-  board::backlight_hold_for_sleep();  // display_off 在螢幕已關時不動作，所以這裡無條件再關一次並鎖住
+  board::backlight_off();  // display_off 在螢幕已關時不動作，所以這裡無條件再關一次 BL_EN
   rtc_gpio_pullup_en(GPIO_NUM_0);
   rtc_gpio_pulldown_dis(GPIO_NUM_0);
   esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);
@@ -524,20 +526,37 @@ extern "C" void app_main(void) {
   if (safe_mode_requested()) {
     safe_mode();
   }
+  // 系統 I2C（47/48，I2C_NUM_0）和 TCA9554：面板重置（EXIO5）、背光（EXIO1）、電池鎖存（EXIO6）都在它上面，所以最先起。
+  // 失敗不擋開機：顯示會停用，BLE 與節點照跑。
+  if (!board::i2c_init() || !board::expander_init()) {
+    ESP_LOGE(TAG, "system i2c / tca9554 failed: no display, no backlight");
+  } else {
+    // 電池鎖存：SYS_EN（EXIO6）一定要在擴充器就緒後立刻拉高，在任何慢的事情之前。
+    // PWR 只在實體按住時把電池接到系統電源；韌體要在手指離開前接手，否則只靠電池的板子一放開就斷電。
+    // 這是 owner 的 repo（edgeweave-labs/esp32-s3-touch-lcd-3.49 app_main）在真機上量到的：沒有這一寫，板子只在按住 PWR 時活著；
+    // 有了它，按一下放開就持續運作。V2 官方出貨韌體（11_FactoryProgram）沒有驅動 SYS_EN（維持輸入），所以只靠 USB 供電時看不出來。
+    // 只有 SYS_EN 是在開機輸出遮罩（BL_EN、LCD_RST）之外額外接手的；NS_MODE（EXIO7，喇叭功放）不驅動。
+    // 沒有關機路徑：韌體不會把 SYS_EN 拉低，靠電池時板子不會自己斷電。
+    if (board::expander_set_output(board::kExioSysEn) && board::expander_set(board::kExioSysEn, true)) {
+      ESP_LOGI(TAG, "SYS_EN held");
+    } else {
+      ESP_LOGE(TAG, "cannot hold SYS_EN: on battery this boot dies when PWR is released");
+    }
+    board::i2c_scan_system();
+  }
   esp_err_t e = nvs_flash_init();
   if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     nvs_flash_erase();
     nvs_flash_init();
   }
-  board::i2c_init();
   // 有線待命的 USB 判斷靠 IDF 連線監控（讀 SOF 原始狀態位，每 tick 清一次）。
   // 注意：千萬不要開 SOF 中斷 mask——IDF 自己的 ISR 不清 SOF，會變成 1kHz 中斷風暴，
   // CPU0 一直卡在 ISR 裡，最後 interrupt wdt panic（真機已驗證會炸）。
   if (!board::display_init()) {
     ESP_LOGE(TAG, "display init failed");
   }
-  // 開機診斷（只跑一次、只讀、幾十毫秒）：官方資料出現過的每一組 SDA/SCL 掃一遍，一行一組（清單在 boards/*.toml 的 [[i2c_scan]]）。
-  // 掃完匯流排就釋放，下面 touch_init 再照正式設定建觸控的匯流排。
+  // 開機診斷（只跑一次、只讀、幾十毫秒）：觸控匯流排（17/18）的兩個方向各掃一遍，一行一組（清單在 boards/*.toml 的 [[i2c_scan]]）。
+  // 系統匯流排（47/48）已在上面用常駐的那條掃過（i2c_scan_system）。掃完觸控匯流排就釋放，下面 touch_init 再照正式設定建它。
   {
     static const board::I2cPair kScan[] = EDGEWEAVE_I2C_SCAN_LIST;
     board::i2c_scan(kScan, EDGEWEAVE_I2C_SCAN_COUNT);
