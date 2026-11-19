@@ -2,7 +2,7 @@
 這一輪只做兩件事，各自釘測試（沒做之前這裡全部會失敗）：
 
 1. 開機診斷：touch_init 之前把官方資料出現過的每一組 SDA/SCL 掃一遍（腳位只在 boards/*.toml 有一份，gen_board.py 產生清單），
-   一行一組；SWRESET／硬體重置前後逐階段探測 0x3B。診斷只讀、不寫任何裝置。
+   一行一組；硬體重置前後逐階段探測 0x3B。診斷只讀、不寫任何裝置。
 2. 錯誤降頻：讀失敗時間隔加倍到最多 5 秒、我們自己的 log 每分鐘最多一行並帶累計次數；成功就恢復。
 """
 import re
@@ -218,11 +218,11 @@ class BootDiagnostics(unittest.TestCase):
         self.assertLess(app.index("board::i2c_scan("), app.index("board::touch_init()"))
         self.assertLess(app.index("board::display_init()"), app.index("board::i2c_scan("))
 
-    def test_stage_probes_cover_reset_swreset_and_init(self):
+    def test_stage_probes_cover_reset_and_init(self):
         disp = strip_comments((BOARD / "board_display.cpp").read_text())
-        order = [disp.index('i2c_probe_touch("%s"' % s) for s in ("boot", "after-gpio21-reset", "after-swreset", "after-panel-init")]
+        order = [disp.index('i2c_probe_touch("%s"' % s) for s in ("boot", "after-gpio21-reset", "after-panel-init")]
         self.assertEqual(order, sorted(order))
-        self.assertIn('i2c_probe_touch("after-swreset", 400)', disp)     # SWRESET 後觸控要重載韌體，等它最多 400 ms
+        self.assertNotIn("after-swreset", disp)                          # SWRESET 已拿掉（見 tests/test_panel_readback.py），這個階段沒有意義
 
     def test_diagnostics_never_write_a_device(self):
         i2c = strip_comments((BOARD / "board_i2c.cpp").read_text())

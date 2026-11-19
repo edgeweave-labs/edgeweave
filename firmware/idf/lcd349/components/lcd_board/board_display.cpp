@@ -5,6 +5,7 @@
 #include "board_display.hpp"
 #include "board_backlight.hpp"
 #include "board_i2c.hpp"
+#include "board_panel_read.hpp"
 #include "board_rotate.hpp"
 
 #include <cstring>
@@ -35,6 +36,7 @@ constexpr gpio_num_t kD2 = GPIO_NUM_13;
 constexpr gpio_num_t kD3 = GPIO_NUM_14;
 constexpr gpio_num_t kRst = GPIO_NUM_21;
 constexpr uint32_t kPclkHz = 40 * 1000 * 1000;
+constexpr uint32_t kReadPclkHz = 5 * 1000 * 1000;  // 資料手冊 §5.4.4：讀取時脈週期 ≥150 ns（≈6.6 MHz 以下）；留餘裕用 5 MHz
 
 // 畫面分條送（2026-11-19 SPI "queue color failed" 的修法，原因見 display_present_indexed）：
 // 每條 kStripRows 行、兩塊內部 DMA RAM 輪流用（一塊在送、另一塊在轉換下一條），不再從 PSRAM 一次丟 215 KB。
@@ -84,15 +86,52 @@ uint16_t color_of(const char *name) {
   return rgb565(0xFF, 0xFF, 0xFF);  // white（預設）
 }
 
+// 建 panel io＋面板物件（不送任何指令）。pclk 決定這個 io 的 SPI 時脈：開機診斷用 kReadPclkHz，正常送畫面用 kPclkHz。
+bool make_panel(uint32_t pclk_hz, esp_lcd_panel_io_color_trans_done_cb_t on_done, esp_lcd_panel_io_handle_t *io,
+                esp_lcd_panel_handle_t *panel) {
+  esp_lcd_panel_io_spi_config_t io_cfg = AXS15231B_PANEL_IO_QSPI_CONFIG(kCs, on_done, nullptr);
+  io_cfg.pclk_hz = pclk_hz;
+  if (esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST, &io_cfg, io) != ESP_OK) {
+    ESP_LOGE(kTag, "panel io failed");
+    return false;
+  }
+  axs15231b_vendor_config_t vendor = {};
+  vendor.flags.use_qspi_interface = 1;
+  vendor.init_cmds = kInitCmds;
+  vendor.init_cmds_size = sizeof(kInitCmds) / sizeof(kInitCmds[0]);
+  esp_lcd_panel_dev_config_t panel_cfg = {};
+  panel_cfg.reset_gpio_num = GPIO_NUM_NC;  // 已經手動脈衝過了
+  panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+  panel_cfg.bits_per_pixel = 16;
+  panel_cfg.vendor_config = &vendor;
+  if (esp_lcd_new_panel_axs15231b(*io, &panel_cfg, panel) != ESP_OK) {
+    ESP_LOGE(kTag, "panel install failed");
+    return false;
+  }
+  return true;
+}
+
+// 官方硬體重置時序（Waveshare/aiken Examples/Arduino/10_LVGL_V9_Test 的 lvgl_port.c）：RST 先拉高 30 ms → 拉低 250 ms → 拉高 30 ms，
+// 再 esp_lcd_panel_init。之後補到資料手冊 §4.1.2 的 200 ms（重置釋放後至少 200 ms 觸控／晶片才就緒；官方只等 30 ms 就送 SLPOUT）。
+// 重置寬度資料手冊只要 5 ms 以上，250 ms 遠超過；舊寫法（拉低 20 ms → 拉高 300 ms）少了開頭的「先拉高」，其餘等價但已對齊官方。
+constexpr uint32_t kRstHighBeforeMs = 30;
+constexpr uint32_t kRstLowMs = 250;
+constexpr uint32_t kRstHighAfterMs = 30;
+constexpr uint32_t kChipReadyMs = 200;
+
 void pulse_reset() {
+  gpio_set_level(kRst, 1);  // 先把輸出暫存器設成高再開輸出，不要在開輸出的瞬間掉到低
   gpio_config_t io = {};
   io.mode = GPIO_MODE_OUTPUT;
   io.pin_bit_mask = 1ULL << kRst;
   gpio_config(&io);
-  gpio_set_level(kRst, 0);
-  vTaskDelay(pdMS_TO_TICKS(20));
   gpio_set_level(kRst, 1);
-  vTaskDelay(pdMS_TO_TICKS(300));  // aiken 的前置延遲：太早初始化面板不理人
+  vTaskDelay(pdMS_TO_TICKS(kRstHighBeforeMs));
+  gpio_set_level(kRst, 0);
+  vTaskDelay(pdMS_TO_TICKS(kRstLowMs));
+  gpio_set_level(kRst, 1);
+  vTaskDelay(pdMS_TO_TICKS(kRstHighAfterMs));
+  vTaskDelay(pdMS_TO_TICKS(kChipReadyMs - kRstHighAfterMs));
 }
 
 }  // namespace
@@ -103,7 +142,7 @@ bool display_init() {
   // 看它是哪一步消失／出現（2026-11-19 真機：整段開機之後 0x3B 都沒人回）。只讀、幾毫秒；只有最後一個階段會等。
   i2c_probe_touch("boot", 0);  // 還沒碰 RSTN：晶片從上電以來的狀態
   pulse_reset();
-  i2c_probe_touch("after-gpio21-reset", 0);  // 硬體重置＋300 ms 之後（資料手冊：重置後至少 200 ms 才開始回應）
+  i2c_probe_touch("after-gpio21-reset", 0);  // 官方時序的硬體重置＋釋放後 200 ms（資料手冊 §4.1.2：重置後至少 200 ms 才開始回應）
 
   spi_bus_config_t bus = {};
   bus.sclk_io_num = kSck;
@@ -124,39 +163,28 @@ bool display_init() {
     ESP_LOGE(kTag, "no DMA RAM for the strip buffers");
     return false;
   }
+  // 開機先用低速 IO（5 MHz）：初始化＋讀回診斷（資料手冊 §5.4.4 讀取時脈週期要 ≥150 ns，40 MHz 讀不到）；
+  // 診斷完把它拆掉，重建成 40 MHz 的寫入 IO（面板的狀態在晶片裡，不用重新初始化）。
   esp_lcd_panel_io_handle_t io = nullptr;
-  esp_lcd_panel_io_spi_config_t io_cfg = AXS15231B_PANEL_IO_QSPI_CONFIG(
-      kCs, on_strip_done, nullptr);
-  if (esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST, &io_cfg, &io) != ESP_OK) {
-    ESP_LOGE(kTag, "panel io failed");
+  if (!make_panel(kReadPclkHz, nullptr, &io, &g_panel)) {
     return false;
   }
-  axs15231b_vendor_config_t vendor = {};
-  vendor.flags.use_qspi_interface = 1;
-  vendor.init_cmds = kInitCmds;
-  vendor.init_cmds_size = sizeof(kInitCmds) / sizeof(kInitCmds[0]);
-  esp_lcd_panel_dev_config_t panel_cfg = {};
-  panel_cfg.reset_gpio_num = GPIO_NUM_NC;  // 已經手動脈衝過了
-  panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
-  panel_cfg.bits_per_pixel = 16;
-  panel_cfg.vendor_config = &vendor;
-  if (esp_lcd_new_panel_axs15231b(io, &panel_cfg, &g_panel) != ESP_OK) {
-    ESP_LOGE(kTag, "panel install failed");
-    return false;
-  }
-  // 官方範例（waveshareteam 11_FactoryProgram）硬體重置後直接 esp_lcd_panel_init，沒有呼叫 esp_lcd_panel_reset；
-  // 這裡沒有 reset 腳（NC），esp_lcd_panel_reset 會送 SWRESET(0x01)，而資料手冊 §3.2.2.30 說 DRV soft reset 預設可能連觸控一起重置。
-  // 這一輪先不改行為，只量：SWRESET 之後最多等 400 ms 看觸控回不回來。
-  if (esp_lcd_panel_reset(g_panel) != ESP_OK) {
-    ESP_LOGE(kTag, "panel init failed");
-    return false;
-  }
-  i2c_probe_touch("after-swreset", 400);
+  panel_readback(io, "after-reset");  // 還沒送任何指令：晶片重置後的預設狀態（RDDPM 預期 sleep in）
+  // 不呼叫 esp_lcd_panel_reset：reset_gpio_num 是 NC，它會改送 SWRESET(0x01)，而資料手冊 §3.2.2.30 說 SWRESET 預設可能連觸控一起重置。
+  // 官方範例（Arduino/10_LVGL_V9_Test/lvgl_port.c）硬體重置後直接 esp_lcd_panel_init，這裡一樣（2026-11-19 實測 0x3B 在 SWRESET 前後都 NACK，
+  // SWRESET 不是原因，也就不留這個多餘的風險）。
   if (esp_lcd_panel_init(g_panel) != ESP_OK) {
     ESP_LOGE(kTag, "panel init failed");
     return false;
   }
   i2c_probe_touch("after-panel-init", 0);
+  panel_readback(io, "after-init");  // SLPOUT＋DISPON 之後：RDDPM 預期 sleep out＋display on；全 0x00／0xFF＝晶片沒回應
+  esp_lcd_panel_del(g_panel);
+  g_panel = nullptr;
+  esp_lcd_panel_io_del(io);
+  if (!make_panel(kPclkHz, on_strip_done, &io, &g_panel)) {
+    return false;
+  }
   display_on();
   return true;
 }

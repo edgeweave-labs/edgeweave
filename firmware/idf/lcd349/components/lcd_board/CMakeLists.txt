@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "board_backlight.cpp"
         "board_display.cpp"
+        "board_panel_read.cpp"
         "board_touch.cpp"
         "board_battery.cpp"
         "board_buttons.cpp"

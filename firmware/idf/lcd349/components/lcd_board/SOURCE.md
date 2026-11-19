@@ -45,3 +45,29 @@
 - 深睡：`p_sleep` 睡前 `backlight_hold_for_sleep()`：關背光、LEDC idle level 設 1（腳位真的停在高電位，duty 255 還有 1/256 的低電位），
   `gpio_hold_en(GPIO8)` ＋ `gpio_deep_sleep_hold_en()`；醒來 `backlight_init` 先 `gpio_hold_dis` ＋ `gpio_deep_sleep_hold_dis` 再交給 LEDC。
 - 這一輪沒有在真機驗證（板子在跑、不燒錄）；真機要看：閒置 2 分鐘後面板真的黑、碰一下會亮、深睡期間是黑的。
+
+## 2026-11-19 面板讀回、重置時序與觸控 I2C 對齊官方
+
+起因：面板從來沒被證實真的在顯示（QSPI 寫入沒有回應訊號，draw 不報錯不代表面板活著），觸控 0x3B 在 GPIO17/18 上所有階段都 NACK。
+
+**對齊的官方範例**（aiken/esp32-s3-touch-lcd-3.49 `Examples/Arduino/10_LVGL_V9_Test`，2026-11-19 逐行核對過原始檔）：
+- `lvgl_port.c` 第 231–236 行：硬體重置 RST(GPIO21) 先拉高 30 ms → 拉低 250 ms → 拉高 30 ms，再 `esp_lcd_panel_init`；`reset_gpio_num = -1` 且**沒有**呼叫 `esp_lcd_panel_reset`
+  （reset 腳是 -1 時那個函式會送 SWRESET 0x01，資料手冊 §3.2.2.30：預設可能連觸控一起重置）。`pulse_reset()` 現在照這個時序，之後補到資料手冊 §4.1.2 的 200 ms；`esp_lcd_panel_reset` 已拿掉，`after-swreset` 探測階段隨之刪除。
+  LCD init 指令一樣只有 0x11、0x29（各 100 ms）；io 是 spi_mode 3、40 MHz、lcd_cmd_bits 32、param 8、quad_mode（`AXS15231B_PANEL_IO_QSPI_CONFIG` 本來就是這組）。
+- `i2c_bsp.c` 第 22–42 行：觸控 I2C 匯流排 `enable_internal_pullup = true`、`glitch_ignore_cnt = 7`、裝置 `scl_speed_hz = 300000`（我們原本用 400 kHz，已改 300 kHz）；
+  讀觸控用 `i2c_master_transmit_receive`（重複起始，中間沒有 STOP）。匯流排的內部上拉與 glitch 7 我們本來就有（`board_touch.cpp`、`board_i2c.cpp` 的掃描／探測都是），這一輪只是用測試釘住。
+  尚未對齊：Espressif `esp_lcd_touch` 驅動的觸控讀取是「寫 11 位元組、STOP、再讀」兩段，官方是一段 `transmit_receive`；位址現在連 ACK 都沒有，這一點等 0x3B 有回應再處理。
+
+**面板讀回（`board_panel_read.cpp`、`panel_read_fmt.h`）**：
+- 讀取框架：AXS15231B 資料手冊 V0.5 §4.4.2 Read Cycle Sequence（第 82–83 頁圖）：CS 拉低後主機在 D0 送 `{0x03, 0x00, <暫存器>, 0x00}`，晶片接著在 D1（DIN_SDA；腳位表：`cr_qspi_diomode=1` 預設時是 MISO）回資料，
+  命令與資料之間沒有 dummy，CS 整段不放開。寫入是同一個框架、第一個位元組 0x02（Espressif 驅動 `tx_param`：`(0x02<<24)|(reg<<8)`），所以讀取指令字 = `(0x03<<24)|(reg<<8)`。
+  Espressif 驅動檔頭有定義 `LCD_OPCODE_READ_CMD 0x0B` 但沒有用到；資料手冊寫 0x03，所以先用 0x03，整組沒回應時再試 0x0B＋1 個位元組 dummy（兩種的原始位元組都印）。
+- IDF 5.5.2 `esp_lcd_panel_io_rx_param` 在 SPI panel io 上可用（`components/esp_lcd/spi/esp_lcd_panel_io_spi.c`：先 polling 送 32 位元命令並保持 CS，再 half-duplex 讀）。
+  不另開 spi_device：同一支 CS 腳（GPIO9）不能同時掛兩個 SPI 裝置（移除任一個會把 CS 腳 `gpio_reset_pin`）。
+- 時脈：資料手冊 §5.4.4 讀取的 TSCYCR（時脈週期）≥ 150 ns（≈ 6.6 MHz 以下）、讀的 CS 建立 ≥ 60 ns、保持 ≥ 65 ns；寫入的 40 MHz 讀不到。
+  所以開機流程是：5 MHz io → 讀回 `after-reset`（尚未送任何指令）→ `esp_lcd_panel_init` → 讀回 `after-init` → 拆掉重建成 40 MHz 的寫入 io（面板狀態在晶片裡，不重新初始化）。
+- 讀的暫存器與位元（資料手冊 §3.2.2.13–18）：RDDID 04h（4 個參數：製造商、驅動版本、驅動 ID、保留；指令表寫 3 個、內文寫 4 個）、RDDST 09h（4 個參數）、
+  RDDPM 0Ah（D7 booster、D6 idle、D5 partial、D4 sleep out、D3 normal、D2 display on）、RDDMADCTL 0Bh（36h 的讀回）、RDDCOLMOD 0Ch（預設 0x55＝16 bit）。
+- 判讀：全部位元組都是 0x00 或都是 0xFF＝`verdict=no-response`（晶片沒回應）；有回應且 RDDPM 為 sleep out＋display on＝`awake`；有回應但 sleep in 或 display off＝`asleep`。
+- log 一律以 `panel-read stage=<after-reset|after-init> ` 開頭：`mode=…` 原始位元組、`decode:` 位元解讀、`verdict=` 結論。
+- 沒有在真機驗證：不確定的點是資料出在 D1 而不是 D0（資料手冊圖上標 Slave D1，腳位表也是 D1＝MISO）、0x03 是否真的不需要 dummy、5 MHz 是否足夠；看第一輪 raw 行再決定。
