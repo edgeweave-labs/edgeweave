@@ -7,6 +7,8 @@ def spec_text(kind, spec):
             spec["width"], spec["height"], len(spec["palette"]), "、".join(spec["palette"]),
             "/".join(spec["font_tiers"]), "快速" if spec["refresh"] == "fast" else "整頁慢速",
             "，會睡覺" if spec["sleepy"] else "") + ("，自己發光" if spec.get("emissive") else "")
+    if kind == "display.backlight":
+        return "亮度 %d 到 100" % spec["min_level"]
     if kind == "input.touch":
         return "%d×%d" % (spec["width"], spec["height"])
     if kind == "input.button":

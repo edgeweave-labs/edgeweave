@@ -2,12 +2,12 @@
 沒有登記的種類原樣顯示 kind，不會壞。"""
 
 KIND_ZH = {
-    "display.scene": "螢幕", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
+    "display.scene": "螢幕", "display.backlight": "背光", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
     "sense.humidity": "濕度計", "sense.battery": "電量", "actuator.led": "LED", "audio.tone": "蜂鳴器",
     "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "usage.ai": "AI 用量", "host.actions": "主機動作", "sim.control": "模擬控制",
 }
 
-KIND_ORDER = ["display.scene", "input.button", "input.touch", "sense.temperature", "sense.humidity",
+KIND_ORDER = ["display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "sense.humidity",
               "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "usage.ai", "host.actions", "sim.control"]
 
 SENSOR_ZH = {"sense.temperature": "溫度", "sense.humidity": "濕度", "sense.battery": "電量"}

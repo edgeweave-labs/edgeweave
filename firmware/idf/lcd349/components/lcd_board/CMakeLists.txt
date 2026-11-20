@@ -13,6 +13,7 @@ idf_component_register(
     PRIV_REQUIRES
         driver
         esp_driver_gpio
+        esp_driver_ledc
         esp_driver_i2c
         esp_lcd
         espressif__esp_lcd_axs15231b

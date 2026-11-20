@@ -25,21 +25,24 @@
 
 和 owner 的 SKILL「whole list」一致，2026-11-19 已在真機看到測試圖與正式畫面：
 
-1. 開機最早把 GPIO42 設成輸出、下拉、拉低一次，之後不再碰。不要在任何腳上跑 PWM。
+1. 開機最早把 GPIO42 設成輸出、下拉、拉低（最亮），緊接著交給 LEDC 調光（50 kHz、8 bit、低電位有效，duty = 255 - round(level×255/100)）。GPIO8 不是背光，不要跑 PWM 在它上面。~~「之後不再碰、不要在任何腳上跑 PWM」~~ 撤回，見下方「已撤回」。
 2. TCA9554（0x20）：TOUCH_INT 設輸入，只有 BL_EN（EXIO1）和 LCD_RST（EXIO5）設輸出。NS_MODE（EXIO7）不驅動。
 3. 建好面板物件之後、`esp_lcd_panel_init` 之前，用 EXIO5 重置：高 30 ms、低 250 ms、高 30 ms。`reset_gpio_num=-1`，不呼叫 `esp_lcd_panel_reset`（它會送 SWRESET）。
 4. `use_qspi_interface = 1`。漏掉的話驅動會默默改用 SPI，log 照樣顯示成功，但面板上沒有像素。
 5. 初始化指令只送 `0x11`、`0x29`，各等 100 ms。驅動內建的序列最後有 `0x22`（全部像素關閉）。
 6. RGB 順序、RGB565 位元組交換。
 7. QSPI 模式不送 RASET：`y_start==0` 用 RAMWR，之後用 RAMWRC。所以每次都送整幀，用全寬的條帶從第 0 行依序往下送（我們用 64 行一條，內部 DMA 緩衝）。
-8. 第一幀送完才打開 BL_EN。背光只有開和關，沒有調光。所以 LCD 上用白底會很刺眼，app 要依螢幕會不會自己發光選配色。
+8. 第一幀送完才打開 BL_EN（亮滅）；亮度走 GPIO42 的 PWM（契約能力 `display.backlight`，level 5–100，記在 RTC 變數、深睡醒來沿用）。~~「背光只有開和關，沒有調光」~~ 撤回，見下方。白底仍然刺眼，app 要依螢幕會不會自己發光選配色，也可以用調光壓低亮度。
 
 面板驅動 `esp_lcd_axs15231b` 的 1.0.1 和 2.1.1 送像素的方式相同，我們鎖在 1.0.1，和 owner 的韌體一樣。
 
 ## 已撤回、不能再用
 
 - GPIO21 當重置、GPIO8 當背光 PWM：這是 V1 的接法。在 V2 上，GPIO21 是 LCD_TE，GPIO8 是 TCA9554 的中斷腳。
-- 「背光低電位有效，duty = 0xff - x」：出自 aiken fork 和官方包裡沒被呼叫的 `lcd_bl_pwm_bsp`。
+- ~~「背光低電位有效，duty = 0xff - x」出自 aiken fork 和官方包裡沒被呼叫的 `lcd_bl_pwm_bsp`，所以 V2 沒有 PWM~~（2026-11-21 撤回）：極性和 `0xff - x` 在 V2 官方 repo 是真的。
+  `[V2] waveshareteam/ESP32-S3-Touch-LCD-3.49-V2@1c157e6 ESP-IDF/09_LVGL_V8_Test lcd_bl_pwm_bsp.c`（`lcd_bl_pwm_bsp_init`／`setUpduty`，`EXAMPLE_PIN_NUM_BK_LIGHT = GPIO_NUM_42`），
+  出貨韌體 `11_FactoryProgram/components/user_app/user_app.cpp` 的 `user_app_init` 和亮度滑桿也在呼叫它。舊結論只看了 `11_FactoryProgram/main/main.cpp`（它只做 `example_lcd_pwm_off_early` 拉低一次）。
+  只有 aiken fork 的腳是 V1 的 GPIO8，那個才是錯的。教訓：查「官方有沒有做 X」要搜整個 repo，不要只看入口檔。
 - 用 QSPI 讀回面板暫存器（0x03/0x0B 指令）判斷晶片死活：讀到全 0xFF，但讀取方式從沒驗證過，這不是證據。
 - 「NS_MODE 決定 AXS15231B 的工作模式」：owner 已撤回，那條線其實是喇叭功放的使能。
 

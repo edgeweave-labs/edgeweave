@@ -100,6 +100,31 @@ class BoardLayerStaysOutOfOta(unittest.TestCase):
             self.assertIn("ew_compat_init(", first_stmt, b)
 
 
+class BacklightPwmStaysInTheBoardLayer(unittest.TestCase):
+    """GPIO42（3.49 的背光 PWM 腳）與 LEDC 只在 lcd_board 元件碰；lcd349 的 app_main、node_core、兼容層、host 都不准。
+    node_core 只認 platform hook（backlight_set／backlight_get）。"""
+
+    OWNER = IDF / "lcd349" / "components" / "lcd_board"
+
+    def test_ledc_and_gpio42_are_touched_only_inside_lcd_board(self):
+        bad = []
+        # epd154g 是另一塊板子，GPIO42 在它上面是別的東西（它自己的板子層）；這裡守的是 3.49 的腳。
+        pool = sources(IDF / "lcd349") + sources(COMPAT) + sources(ROOT / "firmware" / "node_core") + sources(ROOT / "firmware" / "host")
+        for p in pool:
+            if self.OWNER in p.parents:
+                continue
+            c = code(p)
+            for pat in (r"\bledc_\w+", r"\bdriver/ledc\.h", r"\bGPIO_NUM_42\b", r"\bkBacklightPinGpio\b"):
+                for m in re.finditer(pat, c):
+                    bad.append("%s: %s" % (p.relative_to(ROOT), m.group(0)))
+        self.assertEqual(bad, [], "LEDC／GPIO42 只准在 firmware/idf/lcd349/components/lcd_board（板子層）")
+
+    def test_node_core_only_knows_the_hooks(self):
+        h = code(ROOT / "firmware" / "node_core" / "node_core.h")
+        self.assertRegex(h, r"int \(\*backlight_set\)\(void \*ctx, int level\);")
+        self.assertRegex(h, r"int \(\*backlight_get\)\(void \*ctx\);")
+
+
 class CompatLayerIsThinGlue(unittest.TestCase):
     def test_compat_layer_only_calls_molts_public_api(self):
         c = code(COMPAT / "ew_compat.cpp")

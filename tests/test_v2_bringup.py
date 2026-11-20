@@ -3,7 +3,7 @@
 再加一個從沒被證實過的 QSPI 讀回診斷。韌體在主機上跑不了，這些用原始碼守衛釘住；舊程式碼每一條重點都會失敗：
 
   - 面板重置走 TCA9554 EXIO5，面板物件建好之後、esp_lcd_panel_init 之前，高 30 → 低 250 → 高 30 ms，不呼叫 esp_lcd_panel_reset
-  - GPIO42 在 display_init 最開頭拉低一次，沒有 LEDC／PWM；GPIO8、GPIO21 不當背光或重置
+  - GPIO42 在 display_init 最開頭先拉低（最亮），再交給 LEDC PWM 調光（2026-11-21 起；原本寫「沒有 LEDC／PWM」，已撤回，守衛在 test_backlight_contract.py）；GPIO8、GPIO21 不當背光或重置
   - TCA9554 開機輸出遮罩只有 BL_EN＋LCD_RST，TOUCH_INT 輸入，不驅動 NS_MODE；SYS_EN 在擴充器就緒後立刻拉高
   - 只送 0x11／0x29、use_qspi_interface、RGB 順序、位元組交換、全寬 64 行一條由上而下送
   - 面板讀回診斷與 after-gpio21-reset 階段已移除
@@ -235,12 +235,15 @@ class BatteryLatch(Base):
         self.assertNotIn("kExioSysEn, false", self.app)                        # 沒有關機路徑
 
 
-class BacklightIsOnOff(Base):
-    def test_no_pwm_anywhere(self):
+class BacklightSwitching(Base):
+    """亮滅走 BL_EN；亮度走 GPIO42 的 LEDC（守衛在 test_backlight_contract.py）。這裡釘開機與亮滅的順序。"""
+
+    def test_pwm_stays_inside_the_backlight_source_only(self):
         for name, code in all_board_code().items():
-            self.assertNotRegex(code, r"(?i)ledc", name)
-        cm = (BOARD / "CMakeLists.txt").read_text()
-        self.assertNotIn("ledc", cm.lower())
+            if name in ("board_backlight.cpp", "board_backlight.hpp"):
+                continue
+            self.assertNotRegex(code, r"(?i)ledc", name)                       # LEDC 只在 board_backlight 一處
+        self.assertIn("esp_driver_ledc", (BOARD / "CMakeLists.txt").read_text())
 
     def test_gpio42_is_pulled_low_once_at_the_very_start_of_display_init(self):
         body = func_body(self.bl, "bool backlight_init()")
@@ -254,7 +257,7 @@ class BacklightIsOnOff(Base):
         self.assertEqual(self.app.count("backlight_init("), 0)
         self.assertEqual(self.disp.count("backlight_init("), 1)
 
-    def test_brightness_is_bl_en_on_off(self):
+    def test_on_off_is_bl_en(self):
         self.assertIn("expander_set(kExioBlEn, true)", func_body(self.bl, "bool backlight_on()"))
         self.assertIn("expander_set(kExioBlEn, false)", func_body(self.bl, "bool backlight_off()"))
 

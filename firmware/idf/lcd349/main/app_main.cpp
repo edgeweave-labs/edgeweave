@@ -388,6 +388,10 @@ int p_sensor(void *, int which, double *v) {
 
 int p_wake(void *) { return S.wake; }
 
+// display.backlight：範圍（spec.min_level 到 100）node_core 已檢查；亮度記在板子層的 RTC 變數，深睡醒來沿用。
+int p_backlight_set(void *, int level) { return board::backlight_set_level(level) ? 0 : -1; }
+int p_backlight_get(void *) { return board::backlight_level(); }
+
 uint16_t p_max_frame(void *) { return g_ble ? g_ble_max : 0u; }  // BLE 才回報小上限；Wi-Fi 走預設
 
 // BOOT：放開算一次 click（和電子紙同一個去彈跳寫法）。醒著等 app 的時候才會被呼叫。
@@ -657,6 +661,8 @@ extern "C" void app_main(void) {
   plat.store_put = p_put;
   plat.read_sensor = p_sensor;
   plat.wake_reason = p_wake;
+  plat.backlight_set = p_backlight_set;
+  plat.backlight_get = p_backlight_get;
   plat.poll_button = p_button;
   plat.poll_touch = p_touch;
   plat.transport_max_frame = p_max_frame;

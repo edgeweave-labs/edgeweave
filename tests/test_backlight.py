@@ -1,8 +1,10 @@
-"""背光的原始碼守衛已併進 tests/test_v2_bringup.py（BacklightIsOnOff、PinsMatchTheV2Table）。
+"""背光的原始碼守衛。PWM／調光的事實與契約在 tests/test_backlight_contract.py，腳位與開機順序在 tests/test_v2_bringup.py（BacklightSwitching、PinsMatchTheV2Table）。
 
-2026-11-19 前這個檔案釘的是「GPIO8 低電位有效、LEDC PWM 50 kHz」。那是 V1 的接法、也是 aiken fork 與 V2 官方包裡沒被呼叫的
-lcd_bl_pwm_bsp 的 0xff-x 極性，在 V2 上 GPIO8 是 TCA9554 的中斷腳（EXIO_INT），不是背光——已撤回（見 SOURCE.md）。
-這裡留下的是會讓舊行為再回來就失敗的最小幾條。
+歷史（兩次撤回，原因寫在 SOURCE.md）：
+  - 2026-11-19 前這個檔案釘的是「GPIO8 低電位有效、LEDC PWM 50 kHz」。那是 V1 的接法；V2 的 GPIO8 是 TCA9554 的中斷腳（EXIO_INT），不是背光。
+  - 2026-11-19 的修正把「沒有 PWM」也釘死了，理由是官方 11_FactoryProgram/main.cpp 不呼叫 lcd_bl_pwm_bsp。2026-11-21 重讀 V2 官方 repo：
+    GPIO42 就是 PWM 的腳（EXAMPLE_PIN_NUM_BK_LIGHT），出貨韌體的 user_app 元件有呼叫（lcd_bl_pwm_bsp_init、亮度滑桿 setUpduty），所以「沒有 PWM」撤回。
+這裡留下的是不分這兩次、一直成立的最小幾條：PWM 的腳是 GPIO42 不是 GPIO8，亮滅走擴充器 BL_EN。
 """
 import re
 import unittest
@@ -18,14 +20,17 @@ def strip_comments(text):
 
 
 class BacklightGuards(unittest.TestCase):
-    def test_the_old_ledc_gpio8_backlight_is_gone(self):
+    def test_the_old_gpio8_backlight_is_gone(self):
         cpp = strip_comments((BOARD / "board_backlight.cpp").read_text())
         hpp = strip_comments((BOARD / "include" / "board_backlight.hpp").read_text())
         for code in (cpp, hpp):
-            self.assertNotRegex(code, r"(?i)ledc|kBacklightDuty|set_duty|GPIO_NUM_8\b")
-        self.assertNotIn("esp_driver_ledc", (BOARD / "CMakeLists.txt").read_text())
+            self.assertNotRegex(code, r"kBacklightDuty|GPIO_NUM_8\b|gpio_hold|rtc_gpio")      # V1 的接法：GPIO8、深睡 hold
 
-    def test_backlight_goes_through_the_expander_not_a_gpio(self):
+    def test_the_pwm_pin_is_gpio42(self):
+        hpp = strip_comments((BOARD / "include" / "board_backlight.hpp").read_text())
+        self.assertRegex(hpp, r"kBacklightPinGpio = GPIO_NUM_42;")
+
+    def test_on_off_goes_through_the_expander_not_the_pwm_pin(self):
         cpp = strip_comments((BOARD / "board_backlight.cpp").read_text())
         self.assertIn("expander_set(kExioBlEn, true)", cpp)
         self.assertIn("expander_set(kExioBlEn, false)", cpp)

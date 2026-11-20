@@ -1,11 +1,11 @@
 // 3.49 觸控 LCD（V2）的面板：AXS15231B，QSPI（SPI3_HOST，40MHz），驅動走 Component Manager 的官方包。
 // 腳位與開機流程以 V2 官方 ESP-IDF/11_FactoryProgram（user_config.h、main.cpp）為準，owner 在這塊板子上實測過的
 // edgeweave-labs/esp32-s3-touch-lcd-3.49 交叉核對；出處與撤回紀錄見 SOURCE.md。
-// 開機順序：GPIO42 拉低 → QSPI 匯流排與面板物件 → TCA9554 EXIO5 重置（高 30／低 250／高 30 ms）→ esp_lcd_panel_init
+// 開機順序：GPIO42 拉低並交給 LEDC → QSPI 匯流排與面板物件 → TCA9554 EXIO5 重置（高 30／低 250／高 30 ms）→ esp_lcd_panel_init
 // （只送 0x11、0x29，各 100 ms）→ 清成黑 → 背光（BL_EN）。重置腳不是 GPIO，是擴充器的 EXIO5。
 // EdgeWeave 場景 640×172 → 面板原生 172×640：這裡轉 90 度（kRotation 選邊，B 段讀回畫面確認）。
 // 開機背光亮起後先畫 3 秒 R/G/B/W 測試圖（走和 present 同一條送法），用來分辨「面板驅動壞」和「正式畫面沒送到」。
-// 背光是 BL_EN 的 on/off（board_backlight）；display_off 先關背光再 DISPOFF，display_on 先 DISPON 再開背光。
+// 亮滅是 BL_EN 的 on/off、亮度是 GPIO42 的 LEDC（board_backlight）；display_off 先關背光再 DISPOFF，display_on 先 DISPON 再開背光。
 #include "board_display.hpp"
 #include "board_backlight.hpp"
 #include "board_expander.hpp"
@@ -201,7 +201,7 @@ static void fill_test_pattern(uint16_t *out, int r0) {
 constexpr uint32_t kTestPatternHoldMs = 3000;
 
 bool display_init() {
-  backlight_init();  // 最開頭：GPIO42 輸出＋下拉、拉低，之後不再碰（V2 官方 example_lcd_pwm_off_early）
+  backlight_init();  // 最開頭：GPIO42 輸出＋下拉、拉低（最亮），緊接著交給 LEDC（V2 官方 example_lcd_pwm_off_early → lcd_bl_pwm_bsp_init）
   if (!expander_ready()) {
     ESP_LOGE(kTag, "tca9554 is not up: no panel reset and no backlight, display disabled");
     return false;

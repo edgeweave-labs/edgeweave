@@ -11,9 +11,10 @@ source = "Waveshare ESP32-S3-Touch-LCD-3.49 V2（官方 V2 repo waveshareteam/ES
 # 出處（2026-11-19 逐項打開核對）：
 #  [V2] Waveshare 官方 V2 repo https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.49-V2（commit 1c157e6，2026-06-09）
 #       ESP-IDF/11_FactoryProgram/main/user_config.h、main/main.cpp、components/i2c_bsp/i2c_bsp.c —— 這塊板子出貨時跑的韌體，也是腳位的唯一依據
+#       ESP-IDF/11_FactoryProgram/components/user_app/user_app.cpp、components/lcd_bl_pwm_bsp/lcd_bl_pwm_bsp.c；ESP-IDF/09_LVGL_V8_Test/（main/main.cpp、components/lcd_bl_pwm_bsp/）—— 背光 PWM
 #  [B]  owner 依 V2 官方出貨韌體在這塊實體板上實測過的參考 https://github.com/edgeweave-labs/esp32-s3-touch-lcd-3.49
 #       components/board_lcd349/（board_pins.h、display.c、expander.c）、.agents/skills/esp32-s3-touchlcd349-dev/SKILL.md：用來交叉核對和撤回紀錄
-# 已撤回、不得再用（SOURCE.md 有原因）：aiken fork 的 10_LVGL_V9_Test／kids-calendar／Arduino 範例（版次不明，且 `0xff-x` 極性屬於官方包裡沒被呼叫的 lcd_bl_pwm_bsp）、
+# 已撤回、不得再用（SOURCE.md 有原因）：aiken fork 的 10_LVGL_V9_Test／kids-calendar／Arduino 範例（版次不明，背光接在 V1 的 GPIO8；`0xff-x` 的極性本身沒錯，V2 官方的 lcd_bl_pwm_bsp 一樣，只是 V2 的腳是 GPIO42）、
 # Waveshare wiki 上未標版次的原理圖（RST=IO21、BL=IO8、LCD_TE=EXIO5 是 V1 的接法）。
 [pins.lcd]            # [V2] user_config.h：CS 9、PCLK 10、DATA0-3 11-14、TE 21、RST -1（重置在擴充器）、BK_LIGHT 42；[B] board_pins.h 同
 cs = 9
@@ -24,7 +25,7 @@ d2 = 13
 d3 = 14
 te = 21               # [V2] EXAMPLE_PIN_NUM_LCD_TE（V2 的 GPIO21 是 TE，不是重置；韌體不用它）
 rst_exio = 5          # [V2] EXAMPLE_PIN_NUM_LCD_RST = -1；重置走 TCA9554 EXAMPLE_EXIO_PIN_LCD_RST (1<<5)。時序（main.cpp example_lcd_reset）：高 30 ms、低 250 ms、高 30 ms
-backlight_idle_gpio = 42   # [V2] EXAMPLE_PIN_NUM_BK_LIGHT；main.cpp example_lcd_pwm_off_early：輸出＋下拉、拉低一次，之後不碰。背光不是 PWM，沒有 LEDC
+backlight_idle_gpio = 42   # [V2] EXAMPLE_PIN_NUM_BK_LIGHT（GPIO42）。開機先輸出＋下拉、拉低（＝最亮；11_FactoryProgram/main.cpp example_lcd_pwm_off_early），再交給 LEDC PWM 調光：50 kHz、8 bit、低電位有效，duty = 255 - x（[V2] 09_LVGL_V8_Test/components/lcd_bl_pwm_bsp/lcd_bl_pwm_bsp.c lcd_bl_pwm_bsp_init／setUpduty；11_FactoryProgram/components/user_app/user_app.cpp 的 user_app_init 與亮度滑桿事件 setUpduty(0xff - value) 在出貨韌體裡用它）。~~「背光不是 PWM，沒有 LEDC」~~ 撤回：只看了 11_FactoryProgram/main/main.cpp，沒看同一個 repo 的 user_app 元件
 bl_en_exio = 1        # [V2] EXAMPLE_EXIO_PIN_BL_EN (1<<1)：背光電源，example_lcd_backlight_set 的 on/off；面板起來之後才開
 
 [pins.touch]          # [V2] user_config.h：Touch_SDA 17、Touch_SCL 18、位址 0x3b、TOUCH_RST -1、TOUCH_INT -1；i2c_bsp.c：I2C_NUM_1、300 kHz；[B] touch.c 同匯流排
@@ -78,7 +79,13 @@ kind = "display.scene"
   max_mask_bytes = 13760    # 滿版 640×172 的 1 bpp
   refresh = "fast"
   sleepy = false            # 桌上 USB 供電的 Touch Bar 預設不睡；深睡等韌體階段再決定
-  emissive = true           # IPS 背光螢幕自己發光；背光只能開關（TCA9554 BL_EN，見 [pins.lcd]）不能調暗，所以亮度要靠 app 選深色配色
+  emissive = true           # IPS 背光螢幕自己發光；亮滅走 TCA9554 BL_EN，亮度走 display.backlight（GPIO42 PWM，見 [pins.lcd]）；白底仍然刺眼，配色由 app 選
+
+[[capability]]
+id   = "backlight"
+kind = "display.backlight"
+  [capability.spec]
+  min_level = 5           # GPIO42 的 LEDC PWM 調光（見 [pins.lcd]）；5 以下背光幾乎看不見，也避免被當成關螢幕（關屏走睡眠）。這個下限是 EdgeWeave 的選擇，不是官方數字
 
 [[capability]]
 id   = "touch"
