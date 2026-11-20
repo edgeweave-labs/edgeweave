@@ -1,7 +1,7 @@
 """螢幕宣告「自己會發光」（display.scene.spec.emissive）與 app 依它選深色／淺色配色。
 
 驗：契約欄位是選用的（舊宣告照過、型別不對被拒）、板子資料誰是 true、weave.layout.theme 的規則、
-touch-bar 在發光螢幕得到深色場景（模擬節點讀回的像素也是深色）、電子紙與「沒有這個欄位的舊宣告」維持白底，
+touch-bar v2 在 3.49 得到深色場景（模擬節點讀回的像素也是深色）、沒有系統色的螢幕（電子紙）略過，
 C 節點（韌體）的宣告帶得出 emissive。
 """
 import asyncio
@@ -104,6 +104,10 @@ def colors_of(scene):
 
 
 class TouchBarThemeTests(unittest.TestCase):
+    """touch-bar v2 是專為深色發光面板設計的（系統色、黑底）：640×172 且調色盤有系統色的螢幕才畫，其他略過。
+    （weave.layout.theme 的規則由 ThemeTests 驗；ai-quota 之類的 app 仍用它。）"""
+    SYSTEM = {"white", "gray", "key", "nav", "sub"}
+
     def last_scene(self, env):
         return env.shows()[-1]["args"]["scene"]
 
@@ -114,54 +118,50 @@ class TouchBarThemeTests(unittest.TestCase):
                 sc = self.last_scene(env)
                 self.assertEqual(sc["background"], "black")
                 self.assertNotIn("black", colors_of(sc))                 # 字和框都不是黑（黑底上看不到）
-                self.assertTrue(colors_of(sc) <= {"white", "gray"})
+                self.assertTrue(colors_of(sc) <= self.SYSTEM, colors_of(sc))
                 snap = await env.shot("screen0")
                 self.assertEqual((snap["width"], snap["height"]), (640, 172))
-                black = snap["palette"].index("black")
-                dark = snap["pixels"].count(bytes([black]))
-                self.assertGreater(dark / len(snap["pixels"]), 0.8)      # 讀回的畫面是深色
+                black, white = snap["palette"].index("black"), snap["palette"].index("white")
+                n = len(snap["pixels"])
+                self.assertGreater(snap["pixels"].count(bytes([black])) / n, 0.4)      # 讀回的畫面是深色
+                self.assertLess(snap["pixels"].count(bytes([white])) / n, 0.1)         # 沒有大面積的白
                 self.assertEqual(snap["pixels"][0], black)
                 env.save("screen0", snap, "touch-bar-lcd349-dark.png")
         run(go())
 
-    def test_pressed_key_is_inverted_in_the_dark_theme(self):
+    def test_pressed_key_is_selected_with_a_white_frame_not_a_white_block(self):
         async def go():
             host = FakeHost()
             async with AiqEnv("all-ok", boards=[TOUCH349], app_dir=APP, host_actions=lambda e: host_catalog(e, host)) as env:
                 nid = env.nodes["screen0"].client.node_id
                 before = self.last_scene(env)
-                self.assertEqual([e for e in before["elements"] if e["kind"] == "rect" and e.get("filled")], [])
-                r = await env.tool.rpc(nid, "sim", "inject", {"cap": "touch", "value": {"kind": "tap", "x": 319, "y": 87}})
+                self.assertEqual({e["color"] for e in before["elements"] if e["kind"] == "rect" and e.get("filled")}, {"nav", "key"})
+                r = await env.tool.rpc(nid, "sim", "inject", {"cap": "touch", "value": {"kind": "tap", "x": 217, "y": 87}})
                 self.assertTrue(r.get("ok"), r)
                 await env.settle()
                 sc = self.last_scene(env)
                 fills = [e for e in sc["elements"] if e["kind"] == "rect" and e.get("filled")]
-                self.assertEqual([e["color"] for e in fills], ["gray"])         # 選取的鍵：灰底黑字（不是一大塊白）
-                self.assertIn("black", {e["color"] for e in sc["elements"] if e["kind"] == "text"})
+                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "nav", "nav"])   # 功能鍵＋被選取的鍵是 nav，其餘一般鍵
+                frames = [e for e in sc["elements"] if e["kind"] == "rect" and not e.get("filled") and e["color"] == "white"]
+                self.assertEqual(len(frames), 2)                                                     # 2 px 白框
                 self.assertEqual(sc["background"], "black")
         run(go())
 
-    def test_electronic_paper_keeps_the_white_scene(self):
+    def test_a_screen_without_the_system_colors_is_skipped_not_drawn_wrong(self):
         async def go():
             async with AiqEnv("all-ok", boards=[EPAPER], app_dir=APP) as env:
                 self.assertEqual(env.app_errors(), [])
-                sc = self.last_scene(env)
-                self.assertEqual(sc["background"], "white")
-                self.assertTrue(colors_of(sc) <= {"black", "white"})
-                snap = await env.shot("screen0")
-                self.assertEqual(snap["pixels"][0], snap["palette"].index("white"))
+                self.assertEqual(env.shows(), [])
         run(go())
 
-    def test_a_declaration_without_emissive_keeps_the_white_scene(self):
+    def test_the_dark_design_does_not_depend_on_the_emissive_declaration(self):
         async def go():
             async with AiqEnv("all-ok", boards=[legacy_349_board()], app_dir=APP) as env:
                 self.assertEqual(env.app_errors(), [])
                 spec = next(c["spec"] for c in env.hub.directory.nodes[env.nodes["screen0"].client.node_id]["caps"]
                             if c["kind"] == "display.scene")
                 self.assertNotIn("emissive", spec)
-                sc = self.last_scene(env)
-                self.assertEqual(sc["background"], "white")
-                self.assertTrue(colors_of(sc) <= {"black", "white"})
+                self.assertEqual(self.last_scene(env)["background"], "black")
         run(go())
 
 

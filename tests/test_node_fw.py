@@ -347,7 +347,7 @@ class Behaviour(unittest.TestCase):
 
 class TouchTests(unittest.TestCase):
     def test_c_node_publishes_touch_and_the_touch_bar_app_reacts(self):
-        """C 節點（3.49 標頭建出來的 host）：tap 上報 kind＋座標，touch-bar app 選取那個鍵（畫面反白）。"""
+        """C 節點（3.49 標頭建出來的 host）：tap 上報 kind＋座標，touch-bar app 選取那個鍵（畫面變）。"""
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
@@ -366,15 +366,15 @@ class TouchTests(unittest.TestCase):
                     nid = ids.node_id_for("bar")
                     before = await tool.rpc(nid, "screen", "snapshot", {})
                     self.assertEqual((before["width"], before["height"]), (640, 172))
-                    await n.touch("tap", 319, 87)          # 第二鍵中央（3 鍵時鍵寬 202）
+                    await n.touch("tap", 217, 87)          # 情境區第二格中央（格寬 82、情境區從 x=88 起）
                     await demo.settle(hub, quiet=0.4)
                     evs = [e["value"] for e in hub.trace.events
                            if e["ev"] == "publish" and e.get("data") == "event"]
-                    self.assertIn({"kind": "tap", "x": 319, "y": 87}, evs)
+                    self.assertIn({"kind": "tap", "x": 217, "y": 87}, evs)
                     logs = [e.get("msg", "") for e in hub.trace.events if e["ev"] == "app_log"]
                     self.assertTrue(any("touch action: usage" in m for m in logs), logs)
                     after = await tool.rpc(nid, "screen", "snapshot", {})
-                    self.assertNotEqual(before["sha256"], after["sha256"])     # 選取反白，畫面變了
+                    self.assertNotEqual(before["sha256"], after["sha256"])     # 選取（亮一階＋白框），畫面變了
                     self.assertEqual(hub.trace.find("app_error"), [])
                 finally:
                     await app.stop()

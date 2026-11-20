@@ -101,6 +101,18 @@ class SourceTests(TmpCase):
         SRC.extract(self.repo.root, "a", v, dest)           # 已經取出過：不動
         self.assertTrue(marker.exists())
 
+    def test_extract_keeps_submodules_for_require(self):
+        """app 用 require 載入的 ui/*.lua 要跟著上線；改了模組就是不同的版本內容。"""
+        v1 = self.repo.commit("a", "mod one", toml=SHOW_TOML % "a", lua=SHOW_LUA % ("x", "x"),
+                              extra={"ui/keys.lua": "return 1\n", "fn/home.lua": "return 2\n"})
+        dest = Path(self.tmp) / "o"
+        SRC.extract(self.repo.root, "a", v1, dest)
+        self.assertEqual((dest / "ui" / "keys.lua").read_text(), "return 1\n")
+        self.assertEqual((dest / "fn" / "home.lua").read_text(), "return 2\n")
+        v2 = self.repo.commit("a", "mod two", extra={"ui/keys.lua": "return 11\n"})
+        ids = SRC.content_ids(self.repo.root, "a", [v1, v2])
+        self.assertNotEqual(ids[v1], ids[v2])
+
     def test_symlinks_in_a_version_are_refused(self):
         self.repo.show_app("a", "one")
         os.symlink("/etc/passwd", self.repo.root / "apps" / "a" / "link")

@@ -147,6 +147,7 @@ bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在�
   選用而沒有時 `weave.need()` 回 `nil`，要判斷。
 - 呼叫方法一定檢查 `res.ok`；被拒絕（場景不合規格、離線、權限不足）時 `res.error` 是原因，寫進 `weave.log`。
 - 沙箱只有 `weave`、`string`、`table`、`math`、`coroutine`；沒有 io／os。`print` 等於 `weave.log`。
+- 檔案太長可以拆：`require "ui.keys"` 讀 app 目錄裡的 `ui/keys.lua`（只限自己目錄裡的 `.lua`，同一個沙箱，載入一次；規則見 `build/gen/api.md`）。
 
 一個指令跑完整驗證（示範 app comfort；要驗你的 app 就先看下面的手動流程）：
 
@@ -177,8 +178,8 @@ app 要等它**必要**的能力都出現在能力池後才啟動（再等 0.6 �
 `AppHost(hub, 目錄, virtual_clock=True)` 啟動 `weave-rt --virtual-clock`，之後 `host.advance(秒)` 才會往前，
 app 的 `weave.sleep`／`weave.every`／`weave.now` 都跟著走，途中到期的睡眠依序各在它到期的那一刻醒來。
 資料來源、`node.sleep` 的計時要用同一個假時鐘（`SimNode(..., clock=)`、`UsageSource(..., clock=)`）。
-完整範例：`tests/support_aiq.py`（`AiqEnv.tick(秒)`）與 `tests/test_ai_quota.py`。app 沒有 `require` 其他檔案的能力，
-所以時間規則直接寫在 `main.lua`，靠這種端到端測試驗，不靠單元測試個別函式。
+完整範例：`tests/support_aiq.py`（`AiqEnv.tick(秒)`）與 `tests/test_ai_quota.py`。app 的模組（`require`）也是在這個環境裡跑，
+所以時間規則靠這種端到端測試驗，不靠單元測試個別函式。
 
 ### 資料來源（能力提供者）與假資料
 

@@ -35,14 +35,24 @@ class _Entry:
         self.lock = asyncio.Lock()
 
 
+SIGNATURE_SKIP_DIRS = {".vibe", ".git", "shots", "design", "fixtures"}      # 和 hub/deploysrc.EXCLUDE_DIRS 同一批：不會被 app 載入的東西
+
+
 def _signature(path):
+    """app 目錄裡會影響執行的檔案簽章：{相對路徑: (mtime_ns, size)}。app.toml 和所有 .lua（含 require 用的子目錄模組）。"""
     out = {}
+    base = str(path)
     try:
-        with os.scandir(path) as it:
-            for e in it:
-                if e.is_file() and (e.name.endswith(".lua") or e.name == "app.toml"):
-                    st = e.stat()
-                    out[e.name] = (st.st_mtime_ns, st.st_size)
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in SIGNATURE_SKIP_DIRS]
+            for name in files:
+                if name.endswith(".lua") or (name == "app.toml" and root == base):
+                    full = os.path.join(root, name)
+                    try:
+                        st = os.stat(full)
+                    except OSError:
+                        continue
+                    out[os.path.relpath(full, base).replace(os.sep, "/")] = (st.st_mtime_ns, st.st_size)
     except OSError:
         pass
     return out

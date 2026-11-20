@@ -24,10 +24,21 @@ def cap(handle, kind, node="n", cid="c", spec=None, data=(), methods=None):
 class RT:
     """用行式協定直接驅動 weave-rt（測試扮演 Hub）。"""
 
-    def __init__(self, lua, init=None, budget=None, args=()):
+    def __init__(self, lua, init=None, budget=None, args=(), files=None, setup=None):
+        """files：{相對路徑: 內容}，一起放進 app 目錄（給 require 用）；
+        setup(app_dir, outer_dir)：啟動前再動手腳（符號連結等）。app 目錄是 outer_dir/app。"""
         self.tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
-        p = Path(self.tmp.name) / "main.lua"
+        self.outer_dir = Path(self.tmp.name)
+        self.app_dir = self.outer_dir / "app"
+        self.app_dir.mkdir()
+        p = self.app_dir / "main.lua"
         p.write_text(lua, encoding="utf-8")
+        for rel, body in (files or {}).items():
+            f = self.app_dir / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body, encoding="utf-8")
+        if setup:
+            setup(self.app_dir, self.outer_dir)
         args = [str(build("build/weave-rt")), str(p)] + (["--budget", str(budget)] if budget else []) + list(args)
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._buf = b""
@@ -102,7 +113,7 @@ class SandboxTests(RuntimeCase):
             self.assertTrue(line.endswith("nil"), line)
         self.assertEqual(out[11], "have table table table table function")
 
-    def test_require_only_weave(self):
+    def test_require_does_not_reach_host_libs(self):   # require "os" 不是載入內建庫：只找 app 目錄裡的 os.lua
         r = self.rt('''local ok, err = pcall(require, "os")
           local weave = require "weave"
           weave.log(tostring(ok), tostring(err))
@@ -116,7 +127,7 @@ class SandboxTests(RuntimeCase):
           weave.log("dump", tostring(ok5))''')
         out = r.logs(5)
         self.assertTrue(out[0].startswith("false"))
-        self.assertIn("weave", out[0])
+        self.assertIn("os.lua", out[0])
         self.assertEqual(out[1:4], ["false", "false", "false"])
 
     def test_print_goes_to_trace_not_protocol(self):
@@ -167,6 +178,99 @@ class SandboxTests(RuntimeCase):
         r = self.rt("local x = = 1")
         m = r.recv_until("error")
         self.assertEqual(m["where"], b"load")
+
+
+
+class RequireTests(RuntimeCase):
+    """app 內的 require：點分名稱對應 app 目錄裡的 <a/b>.lua，同一個沙箱環境，每個 app 載入一次。"""
+
+    def test_module_loads_once_and_shares_the_sandbox(self):
+        r = self.rt('''local weave = require "weave"
+          local a = require "ui.keys"
+          local b = require "ui.keys"
+          local c = require "helper"
+          weave.log("same", tostring(a == b), a.hello(), tostring(c), tostring(require "weave" == weave))
+          weave.log("loads", tostring(LOADS))''', files={
+            "ui/keys.lua": '''LOADS = (LOADS or 0) + 1
+              local weave = require "weave"
+              local M = {}
+              function M.hello() return "hi" end
+              return M''',
+            "helper.lua": "SEEN = 1",       # 不回傳值＝快取 true
+        })
+        out = r.logs(2)
+        self.assertEqual(out[0], "same true hi true true")
+        self.assertEqual(out[1], "loads 1")
+
+    def test_module_can_require_siblings_cycles_and_failures_are_errors(self):
+        r = self.rt('''local weave = require "weave"
+          weave.log(require("a.b").name)
+          local ok, err = pcall(require, "cyc1")
+          weave.log(tostring(ok), tostring(err):match("循環") or tostring(err))
+          local ok2 = pcall(require, "bad")
+          local ok3, err3 = pcall(require, "bad")
+          weave.log(tostring(ok2), tostring(ok3), tostring(err3):match("boom") or tostring(err3))
+          local ok4, err4 = pcall(require, "syntax")
+          weave.log(tostring(ok4), tostring(err4):match("syntax.lua") or tostring(err4))''', files={
+            "a/b.lua": "return { name = require('a.c').name .. '!' }",
+            "a/c.lua": "return { name = 'c' }",
+            "cyc1.lua": "return require('cyc2')",
+            "cyc2.lua": "return require('cyc1')",
+            "bad.lua": "error('boom')",
+            "syntax.lua": "this is not lua",
+        })
+        out = r.logs(4)
+        self.assertEqual(out[0], "c!")
+        self.assertEqual(out[1], "false 循環")
+        self.assertEqual(out[2], "false false boom")          # 失敗不留半成品：再 require 會重跑，不是回「循環」
+        self.assertEqual(out[3], "false syntax.lua")
+
+    def test_names_that_leave_the_app_dir_are_errors(self):
+        def setup(app_dir, outer):
+            (outer / "outside.lua").write_text("return 'secret'", encoding="utf-8")
+            (app_dir / "link.lua").symlink_to(outer / "outside.lua")            # 符號連結的檔案指到 app 目錄外
+            (app_dir / "dirlink").symlink_to(outer, target_is_directory=True)   # 符號連結的目錄指到 app 目錄外
+            (app_dir / "inlink.lua").symlink_to(app_dir / "ok.lua")             # 指回 app 目錄裡面的符號連結是允許的
+        r = self.rt('''local weave = require "weave"
+          local bad = {"..", "..outside", "a..b", ".a", "a.", "/etc/passwd", "../outside", "a/b", "a\\\\b", "", "os", "io",
+                       "debug", "package", "ok.lua", "nope", "link", "dirlink.outside", "x y", "%2e%2e"}
+          for _, n in ipairs(bad) do
+            local ok, err = pcall(require, n)
+            weave.log("bad", n, tostring(ok))
+          end
+          weave.log("link", tostring(require "inlink"))''', files={"ok.lua": "return 'ok'"}, setup=setup)
+        out = r.logs(21)
+        for line in out[:20]:
+            self.assertTrue(line.startswith("bad ") and line.endswith(" false"), line)
+        self.assertEqual(out[20], "link ok")
+
+    def test_module_code_has_the_same_sandbox_as_main(self):
+        r = self.rt('''local weave = require "weave"
+          local seen = require "probe"
+          weave.log(table.concat(seen, ","))''', files={"probe.lua": '''
+            local out = {}
+            for _, n in ipairs({"io", "os", "debug", "package", "load", "loadfile", "dofile", "collectgarbage", "utf8"}) do
+              out[#out + 1] = n .. "=" .. type(_G[n])
+            end
+            out[#out + 1] = "string=" .. type(string)
+            out[#out + 1] = "weave=" .. type(require "weave")
+            local ok = pcall(function() return io.open("/etc/passwd") end)
+            out[#out + 1] = "io.open=" .. tostring(ok)
+            return out'''})
+        got = r.logs(1)[0].split(",")
+        self.assertEqual(got, ["io=nil", "os=nil", "debug=nil", "package=nil", "load=nil", "loadfile=nil", "dofile=nil",
+                               "collectgarbage=nil", "utf8=nil", "string=table", "weave=table", "io.open=false"])
+
+    def test_module_cannot_be_bytecode(self):
+        r = self.rt('''local weave = require "weave"
+          local ok, err = pcall(require, "bc")
+          weave.log(tostring(ok))''', files={"bc.lua": "\x1bLua"})
+        self.assertEqual(r.logs(1), ["false"])
+
+    def test_require_resolves_from_the_app_dir_not_the_cwd(self):
+        r = self.rt('''local weave = require "weave"
+          weave.log(require("m").x)''', files={"m.lua": "return {x = 'here'}"})
+        self.assertEqual(r.logs(1), ["here"])
 
 
 class ApiTests(RuntimeCase):

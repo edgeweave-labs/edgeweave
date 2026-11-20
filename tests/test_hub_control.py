@@ -258,6 +258,27 @@ class WatchTests(ControlCase):
         self.assertEqual((await self.app("alpha"))["state"], "running")
 
     @asynctest
+    async def test_app_with_a_submodule_runs_and_editing_the_module_reruns_it(self, env):
+        """main.lua 用 require 載入子目錄的模組：app 照常跑；只改模組檔也算「檔案有變動」。"""
+        d = make_app(self.tmp, "alpha", "one")
+        (d / "ui").mkdir()
+        (d / "ui" / "word.lua").write_text("return 'from-module-one'\n", encoding="utf-8")
+        (d / "main.lua").write_text(LUA.replace('"%s"', 'require("ui.word")').replace("hello %s", "hello"), encoding="utf-8")
+        await self.setup(env)
+        await self.call("app_start", id="alpha")
+        await wait_for(lambda: env.hub.trace.find("app_log"))
+        self.assertEqual(env.hub.trace.find("app_error"), [])
+        sha1 = await self.screen_text_sha()
+        self.assertTrue((await self.call("watch", on=True))["on"])
+        (d / "ui" / "word.lua").write_text("return 'from-module-two'\n", encoding="utf-8")
+        await wait_for(lambda: env.hub.trace.find("app_reload"))
+        await wait_for(lambda: len(env.hub.trace.find("app_log")) >= 2)
+        await asyncio.sleep(0.2)
+        self.assertNotEqual(await self.screen_text_sha(), sha1)
+        self.assertEqual(env.hub.trace.find("app_reload")[0]["files"], ["ui/word.lua"])
+        self.assertEqual(env.hub.trace.find("app_error"), [])
+
+    @asynctest
     async def test_fixing_a_broken_file_brings_the_app_back(self, env):
         d = make_app(self.tmp, "alpha", "one")
         (d / "main.lua").write_text("syntax error here (", encoding="utf-8")

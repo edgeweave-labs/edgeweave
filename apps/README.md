@@ -15,7 +15,7 @@ apps/<name>/
 規矩：
 
 - 新的小專案用 `bin/weave app new <name>` 產生，不要手動複製別人的。
-- 一個 app 一個資料夾，彼此不互相 `require`。共用的東西放進 SDK（`weave.layout` 之類），或做成能力放回能力池。
+- 一個 app 一個資料夾，彼此不互相 `require`（沙箱的 `require` 只讀自己資料夾裡的 `.lua`，所以也做不到）；一個 app 內可以拆成多個檔案（例：`ui/keys.lua`，`require "ui.keys"`）。共用的東西放進 SDK（`weave.layout` 之類），或做成能力放回能力池。
 - 需要新的資料來源（例如 host 的用量）時，做成一個能力提供者，並在 `contract/capabilities.toml` 定義；不要讓 app 自己去跑指令或連網。
 - 每個 app 的 `app.toml` 要有 `summary`（一句白話）和 `tags`，之後的平台靠它們列清單；定時更新的 app 另有 `interval_minutes`，自己的設定放 `[settings]`。
 - 時間相關的邏輯（輪詢、退避、強制重畫）要能快轉測試：用虛擬時鐘，不要真的等（見 `tests/support_aiq.py`）。

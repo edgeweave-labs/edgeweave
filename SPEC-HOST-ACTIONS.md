@@ -89,16 +89,16 @@ AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
 ## 6. touch-bar app
 
 - `app.toml`：`[needs.actions] kind="host.actions" count="one" optional=true`。
-- `get_actions()`：有 `actions` 能力且 `list` 成功 → 用它的結果（快取在 `state.actions`，鍵上的 sub 用 list 給的；`ok=false` 畫 `?`）。**list 成功但是空的就是空的**（畫 `NO ACTIONS`）——不用假資料充數。沒有這個能力或 list 失敗（RPC 錯誤）才退回 `settings.actions`，底線改顯示 `LOCAL ACTIONS`（太窄放不下時省略用量部分）。
-- 重問：主程式開始時先 list 一次；之後 `weave.every(spec.refresh_seconds)` 重問並重畫；會深睡的螢幕在「醒了」時，快取超過 `refresh_seconds` 才重問再畫。排鍵函式 `layout_keys` 不改語意，不寫死任何動作 id。
+- `get_actions()`：有 `actions` 能力且 `list` 成功 → 用它的結果（快取在 `state.actions`，鍵上的 sub 用 list 給的；`ok=false` 畫 `?`）。**list 成功但是空的就是空的**（畫 `NO ACTIONS`）——不用假資料充數。沒有這個能力或 list 失敗（RPC 錯誤）才退回 `settings.actions`：鍵畫成「不能用」（灰框、sub 是 `N/A`），`settings` 裡假的 sub 不顯示（Touch Bar v2 起沒有狀態列，不能再用一行字標示）。
+- 重問：主程式開始時先 list 一次；之後 `weave.every(spec.refresh_seconds)` 重問並重畫；會深睡的螢幕在「醒了」時，快取超過 `refresh_seconds` 才重問再畫。動作鍵放進情境區的格子（`ui/layout.lua`，一般 4 格，多的先不畫並留一句 log），顏色與字級由 `ui/keys.lua` 決定；app 不寫死任何動作 id。
 - 點鍵（Lua 的 RPC 是**同步寫法**：`actions:run(id)` 會讓出協程、回覆來了才繼續，期間其他回呼照常跑；沒有 callback，也沒有 `weave.after`，用 `weave.sleep` 當計時）：
   1. 該鍵已在執行中就忽略。
-  2. 鍵反白、sub 顯示 `...`，立刻重畫。
+  2. 鍵變 run 色（藍）、sub 顯示 `...`，立刻重畫。
   3. 能力在、鍵 `runnable` → `actions:run(id)`；不能執行的顯示鍵跳過這步。
-  4. 回來後 sub 顯示結果：`ok` → 回傳的 `sub` 或 `OK`；失敗（含 RPC 錯誤）→ `ERR`。保持反白，重畫。
+  4. 回來後 sub 顯示結果：`ok` → 回傳的 `sub` 或 `OK`；失敗（含 RPC 錯誤）→ `ERR`。成功是 ok 色（綠）、失敗是 err 色（紅），重畫。
   5. `weave.sleep(3)` 之後（期間沒有被別次點擊或實體鍵取代）恢復一般狀態、重新 list、重畫。
-  - 實體鍵（BOOT）仍然立刻清除反白。
-  - 退回本機動作時沒有能力可呼叫，只是反白、3 秒後恢復（和以前「選取」的行為一致，加上自動恢復）。
+  - 實體鍵（BOOT）仍然立刻清除結果顏色。
+  - 退回本機動作時沒有能力可呼叫，只是選取（亮一階＋白框）、3 秒後恢復（和以前「選取」的行為一致，加上自動恢復）。
 - `confirm` 旗標 v1 不處理（任務書：只是旗標）。
 
 ## 7. 正式設定（建議檔，不自動安裝）

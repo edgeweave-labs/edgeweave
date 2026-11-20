@@ -54,7 +54,7 @@ demo 的劇本（無畫面、決定性、幾秒內跑完）：
 
 ### App 執行器（`runtime/`，C＋Lua）
 - `weave-rt`：Lua 5.4（原始碼 vendored 到 `deps/lua`，註明版本與授權）加上 `weave` 模組。P1 的 `weave-rt` 用 stdin／stdout 的行式訊息和 Hub 溝通（app 放在 Hub 上跑時的實作細節；之後換成直接講 BorrowLink 不影響 app）。
-- 沙箱：不開 `io`、`os.execute`、`package.loadlib`、`debug`；只有 `weave`、`string`、`table`、`math`、`coroutine`。
+- 沙箱：不開 `io`、`os.execute`、`package.loadlib`、`debug`；只有 `weave`、`string`、`table`、`math`、`coroutine`。`require` 是沙箱自己的版本：`weave` 加上 app 目錄裡的 `.lua` 模組（點分名稱，跳出 app 目錄一律拒絕，每個 app 載入一次；見 `build/gen/api.md` 的「拆成多個檔案」）。
 - **固定**的 app 寫法（之後所有 app 和 agent 文件都照這個）：
 
 ```lua

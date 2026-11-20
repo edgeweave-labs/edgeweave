@@ -2,7 +2,7 @@ PY ?= /usr/bin/python3
 export PYTHONPATH := $(CURDIR)
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all gen test clean shots-ai-quota firmware
+.PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
 all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349
 
@@ -18,6 +18,10 @@ test: all
 # 重新產生 apps/ai-quota/shots/sim-*.png（節點讀回的畫面；情境見 tests/test_ai_quota.py）。sim-live.png 要真的 usage tool，不在這裡。
 shots-ai-quota: all
 	EDGEWEAVE_SHOTS=$(CURDIR)/apps/ai-quota/shots $(PY) -W ignore::ResourceWarning -m unittest tests.test_ai_quota
+
+# 重新產生 apps/touch-bar/shots/（HOME 長條等；給人工對照設計稿，設計稿畫成 2 倍）。
+shots-touch-bar: all
+	EDGEWEAVE_SHOTS=$(CURDIR)/apps/touch-bar/shots $(PY) -W ignore::ResourceWarning -m unittest tests.test_touch_bar
 
 clean:
 	rm -rf build out
