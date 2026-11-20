@@ -129,20 +129,21 @@ class TouchBarThemeTests(unittest.TestCase):
                 env.save("screen0", snap, "touch-bar-lcd349-dark.png")
         run(go())
 
-    def test_pressed_key_is_selected_with_a_white_frame_not_a_white_block(self):
+    def test_selected_key_is_a_white_frame_not_a_white_block(self):
+        """選中（功能選單裡目前的功能）是底亮一階加 2 px 白框，不是一塊白。"""
         async def go():
             host = FakeHost()
             async with AiqEnv("all-ok", boards=[TOUCH349], app_dir=APP, host_actions=lambda e: host_catalog(e, host)) as env:
                 nid = env.nodes["screen0"].client.node_id
                 before = self.last_scene(env)
                 self.assertEqual({e["color"] for e in before["elements"] if e["kind"] == "rect" and e.get("filled")}, {"nav", "key"})
-                r = await env.tool.rpc(nid, "sim", "inject", {"cap": "touch", "value": {"kind": "tap", "x": 217, "y": 87}})
+                r = await env.tool.rpc(nid, "sim", "inject", {"cap": "touch", "value": {"kind": "tap", "x": 44, "y": 87}})   # 功能鍵：開功能選單
                 self.assertTrue(r.get("ok"), r)
                 await env.settle()
                 await env.tick(0.06)                                                                 # 重畫合併：50 ms 視窗過了才送 show
                 sc = self.last_scene(env)
                 fills = [e for e in sc["elements"] if e["kind"] == "rect" and e.get("filled")]
-                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "key", "nav", "nav"])   # 功能鍵＋被選取的鍵是 nav，其餘一般鍵（含常駐列的亮度鍵）
+                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "nav", "nav"])    # 返回鍵＋目前的功能是 nav，其餘功能是一般鍵
                 frames = [e for e in sc["elements"] if e["kind"] == "rect" and not e.get("filled") and e["color"] == "white"]
                 self.assertEqual(len(frames), 2)                                                     # 2 px 白框
                 self.assertEqual(sc["background"], "black")

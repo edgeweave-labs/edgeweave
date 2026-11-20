@@ -88,24 +88,24 @@ AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
 
 ## 6. touch-bar app
 
-- `app.toml`：`[needs.actions] kind="host.actions" count="one" optional=true`。
-- `get_actions()`：有 `actions` 能力且 `list` 成功 → 用它的結果（快取在 `state.actions`，鍵上的 sub 用 list 給的；`ok=false` 畫 `?`）。**list 成功但是空的就是空的**（畫 `NO ACTIONS`）——不用假資料充數。沒有這個能力或 list 失敗（RPC 錯誤）才退回 `settings.actions`：鍵畫成「不能用」（灰框、sub 是 `N/A`），`settings` 裡假的 sub 不顯示（Touch Bar v2 起沒有狀態列，不能再用一行字標示）。
-- 重問：主程式開始時先 list 一次；之後 `weave.every(spec.refresh_seconds)` 重問並重畫；會深睡的螢幕在「醒了」時，快取超過 `refresh_seconds` 才重問再畫。動作鍵放進情境區的格子（`ui/layout.lua`，一般 4 格，多的先不畫並留一句 log），顏色與字級由 `ui/keys.lua` 決定；app 不寫死任何動作 id。
+Touch Bar v2 不再把整份動作清單排成鍵：情境區放的是目前功能（HOME／HOST，`apps/touch-bar/fn/*.lua`）宣告的模組，動作目錄只用在三個地方——常駐列的靜音鍵（`mute`）、HOST 的 HUB RESTART（`hub-restart`）、HOME 的 AI 小字（`usage` 的 sub）。這三個 id 是 app 與主機設定檔（`config/host-actions.local.toml`）的約定，寫在 `main.lua`／`fn/host.lua` 的常數裡；`ui/` 底下的檔案不認得任何動作 id。
+
+- 之後 `weave.every(spec.refresh_seconds)` 重問並重畫；會深睡的螢幕在「醒了」時，快取超過 `refresh_seconds` 才重問再畫。**list 成功但是空的就是空的**；list 失敗（RPC 錯誤）就當作沒有清單：靜音鍵畫虛線、HUB RESTART 畫「不能用」、AI 畫 `--`，不拿假資料充數（以前的 `settings.actions` 靜態 stand-in 已刪）。`ok=false`（這次讀不到狀態）畫 `?`。
 - 點鍵（Lua 的 RPC 是**同步寫法**：`actions:run(id)` 會讓出協程、回覆來了才繼續，期間其他回呼照常跑；沒有 callback，也沒有 `weave.after`，用 `weave.sleep` 當計時）：
-  1. 該鍵已在執行中就忽略。
-  2. 鍵變 run 色（藍）、sub 顯示 `...`，立刻重畫。
-  3. 能力在、鍵 `runnable` → `actions:run(id)`；不能執行的顯示鍵跳過這步。
-  4. 回來後 sub 顯示結果：`ok` → 回傳的 `sub` 或 `OK`；失敗（含 RPC 錯誤）→ `ERR`。成功是 ok 色（綠）、失敗是 err 色（紅），重畫。
-  5. `weave.sleep(3)` 之後（期間沒有被別次點擊或實體鍵取代）恢復一般狀態、重新 list、重畫。
+  1. 該動作已在執行中就忽略。
+  2. 鍵變 run 色（藍）、小字 `...`，立刻重畫。
+  3. 能力在、動作 `runnable` → `actions:run(id)`。
+  4. 回來後小字顯示結果：`ok` → 回傳的 `sub` 或 `OK`（綠）；失敗（含 RPC 錯誤）→ `ERR`（紅）。完成色停約 1 秒、失敗色停 3 秒。
+  5. 之後（期間沒有被別次點擊或實體鍵取代）恢復一般狀態、重新讀資料、重畫。
   - 實體鍵（BOOT）仍然立刻清除結果顏色。
-  - 退回本機動作時沒有能力可呼叫，只是選取（亮一階＋白框）、3 秒後恢復（和以前「選取」的行為一致，加上自動恢復）。
-- `confirm` 旗標 v1 不處理（任務書：只是旗標）。
+- `confirm`：標了 `confirm` 的動作（`hub-restart`）一律先進第 2 層的滑到底確認（5 秒倒數、放手不到 90% 彈回、取消／逾時／斷線都不執行），確認完成才 `run`。HUB RESTART 另外只能送一次：確認一開就鎖住，送出後一直鎖到主機的能力斷線又回來（或 60 秒逾時），送出失敗則放掉。
+- 連不到主機（`host.actions`、`host.status` 的能力都不在線）：情境區換成「NO HUB n MIN／AUTO RETRY HH:MM」加 RETRY NOW，不顯示可能已經過期的數字；靜音與鈴鐺畫虛線，亮度（`display.backlight` 是螢幕節點自己的）照常。HH:MM 是本地時間：用 `usage.ai` 對時（連上時記下，之後用單調時鐘往前推）。
 
 ## 7. 正式設定（建議檔，不自動安裝）
 
-安裝是人工的一步：複製到 `~/.config/edgeweave/host-actions.toml`，重啟 host 服務節點（`bin/weave sim host services`）。點它只會重新讀一次狀態。要加執行型動作時再依 `confirm` 做二次點擊。
+安裝是人工的一步：複製到 `~/.config/edgeweave/host-actions.toml`，重啟 host 服務節點（`bin/weave sim host services`）。點它只會重新讀一次狀態。要加執行型動作時標 `confirm`，touch-bar v2 會先要求滑到底確認。
 
-`hub-restart`（`HUB RST`／重啟 Hub，`confirm = true`）是第一個執行型、會中斷服務的動作：argv 是 `systemd-run --user --on-active=2 systemctl --user restart edgeweave-hub`（絕對路徑）。不能直接 `systemctl restart`：Hub 重啟會連這個節點一起斷線，呼叫端收不到回覆；先排一個兩秒後的計時器、命令立刻結束，回覆就先送出去。人工安裝的 `~/.config/edgeweave/host-actions.toml` 要重新複製這份建議設定才有這個動作。
+`hub-restart`（`HUB RST`／重啟 Hub，`confirm = true`）是第一個執行型、會中斷服務的動作：argv 是 `systemd-run --user --on-active=2 systemctl --user restart edgeweave-hub`（絕對路徑）。不能直接 `systemctl restart`：Hub 重啟會連這個節點一起斷線，呼叫端收不到回覆；先排一個兩秒後的計時器、命令立刻結束，回覆就先送出去。人工安裝的 `~/.config/edgeweave/host-actions.toml` 要重新複製這份建議設定才有這個動作。touch-bar v2（會處理 `confirm`、只送一次）上線之後才能複製：舊版的 touch-bar 不理 `confirm`，一次點擊就會重啟 Hub。
 
 ## 8. 驗收（`tests/test_host_actions.py`、`tests/test_touch_bar.py`）
 
@@ -117,7 +117,7 @@ AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
 - `list` 不等超過 `wait_seconds`（慢命令；之後的 list 拿到新值）。
 - 輸出不外洩：命令的 stdout／stderr 不出現在 list／run 的任何欄位。
 - 提供者掛在模擬節點上，經真的 TCP＋BorrowLink＋Hub RPC 走 `list`／`run`。
-- touch-bar 在模擬節點＋假設定上跑真的 app：鍵、sub、點擊 `MUTE` 看到 `...` 再到結果、失敗顯示 `ERR`、退回本機動作。
+- touch-bar 在模擬節點＋假設定上跑真的 app：常駐列的 MUTE 看到 `...` 再到結果、失敗顯示 `ERR`、讀不到畫 `?`；HOST 的 HUB RESTART 滑到底確認、只送一次；連不到主機的畫面。
 - PNG：`bin/weave` 的 hub／sim／set／shot 起真的行程，臨時 state 在 `/var/tmp`，不碰正式場。
 
 ## 9. 沒做／沒驗
