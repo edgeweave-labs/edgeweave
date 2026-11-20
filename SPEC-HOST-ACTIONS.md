@@ -140,7 +140,8 @@ Touch Bar v2 不再把整份動作清單排成鍵：情境區放的是目前功�
 
 - 開機後第一次讀數只當基準，不通知。
 - `list {} -> { items }`：還沒處理的通知（最新的在前、最多 50 則），給 app 連上時補沒收到的。`ack { key } -> { ok }`：info、alert 從清單移除；
-- Hub 斷線的 alert 不在這裡：host 服務節點離線時它自己也發不了，由 touch-bar 看到節點不在線時自己產生。
+- need、failed 的清單讀不到（數字大於 0 卻沒有項目）的那一輪不比也不當基準；第一次清單可信的讀數是靜默的基準。
+- Hub 斷線的 alert 不在這裡：host 服務節點離線時它自己也發不了，由 touch-bar 看到節點不在線時自己產生；自己按 HUB RESTART 造成的斷線不發，連線恢復時這則自動消失。
 - 合併（同來源同等級 10 秒內）、橫幅、已讀、勿擾都是 app 的事（`apps/touch-bar/ui/notify.lua`）。
 - 關屏時緊急通知要點亮螢幕：`display.backlight.wake`（`ScreenWhy` 的 `app`）。
 - app 端 `tests/test_touch_bar.py`（`NotifyTests`）。
