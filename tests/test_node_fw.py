@@ -161,6 +161,19 @@ class WakeCycle(unittest.TestCase):
                 self.assertEqual(env.app_errors(), [])
         run(go())
 
+    def test_woke_carries_the_boot_info_the_platform_gives_and_nothing_when_it_gives_none(self):
+        async def go():
+            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100, "reset": "task_wdt", "boot": 12}) as env:
+                r = await env.nodes["screen0"].read_cycle()
+                self.assertTrue(r["connected"], r)
+                self.assertEqual(woke_values(env.hub, "screen0"),
+                                 [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False, "reset": "task_wdt", "boot": 12}])
+            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100}) as env:
+                await env.nodes["screen0"].read_cycle()
+                self.assertEqual(woke_values(env.hub, "screen0"),
+                                 [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False}])   # 沒有 hook：舊形狀不變
+        run(go())
+
     async def grab(self, env, name):
         nid = ids.node_id_for(name)
         before = env.hub.directory.nodes.get(nid, {}).get("boot_id")

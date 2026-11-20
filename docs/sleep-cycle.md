@@ -9,7 +9,9 @@
 模擬版的 app 自己計時去問用量再畫。真機要省電，兩次更新之間深度睡眠、不在線，所以**由節點醒來驅動**：
 
 1. 節點醒來（計時器、按鈕、首次開機）→ 連 Wi-Fi → 連 Hub → 認證（區網，見 `docs/auth.md`）→ 發能力宣告（新的 `boot_id`）→
-   在 `node.sleep` 發布「醒了」`woke { reason, missed, failures, offline }`。
+   在 `node.sleep` 發布「醒了」`woke { reason, missed, failures, offline, reset?, boot? }`。
+   `reset`（`ResetReason`：power_on／deep_sleep／panic／task_wdt／brownout…）是晶片這次**開機**的原因，`boot` 是第幾次開機（保存 log 的 RTC 記憶體斷電後歸 1）；
+   同一次開機裡有線待命的 check-in 每輪都帶同一組值，`boot` 跳號代表兩輪之間重開機過。兩個都是選用欄位，舊韌體不帶。`weave device timeline <節點>` 用它們把一段時間的來去印成時間線。
 2. 訂閱 `woke` 的 app 決定：送新畫面（`show` 帶 `next_wake_seconds`），或只回 `hint`（內容沒變，下次什麼時候再來）。
 3. 節點收到其中一個、回覆（`show` 在畫面通過驗證之後立刻回 ok，刷新面板在回覆之後；Wi-Fi 先關）就睡。
 4. 等了 `wait`（預設 20 秒）什麼都沒收到：照上次的間隔自己去睡，`missed` 加一，下次醒來在 `woke` 回報「沒人理我」。

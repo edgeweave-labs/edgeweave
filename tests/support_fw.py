@@ -53,7 +53,7 @@ class FwNode:
     """一個在跑的 C 節點。awake 模式（預設）等同 SimNode；deep 模式一次一次醒來（cycle）。"""
 
     def __init__(self, name, port, *, deep=False, token=TOKEN, key_hex=None, host="127.0.0.1", temp=None, humidity=None,
-                 battery=None, battery_mv=None, wake="first_boot", wait_ms=None, linger_ms=0, state_dir=None,
+                 battery=None, battery_mv=None, wake="first_boot", reset=None, boot=None, wait_ms=None, linger_ms=0, state_dir=None,
                  extra=(), binary=None):
         self.binary = binary or host_binary()
         self.name, self.port, self.deep = name, port, deep
@@ -70,7 +70,7 @@ class FwNode:
         if deep:
             args.append("--deep")
         for flag, v in (("--temp", temp), ("--humidity", humidity), ("--battery", battery),
-                        ("--battery-mv", battery_mv), ("--wait-ms", wait_ms)):
+                        ("--battery-mv", battery_mv), ("--reset", reset), ("--boot", boot), ("--wait-ms", wait_ms)):
             if v is not None:
                 args += [flag, str(v)]
         self.args = args + list(extra)

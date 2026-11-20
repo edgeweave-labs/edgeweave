@@ -27,7 +27,7 @@ class ContractTests(unittest.TestCase):
         c = contract.load()
         self.assertEqual(c["capabilities"]["node.sleep"]["data"]["woke"]["type"], "Wake")
         self.assertEqual(c["enums"]["WakeReason"], ["first_boot", "timer", "button", "other"])
-        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline"])
+        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline", "reset", "boot"])
         self.assertEqual(sorted(c["capabilities"]["node.sleep"]["methods"]), ["hint", "hold", "status"])
 
     def test_woke_value_is_checked_by_the_contract(self):
@@ -35,6 +35,20 @@ class ContractTests(unittest.TestCase):
         ck.check("Wake", {"reason": "timer", "missed": 0, "failures": 0, "offline": False})
         for bad in ({"reason": "sneeze", "missed": 0, "failures": 0, "offline": False},
                     {"reason": "timer", "missed": 0, "failures": 0}):
+            with self.assertRaises(ValueError):
+                ck.check("Wake", bad)
+
+    def test_reset_and_boot_are_optional_and_checked_by_the_contract(self):
+        c = contract.load()
+        self.assertEqual(c["types"]["Wake"]["reset"], "ResetReason?")
+        self.assertEqual(c["types"]["Wake"]["boot"], "int?")
+        self.assertIn("power_on", c["enums"]["ResetReason"])
+        self.assertIn("brownout", c["enums"]["ResetReason"])
+        ck = contract.checker()
+        base = {"reason": "timer", "missed": 0, "failures": 0, "offline": False}
+        ck.check("Wake", dict(base, reset="deep_sleep", boot=7))
+        ck.check("Wake", dict(base, reset="power_on"))
+        for bad in (dict(base, reset="sneeze"), dict(base, boot="seven")):
             with self.assertRaises(ValueError):
                 ck.check("Wake", bad)
 
@@ -103,6 +117,24 @@ class WokeDrivenAppTests(unittest.TestCase):
                 # 每次醒來都是新的開機（boot_id 不同）
                 boots = [e["boot_id"] for e in env.trace_events("manifest", name="screen0")]
                 self.assertEqual(len(set(boots)), len(boots))
+        run(go())
+
+    def test_sim_node_reports_reset_and_boot_only_when_it_has_them(self):
+        async def go():
+            hub = Hub(PLAIN_TOKEN)
+            await hub.start()
+            n = SimNode(EPAPER, "diag", PLAIN_TOKEN, deep=True)
+            try:
+                await n.cycle("127.0.0.1", hub.port, "first_boot", wait=0.2)
+                n.boot_info = {"reset": "brownout", "boot": 3}
+                await n.cycle("127.0.0.1", hub.port, "timer", wait=0.2)
+                got = [e["value"] for e in hub.trace.find("publish", data="woke") if e.get("status") == "ACCEPTED"]
+                self.assertNotIn("reset", got[0])
+                self.assertNotIn("boot", got[0])
+                self.assertEqual((got[1]["reset"], got[1]["boot"]), ("brownout", 3))
+            finally:
+                await n.close()
+                await hub.stop()
         run(go())
 
     def test_nobody_answers_node_goes_back_to_sleep_and_reports_it_next_time(self):
