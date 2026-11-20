@@ -26,6 +26,7 @@
 #include "board_i2c.hpp"
 #include "board_touch.hpp"
 #include "ble_retry.h"
+#include "touch_replay.h"
 #include "touch_wake.h"
 #include "ew_compat.h"
 #include "driver/gpio.h"
@@ -95,8 +96,10 @@ static uint32_t g_cycle_no = 0;      // p_connect 的第幾次呼叫（每輪一
 static uint32_t g_standby_cycle = 0; // 已經記過「這一輪結束」的輪次
 static uint32_t g_cycle_end_ms = 0;  // 最近一輪結束（進入待命）的時間
 static uint32_t g_fail_streak = 0;   // 連續幾輪沒有成功開起 session 並宣告（成功歸零）；喚醒間隔的退避用（ble_retry.h）
-// 觸控喚醒：只認「完整放開之後的新按下」（touch_wake.h）；叫醒這一輪的那次接觸整段吃掉（board::touch_swallow_contact），不交給 app。
+// 觸控喚醒：只認「完整放開之後的新按下」（touch_wake.h）。叫醒這一輪的那次接觸：螢幕關著就整段吃掉（只喚醒，
+// board::touch_swallow_contact）；螢幕亮著就先收進 g_trb，等這一輪的連線好了由 p_touch 依序補給 app（touch_replay.h）。
 static ew_touch_wake g_tw;
+static ew_touch_replay g_trb;
 static bool g_touch_wake_pending = false;  // 有一個新的按下在等喚醒間隔過去（不丟掉人按的那一下）
 constexpr int kBleWaitMs = 8000;
 
@@ -405,6 +408,9 @@ int p_button(void *) {
 }
 
 int p_touch(void *, int *kind, int *x, int *y) {
+  if (ew_trb_pop(&g_trb, kind, x, y)) {  // 螢幕亮著時叫醒這一輪的那次接觸：待命中收下的事件先依序補給 app（已經記進 g_tw，不重複記）
+    return 1;
+  }
   bool swallowed = false;
   if (!board::touch_poll(kind, x, y, &swallowed)) {
     return 0;
@@ -455,6 +461,7 @@ int p_wired_wait(void *, int timeout_ms) {
     g_cycle_end_ms = p_now(nullptr);
     g_fail_streak = g_node.result.connected ? 0u : g_fail_streak + 1u;
     g_touch_wake_pending = false;  // 上一輪裡的觸控已經由 node_core 處理過
+    ew_trb_clear(&g_trb);          // 上一輪沒補完的也不再補
   }
   const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
   while (esp_timer_get_time() < deadline) {
@@ -509,14 +516,23 @@ int p_wired_wait(void *, int timeout_ms) {
       return 1;  // 待命中按一下 BOOT 也喚醒（B 段確認鍵存在）
     }
     int kind = 0, x = 0, y = 0;
-    if (board::touch_poll(&kind, &x, &y)) {
+    bool swallowed = false;
+    if (board::touch_poll(&kind, &x, &y, &swallowed)) {
       board::display_mark_activity();
       // 只有「完整放開之後的新按下」叫醒；放開（up）不叫醒、壓著不放或一直抖也不叫醒（touch_wake.h）
       const bool fresh = ew_tw_event(&g_tw, kind, p_now(nullptr)) != 0;
       if (kind == 2 && fresh) {
+        const bool was_on = board::display_is_on();  // 叫醒前螢幕亮不亮：關著＝只喚醒，亮著＝這次接觸要交給 app
         board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
-        board::touch_swallow_contact();  // 這次接觸整段吃掉（只喚醒，不會按到鍵）；它的 up 照樣進 g_tw 讓它知道已放開
+        if (was_on) {
+          ew_trb_begin(&g_trb);
+        } else {
+          board::touch_swallow_contact();  // 整段吃掉（不會按到鍵）；它的 up 照樣進 g_tw 讓它知道已放開
+        }
         g_touch_wake_pending = true;
+      }
+      if (!swallowed) {
+        ew_trb_feed(&g_trb, kind, x, y);  // 只在收叫醒那次接觸時才會留下（含它的 down）
       }
     }
     if (g_touch_wake_pending && ew_wake_allowed(p_now(nullptr), g_cycle_end_ms, g_fail_streak, 0)) {

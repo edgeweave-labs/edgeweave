@@ -87,7 +87,7 @@ USB 接著、進了有線待命，以前只有 tap、BOOT、新的 BLE link 或 
 
 觸控喚醒只認「完整放開之後的新按下」（`firmware/idf/lcd349/main/touch_wake.h`，`tests/test_touch_wake.py`）：收到 up 之後還要安靜 1 秒沒有新的 down／up 才算放開。
 手指壓著不放（沒有 up）或一直抖（down／up 之間不到 1 秒）時，一輪結束也不會再被叫醒；跑一輪的過程中輪詢到的觸控事件照樣記進同一個判斷。
-叫醒這一輪的那次接觸整段吃掉（`touch_stream.h` 的 `ew_ts_swallow`：不送 move、tap，只有 up 照記進上面的判斷、不送給 app；Touch Bar v2「關屏後第一下只喚醒」），不會因為同一次接觸再開一輪。
+叫醒這一輪的那次接觸怎麼處理看叫醒前螢幕亮不亮（Touch Bar v2「關屏後第一下只喚醒，不觸發按鍵」）：關著＝整段吃掉（`touch_stream.h` 的 `ew_ts_swallow`：不送 move、tap，up 照記進上面的判斷、不送給 app）；亮著＝這次接觸一定要交給 app，待命中讀到的 down、move、up、tap 先收進 `touch_replay.h`，一輪的連線好了由 `p_touch` 先依序補完再讀即時的（只收叫醒的那次接觸，抖動後續的成對 down／up 不補）。兩種都不會因為同一次接觸再開一輪。
 每次接觸依序回報 down、0 或多個 move、up，位移小又短的另有 tap（規則與節流見 `touch_stream.h`，`tests/test_touch_stream.py`）。
 2026-11-20 真機：owner 點了三下，板子之後每約 2 秒跑一整輪（boot_id 每輪都換）持續好幾分鐘；沒有重開機，是觸控喚醒不斷觸發。
 
