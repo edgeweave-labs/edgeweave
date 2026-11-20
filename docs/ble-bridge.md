@@ -31,6 +31,10 @@ bin/weave ble-bridge AA:BB:CC:DD:EE:FF
 確認已配對 → 連線 → 找三個 characteristic（目前只用 Control 與 Reliable Data）
 → 用 AcquireNotify／AcquireWrite 拿 fd → 連 Hub → 兩邊互轉，直到一邊斷線。
 
+常駐時「沒收到廣播」不逐次印（板子深睡或沒電時每分鐘一行會把 journald 洗掉）：第一次沒聽到印一行（帶起算時刻），
+之後每 30 分鐘一行摘要（「還是沒收到…，HH:MM 起已經 N、試了 M 次」），聽到了再印一行（不見了多久）。看這段用
+`journalctl --user -u edgeweave-ble-bridge | grep -E "沒收到|收到.*廣播"`。
+
 結束（Ctrl-C 或任一邊斷線）會關掉 fd；GATT 連線交給 BlueZ 處理。
 想常駐就包成 systemd user unit（和 Hub 一樣），斷線要人重跑——自動重連
 是產品政策，以後再決定。

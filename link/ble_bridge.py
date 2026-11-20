@@ -171,6 +171,69 @@ class BridgeError(Exception):
     pass
 
 
+class NoAdvertError(BridgeError):
+    """掃描期間沒收到這個裝置的廣播（睡著或停了）。常駐模式不逐次印，改由 AdvertWatch 只講狀態變化。"""
+
+
+def _span(seconds):
+    """秒 → 「45 秒」「12 分鐘」「3 小時 20 分」。"""
+    s = int(seconds)
+    if s < 120:
+        return "%d 秒" % s
+    m = s // 60
+    if m < 120:
+        return "%d 分鐘" % m
+    return "%d 小時 %d 分" % (m // 60, m % 60)
+
+
+class AdvertWatch:
+    """廣播有沒有聽到：只在狀態變化時說話，不是每次重試都說。
+
+    節點深睡或沒電時，橋每分鐘掃一次、每次都「沒收到」。逐次印會把 journald 洗掉，
+    真正要查的那段時間（2026-11-20 觸控條斷電後的 01:50–03:40）反而被輪替掉。
+    所以：第一次沒聽到印一行（帶起算的時刻）；之後每 summary_s 秒（預設 30 分鐘）印一行摘要；
+    聽到了印一行（不見了多久、試了幾次）。聽到之後沒有「沒聽到」的記錄就不印。"""
+
+    SUMMARY_S = 1800.0
+
+    def __init__(self, addr, log=lambda m: print(m, flush=True), clock=time.monotonic, wall=time.time,
+                 summary_s=SUMMARY_S):
+        self.addr = addr
+        self.log = log
+        self.clock = clock
+        self.wall = wall
+        self.summary_s = summary_s
+        self.since = None            # 開始聽不到的時刻（clock 與 wall 各一份）
+        self.since_wall = None
+        self.tries = 0
+        self.last_said = None
+
+    def _hhmm(self, t):
+        return time.strftime("%H:%M", time.localtime(t))
+
+    def missed(self, scan_seconds):
+        now = self.clock()
+        self.tries += 1
+        if self.since is None:
+            self.since, self.since_wall, self.last_said = now, self.wall(), now
+            self.log("%d 秒內沒收到 %s 的廣播（%s 起）：板子在睡、沒電、或廣播停了（插 USB 的話送 bin/weave device wake 叫它一輪）。"
+                     "之後每 %s 摘要一次，聽到了再說一聲，中間每分鐘的重試不印。" % (scan_seconds, self.addr, self._hhmm(self.since_wall),
+                                                             _span(self.summary_s)))
+        elif now - self.last_said >= self.summary_s:
+            self.last_said = now
+            self.log("還是沒收到 %s 的廣播：%s 起已經 %s、試了 %d 次。" % (self.addr, self._hhmm(self.since_wall), _span(now - self.since),
+                                                                  self.tries))
+
+    def heard(self):
+        if self.since is None:
+            return
+        gone = self.clock() - self.since
+        self.log("收到 %s 的廣播了：不見了 %s（%s–%s，試了 %d 次）。" % (self.addr, _span(gone), self._hhmm(self.since_wall),
+                                                                 self._hhmm(self.wall()), self.tries))
+        self.since = self.since_wall = self.last_said = None
+        self.tries = 0
+
+
 class Terminated(BaseException):
     """收到 SIGTERM／SIGINT：轉成例外讓 finally（Device1.Disconnect、關 Hub socket）跑完再離開。
     刻意繼承 BaseException：程式裡有好幾處 `except Exception` 在重試，不能被它們吞掉。"""
@@ -361,6 +424,7 @@ class Bridge:
         self._relay = None
         self._dobj = None
         self.linked_once = False
+        self.advert = AdvertWatch(self.addr)
 
     # ---- BlueZ 小工具（全部同步呼叫，不需要主迴圈）
 
@@ -390,10 +454,11 @@ class Bridge:
         while time.monotonic() < deadline:
             path, props = self._find_device()
             if path is not None and advertising_now(props):
+                self.advert.heard()
                 return path
             time.sleep(0.5)
-        raise BridgeError("%d 秒內沒收到 %s 的廣播：板子在睡、或廣播停了（插 USB 的話送 bin/weave device wake 叫它一輪）"
-                          % (self.scan_seconds, self.addr))
+        self.advert.missed(self.scan_seconds)
+        raise NoAdvertError("%d 秒內沒收到 %s 的廣播" % (self.scan_seconds, self.addr))
 
     def _wait_prop(self, path, iface, name, want=True, timeout=30):
         deadline = time.monotonic() + timeout
@@ -547,6 +612,8 @@ class Bridge:
                 self.run()
             except FatalBridgeError:
                 raise
+            except NoAdvertError:
+                pass                       # AdvertWatch 已經照狀態變化說過話了；這裡不逐次印
             except BridgeError as e:
                 if self.device_connected() and (self.linked_once or not skipped_last):
                     print("這次斷了：%s；BlueZ 那邊裝置已經連著，馬上接。" % e, flush=True)
