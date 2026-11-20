@@ -139,9 +139,10 @@ class TouchBarThemeTests(unittest.TestCase):
                 r = await env.tool.rpc(nid, "sim", "inject", {"cap": "touch", "value": {"kind": "tap", "x": 217, "y": 87}})
                 self.assertTrue(r.get("ok"), r)
                 await env.settle()
+                await env.tick(0.06)                                                                 # 重畫合併：50 ms 視窗過了才送 show
                 sc = self.last_scene(env)
                 fills = [e for e in sc["elements"] if e["kind"] == "rect" and e.get("filled")]
-                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "nav", "nav"])   # 功能鍵＋被選取的鍵是 nav，其餘一般鍵
+                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "key", "nav", "nav"])   # 功能鍵＋被選取的鍵是 nav，其餘一般鍵（含常駐列的亮度鍵）
                 frames = [e for e in sc["elements"] if e["kind"] == "rect" and not e.get("filled") and e["color"] == "white"]
                 self.assertEqual(len(frames), 2)                                                     # 2 px 白框
                 self.assertEqual(sc["background"], "black")
