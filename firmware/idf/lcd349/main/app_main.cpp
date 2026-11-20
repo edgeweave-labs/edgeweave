@@ -530,6 +530,10 @@ int p_wired_wait(void *, int timeout_ms) {
           board::touch_swallow_contact();  // 整段吃掉（不會按到鍵）；它的 up 照樣進 g_tw 讓它知道已放開
         }
         g_touch_wake_pending = true;
+      } else if (kind == 2) {
+        // 待命中讀到、但不是叫醒的那一下的 down（一秒內的重按、抖動）：沒人收它，要整段吃掉；不然一輪在它結束前開起來，
+        // p_touch 會把它的 up、tap 交給 app，而 app 從沒收到它的 down。
+        board::touch_swallow_contact();
       }
       if (!swallowed) {
         ew_trb_feed(&g_trb, kind, x, y);  // 只在收叫醒那次接觸時才會留下（含它的 down）

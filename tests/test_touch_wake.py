@@ -40,11 +40,14 @@ int main(int argc, char **argv) {
   int kind = atoi(argv[1]), old = atoi(argv[2]), screen_on = atoi(argv[4]);
   unsigned total = (unsigned)atoi(argv[3]) * 1000u, delay = (unsigned)atoi(argv[5]);
   ew_touch_stream ts; ew_touch_wake tw; ew_touch_replay trb;
-  unsigned t = 0, wakes = 0, cycle_until = 0, wake_at = 0, delivered = 0, n_seq = 0, replayed = 0;
+  unsigned t = 0, wakes = 0, cycle_until = 0, wake_at = 0, delivered = 0, n_seq = 0, replayed = 0, orphans = 0;
+  int inside = 0, tap_ok = 0;                                /* app 看到的接觸狀態：up／move／tap 前面一定要有 down */
   char seq[64] = "";
   int in_cycle = 0, pending = 0;
   ew_ts_init(&ts); ew_tw_init(&tw); ew_trb_clear(&trb);
-#define DELIVER(k) do { delivered++; if (n_seq < 20) { seq[n_seq++] = (char)('0' + (k)); seq[n_seq] = 0; } } while (0)
+#define DELIVER(k) do { if ((k) == 2) { inside = 1; tap_ok = 0; } else if ((k) == 3) { if (!inside) orphans++; } \
+    else if ((k) == 4) { if (!inside) orphans++; inside = 0; tap_ok = 1; } else { if (!tap_ok) orphans++; tap_ok = 0; } \
+    delivered++; if (n_seq < 20) { seq[n_seq++] = (char)('0' + (k)); seq[n_seq] = 0; } } while (0)
   for (; t < total; t += 20) {
     ew_ts_event e;
     int k, x, y;
@@ -61,12 +64,14 @@ int main(int argc, char **argv) {
       if (e.kind == EW_TS_DOWN && fresh) {
         pending = 1; wake_at = t + delay;                    /* delay：喚醒間隔還沒到，這段時間的觸控都在待命中讀走 */
         if (!old) { if (screen_on) ew_trb_begin(&trb); else ew_ts_swallow(&ts); }
+      } else if (e.kind == EW_TS_DOWN && !old) {
+        ew_ts_swallow(&ts);                                  /* 不是叫醒的那次、也沒人收的 down（重按、抖動）：整段吃掉，免得一輪開起來後 app 收到沒有 down 的 up／tap */
       }
       if (!e.swallowed) ew_trb_feed(&trb, e.kind, e.x, e.y);
     }
     if (pending && t >= wake_at) { pending = 0; wakes++; in_cycle = 1; cycle_until = t + 2000u; }
   }
-  printf("%u %u %s %u\n", wakes, delivered, seq[0] ? seq : "-", replayed);
+  printf("%u %u %s %u %u\n", wakes, delivered, seq[0] ? seq : "-", replayed, orphans);
   return 0;
 }
 """
@@ -85,7 +90,9 @@ class TouchWakeSim(CompiledCase):
         from subprocess import run
         r = run([str(self._exe), str(kind), str(old), str(seconds), str(screen_on), str(delay)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
-        w, d, seq, rep = r.stdout.split()
+        w, d, seq, rep, orphans = r.stdout.split()
+        if not old:                                                    # 舊規則本來就會有孤兒事件（那個測試保護的就是它不好）
+            self.assertEqual(orphans, "0", "app 收到沒有 down 的 move／up／tap：%s" % r.stdout)
         self.replayed = int(rep)                                       # 其中有幾個是待命中收下、一輪開起來後補的
         return int(w), int(d), seq
 
@@ -140,6 +147,16 @@ class TouchWakeSim(CompiledCase):
             self.assertEqual(w, 1, kind)
             self.assertTrue(seq.startswith("2"), seq)
             self.assertLessEqual(self.replayed, 3, seq)                   # 待命中收下的只有叫醒的那一次接觸（down、up、tap），後面抖動的成對 down／up 不會被補進來
+
+    def test_app_never_sees_up_move_or_tap_without_its_down(self):
+        # 審查重現：螢幕亮、kind 1 delay 500 → "24141241…"，kind 4 delay 1300 → "2442"（待命中讀到的重按／抖動的 down 沒人收也沒被吃掉）
+        for screen_on in (0, 1):
+            for kind in range(5):
+                for delay in (0, 200, 500, 800, 1300, 1900):
+                    self.sim(kind, seconds=60, screen_on=screen_on, delay=delay)    # sim() 內建檢查孤兒事件
+        w, d, seq = self.sim(1, seconds=60, screen_on=1, delay=500)
+        self.assertEqual(w, 1)
+        self.assertTrue(seq.startswith("241"), seq)
 
     def test_pure_function_edges(self):
         out = self.build_run("gcc", r"""
@@ -209,6 +226,7 @@ class BoardUsesIt(unittest.TestCase):
         self.assertLess(wake.index("board::display_is_on()"), wake.index("board::display_on()"))   # 先看亮不亮，再點亮
         self.assertIn("ew_trb_begin(&g_trb)", body)
         self.assertIn("ew_trb_feed(&g_trb", body)
+        self.assertRegex(body, r"else if \(kind == 2\) \{[^}]*board::touch_swallow_contact\(\)")   # 待命中讀到、不是叫醒的 down（重按、抖動）也整段吃掉
         poll = self.src[self.src.index("int p_touch"):]
         poll = poll[:poll.index("\n}\n")]
         self.assertIn("ew_tw_event(&g_tw", poll)
