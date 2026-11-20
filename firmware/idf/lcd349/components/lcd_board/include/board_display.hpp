@@ -22,7 +22,7 @@ inline constexpr int kRotation = 0;
 inline constexpr uint32_t kIdleTimeoutMs = 60000;
 
 // 螢幕為什麼亮或滅。順序和契約的 ScreenWhy 一樣（tests/test_backlight_contract.py 核對），app_main 直接轉成整數交給 node_core。
-enum class ScreenWhy : int { Touch = 0, Button = 1, Idle = 2, Off = 3, Boot = 4 };
+enum class ScreenWhy : int { Touch = 0, Button = 1, Idle = 2, Off = 3, Boot = 4, App = 5 };
 
 bool display_init();
 void display_on(ScreenWhy why);

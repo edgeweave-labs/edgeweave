@@ -394,6 +394,12 @@ int p_screen_off(void *) {
   board::display_off(board::ScreenWhy::Off);
   return board::display_is_on() ? -1 : 0;
 }
+int p_screen_wake(void *) {
+  if (!board::display_is_on()) {
+    board::display_on(board::ScreenWhy::App);  // app 要螢幕亮（緊急通知）；已經亮著就什麼都不做
+  }
+  return board::display_is_on() ? 0 : -1;
+}
 int p_screen_idle(void *, int seconds) {
   board::display_set_idle(static_cast<uint32_t>(seconds));
   return 0;
@@ -699,6 +705,7 @@ extern "C" void app_main(void) {
   plat.screen_off = p_screen_off;
   plat.screen_idle = p_screen_idle;
   plat.screen_poll = p_screen_poll;
+  plat.screen_wake = p_screen_wake;
   plat.poll_button = p_button;
   plat.poll_touch = p_touch;
   plat.transport_max_frame = p_max_frame;

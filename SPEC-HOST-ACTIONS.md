@@ -133,3 +133,14 @@ Touch Bar v2 不再把整份動作清單排成鍵：情境區放的是目前功�
 
 - `host.status.read {} -> { cpu_pct, mem_used_gb, mem_total_gb, power_w?, temp_c?, hub_up_s? }`：全是讀檔（`/proc/stat`、`/proc/meminfo`、`/sys/class/hwmon`），讀不到的欄位省略。`power_w` 是 amdgpu 回報的 SoC 封裝功耗（不是牆上功耗）；`temp_c` 是 k10temp 與 amdgpu 較高的那個；`hub_up_s` 來自 `systemctl --user show edgeweave-hub`（結果快取 30 秒）。沒人問就不做任何事。
 - 命令約 3 秒，60 秒快取、背景更新、`read` 最多等 3 秒就回快取；逾時回上一次的值，從沒讀到過回 `unavailable`。
+
+## 10.
+
+掛在 host 服務節點上（`read` 權限）。
+
+- 開機後第一次讀數只當基準，不通知。
+- `list {} -> { items }`：還沒處理的通知（最新的在前、最多 50 則），給 app 連上時補沒收到的。`ack { key } -> { ok }`：info、alert 從清單移除；
+- Hub 斷線的 alert 不在這裡：host 服務節點離線時它自己也發不了，由 touch-bar 看到節點不在線時自己產生。
+- 合併（同來源同等級 10 秒內）、橫幅、已讀、勿擾都是 app 的事（`apps/touch-bar/ui/notify.lua`）。
+- 關屏時緊急通知要點亮螢幕：`display.backlight.wake`（`ScreenWhy` 的 `app`）。
+- app 端 `tests/test_touch_bar.py`（`NotifyTests`）。

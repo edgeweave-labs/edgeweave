@@ -126,6 +126,7 @@ class BacklightPwmStaysInTheBoardLayer(unittest.TestCase):
         self.assertRegex(h, r"int \(\*screen_off\)\(void \*ctx\);")                       # 螢幕亮滅也只是 hook（板子層做，見 board_display）
         self.assertRegex(h, r"int \(\*screen_idle\)\(void \*ctx, int seconds\);")
         self.assertRegex(h, r"int \(\*screen_poll\)\(void \*ctx, int \*on, int \*why\);")
+        self.assertRegex(h, r"int \(\*screen_wake\)\(void \*ctx\);")
 
 
 class CompatLayerIsThinGlue(unittest.TestCase):

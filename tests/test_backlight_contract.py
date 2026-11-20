@@ -51,13 +51,14 @@ class Contract(unittest.TestCase):
     def test_screen_off_idle_and_state_are_defined_once_in_the_contract(self):
         c = load()
         cap = c["capabilities"]["display.backlight"]
-        self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set"])
+        self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set", "wake"])
+        self.assertEqual((cap["methods"]["wake"]["args"], cap["methods"]["wake"]["result"]), ({}, {"ok": "bool", "error": "text?"}))
         self.assertEqual((cap["methods"]["off"]["args"], cap["methods"]["off"]["result"]), ({}, {"ok": "bool", "error": "text?"}))
         self.assertEqual((cap["methods"]["idle"]["args"], cap["methods"]["idle"]["result"]),
                          ({"seconds": "int"}, {"ok": "bool", "error": "text?"}))
         self.assertEqual(cap["data"], {"state": {"type": "ScreenState", "unit": ""}})
         self.assertEqual(c["types"]["ScreenState"], {"on": "bool", "why": "ScreenWhy"})
-        self.assertEqual(c["enums"]["ScreenWhy"], ["touch", "button", "idle", "off", "boot"])
+        self.assertEqual(c["enums"]["ScreenWhy"], ["touch", "button", "idle", "off", "boot", "app"])
 
     def test_state_values_are_validated_by_the_contract(self):
         """why 不是 ScreenWhy 的值、on 不是布林：契約檢查器拒絕（模擬節點發布前就會被擋）。"""
@@ -86,7 +87,7 @@ class SimNodeBacklight(unittest.TestCase):
         decl = [c for c in env.hub.directory.nodes[nid]["caps"] if c["kind"] == "display.backlight"]
         self.assertEqual(len(decl), 1)
         self.assertEqual(decl[0]["spec"], {"min_level": 5})
-        self.assertEqual(sorted(decl[0]["methods"]), ["get", "idle", "off", "set"])
+        self.assertEqual(sorted(decl[0]["methods"]), ["get", "idle", "off", "set", "wake"])
         cap = decl[0]["id"]
         self.assertEqual(await tool.rpc(nid, cap, "get", {}), {"level": 100})            # 開機是最亮
         for level in (5, 37, 100):
@@ -197,6 +198,19 @@ class SimNodeScreen(unittest.TestCase):
         self.assertEqual(states(env.trace)[-1], {"on": True, "why": "touch"})
 
     @asynctest
+    async def test_wake_lights_a_dark_screen_for_the_app_and_does_nothing_when_it_is_already_lit(self, env):
+        n, tool, cap = await self.node(env)
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "wake", {}), {"ok": True})        # 亮著：什麼都不做、不發布
+        self.assertEqual(states(env.trace), [{"on": True, "why": "boot"}])
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "wake", {}), {"ok": True})
+        self.assertEqual(states(env.trace)[-2:], [{"on": False, "why": "off"}, {"on": True, "why": "app"}])
+        self.assertTrue(n.backlight_provider().on)
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "get", {}), {"level": 100})        # 亮度不變
+        await n.providers["touch"].drag([(100, 80), (101, 80)], 20)                                # 已經亮了：下一次接觸照常報給 app
+        self.assertEqual([e["kind"] for e in touches(env.trace)], ["down", "up", "tap"])
+
+    @asynctest
     async def test_the_boot_button_also_lights_a_dark_screen(self, env):
         n, tool, cap = await self.node(env)
         await tool.rpc(n.client.node_id, cap, "off", {})
@@ -303,7 +317,7 @@ class CNodeScreen(unittest.TestCase):
             await tool.connect("127.0.0.1", hub.port)
             await tool.watch_directory()
             cap = [c for c in hub.directory.nodes[nid]["caps"] if c["kind"] == "display.backlight"][0]
-            self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set"])
+            self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set", "wake"])
             self.assertEqual(list(cap["data"]), ["state"])
             await body(hub, n, tool, nid, cap["id"])
         finally:
@@ -331,6 +345,19 @@ class CNodeScreen(unittest.TestCase):
             await n.touch("tap", 51, 51)
             await self.settle(hub)
             self.assertEqual(touches(hub.trace), [{"kind": "tap", "x": 51, "y": 51}])
+        run(self.with_node(body))
+
+    def test_wake_lights_the_dark_screen_with_why_app_and_does_not_swallow_the_next_contact(self):
+        async def body(hub, n, tool, nid, cap):
+            await self.settle(hub)
+            self.assertEqual(await tool.rpc(nid, cap, "wake", {}), {"ok": True})                  # 亮著：什麼都不做
+            await tool.rpc(nid, cap, "off", {})
+            self.assertEqual(await tool.rpc(nid, cap, "wake", {}), {"ok": True})
+            await self.settle(hub)
+            self.assertEqual([s["why"] for s in states(hub.trace)], ["boot", "off", "app"])
+            await n.touch("tap", 50, 50)
+            await self.settle(hub)
+            self.assertEqual(touches(hub.trace), [{"kind": "tap", "x": 50, "y": 50}])             # 已經亮著：接觸照常
         run(self.with_node(body))
 
     def test_idle_turns_the_screen_off_by_itself_and_bad_seconds_are_refused(self):
@@ -393,13 +420,15 @@ class FirmwareScreen(unittest.TestCase):
         self.assertLess(body.index("backlight_off()"), body.index("esp_lcd_panel_disp_on_off(g_panel, false)"))   # 先關背光再 DISPOFF
 
     def test_the_hooks_are_wired_and_node_core_only_knows_the_hooks(self):
-        for hook in ("screen_off", "screen_idle", "screen_poll"):
+        for hook in ("screen_off", "screen_idle", "screen_poll", "screen_wake"):
             self.assertRegex(self.app, r"plat\.%s\s*=\s*p_%s;" % (hook, hook))
         self.assertRegex(self.app, r"int p_screen_off\(void \*\)")
+        self.assertRegex(self.app, r"int p_screen_wake\(void \*\)")
+        self.assertIn("board::display_on(board::ScreenWhy::App)", self.app)
         self.assertRegex(self.app, r"display_set_idle\(")
         self.assertRegex(self.app, r"display_state_poll\(")
         self.assertNotRegex(self.app, r"(?i)ledc|GPIO_NUM_42|kBacklightPinGpio")  # app_main 不碰背光的腳位與 LEDC
-        for fn in ("rpc_backlight_off", "rpc_backlight_idle", "publish_screen_state"):
+        for fn in ("rpc_backlight_off", "rpc_backlight_wake", "rpc_backlight_idle", "publish_screen_state"):
             self.assertIn(fn, self.core)
         self.assertNotRegex(self.core, r"display_(on|off)\(|board::")
 
