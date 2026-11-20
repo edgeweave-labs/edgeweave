@@ -30,7 +30,7 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 ```
 bin/weave device ota publish --board lcd349      # 公告最近一次「真值」建置的映像（一種板子一份；映像的專案名要相符）
 bin/weave device ota status                      # 公告版與各節點進度
-bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RAM 環形緩衝），不碰序列埠
+bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RTC 記憶體的環形緩衝：重開機／當機／深睡後還有上一次開機的尾巴，斷電才丟），不碰序列埠
 bin/weave device log <節點名> --wait 600 [--follow] # 節點不在能力池就等它下一次出現；一出現先 node.sleep.hold 再讀
 bin/weave device fw <節點名> [--wait 秒]           # 節點現在跑的韌體：槽（factory／ota_0／ota_1）、version、image、pending、rejected
 ```

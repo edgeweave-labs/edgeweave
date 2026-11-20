@@ -207,7 +207,7 @@ Linux 平台層 `firmware/host` 和兼容層同一層：它也是 node_core 的 
 3. 它的名字、欄位、序號、版本比對、哪塊板子要什麼，是 edgeweave 才有的意思嗎？是 → 留在 edgeweave：契約寫在 `contract/capabilities.toml`，協定面在 node_core，Hub 端語意在 `hub/`。node_core 需要通用部分時，只在 `node_platform` 加一個 hook（型別用 node_core 自己的，不引入外部函式庫）。
 4. 兼容層加一行 hook ↔ Molt API 的對應；板子層不動。
 
-遠端 log 照這個分法：環形緩衝、序號、溢位、色碼清理、`esp_log_set_vprintf` 掛勾在 Molt；`sys.log.tail` 的 RPC 編解碼在 node_core；游標與 `weave device log` 在 Hub／CLI；`log_tail` hook 對 `remote_log::read` 在兼容層；板子只在 `app_main` 最前面呼叫 `ew_compat_init()`。OTA 也一樣：寫槽與驗證全在 Molt 的 `ota::Session`／`ota::PushUpdate`，chunk 大小與續傳在 Hub，兼容層轉接，板子的差異只有 `partitions.csv`。BLE 上傳大映像沒有動 BorrowLink：chunk 切多大是語意層的選擇（依對方 HELLO 的 max_rx 決定），frame 切分本來就是 BorrowLink session 的事。
+遠端 log 照這個分法：環形緩衝、序號、溢位、色碼清理、`esp_log_set_vprintf` 掛勾在 Molt；`sys.log.tail` 的 RPC 編解碼在 node_core；游標與 `weave device log` 在 Hub／CLI；`log_tail` hook 對 `remote_log::read` 在兼容層；板子只在 `app_main` 最前面呼叫 `ew_compat_init()`。環形緩衝放在重開機和深睡都不清的 RTC 記憶體（Molt 的 `remote_log::install_persistent`，記憶體由兼容層宣告），重開機後還讀得到上一次開機的尾巴，開機分隔行帶開機次數與原因；開機原因與次數經 `boot_info` hook 進 `node.sleep` 的 `woke`（選用欄位 `reset`、`boot`）。OTA 也一樣：寫槽與驗證全在 Molt 的 `ota::Session`／`ota::PushUpdate`，chunk 大小與續傳在 Hub，兼容層轉接，板子的差異只有 `partitions.csv`。BLE 上傳大映像沒有動 BorrowLink：chunk 切多大是語意層的選擇（依對方 HELLO 的 max_rx 決定），frame 切分本來就是 BorrowLink session 的事。
 
 這些規則由 `tests/test_firmware_layers.py` 用原始碼守衛釘住（板子層與兼容層不准出現 `esp_ota_*`、Molt 與 BorrowLink 的原始碼不准出現 edgeweave／node_core／weave／Hub／能力名稱、node_core 不准出現 Molt、本節必須存在）；守衛失敗代表有人把東西放錯層，不是守衛太嚴。已知的歷史例外：BorrowLink 的 `docs/`、`examples/`、`tests/interop` 本來就提到 EdgeWeave（它們是示範與互通測試，不是函式庫本體），守衛只掃函式庫本體（`include/`、`src/`、`profiles/`、`adapters/`）。
 

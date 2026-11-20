@@ -15,7 +15,7 @@ class CRing(ctypes.Structure):
                 ("partial", ctypes.c_uint32), ("lines", ctypes.c_uint32), ("first_seq", ctypes.c_uint32),
                 ("next_seq", ctypes.c_uint32), ("epoch", ctypes.c_uint32), ("esc", ctypes.c_uint8),
                 ("skipping", ctypes.c_uint8), ("lock", ctypes.c_void_p), ("unlock", ctypes.c_void_p),
-                ("lock_ctx", ctypes.c_void_p)]
+                ("lock_ctx", ctypes.c_void_p), ("persist", ctypes.c_void_p)]
 
 
 class CLine(ctypes.Structure):

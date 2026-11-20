@@ -137,6 +137,32 @@ class CompatLayerIsThinGlue(unittest.TestCase):
         self.assertEqual(sorted(set(hits)), ["firmware/idf/common/ew_compat/ew_compat.cpp"])
 
 
+class BootDiagnostics(unittest.TestCase):
+    """開機原因與跨重開機的 log（2026-11-20 觸控條斷電後沉默 21.5 小時卻查不出原因）：值的來源在 Molt，兼容層只轉接。"""
+
+    def test_molts_reset_names_are_exactly_the_contracts_enum(self):
+        import contract
+        names = re.findall(r'return "([a-z_]+)";', code(MOLT / "src" / "reset_reason.cpp"))
+        self.assertEqual(sorted(names), sorted(contract.load()["enums"]["ResetReason"]))
+
+    def test_boot_info_hook_maps_onto_molt_and_node_core_only_calls_the_hook(self):
+        c = code(COMPAT / "ew_compat.cpp")
+        self.assertIn("plat->boot_info = boot_info;", c)
+        self.assertIn("reset_reason::name()", c)
+        self.assertIn("remote_log::boot_count()", c)
+        core = code(ROOT / "firmware" / "node_core" / "node_core.c")
+        self.assertIn("n->plat.boot_info(", core)
+
+    def test_the_log_ring_lives_in_rtc_noinit_memory_and_is_installed_first(self):
+        c = code(COMPAT / "ew_compat.cpp")
+        self.assertRegex(c, r"RTC_NOINIT_ATTR remote_log::PersistentStore<kEwLogRingBytes> g_log_store;")
+        init = c[c.index("void ew_compat_init()"):]
+        self.assertLess(init.index("remote_log::install_persistent(g_log_store)"), init.index("report_boot"))
+        self.assertNotIn("remote_log::install(", c)             # 不再有只在 RAM 的那一份
+        size = int(re.search(r"kEwLogRingBytes = (\d+);", code(COMPAT / "include" / "ew_compat.h")).group(1))
+        self.assertLessEqual(size, 4096)                       # RTC 慢速記憶體共 8 KB，還要留給 UsbNote 等
+
+
 class NodeCoreDoesNotKnowMolt(unittest.TestCase):
     def test_node_core_has_no_molt_includes_or_identifiers(self):
         for p in sources(ROOT / "firmware" / "node_core"):

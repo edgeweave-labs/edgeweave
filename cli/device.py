@@ -691,7 +691,7 @@ LOG_MAX_LINES = 40          # 和契約 sys.log.tail、node_core 的上限一樣
 
 class LogCursor:
     """讀遠端 log 的游標邏輯（純函式風格，沒有網路）：每次回覆進來，決定要印哪些行、要提醒什麼、下次帶什麼。
-    節點的 sys.log 是 RAM 環形緩衝：after＝上次最後一行的序號、epoch＝緩衝的身分（重開機會換）。"""
+    節點的 sys.log 是環形緩衝（重開機後還留著上一次開機的尾巴）：after＝上次最後一行的序號、epoch＝緩衝的身分（重開機會換）。"""
 
     def __init__(self, tail=LOG_MAX_LINES, from_start=False):
         self.after = 0 if from_start else -1      # -1：先取最後 tail 行
@@ -706,7 +706,7 @@ class LogCursor:
         """回 (要印的文字行, 提醒, 這次的緩衝還有沒有更新的行)。"""
         notes = []
         if reply.get("reset") and self.seen:
-            notes.append("節點重開機了（log 緩衝換新，序號從頭來）：從頭讀")
+            notes.append("節點重開機了：從緩衝裡最舊的一行重讀（上一次開機的尾巴還在；新的一次從 === boot #N … === 那行開始）")
         if reply.get("dropped"):
             notes.append("漏了 %d 行：讀得比節點寫得慢，被環形緩衝擠掉了" % reply["dropped"])
         out = [l["text"] for l in reply.get("lines", [])]
@@ -942,7 +942,7 @@ def add_parser(sub):
     qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
     qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
-    q = mk("log", "經 Hub 讀節點的遠端 log（sys.log：裝置 RAM 環形緩衝，不碰序列埠；節點要醒著）")
+    q = mk("log", "經 Hub 讀節點的遠端 log（sys.log：裝置上的環形緩衝，重開機和深睡後還留著上一次開機的尾巴，斷電才丟；不碰序列埠；節點要醒著）")
     q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
     q.add_argument("--follow", "-f", action="store_true", help="一直讀下去（Ctrl-C 結束）；節點睡著就等它醒")
     q.add_argument("--lines", "-n", type=int, default=LOG_MAX_LINES, help="先印最後幾行（預設與上限都是 %d）" % LOG_MAX_LINES)
