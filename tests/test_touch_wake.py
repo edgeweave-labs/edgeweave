@@ -21,7 +21,7 @@ FLAGS = ["-std=c11", "-Wall", "-Werror", "-I", str(LCD / "main"), "-I", str(LCD 
 SIM = r"""
 #include <stdio.h>
 #include <stdlib.h>
-#include "touch_debounce.h"
+#include "touch_stream.h"
 #include "touch_wake.h"
 
 static int pattern(int kind, unsigned t_ms) {
@@ -38,25 +38,26 @@ static int pattern(int kind, unsigned t_ms) {
 int main(int argc, char **argv) {
   int kind = atoi(argv[1]), old = atoi(argv[2]);
   unsigned total = (unsigned)atoi(argv[3]) * 1000u;
-  ew_touch_deb deb; ew_touch_wake tw;
-  unsigned t = 0, wakes = 0, cycle_until = 0, delivered_taps = 0;
-  int in_cycle = 0, have_wake_tap = 0;
-  ew_td_init(&deb); ew_tw_init(&tw);
+  ew_touch_stream ts; ew_touch_wake tw;
+  unsigned t = 0, wakes = 0, cycle_until = 0, delivered = 0;
+  int in_cycle = 0;
+  ew_ts_init(&ts); ew_tw_init(&tw);
   for (; t < total; t += 20) {
-    int ev = ew_td_step(&deb, pattern(kind, t), t);
-    int fresh = 0;
+    ew_ts_event e;
+    int fresh = 0, got = ew_ts_poll(&ts, pattern(kind, t), 300, 90, t, &e);
     if (in_cycle && t >= cycle_until) { in_cycle = 0; }
-    if (ev) fresh = old ? (ev == EW_TD_TAP) : ew_tw_event(&tw, ev, t);
+    if (got) fresh = old ? (e.kind == EW_TS_DOWN) : ew_tw_event(&tw, e.kind, t);   /* 待命與跑一輪都餵同一個判斷（和 p_touch 一樣） */
+    if (!got) continue;
     if (in_cycle) {
-      if (ev == EW_TD_TAP) delivered_taps++;                 /* 跑一輪的過程中 node_core 輪詢到的 tap */
+      if (!e.swallowed) delivered++;                         /* 跑一輪的過程中 node_core 輪詢到、交給 app 的事件 */
       continue;
     }
-    if (ev == EW_TD_TAP && fresh) {
+    if (e.kind == EW_TS_DOWN && fresh) {
       wakes++; in_cycle = 1; cycle_until = t + 2000u;
-      have_wake_tap = 1; delivered_taps++;                   /* 叫醒的那一下 tap 由這一輪交給 app */
+      if (!old) ew_ts_swallow(&ts);                          /* 叫醒這一輪的那次接觸整段吃掉 */
     }
   }
-  printf("%u %u %d\n", wakes, delivered_taps, have_wake_tap);
+  printf("%u %u\n", wakes, delivered);
   return 0;
 }
 """
@@ -75,7 +76,7 @@ class TouchWakeSim(CompiledCase):
         from subprocess import run
         r = run([str(self._exe), str(kind), str(old), str(seconds)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
-        w, d, _ = map(int, r.stdout.split())
+        w, d = map(int, r.stdout.split())
         return w, d
 
     def test_held_down_touch_wakes_exactly_one_round(self):
@@ -95,15 +96,15 @@ class TouchWakeSim(CompiledCase):
         wakes, _ = self.sim(4, old=1)
         self.assertGreater(wakes, 50)
 
-    def test_a_clean_tap_wakes_one_round_and_the_round_gets_the_tap(self):
+    def test_a_clean_tap_wakes_one_round_and_the_round_gets_nothing(self):
         wakes, delivered = self.sim(2, seconds=30)
         self.assertEqual(wakes, 1)
-        self.assertEqual(delivered, 1)                            # 沒有因為同一次接觸再開一輪、也沒有重複交給 app
+        self.assertEqual(delivered, 0)                            # 喚醒的接觸整段吃掉（down 給了喚醒、up 只讓追蹤知道放開、沒有 tap）
 
     def test_a_second_tap_after_a_full_release_wakes_again(self):
         wakes, delivered = self.sim(3, seconds=30)
         self.assertEqual(wakes, 2)
-        self.assertEqual(delivered, 2)
+        self.assertEqual(delivered, 0)                            # 兩次都是喚醒的接觸：都吃掉
 
     def test_pure_function_edges(self):
         out = self.build_run("gcc", r"""
@@ -112,16 +113,18 @@ class TouchWakeSim(CompiledCase):
             int main(void) {
               ew_touch_wake s; ew_tw_init(&s);
               unsigned t = 4294966000u;                          /* 32 位元繞回也要對 */
-              printf("%d", ew_tw_event(&s, 1, t));               /* 開機後第一下：新的按下 */
+              printf("%d", ew_tw_event(&s, 2, t));               /* 開機後第一下 down：新的按下 */
+              t += 300; printf("%d", ew_tw_event(&s, 3, t));      /* move 忽略 */
               t += 300; printf("%d", ew_tw_event(&s, 4, t));      /* up 不叫醒 */
-              t += 500; printf("%d", ew_tw_event(&s, 1, t));      /* 放開才 500 ms：還沒就緒 */
+              t += 100; printf("%d", ew_tw_event(&s, 1, t));      /* up 之後的 tap 不是新的按下（也不重置安靜計時） */
+              t += 400; printf("%d", ew_tw_event(&s, 2, t));      /* 放開才 500 ms：還沒就緒 */
               t += 300; printf("%d", ew_tw_event(&s, 4, t));
-              t += 1000; printf("%d", ew_tw_event(&s, 1, t));     /* 放開後安靜 1 秒：新的按下 */
-              t += 5000; printf("%d", ew_tw_event(&s, 1, t));     /* 沒有 up 的第二個 tap（還壓著）：不是新的 */
+              t += 1000; printf("%d", ew_tw_event(&s, 2, t));     /* 放開後安靜 1 秒：新的按下 */
+              t += 5000; printf("%d", ew_tw_event(&s, 2, t));     /* 沒有 up 的第二個 down（還壓著）：不是新的 */
               return 0;
             }
         """, FLAGS)
-        self.assertEqual(out, "100010")
+        self.assertEqual(out, "10000010")
 
 
 class BoardUsesIt(unittest.TestCase):
@@ -130,16 +133,19 @@ class BoardUsesIt(unittest.TestCase):
     def test_standby_and_cycle_both_feed_the_same_tracker(self):
         body = self.src[self.src.index("int p_wired_wait"):self.src.index("int wake_reason")]
         self.assertIn("ew_tw_event(&g_tw", body)
-        self.assertRegex(body, r"kind == 1 && fresh")
+        self.assertRegex(body, r"kind == 2 && fresh")
         poll = self.src[self.src.index("int p_touch"):]
         poll = poll[:poll.index("\n}\n")]
         self.assertIn("ew_tw_event(&g_tw", poll)
 
-    def test_the_waking_tap_goes_to_the_round_not_a_second_round(self):
+    def test_the_waking_contact_is_swallowed_but_its_up_still_reaches_the_tracker(self):
+        body = self.src[self.src.index("int p_wired_wait"):self.src.index("int wake_reason")]
+        self.assertIn("board::touch_swallow_contact()", body)          # 叫醒的那一下 down 之後，整段接觸吃掉
         poll = self.src[self.src.index("int p_touch"):]
         poll = poll[:poll.index("\n}\n")]
-        self.assertIn("g_wake_touch.valid", poll)
-        self.assertIn("g_touch_wake_pending = false", poll)
+        self.assertRegex(poll, r"touch_poll\(kind, x, y, &swallowed\)")
+        self.assertLess(poll.index("ew_tw_event(&g_tw"), poll.index("swallowed ? 0 : 1"))   # 先記進追蹤、再決定交不交給 app
+        self.assertNotIn("g_wake_touch", self.src)                     # 舊的「叫醒那一下 tap 交給這一輪」已拿掉
 
 
 if __name__ == "__main__":

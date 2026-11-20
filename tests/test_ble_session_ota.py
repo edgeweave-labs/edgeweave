@@ -166,14 +166,15 @@ class NodeSideMore(unittest.TestCase):
     def test_standby_wakes_only_on_a_tap_and_only_through_the_wake_gate(self):
         src = (LCD / "main" / "app_main.cpp").read_text()
         body = src[src.index("int p_wired_wait"):src.index("int wake_reason")]
-        self.assertIn("kind == 1", body)                       # up 不叫醒
+        self.assertIn("kind == 2", body)                       # 只有 down 叫醒（up、move、tap 不叫醒）
         self.assertIn("ew_wake_allowed", body)
         self.assertIn("ble_flush_stale", src)                  # 同一條 link 的下一輪開 session 前清殘餘 frame
         self.assertIn("rx refused so far", src)                # 連線 log 帶溢位累計
 
     def test_touch_goes_through_the_debouncer(self):
         src = (LCD / "components" / "lcd_board" / "board_touch.cpp").read_text()
-        self.assertIn("ew_td_step", src)
+        self.assertIn("ew_ts_poll", src)                       # 去彈跳（ew_td_step）在 touch_stream.h 裡
+        self.assertIn("touch_stream.h", src)
         self.assertNotIn("g_was_down", src)
 
 

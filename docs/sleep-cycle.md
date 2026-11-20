@@ -81,13 +81,14 @@ USB 接著、進了有線待命，以前只有 tap、BOOT、新的 BLE link 或 
 
 待命中任何自動喚醒（觸控、BLE 重試、bridge 重連的新 link）都要隔過「上一輪結束後的最短間隔」：上一輪成功隔 300 ms；
 失敗隔 1 秒起每次加倍，上限 30 秒（新 link 只受 300 ms 限制）。人下的指令（序列魔術字、按 BOOT）不受限。
-觸控只有「按下」（tap）叫醒，放開（up）不叫醒；按下／放開在 `touch_debounce.h` 去彈跳（沒接觸要連續 120 ms 才算放開，
+觸控只有「按下」（down）叫醒，放開（up）、move、tap 不叫醒；按下／放開在 `touch_debounce.h` 去彈跳（沒接觸要連續 120 ms 才算放開，
 兩次 tap 至少隔 250 ms）。同一條 BLE link 的第二輪起，開 session 前先清掉上一個 session 的殘餘 frame（丟到連續 120 ms 沒有新 frame）。
 2026-11-19 真機：沒有這些，觸控抖動讓板子每 130 ms 重跑一輪、每輪 25 ms 內失敗，221 次／35 秒。
 
-觸控喚醒只認「完整放開之後的新按下」（`firmware/idf/lcd349/main/touch_wake.h`，`tests/test_touch_wake.py`）：收到 up 之後還要安靜 1 秒沒有新的 tap／up 才算放開。
-手指壓著不放（沒有 up）或一直抖（tap／up 之間不到 1 秒）時，一輪結束也不會再被叫醒；跑一輪的過程中輪詢到的觸控事件照樣記進同一個判斷。
-叫醒這一輪的那一下 tap 由這一輪交給 app（`g_wake_touch`），不會因為同一次接觸再開一輪。
+觸控喚醒只認「完整放開之後的新按下」（`firmware/idf/lcd349/main/touch_wake.h`，`tests/test_touch_wake.py`）：收到 up 之後還要安靜 1 秒沒有新的 down／up 才算放開。
+手指壓著不放（沒有 up）或一直抖（down／up 之間不到 1 秒）時，一輪結束也不會再被叫醒；跑一輪的過程中輪詢到的觸控事件照樣記進同一個判斷。
+叫醒這一輪的那次接觸整段吃掉（`touch_stream.h` 的 `ew_ts_swallow`：不送 move、tap，只有 up 照記進上面的判斷、不送給 app；Touch Bar v2「關屏後第一下只喚醒」），不會因為同一次接觸再開一輪。
+每次接觸依序回報 down、0 或多個 move、up，位移小又短的另有 tap（規則與節流見 `touch_stream.h`，`tests/test_touch_stream.py`）。
 2026-11-20 真機：owner 點了三下，板子之後每約 2 秒跑一整輪（boot_id 每輪都換）持續好幾分鐘；沒有重開機，是觸控喚醒不斷觸發。
 
 OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 結束後才送）：每個事件是一則兩個 frame 的訊息，抖動時會拖慢主迴圈的收訊。

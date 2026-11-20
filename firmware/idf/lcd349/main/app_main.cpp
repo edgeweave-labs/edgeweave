@@ -95,14 +95,9 @@ static uint32_t g_cycle_no = 0;      // p_connect 的第幾次呼叫（每輪一
 static uint32_t g_standby_cycle = 0; // 已經記過「這一輪結束」的輪次
 static uint32_t g_cycle_end_ms = 0;  // 最近一輪結束（進入待命）的時間
 static uint32_t g_fail_streak = 0;   // 連續幾輪沒有成功開起 session 並宣告（成功歸零）；喚醒間隔的退避用（ble_retry.h）
-// 觸控喚醒：只認「完整放開之後的新按下」（touch_wake.h）；叫醒這一輪的那一下 tap 存在 g_wake_touch，由這一輪交給 app。
+// 觸控喚醒：只認「完整放開之後的新按下」（touch_wake.h）；叫醒這一輪的那次接觸整段吃掉（board::touch_swallow_contact），不交給 app。
 static ew_touch_wake g_tw;
 static bool g_touch_wake_pending = false;  // 有一個新的按下在等喚醒間隔過去（不丟掉人按的那一下）
-struct WakeTouch {
-  bool valid;
-  int x, y;
-};
-static WakeTouch g_wake_touch = {};
 constexpr int kBleWaitMs = 8000;
 
 // ---- USB 診斷（有線待命誤判拔掉，2026-11-19）：USB 消失後 console 輸出會被 IDF 丟掉（is_connected 為 false 時 vfs 直接略過），
@@ -410,19 +405,12 @@ int p_button(void *) {
 }
 
 int p_touch(void *, int *kind, int *x, int *y) {
-  if (g_wake_touch.valid) {  // 叫醒這一輪的那一下 tap：這一輪交給 app，之後就不為同一次接觸再開一輪
-    g_wake_touch.valid = false;
-    g_touch_wake_pending = false;
-    *kind = 1;
-    *x = g_wake_touch.x;
-    *y = g_wake_touch.y;
-    return 1;
-  }
-  if (!board::touch_poll(kind, x, y)) {
+  bool swallowed = false;
+  if (!board::touch_poll(kind, x, y, &swallowed)) {
     return 0;
   }
   (void)ew_tw_event(&g_tw, *kind, p_now(nullptr));  // 跑一輪的過程中也要記：結束時手指還壓著或在抖，就還沒放開
-  return 1;
+  return swallowed ? 0 : 1;  // 叫醒這一輪的那次接觸被吃掉：它的 up 只記進上面的追蹤，不送給 app
 }
 
 // 睡到某時：先關螢幕（省電，面板留著亮就是白耗）：BL_EN 關＋DISPOFF。TCA9554 在 ESP 深睡時仍有電，BL_EN 的輸出狀態會保留，
@@ -467,7 +455,6 @@ int p_wired_wait(void *, int timeout_ms) {
     g_cycle_end_ms = p_now(nullptr);
     g_fail_streak = g_node.result.connected ? 0u : g_fail_streak + 1u;
     g_touch_wake_pending = false;  // 上一輪裡的觸控已經由 node_core 處理過
-    g_wake_touch.valid = false;
   }
   const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
   while (esp_timer_get_time() < deadline) {
@@ -526,11 +513,9 @@ int p_wired_wait(void *, int timeout_ms) {
       board::display_mark_activity();
       // 只有「完整放開之後的新按下」叫醒；放開（up）不叫醒、壓著不放或一直抖也不叫醒（touch_wake.h）
       const bool fresh = ew_tw_event(&g_tw, kind, p_now(nullptr)) != 0;
-      if (kind == 1 && fresh) {
+      if (kind == 2 && fresh) {
         board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
-        g_wake_touch.valid = true;  // 這一下 tap 由叫醒的這一輪交給 app（p_touch）
-        g_wake_touch.x = x;
-        g_wake_touch.y = y;
+        board::touch_swallow_contact();  // 這次接觸整段吃掉（只喚醒，不會按到鍵）；它的 up 照樣進 g_tw 讓它知道已放開
         g_touch_wake_pending = true;
       }
     }
