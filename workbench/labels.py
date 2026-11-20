@@ -31,6 +31,7 @@ RULE_ZH = {
     "mask_too_large": "遮罩太大",
     "mask_size_mismatch": "遮罩的資料長度和寬高對不上",
     "fb_too_small": "畫布太小",
+    "bad_radius": "圓角半徑不合法（0–8，不能大於短邊的一半）",
 }
 
 KIND_ELEMENT_ZH = {"text": "文字", "rect": "方塊", "polyline": "折線", "mask": "遮罩圖"}

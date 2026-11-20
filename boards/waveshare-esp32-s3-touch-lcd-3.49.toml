@@ -68,8 +68,11 @@ kind = "display.scene"
   [capability.spec]
   width = 640
   height = 172
-  # IPS 全彩也只用具名色，app 才能跨螢幕；實際 RGB 由渲染器的色表決定
-  palette = ["white", "black", "red", "yellow", "green", "blue", "gray"]
+  # IPS 全彩也只用具名色，app 才能跨螢幕；實際 RGB 由面板驅動的色表決定（firmware/idf/lcd349/components/lcd_board/board_display.cpp 的 color_of，
+  # 要和契約 [colors] 的色碼一致，tests/test_v2_bringup.py 的 SystemColors 核對）。
+  # 前 7 個是舊的基本色（索引不變）；後 13 個是 touch bar v2 的系統色（contract/capabilities.toml [colors]）。
+  palette = ["white", "black", "red", "yellow", "green", "blue", "gray",
+             "key", "nav", "sub", "run_bg", "run_fg", "ok_bg", "ok_fg", "warn_bg", "warn_fg", "err_bg", "err_fg", "danger_bg", "danger_fg"]
   font_tiers = ["small", "medium", "large"]
   max_elements = 40
   max_mask_bytes = 13760    # 滿版 640×172 的 1 bpp

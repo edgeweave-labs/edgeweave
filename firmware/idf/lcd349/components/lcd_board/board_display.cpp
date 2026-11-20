@@ -48,6 +48,11 @@ constexpr int kStripBuffers = 1;
 constexpr size_t kStripBytes = static_cast<size_t>(kPanelW) * kStripRows * sizeof(uint16_t);
 static_assert(kPanelH % kStripRows == 0, "strips must tile the panel");
 
+// 色表（palette 索引 → RGB565）最多這麼多色；2 的次方，索引用遮罩防越界。3.49 的 palette 有 20 色（7 個基本色＋13 個系統色），
+// 以前上限是 16，第 16 號以後的色會全部變成黑（cmap 初始值 0）。
+constexpr int kMaxPalette = 32;
+static_assert((kMaxPalette & (kMaxPalette - 1)) == 0, "kMaxPalette must be a power of two");
+
 esp_lcd_panel_handle_t g_panel = nullptr;
 uint16_t *g_strip[kStripBuffers] = {};  // 內部 DMA RAM，每塊 kStripBytes
 SemaphoreHandle_t g_free = nullptr;                     // 計數號誌：還沒被 DMA 佔住的條緩衝數（目前一塊）
@@ -84,6 +89,8 @@ uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return static_cast<uint16_t>((v << 8) | (v >> 8));
 }
 
+// 名字要和契約 [colors] 的色碼逐一對齊（tests/test_v2_bringup.py 的 SystemColors 會核對板子 palette 裡的每個色名）。
+// 沒列在這裡的名字會被畫成白色：palette 加新色就要同時加在這張表。
 uint16_t color_of(const char *name) {
   if (!strcmp(name, "black")) return rgb565(0x00, 0x00, 0x00);
   if (!strcmp(name, "red")) return rgb565(0xD0, 0x00, 0x00);
@@ -91,6 +98,20 @@ uint16_t color_of(const char *name) {
   if (!strcmp(name, "green")) return rgb565(0x00, 0xA0, 0x00);
   if (!strcmp(name, "blue")) return rgb565(0x00, 0x50, 0xE0);
   if (!strcmp(name, "gray")) return rgb565(0x80, 0x80, 0x80);
+  // 系統色（touch bar v2）
+  if (!strcmp(name, "key")) return rgb565(0x2A, 0x2A, 0x2C);
+  if (!strcmp(name, "nav")) return rgb565(0x3A, 0x3A, 0x3C);
+  if (!strcmp(name, "sub")) return rgb565(0x9A, 0x9A, 0x9A);
+  if (!strcmp(name, "run_bg")) return rgb565(0x0B, 0x23, 0x50);
+  if (!strcmp(name, "run_fg")) return rgb565(0x7F, 0xB0, 0xFF);
+  if (!strcmp(name, "ok_bg")) return rgb565(0x0B, 0x33, 0x12);
+  if (!strcmp(name, "ok_fg")) return rgb565(0x5E, 0xE0, 0x7A);
+  if (!strcmp(name, "warn_bg")) return rgb565(0x3A, 0x30, 0x00);
+  if (!strcmp(name, "warn_fg")) return rgb565(0xFF, 0xE1, 0x4D);
+  if (!strcmp(name, "err_bg")) return rgb565(0x3D, 0x08, 0x08);
+  if (!strcmp(name, "err_fg")) return rgb565(0xFF, 0x6B, 0x6B);
+  if (!strcmp(name, "danger_bg")) return rgb565(0x2A, 0x06, 0x06);
+  if (!strcmp(name, "danger_fg")) return rgb565(0xFF, 0x4D, 0x4D);
   return rgb565(0xFF, 0xFF, 0xFF);  // white（預設）
 }
 
@@ -294,8 +315,8 @@ bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const 
   if (w != kSceneW || h != kSceneH) {
     return false;
   }
-  uint16_t cmap[16] = {};
-  for (int i = 0; i < palette_count && i < 16; ++i) {
+  uint16_t cmap[kMaxPalette] = {};
+  for (int i = 0; i < palette_count && i < kMaxPalette; ++i) {
     cmap[i] = color_of(palette[i]);
   }
   const int64_t t0_us = esp_timer_get_time();
@@ -317,7 +338,7 @@ bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const 
       for (int c = 0; c < kPanelW; ++c) {
         int sx, sy;
         panel_to_scene<kRotation>(c, r0 + r, &sx, &sy);
-        out[r * kPanelW + c] = cmap[fb[sy * kSceneW + sx] & 15];
+        out[r * kPanelW + c] = cmap[fb[sy * kSceneW + sx] & (kMaxPalette - 1)];
       }
     }
     esp_err_t e = esp_lcd_panel_draw_bitmap(g_panel, 0, r0, kPanelW, r0 + kStripRows, out);

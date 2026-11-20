@@ -63,6 +63,48 @@ class PixelParity(unittest.TestCase):
             self.assertGreaterEqual(len(set(hashes.values())), 4)       # 五種情境畫面各不相同，不是全白比出來的相等
         run(go())
 
+    def test_c_node_349_renders_system_colors_and_rounded_rects_like_the_library(self):
+        """韌體路徑（CBOR 解 radius → 同一份渲染器）：3.49 節點讀回的畫面和函式庫直接畫的逐像素相同，系統色索引在 palette 裡。"""
+        from scene.binding import lib as scene_lib
+        scene = {"background": "key", "elements": [
+            {"kind": "rect", "x": 10, "y": 10, "w": 120, "h": 60, "color": "run_bg", "filled": True, "radius": 8},
+            {"kind": "rect", "x": 150, "y": 10, "w": 120, "h": 60, "color": "err_fg", "radius": 6},
+            {"kind": "rect", "x": 290, "y": 10, "w": 40, "h": 40, "color": "ok_fg", "filled": True},
+            {"kind": "rect", "x": 350, "y": 10, "w": 40, "h": 17, "color": "warn_bg", "filled": True, "radius": 8},
+            {"kind": "text", "x": 10, "y": 90, "text": "OK", "tier": "medium", "color": "sub"}]}
+
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            n = FwNode("bar", hub.port, binary=str(build(HOST349)))
+            tool = Client("tool", "cli", [], TOKEN)
+            try:
+                await n.start()
+                await n.wait_in_pool(hub)
+                await tool.connect("127.0.0.1", hub.port)
+                await tool.watch_directory()
+                nid = ids.node_id_for("bar")
+                spec = next(c["spec"] for c in hub.directory.nodes[nid]["caps"] if c["kind"] == "display.scene")
+                for name in ("key", "run_bg", "err_fg", "ok_fg", "warn_bg", "sub"):
+                    self.assertIn(name, spec["palette"])
+                shown = await tool.rpc(nid, "screen", "show", {"scene": scene})
+                self.assertTrue(shown["ok"], shown)
+                snap = await tool.rpc(nid, "screen", "snapshot", {})
+                r, want = scene_lib().render(spec, scene)
+                self.assertTrue(r.ok, r.message)
+                self.assertEqual(snap["pixels"], want)
+                self.assertEqual(snap["pixels"][10 * 640 + 10], snap["palette"].index("key"))        # 圓角：左上角是背景
+                self.assertEqual(snap["pixels"][40 * 640 + 70], snap["palette"].index("run_bg"))     # 中心是填色
+                bad = dict(scene, elements=[{"kind": "rect", "x": 0, "y": 0, "w": 20, "h": 30, "color": "key", "radius": 11}])
+                r = await tool.rpc(nid, "screen", "show", {"scene": bad})
+                self.assertFalse(r["ok"])
+                self.assertIn("element #0", r["error"])
+            finally:
+                await tool.close()
+                await n.close()
+                await hub.stop()
+        run(go())
+
     def test_snapshot_carries_the_live_identity(self):
         async def go():
             async with FwEnv("all-ok") as c:

@@ -322,5 +322,51 @@ class DriverPinAndDiagnostics(Base):
         self.assertIn("if (ok) {", body)
 
 
+SYSTEM_COLORS = ["key", "nav", "sub", "run_bg", "run_fg", "ok_bg", "ok_fg", "warn_bg", "warn_fg",
+                 "err_bg", "err_fg", "danger_bg", "danger_fg"]
+
+
+class SystemColors(Base):
+    """touch bar v2 的系統色要三處一致：契約的色碼、板子 palette、面板驅動的 RGB565 色表（韌體不讀契約，要手動對齊）。"""
+
+    def board_palette(self):
+        return next(c["spec"]["palette"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
+
+    def test_lcd349_palette_has_system_colors(self):
+        pal = self.board_palette()
+        for name in SYSTEM_COLORS:
+            self.assertIn(name, pal)
+        self.assertEqual(pal[:7], ["white", "black", "red", "yellow", "green", "blue", "gray"])   # 舊七色與索引不變
+        self.assertEqual(len(pal), len(set(pal)))
+        self.assertLessEqual(len(pal), 32)                       # 韌體色表 kMaxPalette 的上限
+
+    def test_other_boards_palettes_are_unchanged(self):
+        seven = ["white", "black", "red", "yellow", "green", "blue", "gray"]
+        c6 = tomllib.loads((ROOT / "boards" / "waveshare-esp32-c6-touch-lcd-1.83.toml").read_text(encoding="utf-8"))
+        self.assertEqual(next(c["spec"]["palette"] for c in c6["capability"] if c["kind"] == "display.scene"), seven)
+
+    def test_panel_color_table_matches_the_contract_for_every_palette_color(self):
+        import contract
+        colors = contract.load()["colors"]
+        body = func_body(self.disp, "uint16_t color_of(")
+        got = {n: (int(r, 16), int(g, 16), int(b, 16))
+               for n, r, g, b in re.findall(r'"(\w+)"\)\) return rgb565\(0x([0-9A-Fa-f]{2}), 0x([0-9A-Fa-f]{2}), 0x([0-9A-Fa-f]{2})\)', body)}
+        for name in self.board_palette():
+            if name == "white":
+                continue                                          # 預設值
+            h = colors[name]
+            self.assertEqual(got.get(name), (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)), name)
+
+    def test_present_converts_every_palette_index_not_only_the_first_sixteen(self):
+        body = func_body(self.disp, "bool display_present_indexed(")
+        size = int(re.search(r"kMaxPalette = (\d+);", self.disp).group(1))
+        self.assertGreaterEqual(size, len(self.board_palette()))
+        self.assertEqual(size & (size - 1), 0)                    # 2 的次方：索引用遮罩防越界
+        self.assertIn("uint16_t cmap[kMaxPalette]", body)
+        self.assertIn("i < kMaxPalette", body)
+        self.assertIn("& (kMaxPalette - 1)", body)
+        self.assertNotIn("& 15", body)
+
+
 if __name__ == "__main__":
     unittest.main()
