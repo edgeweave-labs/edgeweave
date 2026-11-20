@@ -99,6 +99,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 | `actuator.led`、`audio.tone` | 簡單輸出 |
 | `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |
 | `usage.ai` | host 提供：各個 AI 額度的用量（來源 usage tool，不含帳號資訊；ai-quota 用） |
+| `host.status` | host 提供：主機現在的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀；touch-bar v2 的 HOST 功能用；見 `SPEC-HOST-ACTIONS.md` §9） |
 | `host.actions` | host 提供：主機動作目錄。列出這台主機可以替觸控鍵做的事（鍵、中文標題、即時狀態）、執行其中一個；動作只能由主機設定檔定義（固定 argv、不經 shell），呼叫端只能傳 id（touch-bar 用；見 `SPEC-HOST-ACTIONS.md`） |
 | `node.sleep` | 通用的「下次什麼時候再來」：方法的選用參數 `next_wake_seconds`（`display.scene.show` 已有）與 `hint`／`status`；節點據此決定睡多久（P3 真機） |
 | `sys` | 時間、睡眠、記錄、小型 key-value |

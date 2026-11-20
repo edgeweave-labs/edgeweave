@@ -105,6 +105,8 @@ AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
 
 安裝是人工的一步：複製到 `~/.config/edgeweave/host-actions.toml`，重啟 host 服務節點（`bin/weave sim host services`）。點它只會重新讀一次狀態。要加執行型動作時再依 `confirm` 做二次點擊。
 
+`hub-restart`（`HUB RST`／重啟 Hub，`confirm = true`）是第一個執行型、會中斷服務的動作：argv 是 `systemd-run --user --on-active=2 systemctl --user restart edgeweave-hub`（絕對路徑）。不能直接 `systemctl restart`：Hub 重啟會連這個節點一起斷線，呼叫端收不到回覆；先排一個兩秒後的計時器、命令立刻結束，回覆就先送出去。人工安裝的 `~/.config/edgeweave/host-actions.toml` 要重新複製這份建議設定才有這個動作。
+
 ## 8. 驗收（`tests/test_host_actions.py`、`tests/test_touch_bar.py`）
 
 - 設定驗證：每種不合格都整份拒絕、錯誤訊息白話。
@@ -124,3 +126,10 @@ AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
 - 沒有部署到正式 Hub、沒有安裝正式設定檔、沒有對真的 `wpctl` 切換靜音（驗收用假命令；
 - `confirm` 旗標 app 不處理；長按／二次點擊留給後續。
 - 權限的「先問我」還沒有介面（P1 全自動），`host.actions` 是 control 類，之後接上詢問時會被一起擋。
+
+## 9. 主機資料：`host.status`（touch-bar v2 的 HOST 功能）
+
+兩個唯讀能力（`read` 權限），同樣掛在 host 服務節點上；沒有設定檔，來源固定。
+
+- `host.status.read {} -> { cpu_pct, mem_used_gb, mem_total_gb, power_w?, temp_c?, hub_up_s? }`：全是讀檔（`/proc/stat`、`/proc/meminfo`、`/sys/class/hwmon`），讀不到的欄位省略。`power_w` 是 amdgpu 回報的 SoC 封裝功耗（不是牆上功耗）；`temp_c` 是 k10temp 與 amdgpu 較高的那個；`hub_up_s` 來自 `systemctl --user show edgeweave-hub`（結果快取 30 秒）。沒人問就不做任何事。
+- 命令約 3 秒，60 秒快取、背景更新、`read` 最多等 3 秒就回快取；逾時回上一次的值，從沒讀到過回 `unavailable`。

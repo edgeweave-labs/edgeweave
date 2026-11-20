@@ -18,6 +18,7 @@ import contract
 from cli import imaging
 from hub.client import Client, RpcError
 from sim import hostactions as hostactions_mod
+from sim import hoststatus as hoststatus_mod
 from sim.node import SimNode, load_board
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
@@ -234,7 +235,8 @@ class Workbench:
         if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
             raise WorkbenchError("已經有一個叫「%s」的裝置了，換個名字" % name, 409)
         # 工作台的模擬裝置跑的是還沒驗證過的 app：動作目錄一律用假的，不碰主機真正的設定檔
-        node = SimNode(board["id"], name, self.info["token"], usage=usage, host_actions=hostactions_mod.sandbox_catalog())
+        node = SimNode(board["id"], name, self.info["token"], usage=usage, host_actions=hostactions_mod.sandbox_catalog(),
+                       host_status=hoststatus_mod.sandbox_source(), )
         try:
             await node.connect(self.info["host"], self.info["port"])
         except (ConnectionError, OSError, asyncio.TimeoutError) as e:

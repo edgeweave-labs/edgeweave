@@ -44,8 +44,3 @@ class Env:
         self.clock, self.source = clock, source
 
 
-def host_catalog(env, host, **kw):
-    """用 config/host-actions.local.toml（正式建議設定）＋假主機組出目錄；usage 的狀態取自 env 的 usage.ai 來源（沒有就讀不到）。"""
-    async def usage_sub():
-        return H.usage_headline(await env.source.snapshot()) if env.source else None
-    return H.Catalog(H.load_config_file(HOST_CONFIG), runner=host, builtins={"usage.ai": usage_sub}, clock=env.clock, **kw)

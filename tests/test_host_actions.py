@@ -17,7 +17,7 @@ from hub.client import Client, RpcError
 from sim import hostactions as H
 from sim.node import SimNode
 from tests.support import ROOT
-from tests.support_actions import Env, FakeHost, host_catalog
+from tests.support_actions import HOST_CONFIG, Env, FakeHost, host_catalog
 from tests.support_async import TOKEN, asynctest
 
 HOST = "host services"
@@ -304,6 +304,50 @@ class StatusCacheTests(unittest.TestCase):
         run(go())
 
 
+class HubRestartTests(unittest.TestCase):
+    """host 建議設定裡的 hub-restart：要確認、命令是「兩秒後才重啟」的計時器（先把回覆送出去），不碰真的 Hub。"""
+
+    def catalog(self, runner):
+        return H.Catalog(H.load_config_file(HOST_CONFIG), runner=runner)
+
+    def action(self, lst):
+        return next(a for a in lst["actions"] if a["id"] == "hub-restart")
+
+    def test_listed_with_confirm_and_absolute_argv(self):
+        async def go():
+            runner = H.FixtureRunner()
+            c = self.catalog(runner)
+            a = self.action(await c.list())
+            self.assertEqual((a["label"], a["zh"], a["runnable"], a["confirm"], a["ok"]), ("HUB RST", "重啟 Hub", True, True, True))
+            self.assertNotIn("sub", a)
+            self.assertFalse([1 for argv, _ in runner.calls if "systemd-run" in argv[0] or "restart" in argv])     # 列出只讀狀態，不會執行 hub-restart
+        run(go())
+        # 其他動作都不要求確認：只有會中斷服務的這個要
+        acts = H.normalize_config(H.load_config_file(HOST_CONFIG))["actions"]
+        self.assertEqual([a["id"] for a in acts if a["confirm"]], ["hub-restart"])
+
+    def test_run_argv_and_immediate_reply(self):
+        async def go():
+            runner = H.FixtureRunner()
+            c = self.catalog(runner)
+            t0 = time.monotonic()
+            r = await c.run("hub-restart")
+            self.assertLess(time.monotonic() - t0, 1.0)
+            self.assertEqual(r, {"ok": True, "message": "已執行"})
+            self.assertEqual(runner.calls, [(["/usr/bin/systemd-run", "--user", "--on-active=2", "/usr/bin/systemctl", "--user",
+                                              "restart", "edgeweave-hub"], False)])
+        run(go())
+
+    def test_failure_is_reported_not_swallowed(self):
+        async def go():
+            argv = H.normalize_config(H.load_config_file(HOST_CONFIG))["actions"][-1]["run"]
+            for reply, error in (((1, ""), "exit_code"), ("spawn_failed", "spawn_failed")):
+                c = self.catalog(H.FixtureRunner({tuple(argv): reply}))
+                r = await c.run("hub-restart")
+                self.assertEqual((r["ok"], r["error"]), (False, error))
+        run(go())
+
+
 class OnTheSimNodeTests(unittest.TestCase):
     """提供者掛在模擬節點上：list／run 經過真的 TCP＋BorrowLink＋Hub 的 RPC。"""
 
@@ -320,7 +364,7 @@ class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_list_and_run_over_rpc(self, env):
         host = FakeHost()
-        catalog = host_catalog(Env(), host)
+        catalog = host_catalog(Env(), host, without=())
         n, t = await self.setup(env, catalog)
         node = env.hub.directory.nodes[n.client.node_id]
         cap = next(c for c in node["caps"] if c["kind"] == "host.actions")
@@ -329,9 +373,9 @@ class OnTheSimNodeTests(unittest.TestCase):
         c = contract.load()
         self.assertEqual(c["capabilities"]["host.actions"]["permission"], "control")
         lst = await t.rpc(n.client.node_id, "actions", "list", {})
-        self.assertEqual([a["id"] for a in lst["actions"]], ["usage", "mute"])
-        self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE"])
-        self.assertEqual([a["runnable"] for a in lst["actions"]], [False, False, True])
+        self.assertEqual([a["id"] for a in lst["actions"]], ["usage", "mute", "hub-restart"])
+        self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE", "HUB RST"])
+        self.assertEqual([a["runnable"] for a in lst["actions"]], [False, False, True, True])
         self.assertEqual(lst["actions"][0]["sub"], "Q31")
         self.assertEqual(lst["actions"][0]["zh"], "流程")
         self.assertIsInstance(lst["now"], int)
