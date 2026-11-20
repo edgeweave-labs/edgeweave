@@ -223,7 +223,7 @@ class BoardUsesIt(unittest.TestCase):
         self.assertRegex(body, r"kind == 2 && fresh")
         self.assertIn("board::display_is_on()", body)                    # 吃掉與否看叫醒前螢幕亮不亮
         wake = body[body.index("kind == 2 && fresh"):]
-        self.assertLess(wake.index("board::display_is_on()"), wake.index("board::display_on()"))   # 先看亮不亮，再點亮
+        self.assertLess(wake.index("board::display_is_on()"), wake.index("board::display_on(board::ScreenWhy::Touch)"))   # 先看亮不亮，再點亮
         self.assertIn("ew_trb_begin(&g_trb)", body)
         self.assertIn("ew_trb_feed(&g_trb", body)
         self.assertRegex(body, r"else if \(kind == 2\) \{[^}]*board::touch_swallow_contact\(\)")   # 待命中讀到、不是叫醒的 down（重按、抖動）也整段吃掉
@@ -240,6 +240,15 @@ class BoardUsesIt(unittest.TestCase):
         self.assertLess(poll.index("ew_tw_event(&g_tw"), poll.index("swallowed ? 0 : 1"))   # 先記進追蹤、再決定交不交給 app
         self.assertLess(poll.index("ew_trb_pop(&g_trb"), poll.index("board::touch_poll"))   # 先補收下的，再讀即時的
         self.assertNotIn("g_wake_touch", self.src)                     # 舊的「叫醒那一下 tap 交給這一輪」已拿掉（改由 touch_replay.h）
+
+    def test_a_down_while_the_screen_is_off_inside_a_round_is_swallowed_too(self):
+        """一輪進行中螢幕關著（閒置到時、app 叫它關）：第一下一樣只叫醒（R8）。和待命中的規則同一個函式（touch_swallow_contact）。"""
+        poll = self.src[self.src.index("int p_touch"):]
+        poll = poll[:poll.index("\n}\n")]
+        gate = poll[poll.index("*kind == 2 && !board::display_is_on()"):]
+        self.assertLess(gate.index("board::display_on(board::ScreenWhy::Touch)"), gate.index("board::touch_swallow_contact()"))
+        self.assertLess(gate.index("board::touch_swallow_contact()"), gate.index("return 0;"))
+        self.assertLess(poll.index("board::display_idle_check"), poll.index("ew_trb_pop"))   # 一輪進行中也顧閒置關屏
 
 
 if __name__ == "__main__":

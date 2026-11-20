@@ -357,7 +357,7 @@ class WiredStandbyGuards(unittest.TestCase):
 
     def test_display_off_touches_nothing_but_the_panel_command(self):
         disp = strip_comments((BOARD / "board_display.cpp").read_text())
-        body = disp[disp.index("void display_off()"):disp.index("bool display_is_on()")]
+        body = disp[disp.index("void display_off(ScreenWhy why)"):disp.index("bool display_is_on()")]
         for forbidden in ("gpio_", "rtc_", "esp_pm", "esp_sleep", "ledc", "usb_"):
             self.assertNotIn(forbidden, body)
 

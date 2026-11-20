@@ -7,6 +7,7 @@ Touch Bar v2 的亮度鍵要真的調光。2026-11-21 重讀 V2 官方 repo 後�
 """
 import asyncio
 import re
+import time
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from hub import ids
 from hub.client import Client
 from hub.hub import Hub
 from sim.node import SimNode
+from tests.support_aiq import FakeClock
 from tests.support import build
 from tests.support_aiq import TOKEN as FW_TOKEN
 from tests.support_async import TOKEN, asynctest
@@ -46,6 +48,25 @@ class Contract(unittest.TestCase):
         self.assertEqual(cap["methods"]["get"]["args"], {})
         self.assertEqual(cap["methods"]["get"]["result"], {"level": "int"})
 
+    def test_screen_off_idle_and_state_are_defined_once_in_the_contract(self):
+        c = load()
+        cap = c["capabilities"]["display.backlight"]
+        self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set"])
+        self.assertEqual((cap["methods"]["off"]["args"], cap["methods"]["off"]["result"]), ({}, {"ok": "bool", "error": "text?"}))
+        self.assertEqual((cap["methods"]["idle"]["args"], cap["methods"]["idle"]["result"]),
+                         ({"seconds": "int"}, {"ok": "bool", "error": "text?"}))
+        self.assertEqual(cap["data"], {"state": {"type": "ScreenState", "unit": ""}})
+        self.assertEqual(c["types"]["ScreenState"], {"on": "bool", "why": "ScreenWhy"})
+        self.assertEqual(c["enums"]["ScreenWhy"], ["touch", "button", "idle", "off", "boot"])
+
+    def test_state_values_are_validated_by_the_contract(self):
+        """why 不是 ScreenWhy 的值、on 不是布林：契約檢查器拒絕（模擬節點發布前就會被擋）。"""
+        ck = __import__("contract").checker()
+        self.assertEqual(ck.check("ScreenState", {"on": True, "why": "touch"}, "state"), {"on": True, "why": "touch"})
+        for bad in ({"on": True, "why": "sleep"}, {"on": 1, "why": "idle"}, {"on": True}, {"on": True, "why": "idle", "x": 1}):
+            with self.assertRaises(ValueError, msg=bad):
+                ck.check("ScreenState", bad, "state")
+
     def test_the_349_board_declares_it_with_min_level_5(self):
         import tomllib
         b = tomllib.loads((ROOT / "boards" / (TOUCH349 + ".toml")).read_text(encoding="utf-8"))
@@ -65,7 +86,7 @@ class SimNodeBacklight(unittest.TestCase):
         decl = [c for c in env.hub.directory.nodes[nid]["caps"] if c["kind"] == "display.backlight"]
         self.assertEqual(len(decl), 1)
         self.assertEqual(decl[0]["spec"], {"min_level": 5})
-        self.assertEqual(sorted(decl[0]["methods"]), ["get", "set"])
+        self.assertEqual(sorted(decl[0]["methods"]), ["get", "idle", "off", "set"])
         cap = decl[0]["id"]
         self.assertEqual(await tool.rpc(nid, cap, "get", {}), {"level": 100})            # 開機是最亮
         for level in (5, 37, 100):
@@ -112,6 +133,281 @@ class CNodeBacklight(unittest.TestCase):
                 await n.close()
                 await hub.stop()
         run(go())
+
+
+def states(trace):
+    """Hub 的 trace 裡這個節點發布過的 display.backlight state（依序）。"""
+    return [e["value"] for e in trace.events if e["ev"] == "publish" and e.get("data") == "state"]
+
+
+def touches(trace):
+    return [e["value"] for e in trace.events if e["ev"] == "publish" and e.get("data") == "event"]
+
+
+class SimNodeScreen(unittest.TestCase):
+    """模擬節點的螢幕亮滅：和真機韌體同一套規則（off、idle、state、關著時第一下只喚醒）。時間是假時鐘，測試自己撥。"""
+
+    async def node(self, env, clock=None):
+        n = SimNode(TOUCH349, "bar", TOKEN, clock=clock or FakeClock())
+        await n.connect("127.0.0.1", env.hub.port)
+        env.clients.append(n.client)
+        tool = await env.client("tool")
+        decl = [c for c in env.hub.directory.nodes[n.client.node_id]["caps"] if c["kind"] == "display.backlight"][0]
+        return n, tool, decl["id"]
+
+    @asynctest
+    async def test_boot_publishes_on_boot_and_the_node_starts_lit_with_a_60_second_idle(self, env):
+        n, tool, cap = await self.node(env)
+        self.assertEqual(states(env.trace), [{"on": True, "why": "boot"}])
+        self.assertEqual((n.backlight_provider().on, n.backlight_provider().idle_s), (True, 60))
+
+    @asynctest
+    async def test_off_publishes_state_and_a_second_off_does_nothing(self, env):
+        n, tool, cap = await self.node(env)
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "off", {}), {"ok": True})
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "off", {}), {"ok": True})
+        self.assertEqual(states(env.trace), [{"on": True, "why": "boot"}, {"on": False, "why": "off"}])
+        self.assertEqual(await tool.rpc(n.client.node_id, cap, "get", {}), {"level": 100})        # 亮度不變
+
+    @asynctest
+    async def test_the_first_contact_after_off_only_wakes_the_screen_and_is_swallowed_whole(self, env):
+        n, tool, cap = await self.node(env)
+        touch = n.providers["touch"]
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        await touch.drag([(100, 80), (101, 80)], 20)                       # down、up、tap（一次完整的接觸）
+        self.assertEqual(touches(env.trace), [])                          # 整段都不報給 app
+        self.assertEqual(states(env.trace)[-1], {"on": True, "why": "touch"})
+        self.assertTrue(n.backlight_provider().on)
+        await touch.drag([(100, 80), (101, 80)], 20)                       # 第二次接觸照常
+        self.assertEqual([e["kind"] for e in touches(env.trace)], ["down", "up", "tap"])
+
+    @asynctest
+    async def test_a_swallowed_contact_that_arrives_event_by_event_is_swallowed_through_its_up_and_tap(self, env):
+        n, tool, cap = await self.node(env)
+        touch = n.providers["touch"]
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        for kind in ("down", "move", "up", "tap"):                         # 真機的順序：down、move、up，最後是 tap
+            await touch.inject({"kind": kind, "x": 50, "y": 50})
+        self.assertEqual(touches(env.trace), [])
+        await touch.inject({"kind": "down", "x": 50, "y": 50})
+        self.assertEqual([e["kind"] for e in touches(env.trace)], ["down"])
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        await touch.inject({"kind": "tap", "x": 9, "y": 9})                # 單獨的 tap 也算「第一下」
+        self.assertEqual(len(touches(env.trace)), 1)
+        self.assertEqual(states(env.trace)[-1], {"on": True, "why": "touch"})
+
+    @asynctest
+    async def test_the_boot_button_also_lights_a_dark_screen(self, env):
+        n, tool, cap = await self.node(env)
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        await n.providers["boot"].inject("click")
+        self.assertEqual(states(env.trace)[-1], {"on": True, "why": "button"})
+
+    @asynctest
+    async def test_show_does_not_light_a_dark_screen(self, env):
+        n, tool, cap = await self.node(env)
+        await tool.rpc(n.client.node_id, cap, "off", {})
+        scene = {"background": "black", "elements": []}
+        r = await tool.rpc(n.client.node_id, "screen", "show", {"scene": scene})
+        self.assertTrue(r["ok"], r)
+        self.assertFalse(n.backlight_provider().on)
+        self.assertEqual(states(env.trace)[-1], {"on": False, "why": "off"})
+
+    @asynctest
+    async def test_idle_turns_the_screen_off_after_n_seconds_without_a_contact(self, env):
+        clock = FakeClock()
+        n, tool, cap = await self.node(env, clock)
+        nid = n.client.node_id
+        self.assertEqual(await tool.rpc(nid, cap, "idle", {"seconds": 30}), {"ok": True})
+        clock.advance(29)
+        await n.check_idle()
+        self.assertTrue(n.backlight_provider().on)
+        await n.providers["touch"].drag([(10, 10)], 20)                     # 接觸重新計時
+        clock.advance(29)
+        await n.check_idle()
+        self.assertTrue(n.backlight_provider().on)
+        clock.advance(2)
+        await n.check_idle()
+        self.assertFalse(n.backlight_provider().on)
+        self.assertEqual(states(env.trace)[-1], {"on": False, "why": "idle"})
+        n_states = len(states(env.trace))
+        clock.advance(500)
+        await n.check_idle()
+        self.assertEqual(len(states(env.trace)), n_states)                  # 已經關著：不會再發
+
+    @asynctest
+    async def test_the_default_idle_is_60_and_zero_means_never(self, env):
+        clock = FakeClock()
+        n, tool, cap = await self.node(env, clock)
+        clock.advance(59)
+        await n.check_idle()
+        self.assertTrue(n.backlight_provider().on)
+        clock.advance(2)
+        await n.check_idle()
+        self.assertFalse(n.backlight_provider().on)
+        await n.providers["touch"].drag([(10, 10)], 20)                     # 叫醒
+        self.assertTrue(n.backlight_provider().on)
+        await tool.rpc(n.client.node_id, cap, "idle", {"seconds": 0})
+        clock.advance(100000)
+        await n.check_idle()
+        self.assertTrue(n.backlight_provider().on)
+
+    @asynctest
+    async def test_idle_off_then_touch_wakes_and_swallows_like_off(self, env):
+        clock = FakeClock()
+        n, tool, cap = await self.node(env, clock)
+        clock.advance(61)
+        await n.providers["touch"].drag([(10, 10)], 20)                     # 接觸進來時先檢查閒置：已經到時，這一下是「第一下」
+        self.assertEqual(touches(env.trace), [])
+        self.assertEqual([s["why"] for s in states(env.trace)], ["boot", "idle", "touch"])
+
+    @asynctest
+    async def test_idle_rejects_bad_seconds_and_keeps_the_old_value(self, env):
+        n, tool, cap = await self.node(env)
+        nid = n.client.node_id
+        await tool.rpc(nid, cap, "idle", {"seconds": 45})
+        for bad in (-1, 86401):
+            r = await tool.rpc(nid, cap, "idle", {"seconds": bad})
+            self.assertFalse(r["ok"], bad)
+            self.assertIn("bad_seconds", r["error"])
+        from hub.client import RpcError
+        with self.assertRaises(RpcError):                                   # 型別不對連 RPC 都過不了（契約檢查 args）
+            await tool.rpc(nid, cap, "idle", {"seconds": 1.5})
+        self.assertEqual(n.backlight_provider().idle_s, 45)
+        self.assertEqual(await tool.rpc(nid, cap, "idle", {"seconds": 86400}), {"ok": True})
+
+    @asynctest
+    async def test_a_change_while_disconnected_is_published_when_it_reconnects(self, env):
+        n, tool, cap = await self.node(env)
+        await n.client.close()
+        n.client = None
+        await n.backlight_provider().set_screen(False, "idle")             # 沒連線時發生
+        self.assertEqual(states(env.trace)[-1], {"on": True, "why": "boot"})
+        await n.connect("127.0.0.1", env.hub.port)
+        env.clients.append(n.client)
+        self.assertEqual(states(env.trace)[-1], {"on": False, "why": "idle"})
+
+
+class CNodeScreen(unittest.TestCase):
+    """C 節點（host，和真機韌體同一份 node_core）：off／idle／state，關著時第一下只叫醒。時間是真的（host 用單調時鐘），所以 idle 只用 1 秒。"""
+
+    async def with_node(self, body):
+        hub = Hub(FW_TOKEN)
+        await hub.start()
+        n = FwNode("bar", hub.port, binary=str(build(HOST349)))
+        tool = Client("tool", "cli", [], FW_TOKEN)
+        try:
+            await n.start()
+            await n.wait_in_pool(hub)
+            nid = ids.node_id_for("bar")
+            await tool.connect("127.0.0.1", hub.port)
+            await tool.watch_directory()
+            cap = [c for c in hub.directory.nodes[nid]["caps"] if c["kind"] == "display.backlight"][0]
+            self.assertEqual(sorted(cap["methods"]), ["get", "idle", "off", "set"])
+            self.assertEqual(list(cap["data"]), ["state"])
+            await body(hub, n, tool, nid, cap["id"])
+        finally:
+            await tool.close()
+            await n.close()
+            await hub.stop()
+
+    async def settle(self, hub):
+        from cli import demo
+        await demo.settle(hub, quiet=0.3)
+
+    def test_boot_state_off_and_the_swallowed_first_contact(self):
+        async def body(hub, n, tool, nid, cap):
+            await self.settle(hub)
+            self.assertEqual(states(hub.trace)[:1], [{"on": True, "why": "boot"}])
+            self.assertEqual(await tool.rpc(nid, cap, "off", {}), {"ok": True})
+            await self.settle(hub)
+            self.assertEqual(states(hub.trace)[-1], {"on": False, "why": "off"})
+            await n.touch("down", 50, 50)                                   # 關著：只叫醒
+            await n.touch("up", 50, 50)
+            await n.touch("tap", 50, 50)
+            await self.settle(hub)
+            self.assertEqual(touches(hub.trace), [])
+            self.assertEqual(states(hub.trace)[-1], {"on": True, "why": "touch"})
+            await n.touch("tap", 51, 51)
+            await self.settle(hub)
+            self.assertEqual(touches(hub.trace), [{"kind": "tap", "x": 51, "y": 51}])
+        run(self.with_node(body))
+
+    def test_idle_turns_the_screen_off_by_itself_and_bad_seconds_are_refused(self):
+        async def body(hub, n, tool, nid, cap):
+            for bad in (-1, 86401):
+                r = await tool.rpc(nid, cap, "idle", {"seconds": bad})
+                self.assertFalse(r["ok"], bad)
+                self.assertIn("bad_seconds", r["error"])
+            self.assertEqual(await tool.rpc(nid, cap, "idle", {"seconds": 1}), {"ok": True})
+            await n.touch("tap", 5, 5)                                      # 亮著的接觸照常報
+            await self.settle(hub)
+            self.assertEqual(len(touches(hub.trace)), 1)
+            time.sleep(1.3)
+            await n.touch("tap", 6, 6)                                      # 閒置到時：這一下先被檢查到「已經關了」，所以是第一下，吃掉
+            await self.settle(hub)
+            self.assertEqual([s["why"] for s in states(hub.trace)], ["boot", "idle", "touch"])
+            self.assertEqual(len(touches(hub.trace)), 1)
+        run(self.with_node(body))
+
+    def test_idle_zero_never_turns_it_off(self):
+        async def body(hub, n, tool, nid, cap):
+            self.assertEqual(await tool.rpc(nid, cap, "idle", {"seconds": 0}), {"ok": True})
+            time.sleep(1.2)
+            await n.touch("tap", 5, 5)
+            await self.settle(hub)
+            self.assertEqual(len(touches(hub.trace)), 1)
+            self.assertEqual([s["why"] for s in states(hub.trace)], ["boot"])
+        run(self.with_node(body))
+
+
+class FirmwareScreen(unittest.TestCase):
+    """真機韌體在主機上跑不了：亮滅的事實用原始碼守衛釘住（舊的「present 會把螢幕點亮」「node.sleep.hold(1) 假裝關屏」會讓這幾條失敗）。"""
+
+    def setUp(self):
+        self.disp = strip_comments((BOARD / "board_display.cpp").read_text(encoding="utf-8"))
+        self.hpp = strip_comments((BOARD / "include" / "board_display.hpp").read_text(encoding="utf-8"))
+        self.app = strip_comments((LCD / "main" / "app_main.cpp").read_text(encoding="utf-8"))
+        self.core = strip_comments((ROOT / "firmware" / "node_core" / "node_core.c").read_text(encoding="utf-8"))
+
+    def test_screen_why_has_the_same_order_as_the_contract_enum(self):
+        m = re.search(r"enum class ScreenWhy : int \{([^}]*)\}", self.hpp)
+        names = [re.match(r"\s*(\w+)\s*=\s*(\d+)", x).groups() for x in m.group(1).split(",") if x.strip()]
+        self.assertEqual([(n.lower(), int(i)) for n, i in names], [(w, i) for i, w in enumerate(load()["enums"]["ScreenWhy"])])
+
+    def test_a_present_never_turns_a_dark_screen_on_and_does_not_count_as_activity(self):
+        body = self.disp[self.disp.index("bool display_present_indexed"):]
+        self.assertNotIn("display_on(", body)
+        self.assertNotIn("display_mark_activity(", body)
+
+    def test_off_and_on_record_a_state_and_idle_is_a_setting(self):
+        self.assertRegex(self.disp, r"void display_on\(ScreenWhy why\)")
+        self.assertRegex(self.disp, r"void display_off\(ScreenWhy why\)")
+        self.assertGreaterEqual(self.disp.count("note_state("), 3)                               # 定義＋亮＋滅
+        self.assertIn("display_off(ScreenWhy::Idle)", self.disp)
+        self.assertRegex(self.hpp, r"kIdleTimeoutMs = 60000;")                                   # 沒設過是 60 秒
+        self.assertRegex(self.disp, r"g_idle_ms != 0 &&")                                        # 0＝不自動關
+        self.assertIn("bool display_state_poll(bool *on, ScreenWhy *why)", self.hpp)
+        i = self.disp.index("void display_off(ScreenWhy why)")
+        body = self.disp[i:self.disp.index("bool display_is_on()")]
+        self.assertLess(body.index("backlight_off()"), body.index("esp_lcd_panel_disp_on_off(g_panel, false)"))   # 先關背光再 DISPOFF
+
+    def test_the_hooks_are_wired_and_node_core_only_knows_the_hooks(self):
+        for hook in ("screen_off", "screen_idle", "screen_poll"):
+            self.assertRegex(self.app, r"plat\.%s\s*=\s*p_%s;" % (hook, hook))
+        self.assertRegex(self.app, r"int p_screen_off\(void \*\)")
+        self.assertRegex(self.app, r"display_set_idle\(")
+        self.assertRegex(self.app, r"display_state_poll\(")
+        self.assertNotRegex(self.app, r"(?i)ledc|GPIO_NUM_42|kBacklightPinGpio")  # app_main 不碰背光的腳位與 LEDC
+        for fn in ("rpc_backlight_off", "rpc_backlight_idle", "publish_screen_state"):
+            self.assertIn(fn, self.core)
+        self.assertNotRegex(self.core, r"display_(on|off)\(|board::")
+
+    def test_the_wake_gate_reads_the_same_state_the_off_method_writes(self):
+        """「關屏後第一下只喚醒」讀 display_is_on()；off、閒置、碰一下全走 display_on／display_off，沒有第二份狀態。"""
+        self.assertEqual(len(re.findall(r"\bg_on\s*=", self.disp)), 3)           # 初值＋亮＋滅
+        self.assertIn("board::display_is_on()", self.app)
+        self.assertIn("board::display_off(board::ScreenWhy::Off)", self.app)
 
 
 class FirmwareSource(unittest.TestCase):

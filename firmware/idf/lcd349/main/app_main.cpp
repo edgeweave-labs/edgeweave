@@ -389,6 +389,25 @@ int p_wake(void *) { return S.wake; }
 // display.backlight：範圍（spec.min_level 到 100）node_core 已檢查；亮度記在板子層的 RTC 變數，深睡醒來沿用。
 int p_backlight_set(void *, int level) { return board::backlight_set_level(level) ? 0 : -1; }
 int p_backlight_get(void *) { return board::backlight_level(); }
+// display.backlight 的螢幕亮滅（契約 off／idle／state）：全在板子層（board_display）：關螢幕、閒置計時、亮滅的待發布 state。
+int p_screen_off(void *) {
+  board::display_off(board::ScreenWhy::Off);
+  return board::display_is_on() ? -1 : 0;
+}
+int p_screen_idle(void *, int seconds) {
+  board::display_set_idle(static_cast<uint32_t>(seconds));
+  return 0;
+}
+int p_screen_poll(void *, int *on, int *why) {
+  bool b = false;
+  board::ScreenWhy w = board::ScreenWhy::Boot;
+  if (!board::display_state_poll(&b, &w)) {
+    return 0;
+  }
+  *on = b ? 1 : 0;
+  *why = static_cast<int>(w);  // 數字和契約的 ScreenWhy 同順序（board_display.hpp）
+  return 1;
+}
 
 uint16_t p_max_frame(void *) { return g_ble ? g_ble_max : 0u; }  // BLE 才回報小上限；Wi-Fi 走預設
 
@@ -402,12 +421,14 @@ int p_button(void *) {
   }
   if (S.button_down) {
     S.button_down = false;
+    board::display_on(board::ScreenWhy::Button);  // 關著的螢幕按 BOOT 也亮（已經亮著就什麼都不做）
     return 3;
   }
   return 0;
 }
 
 int p_touch(void *, int *kind, int *x, int *y) {
+  board::display_idle_check(p_now(nullptr));  // 一輪進行中也要顧閒置關屏（待命中的檢查在 p_wired_wait）
   if (ew_trb_pop(&g_trb, kind, x, y)) {  // 螢幕亮著時叫醒這一輪的那次接觸：待命中收下的事件先依序補給 app（已經記進 g_tw，不重複記）
     return 1;
   }
@@ -415,7 +436,14 @@ int p_touch(void *, int *kind, int *x, int *y) {
   if (!board::touch_poll(kind, x, y, &swallowed)) {
     return 0;
   }
+  board::display_mark_activity();
   (void)ew_tw_event(&g_tw, *kind, p_now(nullptr));  // 跑一輪的過程中也要記：結束時手指還壓著或在抖，就還沒放開
+  if (*kind == 2 && !board::display_is_on()) {
+    // 一輪進行中螢幕是關著的（閒置到時、或 app 叫它關）：這一下只叫醒，整段接觸（move、up、tap）都不送給 app
+    board::display_on(board::ScreenWhy::Touch);
+    board::touch_swallow_contact();
+    return 0;
+  }
   return swallowed ? 0 : 1;  // 叫醒這一輪的那次接觸被吃掉：它的 up 只記進上面的追蹤，不送給 app
 }
 
@@ -425,7 +453,7 @@ int p_touch(void *, int *kind, int *x, int *y) {
 // RTC 上拉不鎖的話，GPIO0 睡著會浮空，ext1 一直看到喚醒條件，板子會開關機循環把電池耗光（電子紙踩過的坑）。
 void p_sleep(void *, uint32_t seconds) {
   ESP_LOGI(TAG, "sleeping %u s", static_cast<unsigned>(seconds));
-  board::display_off();
+  board::display_off(board::ScreenWhy::Off);
   board::backlight_off();  // display_off 在螢幕已關時不動作，所以這裡無條件再關一次 BL_EN
   rtc_gpio_pullup_en(GPIO_NUM_0);
   rtc_gpio_pulldown_dis(GPIO_NUM_0);
@@ -487,7 +515,7 @@ int p_wired_wait(void *, int timeout_ms) {
         if (strstr(acc, "edgeweave-wake") != nullptr) {
           acc_len = 0;
           acc[0] = '\0';
-          board::display_on();  // 叫起來了：有畫面就亮著
+          board::display_on(board::ScreenWhy::Button);  // 主機從序列叫醒：和按 BOOT 一樣是「外部要你醒」，螢幕亮起
           return 1;
         }
       }
@@ -512,7 +540,7 @@ int p_wired_wait(void *, int timeout_ms) {
       btn = true;
     } else if (btn) {
       btn = false;
-      board::display_on();
+      board::display_on(board::ScreenWhy::Button);
       return 1;  // 待命中按一下 BOOT 也喚醒（B 段確認鍵存在）
     }
     int kind = 0, x = 0, y = 0;
@@ -523,7 +551,7 @@ int p_wired_wait(void *, int timeout_ms) {
       const bool fresh = ew_tw_event(&g_tw, kind, p_now(nullptr)) != 0;
       if (kind == 2 && fresh) {
         const bool was_on = board::display_is_on();  // 叫醒前螢幕亮不亮：關著＝只喚醒，亮著＝這次接觸要交給 app
-        board::display_on();  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
+        board::display_on(board::ScreenWhy::Touch);  // 碰一下就回來：先亮屏，再跑一輪讓 app 決定畫面
         if (was_on) {
           ew_trb_begin(&g_trb);
         } else {
@@ -668,6 +696,9 @@ extern "C" void app_main(void) {
   plat.wake_reason = p_wake;
   plat.backlight_set = p_backlight_set;
   plat.backlight_get = p_backlight_get;
+  plat.screen_off = p_screen_off;
+  plat.screen_idle = p_screen_idle;
+  plat.screen_poll = p_screen_poll;
   plat.poll_button = p_button;
   plat.poll_touch = p_touch;
   plat.transport_max_frame = p_max_frame;

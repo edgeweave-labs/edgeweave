@@ -128,7 +128,7 @@ class PanelReset(Base):
     def test_reset_is_after_panel_object_and_before_panel_init(self):
         init = func_body(self.disp, "bool display_init()")
         order = [init.index(s) for s in ("make_panel(on_strip_done, &g_panel)", "reset_panel()", "esp_lcd_panel_init(g_panel)",
-                                         "clear_to_black()", "display_on()")]
+                                         "clear_to_black()", "display_on(ScreenWhy::Boot)")]
         self.assertEqual(order, sorted(order))
 
     def test_no_software_reset_and_reset_gpio_is_nc(self):
@@ -262,11 +262,11 @@ class BacklightSwitching(Base):
         self.assertIn("expander_set(kExioBlEn, false)", func_body(self.bl, "bool backlight_off()"))
 
     def test_display_off_switches_bl_en_off_before_dispoff(self):
-        body = func_body(self.disp, "void display_off()")
+        body = func_body(self.disp, "void display_off(ScreenWhy why)")
         self.assertLess(body.index("backlight_off()"), body.index("esp_lcd_panel_disp_on_off(g_panel, false)"))
 
     def test_display_on_switches_bl_en_on_after_dispon(self):
-        body = func_body(self.disp, "void display_on()")
+        body = func_body(self.disp, "void display_on(ScreenWhy why)")
         self.assertLess(body.index("esp_lcd_panel_disp_on_off(g_panel, true)"), body.index("backlight_on()"))
 
     def test_backlight_only_comes_on_after_the_panel_is_fully_up(self):
@@ -274,14 +274,14 @@ class BacklightSwitching(Base):
         self.assertNotIn("backlight_on()", init)                               # 只經過 display_on
         self.assertEqual(self.disp.count("backlight_on()"), 1)
         self.assertEqual(self.app.count("backlight_on("), 0)
-        self.assertLess(init.index("esp_lcd_panel_init(g_panel)"), init.index("display_on()"))
-        self.assertLess(init.index("clear_to_black()"), init.index("display_on()"))      # 面板內容清掉了才亮
+        self.assertLess(init.index("esp_lcd_panel_init(g_panel)"), init.index("display_on(ScreenWhy::Boot)"))
+        self.assertLess(init.index("clear_to_black()"), init.index("display_on(ScreenWhy::Boot)"))      # 面板內容清掉了才亮
         self.assertIn("memset(out, 0, kStripBytes)", func_body(self.disp, "static void fill_black("))
         self.assertIn('draw_strips("clear", fill_black)', func_body(self.disp, "static void clear_to_black()"))
 
     def test_deep_sleep_turns_bl_en_off_and_has_no_gpio_hold(self):
         sleep = func_body(self.app, "void p_sleep(")
-        self.assertLess(sleep.index("board::display_off()"), sleep.index("esp_deep_sleep_start()"))
+        self.assertLess(sleep.index("board::display_off(board::ScreenWhy::Off)"), sleep.index("esp_deep_sleep_start()"))
         self.assertLess(sleep.index("board::backlight_off()"), sleep.index("esp_deep_sleep_start()"))
         for name, code in all_board_code().items():
             self.assertNotRegex(code, r"gpio_hold_en|gpio_hold_dis|gpio_deep_sleep_hold|backlight_hold_for_sleep", name)
@@ -302,7 +302,7 @@ class DriverPinAndDiagnostics(Base):
 
     def test_boot_test_pattern_is_drawn_after_backlight_through_the_present_path(self):
         init = func_body(self.disp, "bool display_init()")
-        self.assertLess(init.index("display_on()"), init.index('draw_strips("test pattern", fill_test_pattern)'))
+        self.assertLess(init.index("display_on(ScreenWhy::Boot)"), init.index('draw_strips("test pattern", fill_test_pattern)'))
         self.assertIn('"boot test pattern shown (R/G/B/W bands)"', Path(BOARD / "board_display.cpp").read_text())
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(kTestPatternHoldMs))", init)
         self.assertEqual(int(re.search(r"kTestPatternHoldMs = (\d+);", self.disp).group(1)), 3000)

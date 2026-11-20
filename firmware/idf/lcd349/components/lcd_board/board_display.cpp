@@ -59,6 +59,10 @@ SemaphoreHandle_t g_free = nullptr;                     // 計數號誌：還沒
 bool g_on = false;
 uint32_t g_last_active = 0;
 uint32_t g_off_at = 0;  // display_off 發生的時間（毫秒）；亮著時沒意義
+uint32_t g_idle_ms = kIdleTimeoutMs;  // 閒置關屏的毫秒數；0＝不自動關
+bool g_state_pending = false;         // 亮滅的變化還沒被 display_state_poll 取走（只留最新的一則）
+bool g_state_on = false;
+ScreenWhy g_state_why = ScreenWhy::Boot;
 // present 成功次數（累計）與上一次印 log 的時間。前 5 幀每幀印，之後每 60 秒最多印一行。
 constexpr uint32_t kPresentLogFirst = 5;
 constexpr int64_t kPresentLogEveryUs = 60LL * 1000 * 1000;
@@ -248,7 +252,7 @@ bool display_init() {
   }
   i2c_probe_touch("after-panel-init", 0);
   clear_to_black();
-  display_on();  // 先 DISPON 再開背光（BL_EN）：面板完全起來之後才亮
+  display_on(ScreenWhy::Boot);  // 先 DISPON 再開背光（BL_EN）：面板完全起來之後才亮
   ESP_LOGI(kTag, "panel up, %dx%d, backlight BL_EN on", kPanelW, kPanelH);
   if (draw_strips("test pattern", fill_test_pattern)) {
     ESP_LOGI(kTag, "boot test pattern shown (R/G/B/W bands)");
@@ -257,21 +261,29 @@ bool display_init() {
   return true;
 }
 
-void display_on() {
+static void note_state(bool on, ScreenWhy why) {
+  g_state_pending = true;
+  g_state_on = on;
+  g_state_why = why;
+}
+
+void display_on(ScreenWhy why) {
   if (g_panel != nullptr && !g_on) {
     esp_lcd_panel_disp_on_off(g_panel, true);  // 先 DISPON 再開背光：不要亮出一片沒內容的面板
     backlight_on();
     g_on = true;
+    note_state(true, why);
   }
   display_mark_activity();
 }
 
-void display_off() {
+void display_off(ScreenWhy why) {
   if (g_panel != nullptr && g_on) {
     backlight_off();                             // 先關背光（BL_EN；DISPOFF 管不到背光電源），再 DISPOFF
     esp_lcd_panel_disp_on_off(g_panel, false);   // 面板本身一個 SPI 指令；不碰電源、時脈、PM，和 USB 無關
     g_on = false;
     g_off_at = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+    note_state(false, why);
   }
 }
 
@@ -281,10 +293,25 @@ int32_t display_off_age_ms(uint32_t now_ms) { return g_on ? -1 : static_cast<int
 
 void display_mark_activity() { g_last_active = static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
+void display_set_idle(uint32_t seconds) {
+  g_idle_ms = seconds * 1000u;
+  ESP_LOGI(kTag, "idle screen-off after %u s%s", static_cast<unsigned>(seconds), seconds == 0 ? " (never)" : "");
+}
+
+bool display_state_poll(bool *on, ScreenWhy *why) {
+  if (!g_state_pending || on == nullptr || why == nullptr) {
+    return false;
+  }
+  g_state_pending = false;
+  *on = g_state_on;
+  *why = g_state_why;
+  return true;
+}
+
 void display_idle_check(uint32_t now_ms) {
-  if (g_on && now_ms - g_last_active >= kIdleTimeoutMs) {
+  if (g_on && g_idle_ms != 0 && now_ms - g_last_active >= g_idle_ms) {
     ESP_LOGI(kTag, "idle %u ms, display off", static_cast<unsigned>(now_ms - g_last_active));
-    display_off();
+    display_off(ScreenWhy::Idle);
   }
 }
 
@@ -320,7 +347,7 @@ bool display_present_indexed(const uint8_t *fb, int w, int h, const char *const 
     cmap[i] = color_of(palette[i]);
   }
   const int64_t t0_us = esp_timer_get_time();
-  display_on();  // 有新畫面＝有動靜：先確保開著
+  // 關著的螢幕不會被新畫面點亮（SLEEP SCREEN、閒置關屏之後 app 照常送畫面，面板記憶體照樣更新）；要亮只有碰一下、按 BOOT
   if (!wait_idle()) {  // 上一幀還沒送完（不該發生）：不要疊上去
     ESP_LOGE(kTag, "present: previous frame still in flight");
     return false;

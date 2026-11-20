@@ -37,9 +37,9 @@ class BacklightGuards(unittest.TestCase):
 
     def test_display_on_off_drive_the_backlight(self):
         disp = strip_comments((BOARD / "board_display.cpp").read_text())
-        off = disp[disp.index("void display_off()"):]
+        off = disp[disp.index("void display_off(ScreenWhy why)"):]
         self.assertLess(off.index("backlight_off()"), off.index("esp_lcd_panel_disp_on_off(g_panel, false)"))
-        on = disp[disp.index("void display_on()"):]
+        on = disp[disp.index("void display_on(ScreenWhy why)"):]
         self.assertLess(on.index("esp_lcd_panel_disp_on_off(g_panel, true)"), on.index("backlight_on()"))
 
 

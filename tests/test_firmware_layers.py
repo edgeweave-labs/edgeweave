@@ -123,6 +123,9 @@ class BacklightPwmStaysInTheBoardLayer(unittest.TestCase):
         h = code(ROOT / "firmware" / "node_core" / "node_core.h")
         self.assertRegex(h, r"int \(\*backlight_set\)\(void \*ctx, int level\);")
         self.assertRegex(h, r"int \(\*backlight_get\)\(void \*ctx\);")
+        self.assertRegex(h, r"int \(\*screen_off\)\(void \*ctx\);")                       # 螢幕亮滅也只是 hook（板子層做，見 board_display）
+        self.assertRegex(h, r"int \(\*screen_idle\)\(void \*ctx, int seconds\);")
+        self.assertRegex(h, r"int \(\*screen_poll\)\(void \*ctx, int \*on, int \*why\);")
 
 
 class CompatLayerIsThinGlue(unittest.TestCase):

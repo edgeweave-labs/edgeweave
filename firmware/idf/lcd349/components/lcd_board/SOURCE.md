@@ -44,7 +44,7 @@ tests/test_v2_bringup.py 核對韌體常數與它一致。
 3. 面板重置：TCA9554 EXIO5，高 30 ms → 低 250 ms → 高 30 ms；不呼叫 `esp_lcd_panel_reset`（它會改送 SWRESET）。
 4. `esp_lcd_panel_init`：只送 0x11（SLPOUT）、0x29（DISPON），各 100 ms。
 5. 把面板清成黑（EdgeWeave 加的一步：節點開機到第一幀可能要數秒，不清的話背光一亮就是面板記憶體的雜訊；官方也是第一幀畫好才開背光）。
-6. `display_on`：DISPON 再 BL_EN 拉高。`display_off`：BL_EN 拉低再 DISPOFF。深睡前 BL_EN 拉低（TCA9554 深睡時仍有電，狀態保留，不需要 GPIO hold；LEDC 睡著就停，醒來由 `backlight_init` 用 RTC 裡的亮度重建）。
+6. `display_on`：DISPON 再 BL_EN 拉高。`display_off`：BL_EN 拉低再 DISPOFF。`display_on(why)`／`display_off(why)` 每次亮滅記一則待發布的 state（契約 display.backlight.state；`display_state_poll` 取走）；閒置關屏秒數由 `display_set_idle` 設（預設 60，0＝不自動關），`present` 不會把關著的螢幕點亮、也不算活動（Task 7 R8）。深睡前 BL_EN 拉低（TCA9554 深睡時仍有電，狀態保留，不需要 GPIO hold；LEDC 睡著就停，醒來由 `backlight_init` 用 RTC 裡的亮度重建）。
 
 TCA9554 開機輸出遮罩只有 BL_EN（EXIO1）和 LCD_RST（EXIO5），TOUCH_INT（EXIO0）輸入；不驅動 NS_MODE（EXIO7，喇叭功放）。
 `SYS_EN`（EXIO6）是電池鎖存：官方出貨韌體沒有驅動它，owner 的 repo 在擴充器就緒後立刻拉高（在真機靠電池時量到：沒有這一寫，板子只在按住 PWR 時活著），這裡照抄理由與時機。沒有關機路徑。
