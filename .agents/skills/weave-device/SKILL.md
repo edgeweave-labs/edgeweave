@@ -32,11 +32,13 @@ bin/weave device ota publish --board lcd349      # 公告最近一次「真值�
 bin/weave device ota status                      # 公告版與各節點進度
 bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RTC 記憶體的環形緩衝：重開機／當機／深睡後還有上一次開機的尾巴，斷電才丟），不碰序列埠
 bin/weave device log <節點名> --wait 600 [--follow] # 節點不在能力池就等它下一次出現；一出現先 node.sleep.hold 再讀
+bin/weave device timeline <節點名> [--since 3h] [--until 時間]  # 讀 Hub 的 trace 檔：每次 check-in 的時間、醒來原因、開機原因（reset／boot）、電池 mV、在線多久，超過預期間隔 2 倍標空窗（含 Hub 自己沒在記錄的時間）；只讀檔
 bin/weave device fw <節點名> [--wait 秒]           # 節點現在跑的韌體：槽（factory／ota_0／ota_1）、version、image、pending、rejected
 ```
 
 **怎麼確認 OTA 真的生效**：`weave device fw` 看 `slot` 換了、`version` 是新版號、`pending` 在新版連上 Hub 後變否；`rejected` 為「是」＝有一個槽被 bootloader 判定過壞（更新曾被回滾）。
 `image` 是映像自己蓋的版本字串（git hash），和發行版號 `version` 不同源——兩個發行版從同一個 commit 建置時 `image` 會一樣，不能拿它判斷有沒有更新。
+節點沉默之後怎麼查：先 `weave device timeline <節點> --since 24h` 看最後一次出現的時間與電池，再 `weave device log <節點> --all` 看上一次開機的尾巴（`=== boot #N reset=<原因> kept=<行數> ===` 分隔行：power_on＝斷電、brownout＝電壓掉、panic／*_wdt＝當機、deep_sleep＝睡醒；斷電的話 log 會是空的、boot #1）。
 每次開機的遠端 log（`weave device log`）也有一行：`firmware: fw_version=… slot=… image=… pending_verify=… previous_update_rejected=…`，
 另有 Molt 的 `ota: running slot=… image=…`。
 

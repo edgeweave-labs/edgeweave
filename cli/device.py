@@ -3,6 +3,7 @@
   build <board>     建置韌體（ESP-IDF）。Wi-Fi、Hub 位址、節點名稱與金鑰從 secrets 檔讀（--test-values 用假值）。
   doctor            環境檢查：IDF 版本、工具鏈、序列埠權限、secrets 檔（只看有沒有、欄位齊不齊，不印值）。
   ports             列出看得到的序列埠（只列名稱，不開啟）。
+  timeline <節點>   讀 Hub 的 trace 檔，印節點的來去時間線與空窗（cli/timeline.py）。
   backup/flash/restore   真機操作。預設只印「會執行什麼」（計畫），要真的做必須加 --execute；
                     A 段（沒有板子）一律只看計畫。flash 只肯燒「用真的 secrets 建的映像」，而且要有驗證過的備份。
 
@@ -952,6 +953,9 @@ def add_parser(sub):
                    help="節點不在能力池就等它下一次出現（最多這麼多秒；深睡節點一輪一輪連線）。一出現先用 node.sleep.hold 留住再讀，"
                         "--follow 期間持續 hold，結束時放開；沒有 node.sleep 的節點只等它出現。不碰序列埠")
     q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
+    q = mk("timeline", "讀 Hub 的 trace 檔，把一個節點的來去排成時間線：醒來原因、開機原因、電池、在線多久、空窗（只讀檔，不連 Hub）")
+    from cli import timeline as _timeline
+    _timeline.add_arguments(q)
     q = mk("fw", "經 Hub 問節點現在跑的韌體（sys.firmware.status）：槽、版號、映像版本、待確認、有沒有被回滾（不碰序列埠）")
     q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
     q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再問")
@@ -973,6 +977,9 @@ def add_parser(sub):
 
 
 def run(a):
+    if a.dev_cmd == "timeline":           # 只讀 trace 檔：不需要 Report（不寫 out/logs）
+        from cli import timeline
+        return timeline.run(a, state_dir_for(a.state_dir))
     from cli.report import Report, die
     rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
     try:
