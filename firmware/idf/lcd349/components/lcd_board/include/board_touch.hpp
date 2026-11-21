@@ -12,6 +12,8 @@ bool touch_poll(int *kind, int *x, int *y, bool *swallowed = nullptr);
 // 呼叫之後，第一個 down 整段吃掉（只喚醒、不交給 app，同 touch_swallow_contact）；第一次讀就沒有接觸、
 // 過了 kWakeGraceMs 還是沒有，就當手指早放開了，不吃之後的真正觸控。
 void touch_arm_wake_swallow();
+// 這一刻手指在不在面板上（讀一次觸控晶片，不經去彈跳與事件整理，不影響 touch_poll 的狀態）。觸控喚醒的真假判斷用（app_main）。
+bool touch_contact_now();
 // 把進行中的接觸吃掉（待命中叫醒這一輪的那一次接觸）：它之後的 move、tap 都不報，up 帶 swallowed 報出。
 void touch_swallow_contact();
 

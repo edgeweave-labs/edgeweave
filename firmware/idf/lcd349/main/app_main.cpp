@@ -89,7 +89,8 @@ struct State {
   int wake = NODE_WAKE_OTHER;
   bool button_down = false;
   ew_boot_plan plan = {};       // 這次開機的醒來規則（boot_wake.h）：醒來原因、螢幕亮不亮、why、要不要吃掉叫醒的接觸
-  bool touch_seen = false;      // 這次開機讀到過觸控（雜訊喚醒的判斷用）
+  bool touch_seen = false;      // 這次觸控喚醒確認過是真的碰到（沒確認的雜訊喚醒睡前記進連續次數）
+  bool early_touch = false;     // 開機最早讀擴充器就看到觸控的證據（boot_wake.h 的 ew_touch_early）
 } S;
 
 static_assert(EW_NW_FIRST_BOOT == NODE_WAKE_FIRST_BOOT && EW_NW_TIMER == NODE_WAKE_TIMER && EW_NW_BUTTON == NODE_WAKE_BUTTON &&
@@ -103,6 +104,10 @@ static_assert(EW_EXIO_INT_GPIO == board::kExioIntGpio && EW_BOOT_GPIO == 0, "boo
 
 // 觸控喚醒雜訊的連續次數：放 RTC 記憶體（深睡不清，冷開機歸 0）；超過門檻就不再把觸控設成喚醒源（boot_wake.h）。
 RTC_DATA_ATTR uint8_t g_touch_spurious = 0;
+// 睡前擴充器輸入暫存器的值（TCA9554 沒有鎖存，醒來時和它比才知道觸控 INT 動過沒有）；g_exio_baseline_valid＝0 表示沒有（冷開機）。
+RTC_DATA_ATTR uint8_t g_exio_baseline = 0;
+RTC_DATA_ATTR uint8_t g_exio_baseline_valid = 0;
+constexpr uint32_t kNoiseSleepS = 300;  // 雜訊喚醒確認不到觸控、不連線直接睡回去時睡多久（和預設 check-in 間隔一樣）
 
 // 傳輸選擇（BLE 為主、Wi-Fi 按需）：開機先等 central，沒人來才開 Wi-Fi。
 static bool g_ble = false;
@@ -512,7 +517,14 @@ void p_sleep(void *, uint32_t seconds) {
   board::backlight_off();  // display_off 在螢幕已關時不動作，所以這裡無條件再關一次 BL_EN
   g_touch_spurious = static_cast<uint8_t>(ew_touch_spurious_next(g_touch_spurious, S.plan.touch_wake, S.touch_seen));
   uint64_t wake_mask = 1ULL << GPIO_NUM_0;
-  const bool exio_armed = ew_exio_arm(board::expander_ready(), board::exio_int_clear(EW_EXIO_CLEAR_TRIES), g_touch_spurious);
+  uint32_t exio_bits = 0xffffffffu;
+  const bool exio_armed = ew_exio_arm(board::expander_ready(), board::exio_int_clear(EW_EXIO_CLEAR_TRIES, &exio_bits), g_touch_spurious);
+  if (exio_bits != 0xffffffffu) {
+    g_exio_baseline = static_cast<uint8_t>(exio_bits & 0xffu);  // 下次醒來比較用的基準
+    g_exio_baseline_valid = 1;
+  } else {
+    g_exio_baseline_valid = 0;
+  }
   if (exio_armed) {
     wake_mask |= 1ULL << board::kExioIntGpio;
   }
@@ -546,6 +558,7 @@ int p_wired_wait(void *, int timeout_ms) {
     cfg.tx_buffer_size = 256;
     esp_err_t e = usb_serial_jtag_driver_install(&cfg);
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) {
+      vTaskDelay(pdMS_TO_TICKS(timeout_ms));  // 要等滿這一段：螢幕待命的迴圈一直呼叫這裡，立刻返回會空轉到看門狗
       return 0;  // 讀不到序列：照逾時處理，核心會再判斷 USB 在不在
     }
     driver_ready = true;
@@ -718,6 +731,14 @@ extern "C" void app_main(void) {
       ESP_LOGE(TAG, "cannot hold SYS_EN: on battery this boot dies when PWR is released");
     }
     board::i2c_scan_system();
+    if (S.plan.touch_wake) {  // 最早讀一次擴充器輸入（顯示初始化之前）：看觸控 INT 還在不在、有沒有動過
+      uint32_t bits = 0;
+      if (board::expander_read_inputs(&bits)) {
+        S.early_touch = ew_touch_early(bits, g_exio_baseline, g_exio_baseline_valid) != 0;
+        ESP_LOGI(TAG, "touch wake: expander inputs 0x%02x (baseline %s0x%02x), early evidence %d", static_cast<unsigned>(bits & 0xffu),
+                 g_exio_baseline_valid ? "" : "none ", static_cast<unsigned>(g_exio_baseline), S.early_touch ? 1 : 0);
+      }
+    }
   }
   esp_err_t e = nvs_flash_init();
   if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -727,7 +748,9 @@ extern "C" void app_main(void) {
   // 有線待命的 USB 判斷靠 IDF 連線監控（讀 SOF 原始狀態位，每 tick 清一次）。
   // 注意：千萬不要開 SOF 中斷 mask——IDF 自己的 ISR 不清 SOF，會變成 1kHz 中斷風暴，
   // CPU0 一直卡在 ISR 裡，最後 interrupt wdt panic（真機已驗證會炸）。
-  if (!board::display_init(S.plan.screen_on != 0, static_cast<board::ScreenWhy>(S.plan.why), S.plan.test_pattern != 0)) {
+  // 觸控喚醒先暗著開機（確認真的碰到才亮），不亮的那一種「滅」的原因是 idle（和定時喚醒一樣）。
+  const bool lit_now = S.plan.screen_on != 0 && !S.plan.touch_wake;
+  if (!board::display_init(lit_now, static_cast<board::ScreenWhy>(lit_now ? S.plan.why : EW_WHY_IDLE), S.plan.test_pattern != 0)) {
     ESP_LOGE(TAG, "display init failed");
   }
   ESP_LOGI(TAG, "boot: esp reset reason %d (5=deep sleep), wake cause %d, node wake %d, screen %s, why %d%s", static_cast<int>(esp_reset_reason()),
@@ -742,8 +765,27 @@ extern "C" void app_main(void) {
   if (!board::touch_init()) {
     ESP_LOGW(TAG, "touch init failed (display still works)");
   }
-  if (S.plan.swallow_contact) {
-    board::touch_arm_wake_swallow();  // 觸控喚醒：叫醒的那次接觸（手指多半還壓著）只喚醒、不交給 app
+  if (S.plan.touch_wake) {
+    // 觸控喚醒的真假：開機最早的擴充器讀值有證據，或最多 EW_TOUCH_CONFIRM_MS 內晶片回報過接觸，才算碰到。
+    // 雜訊（IMU／RTC 的中斷腳、電氣雜訊）不亮背光、不連線，直接睡回去，睡前算進雜訊連續次數（p_sleep）。
+    bool contact = S.early_touch;
+    const uint32_t t0 = p_now(nullptr);
+    while (!contact && p_now(nullptr) - t0 < EW_TOUCH_CONFIRM_MS) {
+      contact = board::touch_contact_now();
+      if (!contact) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+      }
+    }
+    if (ew_touch_confirmed(S.early_touch ? 1 : 0, contact ? 1 : 0)) {
+      S.touch_seen = true;
+      board::display_on(board::ScreenWhy::Touch);  // 面板已經起來，現在才亮：why＝touch，之後馬上開一輪
+      if (S.plan.swallow_contact) {
+        board::touch_arm_wake_swallow();           // 叫醒的那次接觸（手指多半還壓著）只喚醒、不交給 app
+      }
+    } else {
+      ESP_LOGI(TAG, "touch wake without a touch (noise): staying dark, back to sleep");
+      p_sleep(nullptr, kNoiseSleepS);
+    }
   }
   board::battery_init();
   if (!board::ble_init()) {

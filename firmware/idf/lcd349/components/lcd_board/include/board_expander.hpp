@@ -27,7 +27,8 @@ bool expander_set(int bit, bool level);
 bool expander_read_inputs(uint32_t *bits);
 // 睡前把 TCA9554 的 INT 放開：最多讀 tries 次輸入暫存器（每次之後等 2 ms），GPIO8 回高就回 true；
 // 放不開（INT 一直被拉低）或擴充器不可用回 false，呼叫端就不要把它設成喚醒源（否則一睡下去就被叫醒）。
-bool exio_int_clear(int tries);
+// bits（可為 nullptr）：最後一次讀到的輸入暫存器；睡前的值就是下一次醒來判斷「是哪一腳動了」的基準。
+bool exio_int_clear(int tries, uint32_t *bits = nullptr);
 // 把一條線加進輸出（只給 SYS_EN 用；開機的輸出遮罩只有 BL_EN 和 LCD_RST）。
 bool expander_set_output(int bit);
 

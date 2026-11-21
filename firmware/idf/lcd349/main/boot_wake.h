@@ -9,6 +9,8 @@
 //   - BOOT 鍵喚醒：螢幕亮（why＝button）；觸控喚醒（觸控 INT 經 TCA9554 到 EXIO_INT）：螢幕亮（why＝touch），
 //     叫醒的那次接觸整段吃掉（「關屏後第一下只喚醒」）。BOOT 在 node_core 眼裡是 button（會發一組 BOOT 的 down／up／click 事件）；
 //     觸控不是按鍵，醒來原因記 other（契約 WakeReason 沒有 touch，也不該憑空發 BOOT 事件給 app）。
+//     觸控喚醒要先確認是真的碰到（ew_touch_early、ew_touch_confirmed）才亮：TCA9554 的 INT 對 IMU、RTC 的中斷腳也會動，
+//     雜訊喚醒不能亮背光、不能 hold 一整輪；確認不了就不亮、不連線，直接睡回去（算進雜訊連續次數）。
 //   - esp_sleep_get_wakeup_cause() 在軟重開之後還會留著上一次深睡的原因（暫存器沒清），所以只有「重開原因是深睡喚醒」時才採信；
 //     否則先前是 timer 的話，之後 OTA 重開機的那次開機會被誤報成 timer。
 // 二、睡前要不要把觸控／擴充器中斷當喚醒源（ew_exio_arm、ew_touch_spurious_next）：
@@ -39,7 +41,7 @@ typedef struct {
     int why;               /* EW_WHY_*：點亮的原因；螢幕不亮時是留給 app 的那則「滅」的原因 */
     int test_pattern;      /* 1＝跑開機測試圖（只有冷開機／軟重開） */
     int swallow_contact;   /* 1＝叫醒的那次接觸要整段吃掉（觸控喚醒） */
-    int touch_wake;        /* 1＝這次是觸控喚醒（睡前要判斷有沒有真的碰到：ew_touch_spurious_next） */
+    int touch_wake;        /* 1＝這次是觸控喚醒：先暗著開機，確認真的碰到（ew_touch_confirmed）才亮（screen_on／why 是確認之後的樣子）*/
 } ew_boot_plan;
 
 /* cause：EW_CAUSE_*；from_deep_sleep：重開原因是不是深睡喚醒（esp_reset_reason()＝ESP_RST_DEEPSLEEP）；
@@ -91,6 +93,27 @@ static inline ew_boot_plan ew_boot_plan_for(int cause, int from_deep_sleep, int 
         break;
     }
     return p;
+}
+
+#define EW_TOUCH_CONFIRM_MS 1000       /* 觸控喚醒開機後，最多等多久看有沒有真的接觸 */
+#define EW_TOUCH_INT_BIT 0u            /* TCA9554 輸入暫存器裡觸控 INT 的位元（EXIO0，低電位有效） */
+
+/* 擴充器輸入暫存器在開機最早的時候就讀一次（比顯示初始化早，約喚醒後 0.2 秒；不用等 1 秒以上的初始化）：
+ * 觸控 INT 這一刻還在低（手指還壓著、晶片還在報點），或和睡前的基準值不同（baseline_valid 才比），就是「碰到」的證據。
+ * TCA9554 沒有鎖存：INT 腳在輸入回到原狀時會自己放開，所以手指早就放開的快速輕點在硬體上留不下記號——那種只能靠接下來 1 秒內
+ * 晶片有沒有回報接觸（ew_touch_confirmed 的第二個引數）；兩個都沒有就當雜訊。 */
+static inline int ew_touch_early(uint32_t bits, uint32_t baseline, int baseline_valid)
+{
+    if (((bits >> EW_TOUCH_INT_BIT) & 1u) == 0u) {
+        return 1;
+    }
+    return baseline_valid && (((bits ^ baseline) >> EW_TOUCH_INT_BIT) & 1u) != 0u;
+}
+
+/* 觸控喚醒是不是真的：開機最早的擴充器讀值有證據，或開機後 EW_TOUCH_CONFIRM_MS 內晶片回報過接觸。 */
+static inline int ew_touch_confirmed(int early_evidence, int contact_in_window)
+{
+    return early_evidence || contact_in_window;
 }
 
 #define EW_EXIO_CLEAR_TRIES 5          /* 睡前最多讀幾次擴充器輸入暫存器想把 INT 放開 */

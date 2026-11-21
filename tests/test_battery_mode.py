@@ -141,6 +141,10 @@ class HeldRound(unittest.TestCase):
                 r = await rig.tool.rpc(rig.nid, "screen", "show", {"scene": SCENE})
                 self.assertTrue(r["ok"], r)
                 self.assertIsNotNone(await rig.wait_event("present", 2.0), "畫面要立刻上屏，不是等到收尾")
+                for _ in range(100):                                       # 觸控行一圈收一行：等三個都到
+                    if len(touches(rig.hub)) >= 3:
+                        break
+                    await asyncio.sleep(0.02)
                 self.assertEqual(touches(rig.hub), [{"kind": "tap", "x": 50, "y": 60}, {"kind": "down", "x": 120, "y": 40},
                                                     {"kind": "up", "x": 120, "y": 40}])
                 self.assertIsNone(await rig.wait_event("cycle", 0.01))
@@ -500,6 +504,28 @@ class PureHeaders(CompiledCase):
         self.assertEqual(a.split(), ["1", "0", "0", "0"], "擴充器壞、INT 放不開、雜訊太多：都不設觸控喚醒源")
         self.assertEqual(b.split(), ["7", "0", "0"])
 
+    def test_a_touch_wake_needs_evidence_of_a_touch(self):
+        """I1：雜訊喚醒（IMU／RTC 的中斷腳）不亮背光；真的輕點要算數。證據：開機最早讀擴充器時觸控 INT 還在低或和睡前基準不同，
+        或開機後 1 秒內晶片回報過接觸。"""
+        out = self.build_run("gcc", """
+            #include <stdio.h>
+            #include "boot_wake.h"
+            int main(void) {
+              /* bits：bit0＝觸控 INT（低＝在報點）；其他位元是 IMU／RTC 等輸入 */
+              printf("%d %d %d %d %d\\n",
+                     ew_touch_early(0xfe, 0xff, 1),     /* INT 現在低：手指還壓著 */
+                     ew_touch_early(0xff, 0xff, 1),     /* 什麼都沒動 */
+                     ew_touch_early(0xfb, 0xff, 1),     /* 只有 IMU 腳動了：不是觸控 */
+                     ew_touch_early(0xff, 0xfe, 1),     /* 觸控 INT 和睡前基準不同 */
+                     ew_touch_early(0xff, 0x00, 0));    /* 沒有基準（冷開機）：只看現在 */
+              printf("%d %d %d %d\\n", ew_touch_confirmed(1, 0), ew_touch_confirmed(0, 1), ew_touch_confirmed(0, 0), ew_touch_confirmed(1, 1));
+              return 0;
+            }
+        """, self.FLAGS)
+        a, b = out.split("\n")[:2]
+        self.assertEqual(a.split(), ["1", "0", "0", "1", "0"])
+        self.assertEqual(b.split(), ["1", "1", "0", "1"], "兩個證據都沒有＝雜訊")
+
     def test_ints_match_the_contract_and_the_board_layer(self):
         h = (LCD / "main" / "boot_wake.h").read_text()
         why = dict((n.lower(), int(i)) for n, i in re.findall(r"EW_WHY_(\w+) = (\d+)", h))
@@ -509,6 +535,56 @@ class PureHeaders(CompiledCase):
         self.assertEqual(int(re.search(r"#define EW_EXIO_INT_GPIO (\d+)", h).group(1)), b["pins"]["expander"]["int_gpio"])
         exp = (LCD / "components" / "lcd_board" / "include" / "board_expander.hpp").read_text()
         self.assertEqual(int(re.search(r"kExioIntGpio = (\d+);", exp).group(1)), b["pins"]["expander"]["int_gpio"])
+
+
+BOARD_INC = LCD / "components" / "lcd_board" / "include"
+
+
+class TouchMapping(CompiledCase):
+    """I2：觸控原始座標 → 場景座標。2026-11-21 live Hub trace：31 次觸控全是 y＝171、x 只有 587／610 —— 舊的映射把原始 x（沿 640 長邊）
+    當面板欄夾進 0..171，所以 sy 永遠是 171。晶片的 x 沿 640、y 沿 172，要交換（方向 0：sx＝639－原始 x、sy＝原始 y）。
+    每個軸有沒有再鏡射還沒在真機證實：四角點一遍看 board_touch.cpp 的「contact raw」log，再改 scene_from_touch_raw、更新這裡。"""
+
+    def test_raw_x_runs_along_the_long_axis_and_raw_y_along_the_short_one(self):
+        out = self.build_run("g++", """
+            #include <cstdio>
+            #include "board_rotate.hpp"
+            using namespace board;
+            int main() {
+              const int raw[][2] = {{0, 0}, {639, 171}, {0, 171}, {639, 0}, {310, 86}, {587, 29}, {610, 52}, {700, 300}, {-5, -5}};
+              for (auto &r : raw) { int x, y; scene_from_touch_raw<0>(r[0], r[1], &x, &y); std::printf("%d,%d ", x, y); }
+              return 0;
+            }
+        """, ["-std=c++17", "-Wall", "-Werror", "-I", str(BOARD_INC)])
+        self.assertEqual(out.split(), ["639,0", "0,171", "639,171", "0,0", "329,86", "52,29", "29,52", "0,171", "639,0"])
+
+    def test_the_old_trace_positions_no_longer_all_land_on_the_bottom_edge(self):
+        """舊映射下 (原始 x 587／610、y 29／52) 都變成 sy＝171；新映射 y 就是原始 y，隨手指在短邊上的位置變。"""
+        out = self.build_run("g++", """
+            #include <cstdio>
+            #include "board_rotate.hpp"
+            using namespace board;
+            int main() {
+              const int raw[][2] = {{587, 29}, {610, 52}, {600, 100}, {300, 170}};
+              for (auto &r : raw) {
+                int ox, oy, nx, ny;
+                scene_from_panel<0>(r[0], r[1], &ox, &oy);          // 舊：原始 x 當面板欄
+                scene_from_touch_raw<0>(r[0], r[1], &nx, &ny);
+                std::printf("%d:%d ", oy, ny);
+              }
+              return 0;
+            }
+        """, ["-std=c++17", "-I", str(BOARD_INC)])
+        olds, news = zip(*(p.split(":") for p in out.split()))
+        self.assertEqual(set(olds), {"171"})
+        self.assertEqual(list(news), ["29", "52", "100", "170"])
+
+    def test_the_touch_driver_uses_the_raw_mapping_and_still_logs_raw_values(self):
+        src = code(LCD / "components" / "lcd_board" / "board_touch.cpp")
+        self.assertIn("scene_from_touch_raw<kRotation>(tx, ty, x, y)", src)
+        self.assertNotIn("scene_from_panel<kRotation>(tx, ty", src)
+        raw = (LCD / "components" / "lcd_board" / "board_touch.cpp").read_text()
+        self.assertIn("contact raw x=%u y=%u", raw)                                        # 四角校準用
 
 
 def code(path):
@@ -539,24 +615,49 @@ class FirmwareSource(unittest.TestCase):
 
     def test_the_int_is_cleared_before_it_is_armed_and_never_armed_when_stuck(self):
         s = self.sleep_body()
-        self.assertIn("board::exio_int_clear(EW_EXIO_CLEAR_TRIES)", s)
+        self.assertIn("board::exio_int_clear(EW_EXIO_CLEAR_TRIES, &exio_bits)", s)
         self.assertLess(s.index("board::exio_int_clear("), s.index("esp_sleep_enable_ext1_wakeup_io("))
         self.assertIn("if (exio_armed)", s)
         body = self.exp[self.exp.index("bool exio_int_clear("):]
         body = body[:body.index("\nbool expander_set_output")]
-        self.assertIn("expander_read_inputs(nullptr)", body)                    # 讀輸入暫存器 INT 才放開
+        self.assertIn("expander_read_inputs(bits)", body)                       # 讀輸入暫存器 INT 才放開
         self.assertIn("for (int i = 0; i < tries; ++i)", body)                  # 有限次，不無窮重試
         self.assertIn("gpio_get_level(pin) != 0", body)
         self.assertIn("return false;", body[body.index("still low"):])           # 放不開 → 不設喚醒源
         self.assertIn("GPIO_PULLUP_ENABLE", body)
 
     def test_a_touch_wake_lights_the_screen_and_arms_the_wake_swallow(self):
-        self.assertIn("board::display_init(S.plan.screen_on != 0, static_cast<board::ScreenWhy>(S.plan.why), S.plan.test_pattern != 0)", self.app)
+        self.assertIn("board::display_init(lit_now, static_cast<board::ScreenWhy>(lit_now ? S.plan.why : EW_WHY_IDLE), S.plan.test_pattern != 0)", self.app)
+        self.assertIn("const bool lit_now = S.plan.screen_on != 0 && !S.plan.touch_wake;", self.app)       # 觸控喚醒先暗著
         self.assertRegex(self.app, r"if \(S\.plan\.swallow_contact\) \{\s*board::touch_arm_wake_swallow\(\);")
         self.assertIn("ew_boot_plan_for(", self.app)
         self.assertIn("esp_sleep_get_ext1_wakeup_status()", self.app)
         self.assertIn("cfg.battery_mode = 1;", self.app)
         self.assertIn("plat.screen_is_on = p_screen_is_on;", self.app)
+
+    def test_a_noise_touch_wake_never_lights_the_screen_or_connects(self):
+        app = self.app
+        main = app[app.index('extern "C" void app_main(void)'):]
+        # 最早的擴充器讀值在顯示初始化之前；確認在 touch_init 之後、BLE／連線之前；沒確認就睡回去
+        self.assertLess(main.index("board::expander_read_inputs(&bits)"), main.index("board::display_init("))
+        self.assertLess(main.index("board::touch_init()"), main.index("board::touch_contact_now()"))
+        self.assertLess(main.index("board::touch_contact_now()"), main.index("board::ble_init()"))
+        gate = main[main.index("bool contact = S.early_touch;"):main.index("board::battery_init()")]
+        self.assertIn("EW_TOUCH_CONFIRM_MS", gate)
+        confirmed, noise = gate.split("} else {")
+        self.assertIn("board::display_on(board::ScreenWhy::Touch)", confirmed)
+        self.assertIn("S.touch_seen = true;", confirmed)
+        self.assertNotIn("display_on", noise)
+        self.assertIn("p_sleep(nullptr, kNoiseSleepS)", noise)
+        s = self.sleep_body()
+        self.assertIn("g_exio_baseline = static_cast<uint8_t>(exio_bits & 0xffu)", s)    # 睡前記基準，醒來比對
+        self.assertIn("ew_touch_spurious_next(g_touch_spurious, S.plan.touch_wake, S.touch_seen)", s)   # 沒確認的算雜訊
+
+    def test_the_serial_driver_failure_path_waits_instead_of_spinning(self):
+        body = self.app[self.app.index("int p_wired_wait"):self.app.index("int wake_reason")]
+        fail = body[body.index("usb_serial_jtag_driver_install"):body.index("driver_ready = true;")]
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(timeout_ms))", fail)
+        self.assertLess(fail.index("vTaskDelay"), fail.index("return 0;"))
 
     def test_a_dark_timer_wake_never_turns_the_backlight_on(self):
         i = self.disp.index("bool display_init(")

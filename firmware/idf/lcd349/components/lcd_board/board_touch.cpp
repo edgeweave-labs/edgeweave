@@ -34,16 +34,16 @@ int g_wake_swallow = 0;
 uint32_t g_wake_first_ms = 0;
 constexpr uint32_t kWakeGraceMs = 300;
 // 接觸開始時記一行原始座標（前 kRawLogFirst 次每次都記，之後只記「原始座標超出面板範圍、被夾進去」的，每 5 秒最多一行）。
-// 2026-11-21 真機的 Hub trace 裡所有觸控都是 y＝171（面板邊緣）：是座標被夾進去（驅動回的 x 超過 171），還是手真的按在邊上，
-// 光看場景座標分不出來，要看原始值。
+// 原始 x（0..639）、y（0..171）；四角各點一次就能確認每個軸有沒有鏡射（board_rotate.hpp 的 scene_from_touch_raw）。
 constexpr int kRawLogFirst = 30;
 int g_raw_logged = 0;
 uint32_t g_raw_clamp_log_ms = 0;
 bool g_prev_contact = false;
 
-// 面板原生 (tx=col, ty=row) → 場景 (x, y)：和 display 用同一份旋轉（board_rotate.hpp）。
-// 2026-11-19 以前這裡手寫反解，kRotation=0 時用的其實是方向 1 的公式，左右上下全反（x 變成 ty 而不是 639-ty）。
-void to_scene(int tx, int ty, int *x, int *y) { scene_from_panel<kRotation>(tx, ty, x, y); }
+// 觸控晶片原始座標 (tx, ty) → 場景 (x, y)：和 display 用同一份旋轉（board_rotate.hpp，x 沿 640 長邊、y 沿 172 短邊，所以內部有交換）。
+// 2026-11-19 以前這裡手寫反解，kRotation=0 時用的其實是方向 1 的公式，左右上下全反（x 變成 ty 而不是 639-ty）；
+// 2026-11-21 又發現原始軸本身和假設的相反（Hub trace 的觸控全是 y＝171），改用 scene_from_touch_raw。
+void to_scene(int tx, int ty, int *x, int *y) { scene_from_touch_raw<kRotation>(tx, ty, x, y); }
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -137,9 +137,9 @@ bool touch_poll(int *kind, int *x, int *y, bool *swallowed) {
     g_last_y = ty;
     to_scene(g_last_x, g_last_y, &sx, &sy);
     if (!g_prev_contact) {
-      const bool clamped = tx > kPanelW - 1 || ty > kPanelH - 1;
+      const bool clamped = tx > kPanelH - 1 || ty > kPanelW - 1;   // 原始 x 沿 640、y 沿 172
       if (g_raw_logged < kRawLogFirst || (clamped && static_cast<uint32_t>(now - g_raw_clamp_log_ms) >= 5000u)) {
-        ESP_LOGI(kTag, "contact raw col=%u row=%u -> scene (%d,%d)%s", static_cast<unsigned>(tx), static_cast<unsigned>(ty), sx, sy,
+        ESP_LOGI(kTag, "contact raw x=%u y=%u -> scene (%d,%d)%s", static_cast<unsigned>(tx), static_cast<unsigned>(ty), sx, sy,
                  clamped ? " [raw out of panel range, clamped]" : "");
         ++g_raw_logged;
         if (clamped) {
@@ -175,6 +175,15 @@ bool touch_poll(int *kind, int *x, int *y, bool *swallowed) {
     *swallowed = ev.swallowed != 0 || wake_contact;
   }
   return true;
+}
+
+bool touch_contact_now() {
+  uint16_t tx = 0, ty = 0, strength = 0;
+  uint8_t count = 0;
+  if (g_tp == nullptr || esp_lcd_touch_read_data(g_tp) != ESP_OK) {
+    return false;
+  }
+  return esp_lcd_touch_get_coordinates(g_tp, &tx, &ty, &strength, &count, 1) && count != 0;
 }
 
 }  // namespace board

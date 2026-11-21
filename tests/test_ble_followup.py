@@ -89,7 +89,8 @@ class TouchRotation(CompiledCase):
     def test_touch_and_display_share_the_one_rotation(self):
         touch = strip_comments((BOARD / "board_touch.cpp").read_text())
         disp = strip_comments((BOARD / "board_display.cpp").read_text())
-        self.assertIn("scene_from_panel<kRotation>", touch)
+        self.assertIn("scene_from_touch_raw<kRotation>", touch)       # 原始座標先交換軸再走同一份旋轉（board_rotate.hpp，tests/test_battery_mode.py 釘住）
+        self.assertIn("scene_from_panel<Rotation>(raw_y, raw_x", strip_comments((BOARD / "include" / "board_rotate.hpp").read_text()))
         self.assertIn("panel_to_scene<kRotation>", disp)
         self.assertNotIn("171 - tx", touch)       # 舊的手寫反解
 

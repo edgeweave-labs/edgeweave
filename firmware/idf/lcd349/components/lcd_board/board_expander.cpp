@@ -82,7 +82,7 @@ bool expander_read_inputs(uint32_t *bits) {
   return true;
 }
 
-bool exio_int_clear(int tries) {
+bool exio_int_clear(int tries, uint32_t *bits) {
   if (g_expander == nullptr) {
     return false;
   }
@@ -97,7 +97,7 @@ bool exio_int_clear(int tries) {
     return false;
   }
   for (int i = 0; i < tries; ++i) {
-    if (!expander_read_inputs(nullptr)) {
+    if (!expander_read_inputs(bits)) {
       return false;
     }
     vTaskDelay(pdMS_TO_TICKS(2));
