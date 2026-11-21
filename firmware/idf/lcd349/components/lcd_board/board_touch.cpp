@@ -29,6 +29,17 @@ ew_touch_backoff g_backoff;  // 讀失敗時的退避與 log 降頻（touch_back
 ew_touch_stream g_ts;  // 按下／放開去彈跳＋down／move／up／tap 整理（touch_stream.h，內含 touch_debounce.h）
 int g_last_x = 0;
 int g_last_y = 0;
+// 觸控喚醒的接觸：0＝沒有；1＝等第一次讀；2＝第一次讀過了（記下時間）。見 touch_arm_wake_swallow。
+int g_wake_swallow = 0;
+uint32_t g_wake_first_ms = 0;
+constexpr uint32_t kWakeGraceMs = 300;
+// 接觸開始時記一行原始座標（前 kRawLogFirst 次每次都記，之後只記「原始座標超出面板範圍、被夾進去」的，每 5 秒最多一行）。
+// 2026-11-21 真機的 Hub trace 裡所有觸控都是 y＝171（面板邊緣）：是座標被夾進去（驅動回的 x 超過 171），還是手真的按在邊上，
+// 光看場景座標分不出來，要看原始值。
+constexpr int kRawLogFirst = 30;
+int g_raw_logged = 0;
+uint32_t g_raw_clamp_log_ms = 0;
+bool g_prev_contact = false;
 
 // 面板原生 (tx=col, ty=row) → 場景 (x, y)：和 display 用同一份旋轉（board_rotate.hpp）。
 // 2026-11-19 以前這裡手寫反解，kRotation=0 時用的其實是方向 1 的公式，左右上下全反（x 變成 ty 而不是 639-ty）。
@@ -92,6 +103,8 @@ bool touch_init() {
 
 void touch_swallow_contact() { ew_ts_swallow(&g_ts); }
 
+void touch_arm_wake_swallow() { g_wake_swallow = 1; }
+
 bool touch_poll(int *kind, int *x, int *y, bool *swallowed) {
   uint16_t tx = 0, ty = 0, strength = 0;
   uint8_t count = 0;
@@ -123,6 +136,25 @@ bool touch_poll(int *kind, int *x, int *y, bool *swallowed) {
     g_last_x = tx;
     g_last_y = ty;
     to_scene(g_last_x, g_last_y, &sx, &sy);
+    if (!g_prev_contact) {
+      const bool clamped = tx > kPanelW - 1 || ty > kPanelH - 1;
+      if (g_raw_logged < kRawLogFirst || (clamped && static_cast<uint32_t>(now - g_raw_clamp_log_ms) >= 5000u)) {
+        ESP_LOGI(kTag, "contact raw col=%u row=%u -> scene (%d,%d)%s", static_cast<unsigned>(tx), static_cast<unsigned>(ty), sx, sy,
+                 clamped ? " [raw out of panel range, clamped]" : "");
+        ++g_raw_logged;
+        if (clamped) {
+          g_raw_clamp_log_ms = now;
+        }
+      }
+    }
+  }
+  g_prev_contact = contact;
+  if (g_wake_swallow == 1) {
+    g_wake_swallow = 2;
+    g_wake_first_ms = now;
+  }
+  if (g_wake_swallow == 2 && !contact && static_cast<uint32_t>(now - g_wake_first_ms) >= kWakeGraceMs) {
+    g_wake_swallow = 0;  // 叫醒的手指早就放開了
   }
   // 這裡不直接看「這一次有沒有點」：去彈跳（touch_debounce.h）和 down／move 節流、tap 判定（touch_stream.h）都在純函式裡，
   // 有點算按下、沒點要連續一小段時間才算放開，抖動的觸控不會變成一串 down／up。
@@ -130,11 +162,17 @@ bool touch_poll(int *kind, int *x, int *y, bool *swallowed) {
   if (!ew_ts_poll(&g_ts, contact ? 1 : 0, sx, sy, now, &ev)) {
     return false;
   }
+  bool wake_contact = false;
+  if (g_wake_swallow != 0 && ev.kind == EW_TS_DOWN) {
+    ew_ts_swallow(&g_ts);  // 叫醒的那次接觸：整段吃掉（它的 move、tap 不報，up 帶 swallowed）；這個 down 也只給喚醒判斷用
+    g_wake_swallow = 0;
+    wake_contact = true;
+  }
   *kind = ev.kind;
   *x = ev.x;
   *y = ev.y;
   if (swallowed != nullptr) {
-    *swallowed = ev.swallowed != 0;
+    *swallowed = ev.swallowed != 0 || wake_contact;
   }
   return true;
 }

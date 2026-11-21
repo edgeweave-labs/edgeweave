@@ -2,9 +2,12 @@
 #include "board_expander.hpp"
 
 #include "board_i2c.hpp"
+#include "driver/gpio.h"
 #include "esp_bit_defs.h"
 #include "esp_io_expander_tca9554.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 namespace board {
 namespace {
@@ -63,6 +66,47 @@ bool expander_set(int bit, bool level) {
     return false;
   }
   return esp_io_expander_set_level(g_expander, static_cast<uint32_t>(BIT64(bit)), level ? 1 : 0) == ESP_OK;
+}
+
+bool expander_read_inputs(uint32_t *bits) {
+  if (g_expander == nullptr) {
+    return false;
+  }
+  uint32_t level = 0;
+  if (esp_io_expander_get_level(g_expander, 0xff, &level) != ESP_OK) {  // 讀輸入暫存器：INT 在這之後才放開
+    return false;
+  }
+  if (bits != nullptr) {
+    *bits = level;
+  }
+  return true;
+}
+
+bool exio_int_clear(int tries) {
+  if (g_expander == nullptr) {
+    return false;
+  }
+  const gpio_num_t pin = static_cast<gpio_num_t>(kExioIntGpio);
+  gpio_config_t cfg = {};
+  cfg.mode = GPIO_MODE_INPUT;
+  cfg.pin_bit_mask = 1ULL << kExioIntGpio;
+  cfg.pull_up_en = GPIO_PULLUP_ENABLE;  // INT 是開汲極：板上沒有外部上拉的話靠這個回高
+  cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  cfg.intr_type = GPIO_INTR_DISABLE;
+  if (gpio_config(&cfg) != ESP_OK) {
+    return false;
+  }
+  for (int i = 0; i < tries; ++i) {
+    if (!expander_read_inputs(nullptr)) {
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+    if (gpio_get_level(pin) != 0) {
+      return true;
+    }
+  }
+  ESP_LOGW(kTag, "tca9554 INT (GPIO%d) still low after %d reads: touch wake is not armed", kExioIntGpio, tries);
+  return false;
 }
 
 bool expander_set_output(int bit) {

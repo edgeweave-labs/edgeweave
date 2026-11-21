@@ -126,9 +126,9 @@ class PanelReset(Base):
         self.assertEqual(int(re.search(r"kExioLcdRst = (\d+);", self.exp_h).group(1)), 5)
 
     def test_reset_is_after_panel_object_and_before_panel_init(self):
-        init = func_body(self.disp, "bool display_init()")
+        init = func_body(self.disp, "bool display_init(")
         order = [init.index(s) for s in ("make_panel(on_strip_done, &g_panel)", "reset_panel()", "esp_lcd_panel_init(g_panel)",
-                                         "clear_to_black()", "display_on(ScreenWhy::Boot)")]
+                                         "clear_to_black()", "display_on(why)")]
         self.assertEqual(order, sorted(order))
 
     def test_no_software_reset_and_reset_gpio_is_nc(self):
@@ -137,7 +137,7 @@ class PanelReset(Base):
         self.assertIn("panel_cfg.reset_gpio_num = GPIO_NUM_NC;", self.disp)
 
     def test_display_init_does_nothing_without_the_expander(self):
-        init = func_body(self.disp, "bool display_init()")
+        init = func_body(self.disp, "bool display_init(")
         self.assertIn("expander_ready()", init)
         self.assertLess(init.index("expander_ready()"), init.index("spi_bus_initialize"))
 
@@ -228,7 +228,7 @@ class BatteryLatch(Base):
     def test_sys_en_is_held_right_after_the_expander_before_anything_slow(self):
         app = func_body(self.app, 'extern "C" void app_main(void)')
         order = [app.index(s) for s in ("board::i2c_init()", "board::expander_init()", "board::expander_set_output(board::kExioSysEn)",
-                                        "board::expander_set(board::kExioSysEn, true)", "nvs_flash_init()", "board::display_init()")]
+                                        "board::expander_set(board::kExioSysEn, true)", "nvs_flash_init()", "board::display_init(")]
         self.assertEqual(order, sorted(order))
         self.assertIn('"SYS_EN held"', app)
         self.assertEqual(self.app.count("kExioSysEn"), 2)                      # 只有這一處接手；沒有第二個地方碰它
@@ -252,7 +252,7 @@ class BacklightSwitching(Base):
         self.assertRegex(body, r"cfg\.pull_up_en = GPIO_PULLUP_DISABLE;")
         self.assertIn("gpio_set_level(kBacklightPinGpio, 0);", body)
         self.assertNotIn("gpio_set_level(kBacklightPinGpio, 1)", self.bl)
-        init = func_body(self.disp, "bool display_init()")
+        init = func_body(self.disp, "bool display_init(")
         self.assertTrue(init.lstrip().startswith("backlight_init();"))
         self.assertEqual(self.app.count("backlight_init("), 0)
         self.assertEqual(self.disp.count("backlight_init("), 1)
@@ -270,12 +270,12 @@ class BacklightSwitching(Base):
         self.assertLess(body.index("esp_lcd_panel_disp_on_off(g_panel, true)"), body.index("backlight_on()"))
 
     def test_backlight_only_comes_on_after_the_panel_is_fully_up(self):
-        init = func_body(self.disp, "bool display_init()")
+        init = func_body(self.disp, "bool display_init(")
         self.assertNotIn("backlight_on()", init)                               # 只經過 display_on
         self.assertEqual(self.disp.count("backlight_on()"), 1)
         self.assertEqual(self.app.count("backlight_on("), 0)
-        self.assertLess(init.index("esp_lcd_panel_init(g_panel)"), init.index("display_on(ScreenWhy::Boot)"))
-        self.assertLess(init.index("clear_to_black()"), init.index("display_on(ScreenWhy::Boot)"))      # 面板內容清掉了才亮
+        self.assertLess(init.index("esp_lcd_panel_init(g_panel)"), init.index("display_on(why)"))
+        self.assertLess(init.index("clear_to_black()"), init.index("display_on(why)"))      # 面板內容清掉了才亮
         self.assertIn("memset(out, 0, kStripBytes)", func_body(self.disp, "static void fill_black("))
         self.assertIn('draw_strips("clear", fill_black)', func_body(self.disp, "static void clear_to_black()"))
 
@@ -301,8 +301,8 @@ class DriverPinAndDiagnostics(Base):
         self.assertIn("io_cfg.scl_speed_hz = kI2cHz;", touch)
 
     def test_boot_test_pattern_is_drawn_after_backlight_through_the_present_path(self):
-        init = func_body(self.disp, "bool display_init()")
-        self.assertLess(init.index("display_on(ScreenWhy::Boot)"), init.index('draw_strips("test pattern", fill_test_pattern)'))
+        init = func_body(self.disp, "bool display_init(")
+        self.assertLess(init.index("display_on(why)"), init.index('draw_strips("test pattern", fill_test_pattern)'))
         self.assertIn('"boot test pattern shown (R/G/B/W bands)"', Path(BOARD / "board_display.cpp").read_text())
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(kTestPatternHoldMs))", init)
         self.assertEqual(int(re.search(r"kTestPatternHoldMs = (\d+);", self.disp).group(1)), 3000)

@@ -248,7 +248,7 @@ class BoardUsesIt(unittest.TestCase):
         gate = poll[poll.index("*kind == 2 && !board::display_is_on()"):]
         self.assertLess(gate.index("board::display_on(board::ScreenWhy::Touch)"), gate.index("board::touch_swallow_contact()"))
         self.assertLess(gate.index("board::touch_swallow_contact()"), gate.index("return 0;"))
-        self.assertLess(poll.index("board::display_idle_check"), poll.index("ew_trb_pop"))   # 一輪進行中也顧閒置關屏
+        self.assertLess(poll.index("idle_tick("), poll.index("ew_trb_pop"))   # 一輪進行中也顧閒置關屏
 
 
 if __name__ == "__main__":

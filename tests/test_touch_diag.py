@@ -220,7 +220,7 @@ class BootDiagnostics(unittest.TestCase):
         self.assertEqual(app.count("board::i2c_scan("), 1)
         self.assertIn("EDGEWEAVE_I2C_SCAN_LIST", app)
         self.assertLess(app.index("board::i2c_scan("), app.index("board::touch_init()"))
-        self.assertLess(app.index("board::display_init()"), app.index("board::i2c_scan("))
+        self.assertLess(app.index("board::display_init("), app.index("board::i2c_scan("))
 
     def test_stage_probes_cover_boot_and_panel_init(self):
         disp = strip_comments((BOARD / "board_display.cpp").read_text())

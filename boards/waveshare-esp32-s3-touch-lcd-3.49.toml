@@ -50,7 +50,7 @@ lcd_rst = 5           # 輸出：面板重置
 sys_en = 6            # 官方出貨韌體不驅動；[B] app_main 開機後立刻拉高當電池鎖存（owner 在真機上量到：沒有它靠電池時一放開 PWR 就斷電）
 ns_mode = 7           # 喇叭功放使能：Touch Bar 不出聲，不驅動
 # 開機輸出遮罩只有 bl_en 和 lcd_rst（[V2] example_lcd_exio_init；[B] expander.c 同）。sys_en 由 app_main 另外接手。
-int_gpio = 8          # [V2] EXAMPLE_PIN_NUM_EXIO_INT：TCA9554 的中斷腳（不是背光）；韌體不碰
+int_gpio = 8          # [V2] EXAMPLE_PIN_NUM_EXIO_INT：TCA9554 的中斷腳（不是背光）；只當深睡的觸控喚醒源（睡前讀輸入暫存器放開 INT 才設 ext1，見 app_main p_sleep）
 
 # 開機 I2C 掃描清單（韌體 gen_board.py 產生 EDGEWEAVE_I2C_SCAN_LIST）：只有觸控匯流排的兩個方向（排除 SDA/SCL 接反）。
 # 系統匯流排（47/48）由 i2c_init 建的常駐匯流排掃（board::i2c_scan_system）：另開一條在同一對腳上會搶走 TCA9554 的 SDA/SCL 路由。

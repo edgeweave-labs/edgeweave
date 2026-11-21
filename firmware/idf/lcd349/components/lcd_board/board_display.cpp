@@ -204,7 +204,13 @@ static void fill_test_pattern(uint16_t *out, int r0) {
 }
 constexpr uint32_t kTestPatternHoldMs = 3000;
 
-bool display_init() {
+static void note_state(bool on, ScreenWhy why) {
+  g_state_pending = true;
+  g_state_on = on;
+  g_state_why = why;
+}
+
+bool display_init(bool lit, ScreenWhy why, bool test_pattern) {
   backlight_init();  // 最開頭：GPIO42 輸出＋下拉、拉低（最亮），緊接著交給 LEDC（V2 官方 example_lcd_pwm_off_early → lcd_bl_pwm_bsp_init）
   if (!expander_ready()) {
     ESP_LOGE(kTag, "tca9554 is not up: no panel reset and no backlight, display disabled");
@@ -252,19 +258,20 @@ bool display_init() {
   }
   i2c_probe_touch("after-panel-init", 0);
   clear_to_black();
-  display_on(ScreenWhy::Boot);  // 先 DISPON 再開背光（BL_EN）：面板完全起來之後才亮
+  if (!lit) {
+    esp_lcd_panel_disp_on_off(g_panel, false);  // 電池上的定時喚醒：面板起來但不亮，和 display_off 之後的狀態一樣（BL_EN 還是開機時的關）
+    g_off_at = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+    note_state(false, why);
+    ESP_LOGI(kTag, "panel up, %dx%d, dark (backlight stays off)", kPanelW, kPanelH);
+    return true;
+  }
+  display_on(why);  // 先 DISPON 再開背光（BL_EN）：面板完全起來之後才亮
   ESP_LOGI(kTag, "panel up, %dx%d, backlight BL_EN on", kPanelW, kPanelH);
-  if (draw_strips("test pattern", fill_test_pattern)) {
+  if (test_pattern && draw_strips("test pattern", fill_test_pattern)) {
     ESP_LOGI(kTag, "boot test pattern shown (R/G/B/W bands)");
     vTaskDelay(pdMS_TO_TICKS(kTestPatternHoldMs));  // 停 3 秒：肉眼看得到；之後第一次 present 會蓋掉它
   }
   return true;
-}
-
-static void note_state(bool on, ScreenWhy why) {
-  g_state_pending = true;
-  g_state_on = on;
-  g_state_why = why;
 }
 
 void display_on(ScreenWhy why) {
