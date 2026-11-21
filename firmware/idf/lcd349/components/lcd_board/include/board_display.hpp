@@ -24,7 +24,9 @@ inline constexpr uint32_t kIdleTimeoutMs = 60000;
 // 螢幕為什麼亮或滅。順序和契約的 ScreenWhy 一樣（tests/test_backlight_contract.py 核對），app_main 直接轉成整數交給 node_core。
 enum class ScreenWhy : int { Touch = 0, Button = 1, Idle = 2, Off = 3, Boot = 4, App = 5 };
 
-bool display_init();
+// 面板起來、清成黑。lit＝true：接著點亮（原因 why），test_pattern 為真再跑 3 秒開機測試圖；
+// lit＝false（電池上的定時喚醒，沒有人在看）：背光不開、面板 DISPOFF，只留一則「滅（why）」的待發布 state 讓 app 知道螢幕是暗的。
+bool display_init(bool lit, ScreenWhy why, bool test_pattern);
 void display_on(ScreenWhy why);
 void display_off(ScreenWhy why);
 bool display_is_on();

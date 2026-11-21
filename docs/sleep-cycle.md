@@ -92,3 +92,32 @@ USB 接著、進了有線待命，以前只有 tap、BOOT、新的 BLE link 或 
 2026-11-20 真機：owner 點了三下，板子之後每約 2 秒跑一整輪（boot_id 每輪都換）持續好幾分鐘；沒有重開機，是觸控喚醒不斷觸發。
 
 OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 結束後才送）：每個事件是一則兩個 frame 的訊息，抖動時會拖慢主迴圈的收訊。
+
+## 電池模式：螢幕亮著就不睡（lcd349，owner 裁示 R10，v0.1.9）
+
+實作：`firmware/node_core/node_core.c`（`screen_hold_active`、螢幕待命）、`firmware/idf/lcd349/main/boot_wake.h`（醒來規則）、`app_main.cpp`（`p_sleep` 的喚醒源）。
+測試：`tests/test_battery_mode.py`。`node_config.battery_mode`（板子打開，預設 0）；平台要給 `screen_is_on`。
+
+真機現象（2026-11-21）：每一輪 2～3 秒就收尾、深睡 300 秒，螢幕幾乎都是暗的，碰了沒反應（深睡的喚醒源只有定時和 BOOT）；插著 USB 時 SOF 因主機自動 suspend 時有時無，
+「有沒有 USB」決定睡不睡，行為跟著晃；每一輪的畫面要等收尾才上屏，離線的輪還把面板洗成白的。規則：
+
+- **螢幕亮著＝這一輪不收尾、不深睡**，連線與 app 一直開著（觸控、畫面、RPC 照常流動，app 送的畫面**立刻**上屏，不等收尾）。**和供電來源無關**：USB 的 SOF 掉了也一樣。
+  螢幕滅了（閒置到時，或 `display.backlight.off`）才收尾（答覆之後的 linger 從螢幕滅的那一刻起算），之後照常睡（有 USB 走有線待命，沒有就深睡）。
+- 連線中途斷了、螢幕還亮：進**螢幕待命**（不深睡），觸控／BOOT／新的 BLE link 叫醒再跑一輪，定時 check-in 到了也自己再跑（失敗照退避）；螢幕滅了才睡。
+- **閒置永不（0）只在靠電池時封頂 300 秒**（`NODE_BATTERY_IDLE_CAP_S`，純函式 `node_idle_effective_s`；韌體、主機版、Python 模擬節點同一條規則）。USB 上永不就是永不。
+- **定時喚醒不亮螢幕**（沒有人在看；只留一則「滅」的 state 讓 app 知道螢幕是暗的）；**BOOT 喚醒**亮螢幕（why＝button，醒來原因 button）；
+  **觸控喚醒**亮螢幕（why＝touch，醒來原因 other：觸控不是按鍵，不憑空發 BOOT 事件），馬上開一輪，叫醒的那次接觸整段吃掉（「關屏後第一下只喚醒」，app 收到 why＝touch 回 HOME）。
+- 開機測試圖（R/G/B/W）只在晶片剛上電（reset＝power_on）時跑；OTA 重開、當機重開、深睡、觸控喚醒都不跑（不延遲 3 秒、不閃色）。
+- `esp_sleep_get_wakeup_cause()` 在軟重開之後還留著上一次深睡的原因，只有重開原因是深睡喚醒時才採信。
+- 沒有存檔的板子（lcd349 的 `fb` 不存）：同一次開機的下一輪沿用 RAM 裡的 framebuffer（`fb_live`），不再每輪歸零（`weave shot` 讀回全白、離線標記把畫面洗白的原因）；
+  還沒畫過時的空白色，自己發光的螢幕（`spec.emissive`）是 black（開機清成黑），反射式是 palette[0]。離線標記畫完用「先存底下 100 個像素再還回去」，不再從存檔還原整張。
+
+### 觸控喚醒（深睡中）
+觸控 INT → TCA9554 EXIO0 → TCA9554 的 INT 輸出 → **GPIO8**（V2 的 EXIO_INT，低電位有效、開汲極）。睡前 `exio_int_clear`：最多讀 5 次輸入暫存器（INT 要讀過才放開）、確認 GPIO8 回高，才把 GPIO8 加進 ext1（和 BOOT 同一組 ANY_LOW，RTC 上拉）；
+放不開（INT 一直低）就只留 BOOT 和定時，免得一睡下去就被叫醒（開關機循環）。TCA9554 的 INT 對所有輸入腳都會動（IMU、RTC 的中斷腳），所以連續 5 次「觸控喚醒卻整段沒有讀到觸控」就當雜訊，下一次睡不設觸控喚醒源，之後一次定時或 BOOT 喚醒就恢復。
+**沒在真機驗證**：假設是觸控晶片（AXS15231B）只送 DISPOFF、不進睡眠，深睡期間 INT 照常動。碰了沒醒的話退路就是只靠 BOOT（把 `ew_exio_arm` 的結果固定成 0）。
+
+### 診斷：reset／boot
+`woke.reset`／`woke.boot` 是這次**開機**的值（`esp_reset_reason()`＋Molt 的 RTC 計數）；有線待命的 check-in 輪每輪帶同一組值（同一次開機）。
+2026-11-21 Hub trace 裡「reason timer、reset software、boot 1 每一輪都一樣」就是這樣：板子在 USB 有線待命，從 OTA 重開機（software）之後一直是同一次開機，沒有深睡過；
+真的深睡醒來時 IDF 的 reset 是 `deep_sleep`，boot 加一（主機版 `--sim-boot` 照這個規則驗 node_core 的回報）。真機上要驗：拔掉 USB 睡一輪，`weave device timeline` 的 reset 應該是 deep_sleep、boot 跳號。
