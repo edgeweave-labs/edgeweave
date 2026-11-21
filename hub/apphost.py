@@ -4,6 +4,8 @@ app 在 Hub 眼中是一個端點（AppEndpoint）：訂閱、RPC 都走和真�
 只是不經過網路。app 出錯（Lua 錯誤、場景被拒、行程掛掉）都只進 trace，不影響 Hub。
 """
 import asyncio
+import json
+import os
 import tomllib
 from collections import deque
 from pathlib import Path
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RT_PATH = ROOT / "build" / "weave-rt"
 debounce_default = 0.6
 NEED_KEYS = {"kind", "count", "optional", "where"}
+STORE_MAX_BYTES = 256 * 1024          # 一個 app 的 weave.store 整份 JSON 最大這麼多
 
 
 class AppError(Exception):
@@ -76,8 +79,12 @@ class AppEndpoint(Endpoint):
 
 
 class AppHost:
-    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False, select=None):
+    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False, select=None, store_dir=None):
+        """store_dir：weave.store 的存放目錄（每個 app 一個 <app id>.json，原子寫入，Hub 重啟之後還在）；
+        沒給＝只存在記憶體裡（沙箱、預先驗證、一般測試：不碰任何真的檔案）。"""
         self.hub = hub
+        self.store_dir = Path(store_dir) if store_dir else None
+        self.store = {}
         self.select = select       # 正式場用：select(need 名, need, 候選能力) -> 實際可以綁的能力（只綁上線的那幾台）；沒給＝全部候選
         self.virtual_clock = virtual_clock
         self.spec = load_app(app_dir)
@@ -139,7 +146,7 @@ class AppHost:
             needs[name] = {"count": self.spec["needs"][name]["count"], "optional": self.spec["needs"][name]["optional"],
                            "caps": lst}
         return {"op": "init", "app": self.spec["id"], "needs": needs, "metrics": scene_lib().all_metrics(),
-                "settings": self.spec["settings"]}
+                "settings": self.spec["settings"], "store": self.store}
 
     # ------------------------------------------------------------ 啟動／結束
 
@@ -183,6 +190,7 @@ class AppHost:
         if not self.rt_path.exists():
             raise AppError("找不到 %s（先 make build/weave-rt）" % self.rt_path)
         bound = self.bind()
+        self._load_store()
         self.hub.register_app(self.ep)
         self.hub.listeners.append(self._on_directory_change)
         args = [str(self.rt_path), str(self.spec["dir"] / "main.lua")]
@@ -286,12 +294,64 @@ class AppHost:
         elif op == "error":
             t.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where=_s(msg.get("where")),
                    msg=_s(msg.get("msg")))
+        elif op == "store_set":
+            self._store_set(msg)
         elif op == "subscribe":
             self._subscribe(msg)
         elif op == "call":
             self._call(msg)
         else:
             t.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub", msg="不認得的 op：%r" % (op,))
+
+    # ------------------------------------------------------------ weave.store（app 的持久化小設定）
+
+    @property
+    def store_path(self):
+        return self.store_dir / (self.spec["id"] + ".json") if self.store_dir else None
+
+    def _load_store(self):
+        """啟動時讀一次。檔案不存在＝全新；壞了（不是 JSON、不是物件）＝用空的（預設值），留一筆 app_log，下一次 set 會寫成好的。"""
+        self.store = {}
+        p = self.store_path
+        if p is None or not p.exists():
+            return
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("最外層不是物件")
+            self.store = data
+        except (OSError, ValueError) as e:
+            self.hub.trace.emit("app_log", node_id=self.ep.node_id, app=self.spec["id"],
+                                msg="設定檔 %s 讀不了（%s），這一輪用預設值" % (p, e))
+
+    def _store_set(self, msg):
+        key = _s(msg.get("key"))
+        err = lambda text: self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="store", msg=text)  # noqa: E731
+        if not key or len(key) > 64 or not all(c.isascii() and (c.isalnum() or c in "_.:-") for c in key):
+            err("weave.store.set 的 key 不合法：%r" % (key,))
+            return
+        value = _plain(msg.get("value"))
+        if value is None:
+            self.store.pop(key, None)
+        else:
+            self.store[key] = value
+        p = self.store_path
+        if p is None:
+            return
+        try:
+            raw = json.dumps(self.store, ensure_ascii=False, indent=1, sort_keys=True)
+            if len(raw.encode("utf-8")) > STORE_MAX_BYTES:
+                raise ValueError("整份超過 %d KB" % (STORE_MAX_BYTES // 1024))
+            p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = p.with_name(p.name + ".tmp-%d" % os.getpid())
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(raw)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except (OSError, ValueError) as e:
+            err("設定存不下來（%s）：%s" % (p, e))
 
     def _subscribe(self, msg):
         cap = self.handles.get(msg.get("handle"))
@@ -378,6 +438,17 @@ def _s(v):
     if isinstance(v, bytes):
         return v.decode("utf-8", "replace")
     return v if isinstance(v, str) else repr(v)
+
+
+def _plain(v):
+    """app 送來的值轉成能存成 JSON 的樣子：bytes（Lua 字串）→ str、key 一律字串。"""
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    if isinstance(v, dict):
+        return {(k.decode("utf-8", "replace") if isinstance(k, bytes) else str(k)): _plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return v
 
 
 def _strkeys(v):

@@ -291,6 +291,34 @@ class ApiTests(RuntimeCase):
         self.assertTrue(out[1].startswith("false"))
         self.assertIn("ghost", out[1])
 
+    def test_store_get_set_roundtrip_notifies_the_hub_and_starts_from_the_init_store(self):
+        r = self.rt('''local weave = require "weave"
+          weave.log("init", tostring(weave.store.get("a")), tostring(weave.store.get("t").x))
+          weave.store.set("a", 7)
+          weave.store.set("t", { x = "y", list = { 1, 2 } })
+          local t = weave.store.get("t")
+          t.x = "改了複本"
+          weave.log("now", weave.store.get("a"), weave.store.get("t").x, #weave.store.get("t").list)
+          weave.store.set("a", nil)
+          weave.log("del", tostring(weave.store.get("a")))''', init={"store": {"a": 1, "t": {"x": "舊"}}})
+        self.assertEqual(r.logs(1), ["init 1 舊"])
+        m = r.recv_until("store_set")
+        self.assertEqual((m["key"], m["value"]), (b"a", 7))
+        m = r.recv_until("store_set")
+        self.assertEqual(m["key"], b"t")
+        self.assertEqual(r.logs(1), ["now 7 y 2"])                  # 改複本不影響存的值
+        m = r.recv_until("store_set")
+        self.assertEqual((m["key"], m.get("value")), (b"a", None))
+        self.assertEqual(r.logs(1), ["del nil"])
+
+    def test_store_rejects_bad_keys_and_values(self):
+        r = self.rt('''local weave = require "weave"
+          local function try(k, v) local ok, e = pcall(weave.store.set, k, v) weave.log(tostring(ok)) end
+          try("", 1) try("a b", 1) try(string.rep("k", 65), 1) try(5, 1)
+          try("f", function() end) try("n", 0/0) try("c", (function() local t = {} t.t = t return t end)())
+          try("ok_key-1.x:y", 1)''')
+        self.assertEqual(r.logs(8), ["false"] * 7 + ["true"])
+
     def test_call_arguments_replies_and_defaults(self):
         needs = {"s": {"count": "one", "optional": False, "caps": [
             cap(1, "display.scene", methods={"show": ["scene"], "snapshot": []})]}}

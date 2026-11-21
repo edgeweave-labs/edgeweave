@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -244,6 +245,98 @@ class RunTests(unittest.TestCase):
             await asyncio.sleep(0.5)
             await host.stop()
             self.assertIsNotNone(host.proc.returncode)
+
+
+class StoreTests(unittest.TestCase):
+    """weave.store：app 的持久化小設定。Hub 端每個 app 一個 JSON，原子寫入，AppHost 重啟之後還在；壞檔或沒檔＝預設（空）。"""
+
+    LUA_SET = ('local weave = require "weave"\n'
+               'weave.store.set("a", 5)\nweave.store.set("flag", true)\nweave.store.set("t", { x = "中", n = { 1, 2 } })\n'
+               'weave.store.set("gone", 1)\nweave.store.set("gone", nil)\nweave.log("set", weave.store.get("a"), tostring(weave.store.get("gone")))')
+    LUA_GET = ('local weave = require "weave"\nlocal t = weave.store.get("t") or {}\n'
+               'weave.log("got", tostring(weave.store.get("a")), tostring(weave.store.get("flag")), tostring(t.x), tostring(t.n and t.n[2]), tostring(weave.store.get("gone")))')
+
+    @asynctest
+    async def test_values_survive_an_app_host_restart_and_the_file_is_written_atomically(self, env):
+        await sim(env, EPAPER, "e")
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            store = Path(d) / "appdata"
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, self.LUA_SET), store_dir=store)
+            await host.start()
+            await wait_for(lambda: env.trace.find("app_log"))
+            self.assertEqual(env.trace.find("app_log")[0]["msg"], "set 5 nil")
+            await host.stop()
+            f = store / "t.json"
+            self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"a": 5, "flag": True, "t": {"n": [1, 2], "x": "中"}})
+            self.assertEqual(list(store.glob("*.tmp-*")), [])            # 暫存檔已 rename 掉
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+            env.trace.events.clear()
+            host2 = AppHost(env.hub, make_app(d, TOML_SCREEN, self.LUA_GET, name="t2"), store_dir=store)    # 新的 AppHost（Hub 重啟之後的樣子）
+            host2.spec["id"] = "t"
+            await host2.start()
+            await wait_for(lambda: env.trace.find("app_log"))
+            self.assertEqual(env.trace.find("app_log")[0]["msg"], "got 5 true 中 2 nil")
+            await host2.stop()
+            self.assertEqual(env.trace.find("app_error"), [])
+
+    @asynctest
+    async def test_missing_or_corrupt_file_means_defaults_and_the_next_set_repairs_it(self, env):
+        await sim(env, EPAPER, "e")
+        lua = 'local weave = require "weave"\nweave.log("v", tostring(weave.store.get("a")))\nweave.store.set("a", 1)'
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            store = Path(d) / "appdata"
+            store.mkdir()
+            (store / "t.json").write_text("{這不是 json", encoding="utf-8")
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua), store_dir=store)
+            await host.start()
+            await wait_for(lambda: len(env.trace.find("app_log")) >= 2)
+            self.assertIn("讀不了", env.trace.find("app_log")[0]["msg"])               # 留一筆說明
+            self.assertEqual(env.trace.find("app_log")[1]["msg"], "v nil")          # 壞檔：預設值
+            await host.stop()
+            self.assertEqual(json.loads((store / "t.json").read_text(encoding="utf-8")), {"a": 1})
+            (store / "t.json").write_text("[1, 2]", encoding="utf-8")                # 最外層不是物件：同樣當預設
+            env.trace.events.clear()
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua, name="t3"), store_dir=store)
+            host.spec["id"] = "t"
+            await host.start()
+            await wait_for(lambda: len(env.trace.find("app_log")) >= 2)
+            self.assertEqual(env.trace.find("app_log")[1]["msg"], "v nil")
+            await host.stop()
+            (store / "t.json").unlink()                                                # 沒檔
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua, name="t4"), store_dir=store)
+            host.spec["id"] = "t"
+            env.trace.events.clear()
+            await host.start()
+            await wait_for(lambda: env.trace.find("app_log"))
+            self.assertEqual(env.trace.find("app_log")[0]["msg"], "v nil")
+            await host.stop()
+
+    @asynctest
+    async def test_without_a_store_dir_values_live_only_in_memory(self, env):
+        await sim(env, EPAPER, "e")
+        lua = 'local weave = require "weave"\nweave.store.set("a", 3)\nweave.log("v", weave.store.get("a"))'
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua))
+            await host.start()
+            await wait_for(lambda: env.trace.find("app_log"))
+            self.assertEqual(env.trace.find("app_log")[0]["msg"], "v 3")
+            await host.stop()
+            self.assertEqual(list(Path(d).glob("**/*.json")), [])
+
+    @asynctest
+    async def test_an_unwritable_store_is_a_trace_error_and_the_app_keeps_running(self, env):
+        await sim(env, EPAPER, "e")
+        lua = 'local weave = require "weave"\nweave.store.set("a", 3)\nweave.log("v", weave.store.get("a"))'
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            blocker = Path(d) / "appdata"
+            blocker.write_text("我是檔案不是目錄", encoding="utf-8")
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua), store_dir=blocker)
+            await host.start()
+            await wait_for(lambda: env.trace.find("app_log"))
+            self.assertEqual(env.trace.find("app_log")[0]["msg"], "v 3")
+            await wait_for(lambda: env.trace.find("app_error"))
+            self.assertIn("設定存不下來", env.trace.find("app_error")[0]["msg"])
+            await host.stop()
 
 
 if __name__ == "__main__":

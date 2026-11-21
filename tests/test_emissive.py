@@ -143,7 +143,7 @@ class TouchBarThemeTests(unittest.TestCase):
                 await env.tick(0.06)                                                                 # 重畫合併：50 ms 視窗過了才送 show
                 sc = self.last_scene(env)
                 fills = [e for e in sc["elements"] if e["kind"] == "rect" and e.get("filled")]
-                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "nav", "nav"])    # 返回鍵＋目前的功能是 nav，其餘功能是一般鍵
+                self.assertEqual(sorted(e["color"] for e in fills), ["key", "key", "key", "nav", "nav"])    # 返回鍵＋目前的功能是 nav，其餘功能（HOST、SET）是一般鍵
                 frames = [e for e in sc["elements"] if e["kind"] == "rect" and not e.get("filled") and e["color"] == "white"]
                 self.assertEqual(len(frames), 2)                                                     # 2 px 白框
                 self.assertEqual(sc["background"], "black")

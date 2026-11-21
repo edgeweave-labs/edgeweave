@@ -380,7 +380,7 @@ class Deployer:
         spec = self._spec(rec["app"], rec["version"])
         targets = set(run.targets)
         host = AppHost(self.hub, self.state.version_dir(rec["app"], rec["version"]), self.rt_path,
-                       virtual_clock=self.virtual_clock,
+                       virtual_clock=self.virtual_clock, store_dir=self.state.path / "appdata",
                        select=lambda name, need, found: P.select_caps(need, found, targets))
         host.spec["settings"] = self._effective_settings(rec, spec)
         return host
