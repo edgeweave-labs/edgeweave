@@ -11,19 +11,20 @@
 #   --permission-mode dontAsk／--permission-prompts none   沒有明確允許的一律拒絕，不會停下來問人
 #   --settings               用 {settings}（程式依小專案產生的 JSON：權限規則＋PreToolUse hook）
 #   --output-format stream-json --verbose    串流事件，轉成白話進度
-# 可用的佔位字串：{model} {effort} {settings} {system} {max_budget} {root}
+# 可用的佔位字串：{tools}（agent.tools，網路開著時再加 network.tools） {model} {effort} {settings} {system} {max_budget} {root}
 argv = [
   "claude", "-p", "--restricted",
   "--model", "{model}", "--effort", "{effort}",
   "--output-format", "stream-json", "--verbose",
   "--strict-mcp-config",
-  "--tools", "Read,Write,Edit,Glob,Grep,Bash",
+  "--tools", "{tools}",
   "--permission-mode", "dontAsk", "--permission-prompts", "none",
   "--settings", "{settings}",
   "--append-system-prompt", "{system}",
   "--max-budget-usd", "{max_budget}",
 ]
 # 第一輪用新的 session id；同一個小專案之後的對話接續同一個 session。佔位字串 {session}。
+tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]   # 基本內建工具白名單，組成 {tools}
 new_session_argv = ["--session-id", "{session}"]
 resume_argv = ["--resume", "{session}"]
 prompt_via = "stdin"            # stdin 或 arg（arg＝放在 argv 最後面）
@@ -53,3 +54,9 @@ timeout_seconds = 60
 boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
 # 模擬場的 host 服務節點用這份假資料回答 usage.ai（不呼叫真的 usage tool）；它的 now 是 app 唯一能拿到日期時間的來源
 usage_fixture = "apps/ai-quota/fixtures/all-ok.json"
+
+[network]
+# 粗粒度的上網開關，預設關。開了才多放行 WebSearch、WebFetch（不連內網）與
+# `bin/weave fetch <url> -o apps/<自己>/assets/<檔>`；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
+enabled = false
+tools = ["WebSearch", "WebFetch"]   # 開著時加進 --tools 的工具

@@ -9,9 +9,10 @@ DEFAULT_PATH = ROOT / "config" / "vibe.toml"
 DEFAULTS = {
     "agent": {
         "argv": ["claude", "-p", "--restricted", "--model", "{model}", "--effort", "{effort}", "--output-format", "stream-json", "--verbose",
-                 "--strict-mcp-config", "--tools", "Read,Write,Edit,Glob,Grep,Bash",
+                 "--strict-mcp-config", "--tools", "{tools}",
                  "--permission-mode", "dontAsk", "--permission-prompts", "none",
                  "--settings", "{settings}", "--append-system-prompt", "{system}", "--max-budget-usd", "{max_budget}"],
+        "tools": ["Read", "Write", "Edit", "Glob", "Grep", "Bash"],
         "new_session_argv": ["--session-id", "{session}"],
         "resume_argv": ["--resume", "{session}"],
         "prompt_via": "stdin",
@@ -21,6 +22,7 @@ DEFAULTS = {
     },
     "limits": {"timeout_seconds": 600, "max_turns": 60, "max_budget_usd": 2.0, "check_timeout_seconds": 12.0, "max_fix_attempts": 2,
                "max_concurrent_rounds": 2, "max_fields": 4, "field_idle_seconds": 900},
+    "network": {"enabled": False, "tools": ["WebSearch", "WebFetch"]},
     "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
     "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"},
               "usage_fixture": "apps/ai-quota/fixtures/all-ok.json"},
@@ -58,6 +60,9 @@ def load(path=None):
     argv = cfg["agent"]["argv"]
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ConfigError("agent.argv 要是非空的文字清單")
+    for sec, key in (("agent", "tools"), ("network", "tools")):
+        if not all(isinstance(t, str) and t for t in cfg[sec][key]):
+            raise ConfigError("%s.%s 要是文字清單" % (sec, key))
     if cfg["agent"]["prompt_via"] not in ("stdin", "arg"):
         raise ConfigError("agent.prompt_via 只能是 stdin 或 arg")
     for k in ("timeout_seconds", "max_turns", "max_concurrent_rounds", "max_fields"):

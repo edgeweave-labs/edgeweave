@@ -19,7 +19,7 @@ from pathlib import Path
 PY = "/usr/bin/python3"
 
 
-def settings_for(root, code_root, app):
+def settings_for(root, code_root, app, network=False):
     """Claude Code 的 --settings 內容：權限規則＋PreToolUse hook。"""
     root = str(Path(root).resolve())
     guard = str(Path(code_root).resolve() / "vibe" / "guard.py")
@@ -31,9 +31,9 @@ def settings_for(root, code_root, app):
         "permissions": {
             "allow": ["Read", "Glob", "Grep"],
             "deny": ["Read(//%s/**/hub.json)" % r, "Write(//%s/apps/%s/.vibe/**)" % (r, app), "Edit(//%s/apps/%s/.vibe/**)" % (r, app),
-                     "WebFetch", "WebSearch", "Task", "Agent"],
+                     *([] if network else ["WebFetch", "WebSearch"]), "Task", "Agent"],
         },
-        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "%s %s" % (PY, guard), "timeout": 10}]}]},
+        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "%s %s%s" % (PY, guard, " --network" if network else ""), "timeout": 10}]}]},
     }
 
 
@@ -43,12 +43,19 @@ SYSTEM = ("你在 EdgeWeave 工作台的 vibe 模式：使用者只用一句話�
           "回覆使用者用繁體中文、白話、一兩句，不貼程式碼。")
 
 
+NETWORK_SYSTEM = ("網路已開啟：需要品牌或官方圖示時，先用 WebSearch 搜尋官方素材，再用 bin/weave fetch <網址> -o apps/<小專案>/assets/<檔名> "
+                  "抓下來，接著用 bin/weave icon 轉成圖示；不要憑記憶手畫。")
+
+
 def build_command(cfg, *, root, code_root, app, model=None, session=None, resume=False, prompt="", system=None,
                   max_budget=None):
     """回傳 (argv, stdin 文字或 None)。"""
     a = cfg["agent"]
-    sub = {"{model}": model or a["model"], "{effort}": a["effort"], "{system}": system or SYSTEM, "{root}": str(root),
-           "{settings}": json.dumps(settings_for(root, code_root, app), ensure_ascii=False),
+    net = bool(cfg.get("network", {}).get("enabled"))
+    tools = list(a["tools"]) + ([t for t in cfg["network"]["tools"] if t not in a["tools"]] if net else [])
+    base_system = system or SYSTEM
+    sub = {"{tools}": ",".join(tools), "{model}": model or a["model"], "{effort}": a["effort"], "{system}": base_system + (NETWORK_SYSTEM if net else ""), "{root}": str(root),
+           "{settings}": json.dumps(settings_for(root, code_root, app, net), ensure_ascii=False),
            "{max_budget}": str(max_budget if max_budget is not None else cfg["limits"]["max_budget_usd"]),
            "{session}": session or ""}
 

@@ -5,7 +5,8 @@
 - 讀檔（Read／Glob／Grep）：只能在 root 之內；不能讀 hub.json（有連線金鑰）、.git、別的小專案的 .vibe。
 - Bash：只准「一個」bin/weave 指令；不准任何 shell 的組合、重新導向、變數展開；子指令只有
   mock／shot／press／set／pool／doctor／vibe；不准 --hub-file（模擬場由環境變數指定）；輸出檔（-o）只能放在 out/vibe/<app>/。
-- 其他工具（上網、子 agent…）一律拒絕。
+- 其他工具（上網、子 agent…）一律拒絕；hook 帶 --network（[network] enabled）時多放行 WebSearch、不連內網的 WebFetch、
+  以及輸出在 apps/<app>/assets/ 的 bin/weave fetch。
 這個檔案同時可以當 hook 執行（`python3 vibe/guard.py`，stdin 是 hook 的 JSON，環境變數 EW_VIBE_ROOT、EW_VIBE_APP）。
 出任何錯都當作拒絕（fail-closed）。
 """
@@ -13,6 +14,8 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 當 hook 執行時也找得到 cli.fetch
 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 WEAVE_SUBS = {"mock", "shot", "press", "set", "pool", "doctor", "vibe", "icon"}
@@ -43,7 +46,8 @@ def _inside(path, base):
 
 
 class Guard:
-    def __init__(self, root, app):
+    def __init__(self, root, app, network=False):
+        self.network = bool(network)
         if not APP_RE.match(app or ""):
             raise Deny("小專案名稱不合法：%r" % (app,))
         self.root = os.path.realpath(root)
@@ -151,9 +155,11 @@ class Guard:
         args = [a for a in argv[1:] if a != "--json"]
         if any(a == "--hub-file" or a.startswith("--hub-file=") for a in args):
             raise Deny("不能指定 --hub-file：模擬場已經由環境指定好了")
-        if not args or args[0] not in WEAVE_SUBS:
+        if not args or (args[0] not in WEAVE_SUBS and not (self.network and args[0] == "fetch")):
             raise Deny("bin/weave 只准用這些子指令：%s（要的是 %s）" % ("、".join(sorted(WEAVE_SUBS)), args[0] if args else "沒有子指令"))
         sub, rest = args[0], args[1:]
+        if sub == "fetch":
+            return self._check_fetch(rest, argv)
         if sub == "vibe":
             if not rest or rest[0] not in VIBE_SUBS:
                 raise Deny("bin/weave vibe 只准用：%s" % "、".join(sorted(VIBE_SUBS)))
@@ -204,6 +210,43 @@ class Guard:
         self._check_out_flags(rest)
         return argv
 
+    def _check_url(self, url):
+        from cli.fetch import check_url, FetchError       # 內網判斷只用這一份；解析失敗＝拒絕
+        try:
+            check_url(url)
+        except FetchError as e:
+            raise Deny("不能連這個網址：%s" % e)
+        except Exception as e:  # noqa: BLE001
+            raise Deny("網址檢查出錯，一律拒絕：%s" % e)
+
+    def _check_fetch(self, rest, argv):
+        """網路模式：bin/weave fetch <url> -o apps/<自己>/assets/<檔>。"""
+        if not self.network:
+            raise Deny("沒有開啟上網，不能用 weave fetch")
+        pos, out, i = [], None, 0
+        while i < len(rest):
+            a = rest[i]
+            if a in ("-o", "--out"):
+                if i + 1 >= len(rest) or out is not None:
+                    raise Deny("-o 要剛好一個檔案")
+                out = rest[i + 1]
+                i += 2
+                continue
+            if a.startswith("--out="):
+                out = a.split("=", 1)[1]
+            elif a.startswith("-"):
+                raise Deny("weave fetch 不認得的旗標：%s" % a)
+            else:
+                pos.append(a)
+            i += 1
+        if len(pos) != 1 or out is None:
+            raise Deny("用法：bin/weave fetch <網址> -o apps/%s/assets/<檔名>" % self.app)
+        self._check_url(pos[0])
+        r = self._resolve(out)
+        if not _inside(r, os.path.join(self.app_dir, "assets")) or r == os.path.join(self.app_dir, "assets"):
+            raise Deny("下載的檔案只能放在 apps/%s/assets/，不能放 %s" % (self.app, out))
+        return argv
+
     def _check_out_flags(self, args, need_out=False):
         seen = False
         i = 0
@@ -241,17 +284,23 @@ class Guard:
                         raise Deny("%s 不能是絕對路徑或含 .." % key)
         elif tool == "Bash":
             self.check_bash(inp.get("command"))
+        elif tool == "WebSearch" and self.network:
+            if not isinstance(inp.get("query"), str) or not inp["query"].strip():
+                raise Deny("搜尋要有關鍵字")
+        elif tool == "WebFetch" and self.network:
+            self._check_url(inp.get("url"))
         else:
             raise Deny("這個工具（%s）在 vibe 模式不能用" % tool)
 
 
-def hook_main(stdin=None, env=None, out=None):
+def hook_main(stdin=None, env=None, out=None, argv=None):
     """Claude Code PreToolUse hook：stdin 是事件 JSON，stdout 回決定。出任何錯都拒絕。"""
     env = env if env is not None else os.environ
     out = out or sys.stdout
+    network = "--network" in (sys.argv[1:] if argv is None else argv)
     try:
         ev = json.loads((stdin or sys.stdin).read())
-        g = Guard(env.get("EW_VIBE_ROOT") or ev.get("cwd") or os.getcwd(), env.get("EW_VIBE_APP", ""))
+        g = Guard(env.get("EW_VIBE_ROOT") or ev.get("cwd") or os.getcwd(), env.get("EW_VIBE_APP", ""), network=network)
         g.decide(ev.get("tool_name"), ev.get("tool_input"))
         decision, why = "allow", "vibe guard：符合規矩"
     except Deny as e:
