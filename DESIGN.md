@@ -94,7 +94,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 | 能力 | 內容 |
 | --- | --- |
 | `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁） |
-| `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標 |
+| `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標；`input.touch` 另有觸控校準 `calibration_get`／`calibration_set`／`calibration_reset`（軸的轉換 swap、flip_x、flip_y，節點自己存；touch-bar 的 SET → TOUCH 校準畫面用） |
 | `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
 | `actuator.led`、`audio.tone` | 簡單輸出 |
 | `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |

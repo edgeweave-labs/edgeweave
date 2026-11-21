@@ -103,6 +103,17 @@ def colors_of(scene):
     return {e["color"] for e in scene["elements"]}
 
 
+class CalibratedEnv(AiqEnv):
+    """3.49 的模擬節點說「校準過了」：touch-bar 不會自動提議觸控校準（那個畫面會蓋掉這裡要看的長條）。"""
+
+    async def make_screen(self, name, board):
+        n = await super().make_screen(name, board)
+        tp = n.touch_provider() if hasattr(n, "touch_provider") else None
+        if tp is not None:
+            tp.stored = True
+        return n
+
+
 class TouchBarThemeTests(unittest.TestCase):
     """touch-bar v2 是專為深色發光面板設計的（系統色、黑底）：640×172 且調色盤有系統色的螢幕才畫，其他略過。
     （weave.layout.theme 的規則由 ThemeTests 驗；ai-quota 之類的 app 仍用它。）"""
@@ -113,7 +124,7 @@ class TouchBarThemeTests(unittest.TestCase):
 
     def test_emissive_lcd_gets_a_dark_scene_and_the_readback_is_dark(self):
         async def go():
-            async with AiqEnv("all-ok", boards=[TOUCH349], app_dir=APP) as env:
+            async with CalibratedEnv("all-ok", boards=[TOUCH349], app_dir=APP) as env:
                 self.assertEqual(env.app_errors(), [])
                 sc = self.last_scene(env)
                 self.assertEqual(sc["background"], "black")
@@ -133,7 +144,7 @@ class TouchBarThemeTests(unittest.TestCase):
         """選中（功能選單裡目前的功能）是底亮一階加 2 px 白框，不是一塊白。"""
         async def go():
             host = FakeHost()
-            async with AiqEnv("all-ok", boards=[TOUCH349], app_dir=APP, host_actions=lambda e: host_catalog(e, host)) as env:
+            async with CalibratedEnv("all-ok", boards=[TOUCH349], app_dir=APP, host_actions=lambda e: host_catalog(e, host)) as env:
                 nid = env.nodes["screen0"].client.node_id
                 before = self.last_scene(env)
                 self.assertEqual({e["color"] for e in before["elements"] if e["kind"] == "rect" and e.get("filled")}, {"nav", "key"})

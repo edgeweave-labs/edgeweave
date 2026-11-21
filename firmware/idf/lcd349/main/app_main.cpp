@@ -809,6 +809,7 @@ extern "C" void app_main(void) {
   cfg.awake_forever = 0;
   cfg.battery_mode = 1;  // 沒有 USB 時螢幕亮著就不收尾、不深睡（owner 裁示 R10）；永不的閒置在電池上封頂 NODE_BATTERY_IDLE_CAP_S
   cfg.fw_version = EW_FW_VERSION;
+  cfg.touch_calibration = 1;  // p_touch 給的是晶片的原始座標：node_core 套用 NVS 裡的校準（沒存過＝v0.1.9 的映射）再發布，並提供 calibration_get／set／reset
 
   node_platform plat;
   memset(&plat, 0, sizeof(plat));

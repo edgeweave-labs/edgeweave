@@ -541,50 +541,48 @@ BOARD_INC = LCD / "components" / "lcd_board" / "include"
 
 
 class TouchMapping(CompiledCase):
-    """I2：觸控原始座標 → 場景座標。2026-11-21 live Hub trace：31 次觸控全是 y＝171、x 只有 587／610 —— 舊的映射把原始 x（沿 640 長邊）
+    """I2：觸控原始座標 → 螢幕座標。2026-11-21 live Hub trace：31 次觸控全是 y＝171、x 只有 587／610 —— 舊的映射把原始 x（沿 640 長邊）
     當面板欄夾進 0..171，所以 sy 永遠是 171。晶片的 x 沿 640、y 沿 172，要交換（方向 0：sx＝639－原始 x、sy＝原始 y）。
-    每個軸有沒有再鏡射還沒在真機證實：四角點一遍看 board_touch.cpp 的「contact raw」log，再改 scene_from_touch_raw、更新這裡。"""
+    v0.1.10 起映射在 node_core 的觸控校準（firmware/node_core/touch_cal.h，旗標存 NVS，SET → TOUCH 校準畫面設定；整套測試在 tests/test_touch_calibration.py）；
+    預設旗標就是這裡釘住的 v0.1.9 映射，沒校準過的板子行為不變。"""
 
     def test_raw_x_runs_along_the_long_axis_and_raw_y_along_the_short_one(self):
-        out = self.build_run("g++", """
-            #include <cstdio>
-            #include "board_rotate.hpp"
-            using namespace board;
-            int main() {
+        out = self.build_run("gcc", """
+            #include <stdio.h>
+            #include "touch_cal.h"
+            int main(void) {
               const int raw[][2] = {{0, 0}, {639, 171}, {0, 171}, {639, 0}, {310, 86}, {587, 29}, {610, 52}, {700, 300}, {-5, -5}};
-              for (auto &r : raw) { int x, y; scene_from_touch_raw<0>(r[0], r[1], &x, &y); std::printf("%d,%d ", x, y); }
+              ew_tcal c = ew_tcal_default();
+              for (unsigned i = 0; i < sizeof(raw) / sizeof(raw[0]); ++i) { int x, y; ew_tcal_apply(&c, raw[i][0], raw[i][1], 640, 172, &x, &y); printf("%d,%d ", x, y); }
               return 0;
             }
-        """, ["-std=c++17", "-Wall", "-Werror", "-I", str(BOARD_INC)])
+        """, ["-std=c11", "-Wall", "-Werror", "-I", str(ROOT / "firmware" / "node_core")])
         self.assertEqual(out.split(), ["639,0", "0,171", "639,171", "0,0", "329,86", "52,29", "29,52", "0,171", "639,0"])
 
     def test_the_old_trace_positions_no_longer_all_land_on_the_bottom_edge(self):
-        """舊映射下 (原始 x 587／610、y 29／52) 都變成 sy＝171；新映射 y 就是原始 y，隨手指在短邊上的位置變。"""
-        out = self.build_run("g++", """
-            #include <cstdio>
-            #include "board_rotate.hpp"
-            using namespace board;
-            int main() {
+        """舊映射下 (原始 x 587／610、y 29／52) 都變成 sy＝171（x 當面板欄夾進 0..171）；新映射 y 就是原始 y，隨手指在短邊上的位置變。"""
+        out = self.build_run("gcc", """
+            #include <stdio.h>
+            #include "touch_cal.h"
+            int main(void) {
               const int raw[][2] = {{587, 29}, {610, 52}, {600, 100}, {300, 170}};
-              for (auto &r : raw) {
-                int ox, oy, nx, ny;
-                scene_from_panel<0>(r[0], r[1], &ox, &oy);          // 舊：原始 x 當面板欄
-                scene_from_touch_raw<0>(r[0], r[1], &nx, &ny);
-                std::printf("%d:%d ", oy, ny);
+              ew_tcal c = ew_tcal_default();
+              for (unsigned i = 0; i < sizeof(raw) / sizeof(raw[0]); ++i) {
+                int nx, ny;
+                ew_tcal_apply(&c, raw[i][0], raw[i][1], 640, 172, &nx, &ny);
+                printf("%d ", ny);
               }
               return 0;
             }
-        """, ["-std=c++17", "-I", str(BOARD_INC)])
-        olds, news = zip(*(p.split(":") for p in out.split()))
-        self.assertEqual(set(olds), {"171"})
-        self.assertEqual(list(news), ["29", "52", "100", "170"])
+        """, ["-std=c11", "-I", str(ROOT / "firmware" / "node_core")])
+        self.assertEqual(out.split(), ["29", "52", "100", "170"])
 
-    def test_the_touch_driver_uses_the_raw_mapping_and_still_logs_raw_values(self):
+    def test_the_touch_driver_only_reports_raw_values_and_still_logs_them(self):
         src = code(LCD / "components" / "lcd_board" / "board_touch.cpp")
-        self.assertIn("scene_from_touch_raw<kRotation>(tx, ty, x, y)", src)
-        self.assertNotIn("scene_from_panel<kRotation>(tx, ty", src)
+        self.assertNotIn("scene_from_touch_raw", src)
+        self.assertNotIn("scene_from_panel", src)
         raw = (LCD / "components" / "lcd_board" / "board_touch.cpp").read_text()
-        self.assertIn("contact raw x=%u y=%u", raw)                                        # 四角校準用
+        self.assertIn("contact raw x=%u y=%u", raw)                                        # 校準看不出問題時四角對照用
 
 
 def code(path):

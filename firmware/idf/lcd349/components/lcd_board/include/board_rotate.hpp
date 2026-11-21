@@ -32,13 +32,8 @@ constexpr void scene_from_panel(int col, int row, int *x, int *y) {
   panel_to_scene<Rotation>(col, row, x, y);
 }
 
-// 觸控晶片（AXS15231B）回報的原始座標 → 場景座標。2026-11-21 真機的 Hub trace：31 次觸控全是 y＝171、x 只有 587／610，
-// 也就是原始 x 一直超過 171（被當面板欄夾進去）：晶片的 x 沿 640 的長邊、y 沿 172 的短邊，和驅動預設的「x＝面板欄、y＝面板列」是反的，
-// 所以交換：面板欄＝原始 y、面板列＝原始 x（方向 0：sx＝639－原始 x、sy＝原始 y）。
-// 交換已有證據；每個軸有沒有再鏡射還沒在真機證實，要靠 board_touch.cpp 的「contact raw」log 四角點一遍確認，再改這一個函式、更新 tests/test_battery_mode.py 的釘住測試。
-template <int Rotation>
-constexpr void scene_from_touch_raw(int raw_x, int raw_y, int *x, int *y) {
-  scene_from_panel<Rotation>(raw_y, raw_x, x, y);
-}
+// 觸控晶片（AXS15231B）的原始座標 → 螢幕座標不在這裡：從 v0.1.10 起由 node_core 的觸控校準做（firmware/node_core/touch_cal.h，
+// 旗標存在 NVS，app 的 SET → TOUCH 校準畫面設定）；板子層（board_touch.cpp）只回報晶片的原始座標。
+// 預設旗標（swap＝false、flip_x＝true、flip_y＝false）就是 v0.1.9 的 scene_from_touch_raw<0>：sx＝639－原始 x、sy＝原始 y（tests/test_touch_calibration.py 釘住）。
 
 }  // namespace board
