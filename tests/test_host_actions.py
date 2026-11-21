@@ -44,6 +44,13 @@ def is_dead(pid):
         return True
 
 
+class TestsNeverTouchTheLiveHostTests(unittest.TestCase):
+    """…"""
+
+    def test_default_paths_are_not_under_the_real_home(self):
+        self.assertIsNone(H.load_config_file())
+
+
 class TmpDir(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="hostactions-"))

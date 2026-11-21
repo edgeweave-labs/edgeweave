@@ -127,14 +127,14 @@ Touch Bar v2 不再把整份動作清單排成鍵：情境區放的是目前功�
 - `confirm` 旗標 app 不處理；長按／二次點擊留給後續。
 - 權限的「先問我」還沒有介面（P1 全自動），`host.actions` 是 control 類，之後接上詢問時會被一起擋。
 
-## 9. 主機資料：`host.status`（touch-bar v2 的 HOST 功能）
+## 10. 主機資料：`host.status`（touch-bar v2 的 HOST 功能）
 
 兩個唯讀能力（`read` 權限），同樣掛在 host 服務節點上；沒有設定檔，來源固定。
 
 - `host.status.read {} -> { cpu_pct, mem_used_gb, mem_total_gb, power_w?, temp_c?, hub_up_s? }`：全是讀檔（`/proc/stat`、`/proc/meminfo`、`/sys/class/hwmon`），讀不到的欄位省略。`power_w` 是 amdgpu 回報的 SoC 封裝功耗（不是牆上功耗）；`temp_c` 是 k10temp 與 amdgpu 較高的那個；`hub_up_s` 來自 `systemctl --user show edgeweave-hub`（結果快取 30 秒）。沒人問就不做任何事。
-- 命令約 3 秒，60 秒快取、背景更新、`read` 最多等 3 秒就回快取；逾時回上一次的值，從沒讀到過回 `unavailable`。
+- 讀不到才退回命令（只在有 app 來問時，300 秒快取）。命令約 3 秒，60 秒快取、背景更新、`read` 最多等 3 秒就回快取；逾時回上一次的值，從沒讀到過回 `unavailable`。
 
-## 10.
+## 11.
 
 掛在 host 服務節點上（`read` 權限）。
 
