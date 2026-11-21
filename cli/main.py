@@ -118,6 +118,8 @@ def parser():
     _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore（SPEC-P3）
     from cli import deploy as _deploy
     _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場（SPEC-DEPLOY）
+    from cli import fetch as _fetch
+    _fetch.add_parser(sub)                   # weave fetch：抓網路圖片進 apps/<app>/assets/
     return ap
 
 
@@ -508,6 +510,9 @@ def main(argv=None):
         if a.cmd == "device":
             from cli import device
             return device.run(a)
+        if a.cmd == "fetch":
+            from cli import fetch as _fetch
+            return _fetch.run(a)
         if a.cmd == "deploy":
             from cli import deploy as _deploy
             return _deploy.run(a, die, Report)
