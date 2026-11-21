@@ -15,7 +15,7 @@ import re
 import sys
 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
-WEAVE_SUBS = {"mock", "shot", "press", "set", "pool", "doctor", "vibe"}
+WEAVE_SUBS = {"mock", "shot", "press", "set", "pool", "doctor", "vibe", "icon"}
 VIBE_SUBS = {"check", "designs", "choice", "needs", "title"}
 APP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SECRET_NAMES = {"hub.json", ".env", "id_rsa", "id_ed25519"}
@@ -180,6 +180,23 @@ class Guard:
                     pos.append(a)
             if len(pos) >= 2 and not _inside(self._resolve(pos[1]), self.root):
                 raise Deny("場景檔要在這個 repo 裡：%s" % pos[1])
+            return argv
+        if sub == "icon":
+            self._check_out_flags(rest)
+            pos, skip = [], False
+            for a in rest:
+                if skip:
+                    skip = False
+                elif a in ("-o", "--output", "--out"):
+                    skip = True
+                elif a.startswith("-"):
+                    continue
+                else:
+                    pos.append(a)
+            if len(pos) != 1:
+                raise Deny("bin/weave icon 要剛好一個圖檔：apps/%s/assets/<檔名>" % self.app)
+            if not _inside(self._resolve(pos[0]), self.app_dir):
+                raise Deny("輸入圖檔要在 apps/%s/ 裡：%s" % (self.app, pos[0]))
             return argv
         if sub == "shot":
             self._check_out_flags(rest, need_out=True)

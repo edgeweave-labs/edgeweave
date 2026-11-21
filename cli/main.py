@@ -120,6 +120,8 @@ def parser():
     _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場（SPEC-DEPLOY）
     from cli import fetch as _fetch
     _fetch.add_parser(sub)                   # weave fetch：抓網路圖片進 apps/<app>/assets/
+    from cli import icon as _icon
+    _icon.add_parser(sub)                    # weave icon：真圖縮成 16x16 1-bit hex
     return ap
 
 
@@ -510,6 +512,9 @@ def main(argv=None):
         if a.cmd == "device":
             from cli import device
             return device.run(a)
+        if a.cmd == "icon":
+            from cli import icon as _icon
+            return _icon.run(a)
         if a.cmd == "fetch":
             from cli import fetch as _fetch
             return _fetch.run(a)

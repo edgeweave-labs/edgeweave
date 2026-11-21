@@ -16,7 +16,7 @@
 
 ## 工作台的 vibe 模式
 
-工作台裡「說一句話做出功能」叫起來的 agent 照 `.agents/skills/weave-app/SKILL.md` 的「vibe 模式」一節做事：只能寫 `apps/<名稱>/`、只能跑 `bin/weave`（`mock`／`shot`／`press`／`set`／`pool`／`doctor`／`vibe`），自己用 `bin/weave vibe check` 讀回畫面看圖、修到對；平台做不到的用 `bin/weave vibe needs` 說明，不要改平台。
+工作台裡「說一句話做出功能」叫起來的 agent 照 `.agents/skills/weave-app/SKILL.md` 的「vibe 模式」一節做事：只能寫 `apps/<名稱>/`、只能跑 `bin/weave`（`mock`／`shot`／`press`／`set`／`pool`／`doctor`／`vibe`／`icon`）；圖示要從 assets 的真圖用 `weave icon` 轉成 16x16 點陣，不要手畫，自己用 `bin/weave vibe check` 讀回畫面看圖、修到對；平台做不到的用 `bin/weave vibe needs` 說明，不要改平台。
 
 ## 做功能的順序（照 Mosaico Vibe 的三個回饋圈）
 
