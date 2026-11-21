@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RT_PATH = ROOT / "build" / "weave-rt"
 debounce_default = 0.6
 NEED_KEYS = {"kind", "count", "optional", "where"}
+REPLAY_FREE_KINDS = ("input.",)       # 輸入裝置（觸控、實體鍵）的 event 是一下一下的事件，不是狀態：新訂閱者不補 broker 記著的最後一筆
 STORE_MAX_BYTES = 256 * 1024          # 一個 app 的 weave.store 整份 JSON 最大這麼多
 
 
@@ -95,6 +96,7 @@ class AppHost:
         self.T = hub.T
         self.handles = {}          # handle -> CapRef
         self.sub_map = {}          # (source node_id, topic) -> [(handle, data name)]
+        self.replay_skip = {}      # (source node_id, topic) -> 訂閱當下 broker 記著的最後一筆（輸入事件的補送，第一筆相同的送達要丟掉）
         self.lost = set()
         self.proc = None
         self.stderr_tail = deque(maxlen=40)
@@ -362,6 +364,8 @@ class AppHost:
             return
         key = (cap.node_id, cap.data[name])
         self.sub_map.setdefault(key, []).append((msg["handle"], name))
+        if cap.kind.startswith(REPLAY_FREE_KINDS) and key in self.hub.broker.retained and key not in self.replay_skip:
+            self.replay_skip[key] = self.hub.broker.retained[key]
         st = self.hub.subscribe(self.ep, cap.node_id, cap.data[name], 0, M.QUEUE_LATEST)
         if st != M.ACK_ACCEPTED:
             self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="subscribe",
@@ -404,10 +408,13 @@ class AppHost:
                 else:
                     out["error"] = rep.get("error", "unknown")
                 self._send(out)
-            else:
-                value = cbor.loads(payload)
-                for handle, name in self.sub_map.get((source_id, topic), []):
-                    self._send({"op": "data", "handle": handle, "name": name, "value": value})
+                return
+            key = (source_id, topic)
+            if key in self.replay_skip and self.replay_skip.pop(key) == payload:
+                return                 # 輸入事件的補送（訂閱時 broker 給的最後一筆舊事件）：app 只處理啟動之後才發生的
+            value = cbor.loads(payload)
+            for handle, name in self.sub_map.get(key, []):
+                self._send({"op": "data", "handle": handle, "name": name, "value": value})
         except Exception as e:  # noqa: BLE001
             self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub",
                                 msg="轉交 Hub 訊息失敗：%s" % e)

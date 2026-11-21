@@ -339,5 +339,28 @@ class StoreTests(unittest.TestCase):
             await host.stop()
 
 
+class ReplayTests(unittest.TestCase):
+    """輸入事件（觸控、實體鍵）是一下一下的事件：app 啟動時 broker 補的最後一筆舊事件不交給 app；狀態類的數據點照補。"""
+
+    @asynctest
+    async def test_a_late_app_does_not_get_the_last_button_event_but_still_gets_the_last_sensor_value(self, env):
+        e = await sim(env, EPAPER, "e")
+        await e.inject("boot", "click")            # app 啟動前就發生過
+        await e.inject("temp", 20.5)
+        toml = 'id = "t"\n[needs.b]\nkind = "input.button"\n[needs.temp]\nkind = "sense.temperature"\n'
+        lua = ('local weave = require "weave"\nweave.need("b"):on("event", function(v) weave.log("button", v) end)\n'
+               'weave.need("temp"):on("value", function(v) weave.log("temp", v) end)')
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            host = AppHost(env.hub, make_app(d, toml, lua))
+            await host.start()
+            await wait_for(lambda: len(env.trace.find("app_log")) >= 1)
+            await asyncio.sleep(0.2)
+            self.assertEqual([x["msg"] for x in env.trace.find("app_log")], ["temp 20.5"])       # 舊的按鍵事件沒送進來
+            await e.inject("boot", "click")                                                      # 啟動之後的事件照常
+            await wait_for(lambda: len(env.trace.find("app_log")) >= 4)
+            self.assertEqual([x["msg"] for x in env.trace.find("app_log")][1:], ["button down", "button up", "button click"])
+            await host.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
