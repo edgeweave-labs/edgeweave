@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002
 
 gen:
 	$(PY) contract/gen.py
@@ -88,6 +88,17 @@ build/gen/board_lcd349.h: boards/$(LCD349_BOARD).toml firmware/tools/gen_board.p
 build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+E1002_BOARD = seeed-reterminal-e1002
+E1002_DIR = firmware/idf/e1002/components/e1002_board
+
+build/gen/board_e1002.h: boards/$(E1002_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
+	$(PY) firmware/tools/gen_board.py $(E1002_BOARD) $@
+
+build/fw/edgeweave-node-host-e1002: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_e1002.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_e1002.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
