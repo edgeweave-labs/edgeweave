@@ -40,6 +40,9 @@ class Scheduler:
         self.hub = deployer.hub
         self.tz = tz_offset_minutes
         self.wake_grace, self.wake_replay_delay, self.hold_on_switch = wake_grace, wake_replay_delay, hold_on_switch
+        # 換頁重畫的 show 一律要整頁刷新（新頁和舊頁幾乎全不同）：契約的 show 有 refresh 參數（電子紙局部刷新那條線）才帶，沒有就什麼都不加
+        show_args = deployer.c["capabilities"]["display.scene"]["methods"]["show"]["args"]
+        self.page_change_args = {"refresh": "full"} if "refresh" in show_args else {}
         self.last = {}               # (app, 節點, 能力 id) -> {"args": 最後一次 show 的參數, "at": 時間}
         self.owner = {}              # 排程 key -> 螢幕上現在畫的是哪個 app（None＝不知道）
         self.applied = {}            # 排程 key -> (時段, app)：平台已經處理過的「現在是誰」
@@ -189,7 +192,7 @@ class Scheduler:
         # hint：目前這頁的 app 說「沒變」，但螢幕上不是它的畫面 → 換成它最後一張 show
         mem = self.last.get((caller, rec.name, cap_id))
         if self.owner.get(key) != caller and mem is not None:
-            show = dict(mem["args"])
+            show = {**mem["args"], **self.page_change_args}
             if out.get("next_wake_seconds") is not None:
                 show["next_wake_seconds"] = out["next_wake_seconds"]
             self.owner[key] = caller
@@ -343,7 +346,7 @@ class Scheduler:
         mem = self.last.get((app, node, cap))
         if nid is None or mem is None or (self.owner.get(key) == app and not why.startswith("按鍵")):
             return                                  # 螢幕上已經是這頁的畫面（按鍵換頁才一定重畫）
-        args = dict(mem["args"])
+        args = {**mem["args"], **self.page_change_args}
         try:
             await self.d.caller.call(nid, cap, "show", args)
         except RuntimeError as e:

@@ -346,6 +346,28 @@ class RestartAndOldBehaviourTests(Base):
         run(go())
 
 
+class StateAndContractTests(unittest.TestCase):
+    def test_an_old_state_file_without_schedules_loads_with_none(self):
+        import tempfile
+        from pathlib import Path
+        from hub.deploystate import SCHEMA, StateDir
+        with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="edgeweave-old-state-") as d:
+            (Path(d) / "state.json").write_text(json.dumps({"schema": SCHEMA, "deployments": {}, "nodes": {}, "seq": 3}), encoding="utf-8")
+            data = StateDir(d).load()
+            self.assertEqual(data["schedules"], {})
+            self.assertEqual(data["seq"], 3)
+
+    def test_page_change_redraws_ask_for_a_full_refresh_only_if_the_contract_has_one(self):
+        from types import SimpleNamespace
+        from hub.deployschedule import Scheduler
+
+        def stub(extra):
+            show = {"scene": "Scene", "next_wake_seconds": "int?", **extra}
+            return SimpleNamespace(hub=None, c={"capabilities": {"display.scene": {"methods": {"show": {"args": show}}}}})
+        self.assertEqual(Scheduler(stub({})).page_change_args, {})
+        self.assertEqual(Scheduler(stub({"refresh": "RefreshMode?"})).page_change_args, {"refresh": "full"})
+
+
 class ClaimTests(Base):
     def test_another_app_cannot_take_a_scheduled_screen_without_replace(self):
         async def go():
