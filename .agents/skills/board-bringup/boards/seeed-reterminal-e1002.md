@@ -45,3 +45,6 @@
 - 同日按鍵喚醒（owner 按左白鍵）：woke reason=button、key2 down/up/click → 左白鍵＝KEY2＝GPIO5、右白鍵＝KEY1＝GPIO4（Seeed wiki 對、Zephyr dts 的 Left/Right 反了）；SHT40 25.4°C／58.2%、電池 4116 mV（90%）合理。
 - 同日相框上線：192,000 bytes 整張 image 經 Wi-Fi 1.7 秒送達、snapshot（384,000 bytes）讀回成功；owner 目視整張照片正確顯示 → BUSY 極性（高＝閒，照 Seeed_GFX）正確。HA 收到 sensor.edgeweave_e1002_1_*。
 - 待量：drf_ms 實際秒數、深睡電流與電池續航。
+- 2026-11-23 04:08 OTA 打通（相容層 ew_compat／Molt）：USB 燒 v0.1.0（factory）→ `weave device ota publish --board e1002`（v0.1.1）→ 醒來後 Wi-Fi 下載 855,296 bytes 約 14 秒 → 重開 → 回報 v0.1.1、槽 ota_0、pending 否、rejected 否。遠端 `weave device fw`／`device log` 皆可用。
+- **版號規則**：Hub 只在「兩邊都是正式版號且公告版較新」才推（hub/molt_release.should_update）；`git-xxxx` 開發版號永遠不推。之後一律 `weave device build e1002 --fw-version vX.Y.Z` 再 `ota publish --board e1002`。
+- 局部刷新（0x83）隨 v0.1.0 起上機，真機效果（偏藍、邊緣）待 owner 白天目視。
