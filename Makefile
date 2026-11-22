@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002
 
 gen:
 	$(PY) contract/gen.py
@@ -100,6 +100,11 @@ build/fw/edgeweave-node-host-e1002: firmware/host/host_node.c $(FW_CORE_SRC) $(F
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_e1002.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# reTerminal E1002 板子層的純函式（色名→面板索引、4 bit 打包、SHT40、電池、按鍵狀態機）：沒有 ESP-IDF，編成 .so 給 tests/test_e1002_board.py
+build/libe1002_logic.so: $(E1002_DIR)/e1002_logic.c $(E1002_DIR)/e1002_logic.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -I$(E1002_DIR) $< -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
 firmware: all

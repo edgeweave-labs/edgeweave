@@ -1,0 +1,31 @@
+# 這份檔案會進 git：不放 Wi-Fi 名稱、密碼、金鑰（它們只在 `bin/weave device build` 產生的 edgeweave_config.h，
+# 那個檔案在 build 目錄裡、不進 repo）。
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x8000
+
+# 32MB QIO flash（2026-11-23 這塊實機 esptool flash_id：製造商 0xef、device 0x4019＝32MB）、8MB octal PSRAM（S3R8，chip_id 量到）。
+# framebuffer 800×480 每像素 1 byte ＝ 384,000 bytes，加存檔用的打包區 192,000 bytes，放 PSRAM（DRAM 放不下）。
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+# 每次深睡醒來都是重新開機：8MB 的 PSRAM 記憶體自檢每次都跑會多醒著約一秒、白白耗電，關掉。
+CONFIG_SPIRAM_MEMTEST=n
+
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+
+# USB 是 CH340（1a86:7523）轉 UART0（GPIO43／44），晶片原生 USB 的腳（GPIO19／20）被板上拿去當 I2C0；
+# 所以 console 走預設的 UART0，不能用 USB Serial/JTAG（連備用 console 也關掉：不讓它去碰 GPIO19／20 的 USB 腳）。
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# 省體積與耗電：不要 Wi-Fi 把設定寫進 NVS、bootloader 少印東西、用 -Os。
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+# OTA 回滾：新版第一次成功連上 Hub 並完成宣告前不算有效，之後重開機 bootloader 自動回上一版。
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

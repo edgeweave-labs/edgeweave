@@ -1,0 +1,12 @@
+menu "EdgeWeave reTerminal E1002"
+
+    config E1002_BOOT_TESTCARD
+        bool "Draw the six-stripe test card on a cold boot"
+        default y
+        help
+            Before the normal sequence starts, the first boot after power-on (not a deep-sleep wake-up) draws six solid vertical stripes,
+            left to right: black, white, yellow, red, blue, green. It takes one extra panel refresh (about 20 s) and is the quickest way
+            for a person to see that the panel works and the colour order is right. Turn it off with `idf.py menuconfig`
+            or by setting CONFIG_E1002_BOOT_TESTCARD=n in sdkconfig.defaults.
+
+endmenu

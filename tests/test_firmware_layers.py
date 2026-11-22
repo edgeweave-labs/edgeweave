@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IDF = ROOT / "firmware" / "idf"
 COMPAT = IDF / "common" / "ew_compat"
 MOLT = ROOT / "deps" / "molt"
-BOARDS = ("epd154g", "lcd349")
+BOARDS = ("epd154g", "lcd349", "e1002")
 
 
 def strip_comments(text):
@@ -265,7 +265,7 @@ class OtaSafety(unittest.TestCase):
             self.assertEqual(rows["factory"][2], "factory", b)
             self.assertEqual(rows["factory"][3], "0x20000", b)             # 有線燒錄放這裡；ROM 在 otadata 壞掉時開它
             self.assertEqual(rows["ota_0"][5 - 1], rows["ota_1"][5 - 1], b)  # 兩個槽一樣大
-            self.assertEqual(rows["ota_0"][4], "0x200000", b)
+            self.assertGreaterEqual(int(rows["ota_0"][4], 0), 0x200000, b)         # 至少 2MB（e1002 的 32MB flash 用 3MB）
             self.assertIn("otadata", rows, b)
 
     def test_rollback_is_enabled_in_both_boards(self):

@@ -42,6 +42,8 @@ C 節點會扣掉醒著的時間；Python 模擬節點不會（它沒有真的�
 `failures`、`missed`、`last_interval`、`offline`（`state`，12 bytes）。
 面板內容（framebuffer）在 RAM 裡留不住：每次 `show` 之後壓成調色盤大小的 bpp 存起來（ESP-IDF：`fbstore` 分區，5 個輪流寫的槽；Linux：檔案），
 醒來還原，所以 `snapshot` 讀回的永遠是面板上實際的畫面。
+打包用的暫存區：打包後放得進 `NODE_RPC_MAX`（16 KB）的畫面用收訊緩衝；放不進的（E1002 的 800×480 是 192,000 bytes）用 framebuffer 後面多給的那一段，平台要照 `node_fb_needed(board)` 配 framebuffer（放 PSRAM）；
+沒配的話存檔會被略過（核心印一行 `fb: no scratch space …`），醒來讀回的是空白。
 
 ## 驗收怎麼讀回畫面
 
