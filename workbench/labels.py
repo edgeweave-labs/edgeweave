@@ -4,11 +4,11 @@
 KIND_ZH = {
     "display.scene": "螢幕", "display.backlight": "背光", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
     "sense.humidity": "濕度計", "sense.battery": "電量", "actuator.led": "LED", "audio.tone": "蜂鳴器",
-    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "usage.ai": "AI 用量", "host.actions": "主機動作", "sim.control": "模擬控制",
+    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "usage.ai": "AI 用量", "photo.library": "照片資料夾", "host.actions": "主機動作", "sim.control": "模擬控制",
 }
 
 KIND_ORDER = ["display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "sense.humidity",
-              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "usage.ai", "host.actions", "sim.control"]
+              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "usage.ai", "photo.library", "host.actions", "sim.control"]
 
 SENSOR_ZH = {"sense.temperature": "溫度", "sense.humidity": "濕度", "sense.battery": "電量"}
 
@@ -32,9 +32,14 @@ RULE_ZH = {
     "mask_size_mismatch": "遮罩的資料長度和寬高對不上",
     "fb_too_small": "畫布太小",
     "bad_radius": "圓角半徑不合法（0–8，不能大於短邊的一半）",
+    "image_unsupported": "這塊螢幕不收圖片",
+    "bad_bpp": "圖片的 bpp 要是 1、2 或 4",
+    "image_too_large": "圖片太大",
+    "image_size_mismatch": "圖片的資料長度和寬高對不上",
+    "bad_pixel_index": "圖片有像素超出調色盤",
 }
 
-KIND_ELEMENT_ZH = {"text": "文字", "rect": "方塊", "polyline": "折線", "mask": "遮罩圖"}
+KIND_ELEMENT_ZH = {"text": "文字", "rect": "方塊", "polyline": "折線", "mask": "遮罩圖", "image": "圖片"}
 
 STATE_ZH = {"running": "執行中", "waiting": "等能力上線", "stopped": "已停止", "failed": "出錯了"}
 

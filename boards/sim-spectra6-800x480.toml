@@ -1,0 +1,57 @@
+# 模擬用的 800×480 六色電子紙（規格照 SPEC-E1002 的 E1002 面板：7.3" E Ink Spectra 6，整頁刷新）。
+# 只給模擬器、測試與相框 demo 用，不對應腳位；真機的板子描述是 seeed-reterminal-e1002.toml（A 塊）。
+id   = "sim-spectra6-800x480"
+name = "假板子：800×480 六色電子紙"
+chip = "none"
+flash_mb = 0
+psram_mb = 0
+source = "虛構的模擬板；螢幕規格與實拍色取自 SPEC-E1002（面板 E Ink Spectra 6 800×480；實拍色 [ZEP] Zephyr ed2208 調色盤）"
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 800
+  height = 480
+  palette = ["white", "black", "red", "yellow", "green", "blue"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 40
+  max_mask_bytes = 48000          # 滿版 800×480 的 1 bpp
+  max_image_bytes = 192000        # 滿版 800×480 的 4 bpp
+  refresh = "slow"
+  sleepy = false
+  [capability.spec.panel_rgb]     # 面板實拍色（[ZEP] 調色盤）：轉圖時抖動的目標
+  white  = "#f5f5f0"
+  black  = "#000000"
+  red    = "#c43240"
+  yellow = "#e6c828"
+  green  = "#3c8c4b"
+  blue   = "#2855b4"
+
+[[capability]]
+id   = "boot"
+kind = "input.button"
+  [capability.spec]
+  label = "BOOT"
+
+[[capability]]
+id   = "temp"
+kind = "sense.temperature"
+
+[[capability]]
+id   = "humidity"
+kind = "sense.humidity"
+
+[[capability]]
+id   = "fw"
+kind = "sys.firmware"
+
+[[capability]]
+id   = "log"
+kind = "sys.log"
+
+[[capability]]
+id   = "sleep"
+kind = "node.sleep"
+  [capability.spec]
+  deep = false
