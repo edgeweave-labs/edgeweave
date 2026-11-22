@@ -355,6 +355,30 @@ class WorkbenchDeployTests(Base):
                 self.assertEqual(d["targets"][0]["next_wake_at"], wall() + 600)
         run(go())
 
+    def test_a_screen_schedule_is_shown_read_only_on_the_device_card(self):
+        """螢幕排程（SPEC-SCREEN-SCHEDULE）：工作台只讀顯示（時段、頁面、現在是哪一頁）；沒有編輯的端點。"""
+        async def go():
+            async with WbProd(wall=FakeWall(), tz_offset_minutes=0) as t:
+                env = t.env
+                for app in ("pa", "pb", "pn"):
+                    env.repo.show_app(app, app.upper())
+                await env.add_node("e1", "seeed-reterminal-e1002", deep=False)
+                r = await env.call("schedule_set", node="e1", cap="screen", slots=[
+                    {"start": "07:00", "end": "22:00", "pages": ["pa", "pb"]}, {"start": "22:00", "end": "07:00", "pages": ["pn"]}])
+                self.assertTrue(r["ok"], r)
+                s = await t.payload(lambda x: t.node(x, "e1")["deploy"] and t.node(x, "e1")["deploy"]["schedules"])
+                sc = t.node(s, "e1")["deploy"]["schedules"][0]
+                self.assertEqual(sc["key"], "e1/screen")
+                self.assertEqual([(x["start"], x["end"], x["pages"], x["current"]) for x in sc["slots"]],
+                                 [("07:00", "22:00", ["pa", "pb"], True), ("22:00", "07:00", ["pn"], False)])
+                self.assertEqual((sc["now"]["page"], sc["now"]["keys_lent"]), ("pa", True))
+                self.assertNotIn("to_boundary_seconds", sc)                              # 每分鐘都變的欄位不進推送（不然一直重畫）
+                self.assertEqual(s["deploy"]["schedules"][0]["key"], "e1/screen")
+                code, j = await t.http.gj("/api/deploy/schedules")
+                self.assertEqual((code, len(j["schedules"])), (200, 1))
+                self.assertEqual((await t.http.post("/api/deploy/schedule_set", {"node": "e1"}))[0], 404)   # 編輯 UI 先不做
+        run(go())
+
     def test_a_device_the_workbench_never_saw_awake_still_gets_a_card(self):
         async def go():
             async with WbProd() as t:

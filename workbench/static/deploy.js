@@ -365,6 +365,14 @@ D.fillNode = function fillNode(el, n) {
       h('span', {}, '正在跑 ', h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(r.app) }, r.app), '・' + vname(r.short, r.subject)),
       h('span', { class: 'pill ' + (bad ? 'bad' : r.state === 'running' ? '' : 'warn') }, STATE_ZH[r.state] || r.state)));
   }
+  for (const sc of d.schedules || []) {                         // 螢幕排程（只讀）：時段、頁面、現在是哪一頁
+    kids.push(h('div', { class: 'dp-line' }, icon('info'),
+      h('span', {}, '排程 ' + sc.slots.map(x => x.start + '–' + x.end + ' ' + x.pages.join('→') + (x.current ? '（現在）' : '')).join('；'))));
+    const now = sc.now;
+    kids.push(h('div', { class: 'dp-line muted' }, icon('info'),
+      h('span', {}, '現在是第 ' + (now.index + 1) + ' 頁／共 ' + now.pages + ' 頁：' + (now.page || '沒有頁面在線上') +
+        (now.keys_lent ? '；換頁鍵：' + sc.keys.prev + '（上一頁）、' + sc.keys.next + '（下一頁）' : '；只有一頁，不借鍵'))));
+  }
   const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
   if (w) kids.push(w);
   else if (d.sleepy) kids.push(h('div', { class: 'dp-line muted' }, icon('moon'), '會睡覺的裝置，醒來才更新畫面'));

@@ -5,7 +5,8 @@
 - 狀態：定期（和有 deploy_* 事件時）把「正式場知道的裝置」和「每個上線的小專案的線上狀態」抓下來，
   變了就用 SSE 的 deploy 事件推給瀏覽器，也併進每台裝置的卡片（哪個小專案、哪一版、下次醒來）；
 - 動作：check／deploy／rollback／stop／retry 原封不動轉給 Hub，結果（含為什麼不行）照樣回給瀏覽器；
-- 讀回的畫面：用 Hub 的 evidence 方法取 PNG，工作台不碰正式場的狀態目錄。
+- 讀回的畫面：用 Hub 的 evidence 方法取 PNG，工作台不碰正式場的狀態目錄；
+- 螢幕排程（SPEC-SCREEN-SCHEDULE）：只讀顯示（schedule_get）——每個螢幕的時段、頁面、現在是哪一頁，併進裝置卡片；編輯用 weave deploy schedule，這裡先不做。
 """
 import asyncio
 import base64
@@ -28,6 +29,7 @@ class DeployView:
         self.enabled = False
         self.nodes = []              # Hub 的 nodes 方法（去掉每次都會變的 wake_in_seconds）
         self.deployments = []        # Hub 的 status 方法
+        self.schedules = []          # Hub 的 schedule_get 方法（去掉每分鐘都會變的欄位）；舊的正式場沒有這個方法就是空的
         self.now = None
         self._sig = None
         self._poke = asyncio.Event()
@@ -67,11 +69,18 @@ class DeployView:
             for t in d["targets"]:
                 t.pop("wake_in_seconds", None)
         avail = st.get("available") or []
-        sig = json.dumps([nodes, deps, avail], sort_keys=True, ensure_ascii=False, default=str)
+        try:
+            schedules = (await c.rpc(c.hub_id, "deploy", "schedule_get", {}, timeout=15.0))["schedules"]
+        except (RpcError, asyncio.TimeoutError, ConnectionError):
+            schedules = []
+        for x in schedules:
+            x.pop("to_boundary_seconds", None)
+            x["now"].pop("time", None)
+        sig = json.dumps([nodes, deps, avail, schedules], sort_keys=True, ensure_ascii=False, default=str)
         self.now = st["now"]
         if sig != self._sig or first:
             self._sig = sig
-            self.nodes, self.deployments, self.available = nodes, deps, avail
+            self.nodes, self.deployments, self.available, self.schedules = nodes, deps, avail, schedules
             self.wb._notify_nodes()
             self.wb._broadcast("deploy", self.payload())
         return True
@@ -92,7 +101,7 @@ class DeployView:
         if not self.enabled:
             return {"enabled": False, "why": NO_DEPLOY}
         return {"enabled": True, "nodes": self.nodes, "deployments": self.deployments,
-                "available": self.available, "now": self.now}
+                "available": self.available, "schedules": self.schedules, "now": self.now}
 
     # ------------------------------------------------------------------ 併進裝置卡片
 
@@ -115,7 +124,7 @@ class DeployView:
                              "evidence_real": bool(ev.get("real_device")), "evidence_reason": ev.get("reason")})
         return {"kind": nv["kind"], "kind_label": nv["kind_label"], "real_device": nv["real_device"], "sleepy": nv["sleepy"],
                 "asleep": nv["asleep"], "link": nv["link"], "next_wake_at": nv["next_wake_at"], "last_seen_at": nv["last_seen_at"],
-                "runs": runs}
+                "runs": runs, "schedules": [x for x in self.schedules if x["node"] == name]}
 
     def offline_nodes(self, known):
         """正式場知道、但工作台的目錄裡現在沒有的裝置（睡覺中、離線）：照樣給首頁一張卡。"""
@@ -157,6 +166,11 @@ def mount(wb, get, post):
     async def state(req):
         await dv.refresh()
         return json_response(dv.payload())
+
+    @get("/api/deploy/schedules")
+    async def schedules(req):
+        await dv.refresh()
+        return json_response({"enabled": dv.enabled, "schedules": dv.schedules})
 
     @get(r"/api/deploy/app/([^/]+)")
     async def app_info(req, app):
