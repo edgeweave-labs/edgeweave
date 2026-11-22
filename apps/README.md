@@ -30,4 +30,5 @@ apps/<name>/
 | --- | --- | --- |
 | `comfort` | 把一個節點的溫濕度顯示在所有螢幕上，按鈕換頁（P1 示範） | 實作中 |
 | `ai-quota` | 把 host 的 AI 用量顯示在電子紙上 | 模擬版完成（設計圖、模擬驗收、真的 usage tool 跑過）；真機等 P2／P3 |
+| `home-panel` | 家裡的儀表板：從 Home Assistant 讀溫濕度、空氣清淨機、燈，加 host 的流程與 AI 用量；資料整理在 `model.lua`，版面暫用 `bar_list`（等共用版面） | 模擬版（SPEC-E1002 C3）；版面待 owner 確認、真機未驗 |
 | `countdown-days-screens` | 在所有螢幕上用大數字顯示離目標日期還有幾天 | 工作台的 vibe 迴圈用一句話做出來的（SPEC-VIBE 驗收）；只在模擬節點驗證過 |

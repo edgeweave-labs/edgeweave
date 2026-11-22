@@ -37,6 +37,7 @@ class Client:
         self.rpc_handler = None          # async fn(source_id, req) -> result dict；丟 RpcError 表示失敗
         self.closed = asyncio.Event()
         self.dir_event = asyncio.Event()
+        self.on_directory = None         # 目錄有變動時呼叫（同步、要很快；不能在裡面 await 這個 client 的訂閱或 RPC：收訊息的迴圈正是它自己）
 
     # ------------------------------------------------------------ 連線
 
@@ -113,6 +114,8 @@ class Client:
         elif topic == self.T["directory"] and src == self.hub_id:
             self.directory = cbor.loads(cmd["payload"])
             self.dir_event.set()
+            if self.on_directory is not None:
+                self.on_directory(self.directory)
         else:
             cb = self._subs.get((src, topic))
             if cb:

@@ -11,7 +11,7 @@ from hub.directory import CapRef, match_where
 LABELS = {
     "display.scene": "螢幕", "display.backlight": "背光", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
     "sense.humidity": "濕度計", "sense.battery": "電量計", "actuator.led": "LED", "audio.tone": "喇叭",
-    "node.sleep": "睡眠控制", "raster.text": "中文排版", "usage.ai": "AI 用量", "host.actions": "主機動作", "host.status": "主機狀態", "ai.llm": "LLM",
+    "node.sleep": "睡眠控制", "raster.text": "中文排版", "usage.ai": "AI 用量", "host.actions": "主機動作", "ha.entity": "Home Assistant", "ha.control": "Home Assistant 控制", "host.status": "主機狀態", "ai.llm": "LLM",
     "net.http": "借網路", "sim.control": "模擬控制",
 }
 KIND_LABELS = {"sim": "模擬節點", "fw-host": "Linux 版 C 節點，不是真機", "device": "真裝置", "unknown": "未登記的節點"}
