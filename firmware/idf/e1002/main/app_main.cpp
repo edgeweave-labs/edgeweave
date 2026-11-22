@@ -213,8 +213,16 @@ int p_random(void *, void *buf, size_t n) {
 
 // framebuffer（palette 索引，每像素 1 byte）→ 面板：色名→面板色索引、打包、送出，全在板子層（e1002_logic、ed2208）。
 // 會阻塞到刷新完成（約 15–20 秒），所以核心在呼叫之前已經把 Wi-Fi 關掉。
-int p_present(void *, const uint8_t *fb, int w, int h) {
-  return board::display_present(fb, w, h, EDGEWEAVE_BOARD.scene.palette, EDGEWEAVE_BOARD.scene.palette_count);
+// 核心決定整頁還是局部（node_refresh_decide：沒變就不會走到這裡、局部到 partial_max 次整頁、refresh 參數）；板子只負責照做。
+int p_present_ex(void *, const uint8_t *fb, int w, int h, const node_present *info) {
+  board::Present p;
+  p.partial = info->partial != 0;
+  p.x = info->rect.x;
+  p.y = info->rect.y;
+  p.w = info->rect.w;
+  p.h = info->rect.h;
+  p.partial_n = info->partial_n;
+  return board::display_present(fb, w, h, EDGEWEAVE_BOARD.scene.palette, EDGEWEAVE_BOARD.scene.palette_count, &p);
 }
 
 int p_get(void *, const char *key, void *buf, size_t cap) {
@@ -386,7 +394,7 @@ extern "C" void app_main(void) {
   plat.net_close = p_close;
   plat.now_ms = p_now;
   plat.random = p_random;
-  plat.display_present = p_present;
+  plat.display_present_ex = p_present_ex;
   plat.store_get = p_get;
   plat.store_put = p_put;
   plat.read_sensor = p_sensor;

@@ -28,6 +28,9 @@ static const char *TAG = "ed2208";
 #define CMD_DTM 0x10
 #define CMD_DRF 0x12
 #define CMD_POF 0x02
+#define CMD_WINDOW 0x83     /* 局部視窗（GxEPD2 _setPartialRamArea）：後面接 e1002_window_params 的 9 個 byte */
+#define CMD_CDI 0x50        /* 初始化序列裡是 0x3F；局部刷新在 DRF 之前改成 0xFF（GxEPD2 refresh(x,y,w,h)：border floating） */
+#define CDI_PARTIAL 0xFF
 #define DSLP_CHECK 0xA5
 
 // {命令, 參數個數, 參數...}：ED2208_Init.h 的 writecommand／writedata 逐條照抄（TRES 的寬高是 800×480）。
@@ -163,13 +166,41 @@ static int hw_init(void)
     return 0;
 }
 
-int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *st)
+static int refresh_impl(ed2208_fill_fn fill, void *ctx, const e1002_rect *win, ed2208_stats *st);
+
+int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *st) { return refresh_impl(fill, ctx, NULL, st); }
+
+int ed2208_refresh_window(ed2208_fill_fn fill, void *ctx, const e1002_rect *win, ed2208_stats *st)
 {
+    return win == NULL ? -1 : refresh_impl(fill, ctx, win, st);
+}
+
+// 0x83 ＋ 9 個參數；和初始化序列一樣，每個 byte 各自一次 CS（GxEPD2 的 _writeData 同）。
+static int set_window(const uint8_t wp[E1002_WINDOW_PARAM_BYTES])
+{
+    int rc = cmd(CMD_WINDOW);
+    unsigned k;
+
+    for (k = 0; k < E1002_WINDOW_PARAM_BYTES && rc == 0; ++k) {
+        rc = data1(wp[k]);
+    }
+    return rc;
+}
+
+// 一次刷新。win 為 NULL＝整頁（和以前一模一樣）；不為 NULL＝局部：只多了 0x83 視窗（DTM 前、DRF 前各一次）和 DRF 前的 CDI 0xFF。
+static int refresh_impl(ed2208_fill_fn fill, void *ctx, const e1002_rect *win, ed2208_stats *st)
+{
+    uint8_t wp[E1002_WINDOW_PARAM_BYTES];
+    size_t total = ED2208_PACKED_BYTES;
     ed2208_stats s;
     size_t i, off = 0;
     int rc = 0;
 
     memset(&s, 0, sizeof(s));
+    if (win != NULL) {
+        e1002_window_params(win, wp);
+        total = (size_t)(win->w / 2) * (size_t)win->h;
+    }
     if (hw_init() != 0) {
         return -1;
     }
@@ -192,14 +223,17 @@ int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *st)
         rc = cmd(CMD_PON); /* PON，等 BUSY */
         s.pon_ms = wait_idle(BUSY_TIMEOUT_MS, &s.timed_out);
     }
-    // DTM：10 之後接 4 bit 色碼的整張畫面，CS 整串拉著（Zephyr 的 frame_incomplete；Waveshare 的驅動也是）
+    // DTM：10 之後接 4 bit 色碼的整張畫面（局部：視窗內的畫面，先送 0x83），CS 整串拉著（Zephyr 的 frame_incomplete；Waveshare 的驅動也是）
+    if (rc == 0 && win != NULL) {
+        rc = set_window(wp);
+    }
     if (rc == 0) {
         rc = cmd(CMD_DTM);
     }
     if (rc == 0) {
         gpio_set_level(E1002_PIN_EPD_DC, 1);
         cs(0);
-        while (rc == 0 && off < ED2208_PACKED_BYTES) {
+        while (rc == 0 && off < total) {
             size_t n = fill(ctx, off, g_dma, CHUNK);
 
             if (n == 0) {
@@ -209,10 +243,14 @@ int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *st)
             off += n;
         }
         cs(1);
-        if (rc == 0 && off != ED2208_PACKED_BYTES) {
-            ESP_LOGE(TAG, "picture data was %u bytes, the panel wants %u", (unsigned)off, (unsigned)ED2208_PACKED_BYTES);
+        if (rc == 0 && off != total) {
+            ESP_LOGE(TAG, "picture data was %u bytes, the panel wants %u", (unsigned)off, (unsigned)total);
             rc = -1;
         }
+    }
+    // 局部：DRF 之前再送一次視窗、CDI 改 0xFF（GxEPD2 refresh(x,y,w,h) 的順序：視窗 → 0x50 0xFF → 0x12 00）
+    if (rc == 0 && win != NULL) {
+        rc = set_window(wp) || cmd(CMD_CDI) || data1(CDI_PARTIAL);
     }
     // DRF：12 00，等 BUSY（約 15–20 秒）；POF：02 00，等 BUSY；DSLP：07 A5
     if (rc == 0) {

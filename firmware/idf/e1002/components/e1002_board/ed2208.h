@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "e1002_logic.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +31,12 @@ typedef size_t (*ed2208_fill_fn)(void *ctx, size_t offset, uint8_t *dst, size_t 
 /* 一次完整刷新：重置 → 初始化序列 → PON（等 BUSY）→ DTM 送整張畫面 → DRF（等 BUSY）→ POF（等 BUSY）→ DSLP。
  * 面板睡著之後要再用一定要重置，所以每次刷新都從重置開始。0 成功；<0 失敗（SPI 或記憶體）。逾時不算失敗，記在 stats。 */
 int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *stats);
+
+/* 局部刷新：流程同 ed2208_refresh，只是 PON 之後先送 0x83（局部視窗）再送 DTM，DRF 之前再送一次 0x83、並把 CDI（0x50）改成 0xFF（border floating），
+ * 只有視窗內的像素會被驅動，其他地方維持原樣。出處見 SOURCE.md「局部刷新」（GxEPD2 GxEPD2_730c_GDEP073E01.cpp；Seeed_GFX 對 ED2208 沒有視窗指令）。
+ * win 要是 e1002_align_window 的結果（x 與寬都是 8 的倍數）；fill 的資料流是視窗的 packed 內容（每列 w/2 個 byte、共 h 列，見 e1002_pack_window），
+ * 總長 (w/2)*h。**沒在真機驗過**。 */
+int ed2208_refresh_window(ed2208_fill_fn fill, void *ctx, const e1002_rect *win, ed2208_stats *stats);
 
 /* 初始化序列（{命令, 參數個數, 參數...} 的連續表；不含 reset、PON）給 tests 對照。 */
 extern const uint8_t ED2208_INIT_SEQ[];

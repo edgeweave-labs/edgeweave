@@ -58,6 +58,55 @@ size_t e1002_pack_pixels(const uint8_t *idx, size_t npx, const uint8_t map[16], 
     return n;
 }
 
+int e1002_align_window(int x, int y, int w, int h, e1002_rect *out)
+{
+    int x0, x1, y0, y1;
+
+    if (w <= 0 || h <= 0 || x >= E1002_PANEL_W || y >= E1002_PANEL_H || x + w <= 0 || y + h <= 0) {
+        return -1;
+    }
+    x0 = x < 0 ? 0 : x;
+    x1 = x + w > E1002_PANEL_W ? E1002_PANEL_W : x + w;
+    y0 = y < 0 ? 0 : y;
+    y1 = y + h > E1002_PANEL_H ? E1002_PANEL_H : y + h;
+    x0 -= x0 % E1002_WINDOW_X_ALIGN;
+    x1 = (x1 + E1002_WINDOW_X_ALIGN - 1) / E1002_WINDOW_X_ALIGN * E1002_WINDOW_X_ALIGN;    /* 面板寬 800 是 8 的倍數，不會超出 */
+    out->x = x0;
+    out->y = y0;
+    out->w = x1 - x0;
+    out->h = y1 - y0;
+    return 0;
+}
+
+void e1002_window_params(const e1002_rect *r, uint8_t out[E1002_WINDOW_PARAM_BYTES])
+{
+    unsigned xe = (unsigned)(r->x + r->w - 1);
+    unsigned ye = (unsigned)(r->y + r->h);          /* GxEPD2：controller issue (one more) */
+
+    out[0] = (uint8_t)((unsigned)r->x >> 8); out[1] = (uint8_t)((unsigned)r->x & 0xFFu);
+    out[2] = (uint8_t)(xe >> 8);             out[3] = (uint8_t)(xe & 0xFFu);
+    out[4] = (uint8_t)((unsigned)r->y >> 8); out[5] = (uint8_t)((unsigned)r->y & 0xFFu);
+    out[6] = (uint8_t)(ye >> 8);             out[7] = (uint8_t)(ye & 0xFFu);
+    out[8] = 0x01;
+}
+
+size_t e1002_pack_window(const uint8_t *fb, int fb_w, const e1002_rect *r, const uint8_t map[16], size_t offset, uint8_t *out, size_t max)
+{
+    size_t row_bytes = (size_t)r->w / 2u, total = row_bytes * (size_t)r->h, i, n;
+
+    if (offset >= total) {
+        return 0;
+    }
+    n = total - offset < max ? total - offset : max;
+    for (i = 0; i < n; ++i) {
+        size_t pos = offset + i, row = pos / row_bytes, col = pos % row_bytes;
+        const uint8_t *px = fb + (size_t)(r->y + (int)row) * (size_t)fb_w + (size_t)r->x + 2u * col;
+
+        out[i] = (uint8_t)((map[px[0] & 15u] << 4) | map[px[1] & 15u]);
+    }
+    return n;
+}
+
 uint8_t e1002_sht40_crc8(const uint8_t *data, size_t n)
 {
     uint8_t crc = 0xFFu;

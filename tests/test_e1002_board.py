@@ -73,6 +73,12 @@ def lib():
     L.e1002_build_map.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_uint, ctypes.c_char_p]
     L.e1002_pack_pixels.restype = ctypes.c_size_t
     L.e1002_pack_pixels.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p]
+    L.e1002_align_window.restype = ctypes.c_int
+    L.e1002_align_window.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(Rect)]
+    L.e1002_window_params.restype = None
+    L.e1002_window_params.argtypes = [ctypes.POINTER(Rect), ctypes.c_char_p]
+    L.e1002_pack_window.restype = ctypes.c_size_t
+    L.e1002_pack_window.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(Rect), ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
     L.e1002_sht40_crc8.restype = ctypes.c_uint8
     L.e1002_sht40_crc8.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
     L.e1002_sht40_convert.restype = ctypes.c_int
@@ -81,6 +87,10 @@ def lib():
     L.e1002_vbat_mv.restype = ctypes.c_uint32
     L.e1002_vbat_mv.argtypes = [ctypes.c_uint32]
     return L
+
+
+class Rect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("w", ctypes.c_int), ("h", ctypes.c_int)]
 
 
 class Key(ctypes.Structure):
@@ -361,6 +371,137 @@ class PanelDriver(unittest.TestCase):
         self.assertRegex(self.src, r"dev\.spics_io_num = -1")
 
 
+def gxepd2_set_partial_ram_area(x, y, w, h):
+    """GxEPD2 GxEPD2_730c_GDEP073E01::_setPartialRamArea 的逐行翻譯（ZinggJM/GxEPD2 master，2026-11-23 讀過原始碼）：
+        xe = x + w - 1;  ye = y + h;  // controller issue (one more)
+        0x83, x/256, x%256, xe/256, xe%256, y/256, y%256, ye/256, ye%256, 0x01"""
+    xe, ye = x + w - 1, y + h
+    return bytes([x // 256, x % 256, xe // 256, xe % 256, y // 256, y % 256, ye // 256, ye % 256, 0x01])
+
+
+class PartialWindow(unittest.TestCase):
+    """局部刷新的視窗（0x83）：對齊、參數位元組、視窗內的打包。出處見 SOURCE.md「局部刷新」。"""
+
+    def align(self, x, y, w, h):
+        out = Rect()
+        rc = lib().e1002_align_window(x, y, w, h, ctypes.byref(out))
+        return None if rc != 0 else (out.x, out.y, out.w, out.h)
+
+    def test_x_is_widened_to_multiples_of_8_and_y_is_left_alone(self):
+        self.assertEqual(self.align(10, 20, 30, 40), (8, 20, 32, 40))          # 10..40 → 8..40
+        self.assertEqual(self.align(8, 20, 32, 40), (8, 20, 32, 40))           # 已經對齊就不動
+        self.assertEqual(self.align(9, 21, 1, 1), (8, 21, 8, 1))
+        self.assertEqual(self.align(0, 0, 800, 480), (0, 0, 800, 480))
+        self.assertEqual(self.align(795, 10, 3, 3), (792, 10, 8, 3))            # 右緣在面板邊上
+        self.assertEqual(self.align(788, 2, 10, 10), (784, 2, 16, 10))          # 離線標記
+
+    def test_the_window_is_clamped_to_the_panel_and_an_empty_or_outside_one_is_refused(self):
+        self.assertEqual(self.align(-5, -5, 20, 20), (0, 0, 16, 15))
+        self.assertEqual(self.align(790, 470, 100, 100), (784, 470, 16, 10))
+        for bad in ((0, 0, 0, 5), (0, 0, 5, 0), (800, 0, 5, 5), (0, 480, 5, 5), (-20, 0, 10, 5)):
+            self.assertIsNone(self.align(*bad), bad)
+
+    def test_every_aligned_window_has_an_even_byte_width_and_stays_inside_the_panel(self):
+        for x in range(0, 800, 37):
+            for w in (1, 2, 3, 7, 8, 9, 100, 800 - x):
+                r = self.align(x, 3, w, 7)
+                if r is None:
+                    continue
+                self.assertEqual((r[0] % 8, r[2] % 8), (0, 0), (x, w))
+                self.assertLessEqual(r[0], x)
+                self.assertGreaterEqual(r[0] + r[2], min(x + w, 800))
+                self.assertLessEqual(r[0] + r[2], 800)
+
+    def params(self, r):
+        out = ctypes.create_string_buffer(9)
+        lib().e1002_window_params(ctypes.byref(Rect(*r)), out)
+        return out.raw
+
+    def test_0x83_parameters_match_gxepd2_byte_for_byte_including_the_one_extra_in_ye(self):
+        self.assertEqual(self.params((8, 20, 32, 40)), bytes([0x00, 0x08, 0x00, 0x27, 0x00, 0x14, 0x00, 0x3C, 0x01]))     # xe＝8+32-1＝39、ye＝20+40＝60
+        self.assertEqual(self.params((0, 0, 800, 480)), bytes([0x00, 0x00, 0x03, 0x1F, 0x00, 0x00, 0x01, 0xE0, 0x01]))   # xe＝799＝0x031F、ye＝480＝0x01E0
+        self.assertEqual(self.params((784, 2, 16, 10)), bytes([0x03, 0x10, 0x03, 0x1F, 0x00, 0x02, 0x00, 0x0C, 0x01]))
+        for r in ((0, 0, 8, 1), (8, 100, 400, 300), (792, 479, 8, 1), (256, 256, 256, 224)):
+            self.assertEqual(self.params(r), gxepd2_set_partial_ram_area(*r), r)
+
+    def test_the_window_stream_is_the_rows_of_the_window_two_pixels_a_byte_left_in_the_high_nibble(self):
+        L = lib()
+        palette = ["white", "black", "red", "yellow", "green", "blue"]
+        bad, m = build_map(L, palette)
+        self.assertEqual(bad, 0)
+        mp = bytes(m)
+        w, h = 800, 480
+        fb = bytes(((x * 7 + y * 13) % 6) for y in range(h) for x in range(w))
+        r = Rect(8, 20, 32, 5)
+        total = (r.w // 2) * r.h
+        want = bytearray()
+        for y in range(r.y, r.y + r.h):
+            for x in range(r.x, r.x + r.w, 2):
+                want.append(mp[fb[y * w + x]] << 4 | mp[fb[y * w + x + 1]])
+        self.assertEqual(len(want), total)
+        got = bytearray()
+        off = 0
+        while True:                                                   # 驅動一塊一塊要（CHUNK 4000）；這裡用不整除的 7 個 byte 逼出邊界
+            buf = ctypes.create_string_buffer(7)
+            n = L.e1002_pack_window(fb, w, ctypes.byref(r), mp, off, buf, 7)
+            if n == 0:
+                break
+            got += buf.raw[:n]
+            off += n
+        self.assertEqual(bytes(got), bytes(want))
+        # 整頁的視窗＝和整頁打包同一串（局部與整頁走同一個打包規則）
+        full = Rect(0, 0, 800, 480)
+        buf = ctypes.create_string_buffer(192000)
+        self.assertEqual(L.e1002_pack_window(fb, w, ctypes.byref(full), mp, 0, buf, 192000), 192000)
+        ref = ctypes.create_string_buffer(192000)
+        L.e1002_pack_pixels(fb, 384000, mp, ref)
+        self.assertEqual(buf.raw, ref.raw)
+
+
+class PartialDriver(unittest.TestCase):
+    """ed2208.c 的局部刷新流程（沒有硬體，守衛原始碼；真機沒驗）：順序與 GxEPD2 refresh(x,y,w,h) 一致，而且整頁路徑一個 byte 都沒變。"""
+
+    def setUp(self):
+        self.src = code(BOARD / "ed2208.c")
+        self.impl = re.search(r"static int refresh_impl\(ed2208_fill_fn fill, void \*ctx, const e1002_rect \*win, ed2208_stats \*st\)\s*\{.*", self.src, re.S).group(0)
+
+    def test_the_window_command_and_the_cdi_value_are_the_gxepd2_ones(self):
+        self.assertIn("#define CMD_WINDOW 0x83", self.src)
+        self.assertIn("#define CMD_CDI 0x50", self.src)
+        self.assertIn("#define CDI_PARTIAL 0xFF", self.src)
+        self.assertIn("e1002_window_params(win, wp)", self.impl)
+
+    def test_partial_order_is_pon_window_dtm_window_cdi_drf(self):
+        marks = ["cmd(CMD_PON)", "rc = set_window(wp);", "cmd(CMD_DTM)", "rc = set_window(wp) || cmd(CMD_CDI) || data1(CDI_PARTIAL)", "cmd(CMD_DRF)",
+                 "cmd(CMD_POF)", "cmd(CMD_DSLP)"]
+        pos = [self.impl.index(m) for m in marks]
+        self.assertEqual(pos, sorted(pos))
+
+    def test_both_window_commands_and_the_cdi_change_exist_only_on_the_partial_path(self):
+        for m in ("rc = set_window(wp);", "rc = set_window(wp) || cmd(CMD_CDI) || data1(CDI_PARTIAL)"):
+            at = self.impl.index(m)
+            self.assertIn("win != NULL", self.impl[max(0, at - 40):at], m)
+        self.assertEqual(self.impl.count("set_window("), 2)
+        self.assertEqual(self.src.count("CDI_PARTIAL"), 2)                   # 定義＋這一處使用
+        # 整頁的入口照舊：視窗是 NULL
+        self.assertRegex(self.src, r"int ed2208_refresh\(ed2208_fill_fn fill, void \*ctx, ed2208_stats \*st\) \{ return refresh_impl\(fill, ctx, NULL, st\); \}")
+
+    def test_the_stream_length_is_the_windows_and_a_short_stream_is_an_error(self):
+        self.assertIn("total = (size_t)(win->w / 2) * (size_t)win->h;", self.impl)
+        self.assertIn("off != total", self.impl)
+
+    def test_the_board_aligns_the_window_and_refuses_one_outside_the_panel(self):
+        c = code(BOARD / "board_display.cpp")
+        self.assertIn("e1002_align_window(info->x, info->y, info->w, info->h, &src.win)", c)
+        self.assertRegex(c, r"e1002_align_window\([^)]*\) != 0\) \{[^}]*return -1;")
+        self.assertIn("ed2208_refresh_window(fill, ctx, win, &st)", c)
+
+    def test_source_md_records_which_source_has_the_window_command_and_which_do_not(self):
+        t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")
+        for needle in ("局部刷新", "0x83", "GxEPD2", "GxEPD2_730c_GDEP073E01.cpp", "_setPartialRamArea", "EPD_SET_WINDOW", "Partial updates not supported", "沒在真機驗過"):
+            self.assertIn(needle, t, needle)
+
+
 class DisplayEvidence(unittest.TestCase):
     """驅動回報成功不算證據（board-bringup 鐵則 5）：每次刷新都量 BUSY 等了多久、印出來。"""
 
@@ -368,8 +509,9 @@ class DisplayEvidence(unittest.TestCase):
         self.src = Path(BOARD / "board_display.cpp").read_text(encoding="utf-8")
 
     def test_every_refresh_logs_count_and_busy_time(self):
-        self.assertRegex(self.src, r'"epd refresh n=%u busy_ms=%u')
+        self.assertRegex(self.src, r'"epd refresh mode=%s rect=%d,%d,%d,%d n=%u busy_ms=%u')
         self.assertRegex(self.src, r"drf_ms=%u")
+        self.assertRegex(self.src, r'win == nullptr \? "full" : "partial"')
         self.assertIn("RTC_DATA_ATTR uint32_t g_refresh_n", self.src)
         self.assertIn("++g_refresh_n", self.src)
 
@@ -415,7 +557,7 @@ class FirmwareMain(unittest.TestCase):
 
     def test_it_registers_the_three_keys_led_and_tone_but_no_usb_wired_standby(self):
         for h in ("plat.poll_key = p_key", "plat.wake_key = p_wake_key", "plat.led_set = p_led", "plat.tone_play = p_tone",
-                  "plat.display_present = p_present", "ew_compat_attach(&plat)"):
+                  "plat.display_present_ex = p_present_ex", "ew_compat_attach(&plat)"):
             self.assertIn(h, self.app)
         self.assertNotIn("usb_serial_jtag", self.app)               # USB 是 CH340，沒有 USB Serial/JTAG
         self.assertNotIn("plat.wired_present", self.app)

@@ -18,6 +18,7 @@ RTC_DATA_ATTR uint32_t g_refresh_n = 0;
 struct FbSource {
   const uint8_t *fb;
   uint8_t map[16];
+  e1002_rect win;  // 局部刷新時的視窗（已對齊）
 };
 
 size_t fill_from_fb(void *ctx, size_t offset, uint8_t *dst, size_t max) {
@@ -27,14 +28,22 @@ size_t fill_from_fb(void *ctx, size_t offset, uint8_t *dst, size_t max) {
   return e1002_pack_pixels(s->fb + 2 * offset, 2 * n, s->map, dst);
 }
 
-int refresh(ed2208_fill_fn fill, void *ctx, const char *what) {
+size_t fill_window(void *ctx, size_t offset, uint8_t *dst, size_t max) {
+  auto *s = static_cast<FbSource *>(ctx);
+  return e1002_pack_window(s->fb, ED2208_WIDTH, &s->win, s->map, offset, dst, max);
+}
+
+// win 為 nullptr＝整頁。
+int refresh(ed2208_fill_fn fill, void *ctx, const char *what, const e1002_rect *win, unsigned partial_n) {
   ed2208_stats st;
-  const int rc = ed2208_refresh(fill, ctx, &st);
+  const int rc = win == nullptr ? ed2208_refresh(fill, ctx, &st) : ed2208_refresh_window(fill, ctx, win, &st);
   ++g_refresh_n;
-  // 驅動回報成功不算證據：BUSY 實際等了多久才是。正常 drf_ms 約 15000–20000；幾十毫秒就返回代表 BUSY 極性不對或面板沒在刷新。
-  ESP_LOGI(kTag, "epd refresh n=%u busy_ms=%u pon_ms=%u drf_ms=%u pof_ms=%u timeout=%d rc=%d what=%s", static_cast<unsigned>(g_refresh_n),
-           static_cast<unsigned>(st.busy_ms), static_cast<unsigned>(st.pon_ms), static_cast<unsigned>(st.drf_ms),
-           static_cast<unsigned>(st.pof_ms), st.timed_out, rc, what);
+  const e1002_rect all = {0, 0, ED2208_WIDTH, ED2208_HEIGHT};
+  const e1002_rect &r = win == nullptr ? all : *win;
+  // 驅動回報成功不算證據：BUSY 實際等了多久才是。正常 drf_ms 約 15000–20000（局部刷新也一樣久）；幾十毫秒就返回代表 BUSY 極性不對或面板沒在刷新。
+  ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d n=%u busy_ms=%u pon_ms=%u drf_ms=%u pof_ms=%u timeout=%d rc=%d what=%s total=%u",
+           win == nullptr ? "full" : "partial", r.x, r.y, r.w, r.h, partial_n, static_cast<unsigned>(st.busy_ms), static_cast<unsigned>(st.pon_ms),
+           static_cast<unsigned>(st.drf_ms), static_cast<unsigned>(st.pof_ms), st.timed_out, rc, what, static_cast<unsigned>(g_refresh_n));
   if (rc == 0 && st.drf_ms < 1000) {
     ESP_LOGW(kTag, "epd refresh: BUSY returned after only %u ms; check the BUSY polarity or whether the panel is really refreshing",
              static_cast<unsigned>(st.drf_ms));
@@ -44,7 +53,7 @@ int refresh(ed2208_fill_fn fill, void *ctx, const char *what) {
 
 }  // namespace
 
-int display_present(const uint8_t *fb, int width, int height, const char *const *palette, unsigned palette_count) {
+int display_present(const uint8_t *fb, int width, int height, const char *const *palette, unsigned palette_count, const Present *info) {
   if (width != ED2208_WIDTH || height != ED2208_HEIGHT) {
     ESP_LOGE(kTag, "epd refresh: scene is %dx%d, the panel is %dx%d", width, height, ED2208_WIDTH, ED2208_HEIGHT);
     return -1;
@@ -56,7 +65,14 @@ int display_present(const uint8_t *fb, int width, int height, const char *const 
     ESP_LOGE(kTag, "epd refresh: %u palette colors have no panel index; refusing to show them as white", bad);
     return -1;
   }
-  return refresh(fill_from_fb, &src, "scene");
+  if (info != nullptr && info->partial) {
+    if (e1002_align_window(info->x, info->y, info->w, info->h, &src.win) != 0) {
+      ESP_LOGE(kTag, "epd refresh: partial window %d,%d,%d,%d is outside the panel", info->x, info->y, info->w, info->h);
+      return -1;
+    }
+    return refresh(fill_window, &src, "scene", &src.win, info->partial_n);
+  }
+  return refresh(fill_from_fb, &src, "scene", nullptr, 0);
 }
 
 namespace {
@@ -101,7 +117,7 @@ int display_testcard() {
     }
     c.map[i] = px;
   }
-  return refresh(fill_card, &c, "testcard");
+  return refresh(fill_card, &c, "testcard", nullptr, 0);
 }
 
 uint32_t display_refresh_count() { return g_refresh_n; }

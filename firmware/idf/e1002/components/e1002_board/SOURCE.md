@@ -32,7 +32,27 @@
 
 **BUSY 極性**：腳 13，網路名 `SCREEN_BUSY#`，低＝忙、高＝閒，上拉。[GFX] `CHECK_BUSY`：`delay(10)` 之後 `digitalRead(TFT_BUSY)` 為高就離開，所以等「變高」。
 [ZEP] 的 dts 把它標成 `GPIO_ACTIVE_LOW`，而驅動把邏輯為真當成閒，換算下來是「物理低＝閒」，和網路名與 [GFX] 對不起來；我們以 [GFX]（Seeed 自己的函式庫、這塊板子的官方範例）為準。
-**這是真機上最該先驗的一條**：每次刷新印一行 `epd refresh n=… busy_ms=… drf_ms=…`，`drf_ms` 要約 15000–20000；幾十毫秒就返回（韌體會再印一行警告）代表極性不對或面板沒在動，不要往上疊東西。
+**這是真機上最該先驗的一條**：每次刷新印一行 `epd refresh mode=… rect=… n=… busy_ms=… drf_ms=…`，`drf_ms` 要約 15000–20000；幾十毫秒就返回（韌體會再印一行警告）代表極性不對或面板沒在動，不要往上疊東西。
+
+**局部刷新**（2026-11-23，`ed2208_refresh_window`）：只驅動畫面裡改變的那一塊，其他地方不動。**這一節整個沒在真機驗過**（只驗了指令位元組與流程順序，見 `tests/test_e1002_board.py` 的 `PartialWindow`、`PartialDriver`）。
+- **出處的結論**（2026-11-23 逐個打開原始碼）：
+  | 來源 | 有沒有局部視窗指令 | 內容 |
+  | --- | --- | --- |
+  | Seeed_GFX@592af1f（官方，這塊板子的函式庫） | **沒有** | `ED2208_Defines.h` 的 `EPD_SET_WINDOW(x1, y1, x2, y2)` 是空巨集；`Extensions/EPaper.cpp` 的 `EPaper::update(x, y, w, h, data)` 只把 x、y 往下取 8 的倍數（註解 `only support x, y multiple of 8 (floor)`）、推一塊較小的資料就 `EPD_UPDATE()`，沒有送任何視窗（推論，沒實驗過：控制器會把那一小塊資料當整頁資料），不能當局部刷新的做法 |
+  | Zephyr `display_ed2208_gca.c` | 明寫不支援 | `LOG_ERR("Partial updates not supported")` |
+  | ESPHome `spectra_e6.py` | 沒有 | 整頁 |
+  | **GxEPD2**（ZinggJM/GxEPD2 master，`src/epd7c/GxEPD2_730c_GDEP073E01.cpp`，同樣 7.3 吋 800×480 Spectra 6） | **有** | `_setPartialRamArea(x, y, w, h)` 與 `refresh(x, y, w, h)` |
+  官方（Seeed）沒有可用的做法，所以照 GxEPD2。**兩邊不一致的地方**：GxEPD2 對這顆面板標「Controller: unknown」，初始化序列是 Seeed_GFX `EPD_INIT` 巨集那一版（`BTST2 6F 1F 17 49`、`PLL 08`），和我們用的 `ED2208_Init.h` 那一版（真機驗過的整頁序列）不同；
+  我們整頁一個 byte 都沒動，局部只在 PON 之後多送視窗與 CDI，沒有採用 GxEPD2 的初始化。**GxEPD2 的局部指令用在 ED2208-GCA 上，是假設兩者同一顆晶片族——要真機驗。**
+- **位元組**（`e1002_logic.c` 的 `e1002_window_params`，對照 GxEPD2 `_setPartialRamArea`）：命令 `0x83`，後面 9 個 byte：`xs_hi xs_lo xe_hi xe_lo ys_hi ys_lo ye_hi ye_lo 0x01`，其中 `xe = x + w - 1`、`ye = y + h`（GxEPD2 註解 `controller issue (one more)`：y 的終點多 1，x 沒有）。
+  例：整頁 `00 00 03 1F 00 00 01 E0 01`；視窗 (8,20,32,40) 是 `00 08 00 27 00 14 00 3C 01`。
+- **流程**（GxEPD2 `writeNative`／`refresh(x,y,w,h)`）：重置 → 初始化序列 → `04`（PON，等 BUSY）→ `83` 視窗 → `10` ＋視窗內的 4 bit 資料（每列 w/2 byte、共 h 列）→ `83` 視窗（再送一次）→ `50 FF`（CDI＝border floating；初始化序列裡是 `50 3F`，整頁刷新不改）→ `12 00`（DRF，等 BUSY）→ `02 00`（POF）→ `07 A5`（DSLP）。
+  GxEPD2 的 `refresh(partial)` 整頁版送的是 `50 3F`，局部版才送 `50 FF`，所以 CDI 只在局部路徑改。每次刷新都從重置開始（我們的整頁就是這樣），所以局部之後下一次整頁的 CDI 一定回到 `3F`，不需要另外還原。
+- **x 對齊**：GxEPD2 的 4 bit 路徑（`writeNative`）要求 x 與寬度是 2 的倍數（一個 byte 兩像素）；Seeed_GFX 的 `update` 說 x、y 取 8 的倍數；1 bpp 位圖路徑取 8。我們取較嚴的 **x 起點往左對齊到 8、右緣往右對齊到 8**（面板寬 800 是 8 的倍數，不會超出），y 不對齊（GxEPD2 的 y 沒有限制）。
+  放大出來的區域用新畫面的內容（和舊畫面相同的像素），畫面上看不出差別；`e1002_align_window` 有測試。
+- **刷新時間不會縮短**：Spectra 6 沒有快速波形，局部刷新一樣約 15–20 秒（GxEPD2 的 `partial_refresh_time` 也是 15000 ms、`hasFastPartialUpdate = false`）。好處是只動那一塊（不閃整頁、也不會洗掉別處），代價是**連續局部刷新會讓白色逐次偏藍**，所以核心限制連續次數（`partial_max = 4`）並由 Hub 每天夜間整頁洗白一次。
+- **決策不在這一層**：什麼時候整頁、什麼時候局部、沒變就跳過，全在節點核心（`firmware/node_core/node_refresh.c`）；板子層只照 `node_present` 做（`app_main.cpp` 的 `p_present_ex`）。
+- **真機要看的**：log 每次刷新印 `epd refresh mode=full|partial rect=x,y,w,h n=<連續局部次數> busy_ms=… drf_ms=…`。先確認局部時 `drf_ms` 也約 15000、視窗外的畫面沒有被改、視窗邊緣沒有殘影或錯位（y 的終點 `+1` 是不是對；x 的對齊夠不夠）；連續做 4 次之後看白色有沒有偏藍、第 5 次整頁會不會洗回來。
 
 **逾時**：PON／POF 5 秒、DRF 40 秒（[ZEP] 的 `BUSY_TIMEOUT_MS`／`REFRESH_TIMEOUTMS`）；逾時不中止流程，記在統計裡並印 ERROR。
 **SPI**：SPI2、mode 0、4 MHz（[ZEP] `mipi-max-frequency`；[GFX] 用 10 MHz）、CS 自己控制：命令與參數每個 byte 各一次 CS（[GFX] `writecommand`／`writedata`），畫面資料整串拉著 CS（[ZEP] `frame_incomplete`），分 4000 bytes 的內部 DMA 緩衝送（不從 PSRAM 直接 DMA）。

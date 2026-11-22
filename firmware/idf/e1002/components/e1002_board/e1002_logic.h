@@ -32,6 +32,27 @@ unsigned e1002_build_map(const char *const *palette, unsigned count, uint8_t map
  * npx 要是偶數；回傳寫出的 byte 數（npx/2）。 */
 size_t e1002_pack_pixels(const uint8_t *idx, size_t npx, const uint8_t map[16], uint8_t *out);
 
+/* ---- 局部刷新視窗（0x83）。出處與沒查到的事見 SOURCE.md「局部刷新」：指令與參數的排法照 GxEPD2（Seeed_GFX 對 ED2208 沒有視窗指令、Zephyr 明寫不支援）。 */
+#define E1002_PANEL_W 800
+#define E1002_PANEL_H 480
+#define E1002_WINDOW_X_ALIGN 8     /* x 起點往下、右緣往上對齊到 8 像素（4 bit 一像素＝一個 byte 兩像素，至少要 2；Seeed_GFX EPaper::update 說 x、y 取 8 的倍數，取較嚴的） */
+#define E1002_WINDOW_PARAM_BYTES 9 /* 0x83 後面跟 9 個 byte：x 起訖（各 2）、y 起訖（各 2）、0x01 */
+
+typedef struct {
+    int x, y, w, h;
+} e1002_rect;
+
+/* 核心給的外框（沒對齊）→ 要驅動的視窗：x 起點取 8 的倍數往左、右緣取 8 的倍數往右（所以寬度一定是 8 的倍數、packed 後每列整數個 byte），y 照原樣，夾在面板內。
+ * 外框是空的或完全在面板外回 -1（不動 out）；否則 0。 */
+int e1002_align_window(int x, int y, int w, int h, e1002_rect *out);
+
+/* 0x83 的 9 個參數（GxEPD2 _setPartialRamArea）：xs＝x、xe＝x+w-1、ys＝y、ye＝y+h（控制器的怪癖：y 的終點多 1）、最後 0x01；位址都是高 byte 在前。 */
+void e1002_window_params(const e1002_rect *r, uint8_t out[E1002_WINDOW_PARAM_BYTES]);
+
+/* 視窗內容的 packed 資料流（DTM 0x10 後面送的）：視窗每列 w/2 個 byte、共 h 列，由上往下；每個 byte 左像素在高 nibble（同 e1002_pack_pixels）。
+ * fb 是整張畫面（每像素 1 byte，寬 fb_w）；寫出資料流從 offset 起最多 max 個 byte，回傳寫了幾個（到結尾為止）。r 要是 e1002_align_window 的結果。 */
+size_t e1002_pack_window(const uint8_t *fb, int fb_w, const e1002_rect *r, const uint8_t map[16], size_t offset, uint8_t *out, size_t max);
+
 /* ---- SHT40（I2C 0x44，命令 0xFD＝高精度）：6 bytes＝溫度 2＋CRC＋濕度 2＋CRC */
 uint8_t e1002_sht40_crc8(const uint8_t *data, size_t n);                       /* 多項式 0x31、初值 0xFF */
 int e1002_sht40_convert(const uint8_t raw[6], float *temp_c, float *rh_pct);   /* 0 成功；CRC 不對回 -1 且不動輸出 */
