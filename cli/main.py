@@ -40,6 +40,8 @@ def parser():
     p.add_argument("--out", default="out", help="輸出目錄（預設 out）")
     p.add_argument("--board", action="append", default=[], metavar="ID或路徑", help="多加一塊假板子（可重複）")
     p.add_argument("--no-host", action="store_true", help="不啟動 host 服務節點（驗證 raster.text 缺席時 app 的退路）")
+    p.add_argument("--app", default=None, metavar="目錄", help="跑別的 app（預設 apps/comfort）；不是 comfort 時只啟動、等畫完、讀回每個螢幕")
+    p.add_argument("--photos", default=None, metavar="資料夾", help="host 服務節點的照片資料夾（photo.library，相框用；預設用主機的 EDGEWEAVE_PHOTOS_DIR）")
 
     p = sub.add_parser("pool", help="印出能力池（連到執行中的 Hub；或加 --demo 先跑一次劇本）")
     p.add_argument("--demo", action="store_true")
@@ -122,6 +124,8 @@ def parser():
     _fetch.add_parser(sub)                   # weave fetch：抓網路圖片進 apps/<app>/assets/
     from cli import icon as _icon
     _icon.add_parser(sub)                    # weave icon：真圖縮成 16x16 1-bit hex
+    from cli import image as _image
+    _image.add_parser(sub)                   # weave image：照片轉成螢幕的 image 元素（縮放、裁切、實拍色抖動）
     return ap
 
 
@@ -464,7 +468,8 @@ def cmd_demo(a):
     from cli import demo
     rep = Report("demo", a.json)
     out_dir = Path(a.out)
-    res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host), demo.DEMO_TIMEOUT + 10))
+    res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host,
+                                                                  app_dir=a.app, photos_dir=a.photos), demo.DEMO_TIMEOUT + 10))
     rep.say(("demo 完成" if res["ok"] else "demo 失敗") + "（%.1f 秒）：節點 %s；app %s" % (res["seconds"], "、".join(res["nodes"]), res.get("app", "comfort")))
     for name, s in res["screens"].items():
         rej = "；被螢幕拒絕：" + s["rejected"][0] if s["rejected"] else ""
@@ -515,6 +520,9 @@ def main(argv=None):
         if a.cmd == "icon":
             from cli import icon as _icon
             return _icon.run(a)
+        if a.cmd == "image":
+            from cli import image as _image
+            return _image.run(a, die, Report)
         if a.cmd == "fetch":
             from cli import fetch as _fetch
             return _fetch.run(a)
