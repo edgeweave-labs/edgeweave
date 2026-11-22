@@ -9,6 +9,10 @@ description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Wavesha
 韌體分層（板子層／兼容層／Molt／node_core 各管什麼、新能力放哪一層）見 [`DESIGN.md` 的「韌體分層與外部函式庫的規矩」](../../../DESIGN.md#46-韌體分層與外部函式庫的規矩owner-2026-11-19)：OTA 與遠端 log 的實作在 Molt，板子的 app_main 不碰。
 行為規格：`SPEC-P3.md`、`docs/sleep-cycle.md`（醒來的流程）、`docs/auth.md`（區網認證）。
 
+**板子**：`epd154g`（Waveshare 電子紙 1.54G）、`lcd349`（Touch LCD 3.49）、`e1002`（Seeed reTerminal E1002，7.3 吋六色電子紙；`weave device --help` 的清單由 `cli/device.py` 的 `BOARDS` 產生）。
+e1002 的 USB 是 CH340（`/dev/serial/by-id/usb-1a86_USB_Serial-…`，名字沒有 MAC，靠 BOARDS 的 `usb_by_id` 認，再用 chip_id 的 MAC 前綴 `68:9d:d2` 確認身分）、flash 32MB；它沒有「有線待命」，插著 USB 也走深睡循環，要讀 log 用 `weave device log <節點> --wait 秒`。
+真值建置要 `~/.config/edgeweave/edgeweave-e1002-1.env`（欄位同 `config/edgeweave.env.example`，0600）；`--test-values` 不需要它。
+
 新板子、新版次，或黑屏、只有背光、I2C NACK 這類「驅動說成功、硬體沒反應」的情況，先讀 [`board-bringup`](../board-bringup/SKILL.md)，以及它底下該板子的實測資料（例如 3.49 要先長按 PWR，面板才有電）。
 
 ## 鐵則

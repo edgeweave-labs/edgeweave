@@ -216,6 +216,114 @@ class CliSafety(Tmp):
         self.assertNotIn("import serial", src)                                        # 這個檔案沒有任何開序列埠的程式碼（只經 esptool 子行程）
 
 
+class E1002Board(Tmp):
+    """reTerminal E1002（SPEC-E1002 A2）：weave device 認得它；計畫指令用它的身分與 32MB；CH340 的序列埠認得出來；說明文字從 BOARDS 產生。"""
+
+    def test_boards_entry_matches_the_measured_chip(self):
+        key, info = device.board_info("e1002")
+        self.assertEqual(key, "e1002")
+        self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("seeed-reterminal-e1002", "firmware/idf/e1002", "esp32s3", 0x2000000, "68:9d:d2", "edgeweave-e1002-1.env"))
+        self.assertEqual(device.board_info("seeed-reterminal-e1002")[0], "e1002")             # 板子 id 也認得
+        self.assertTrue((ROOT / "boards" / (info["board"] + ".toml")).is_file())
+        self.assertTrue((ROOT / info["project"] / "CMakeLists.txt").is_file())
+        self.assertEqual(device.project_name_for("e1002"), "edgeweave_e1002")                # OTA 公告的專案名要和映像的一致
+        self.assertEqual(device.default_env("e1002").name, "edgeweave-e1002-1.env")          # 不和別的板子共用 secrets 檔
+
+    def test_backup_plan_reads_all_32mb_twice_and_checks_the_identity_first(self):
+        steps, first = device.backup_plan("e1002", "/dev/ttyUSB0", self.dir)
+        cmds = [c for _, c in steps if c]
+        self.assertTrue(any("chip_id" in c for c in cmds[:1]))
+        reads = [c for c in cmds if "read_flash" in c]
+        self.assertEqual(len(reads), 2)
+        for c in reads:
+            self.assertEqual(c[c.index("read_flash") + 1:c.index("read_flash") + 3], ["0x0", "0x2000000"])
+            self.assertEqual(c[c.index("--port") + 1], "/dev/ttyUSB0")
+            self.assertEqual(c[c.index("--chip") + 1], "esp32s3")
+        self.assertIn("68:9d:d2", steps[0][0])
+
+    def test_flash_plan_never_runs_without_a_verified_backup_and_prints_the_whole_plan_anyway(self):
+        steps, extra, problems = device.flash_plan("e1002", "/dev/ttyUSB0", self.dir / "none.bin")
+        self.assertTrue(problems)                                                              # 沒有備份：--execute 會被拒絕
+        cmds = [c for _, c in steps if c]
+        self.assertTrue(any("write_flash" in c for c in cmds))
+        self.assertTrue(any("verify_flash" in c for c in cmds))
+        self.assertIn("68:9d:d2", steps[0][0])
+        self.assertIn("0x2000000", steps[1][0])                                                # flash 容量檢查是 32MB，不是別板的 8／16MB
+
+    def test_the_cli_prints_the_plan_for_e1002_and_touches_nothing(self):
+        for cmd in ("backup", "flash", "restore"):
+            extra = ["--backup", str(self.dir / "n.bin")] if cmd != "backup" else ["--out", str(self.dir)]
+            with mock.patch.object(device, "idf_run", side_effect=AssertionError("不該執行任何指令")) as m, \
+                    mock.patch("subprocess.run", side_effect=AssertionError("不該跑子行程")), \
+                    mock.patch("builtins.print") as pr:
+                cli_main.main(["device", cmd, "e1002", "--port", "/dev/ttyUSB0", *extra])
+            m.assert_not_called()
+            text = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
+            self.assertIn("計畫（沒有執行；加 --execute 才會做）", text)
+            self.assertIn("e1002", text)
+
+    def test_ch340_by_id_has_no_mac_so_the_board_is_recognised_by_its_usb_name(self):
+        ch340 = [{"path": "/dev/ttyUSB0", "by_id": "usb-1a86_USB_Serial-if00-port0"}]
+        info = device.BOARDS["e1002"]
+        self.assertEqual(device.pick_port(ch340, info["mac_prefix"], info["usb_by_id"]), "/dev/ttyUSB0")
+        with self.assertRaises(device.DeviceError):                                            # 不給名字就認不得（和其他板子的規則一樣：不猜）
+            device.pick_port(ch340, info["mac_prefix"])
+        other = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:08-if00"}]
+        with self.assertRaises(device.DeviceError):                                            # 別塊板子不會被當成它
+            device.pick_port(other, info["mac_prefix"], info["usb_by_id"])
+        two = ch340 + [{"path": "/dev/ttyUSB1", "by_id": "usb-1a86_USB_Serial-if00-port1"}]
+        with self.assertRaises(device.DeviceError):                                            # 兩個 CH340：要 --port 指明
+            device.pick_port(two, info["mac_prefix"], info["usb_by_id"])
+
+    def test_wait_finds_the_ch340_board_and_still_checks_the_mac(self):
+        info = device.BOARDS["e1002"]
+        ports = [{"path": "/dev/ttyUSB0", "by_id": "usb-1a86_USB_Serial-if00-port0"}]
+        with mock.patch.object(device, "list_ports", return_value=ports), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:09"):
+            got = device.wait_and_enter_download(info, None, info["mac_prefix"], 5, "/tmp/x.log", lambda m: None, poll_s=0)
+        self.assertEqual(got, "/dev/ttyUSB0")
+        with mock.patch.object(device, "list_ports", return_value=ports), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:04"):
+            with self.assertRaises(device.DeviceError):                                        # 另一塊板子的 CH340 也叫這個名字：MAC 不對就不動
+                device.wait_and_enter_download(info, None, info["mac_prefix"], 5, "/tmp/x.log", lambda m: None, poll_s=0)
+
+    def test_a_test_values_build_does_not_need_the_boards_secrets_file(self):
+        """e1002 還沒有 ~/.config/edgeweave/edgeweave-e1002-1.env：--test-values 要用假值檔，不能去找那個檔案（SPEC：不需要板子、不需要 secrets 檔）。"""
+        seen = []
+
+        def fake(test_values, env_path=None):
+            seen.append((test_values, env_path))
+            raise device.DeviceError("stop here")
+
+        with mock.patch.object(device, "load_values", side_effect=fake):
+            for board in device.BOARDS:
+                with self.assertRaises(device.DeviceError):
+                    device.build(board, True)
+        self.assertEqual(seen, [(True, None)] * len(device.BOARDS))
+        seen.clear()
+        with mock.patch.object(device, "load_values", side_effect=fake):
+            with self.assertRaises(device.DeviceError):
+                device.build("e1002", False)
+        self.assertEqual(seen, [(False, device.default_env("e1002"))])                     # 真值建置才讀這塊板子自己的檔
+
+    def test_help_lists_every_board_from_the_table_not_from_a_hard_coded_string(self):
+        names = device.board_names()
+        for k in device.BOARDS:
+            self.assertIn(k, names)
+        self.assertIn("e1002", device.env_help())
+        self.assertIn("edgeweave-e1002-1.env", device.env_help())
+        src = (ROOT / "cli" / "device.py").read_text()
+        self.assertNotIn("epd154g、lcd349", src)
+        self.assertNotIn('help="板子（epd154g）"', src)
+        import io
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit):
+            cli_main.main(["device", "flash", "--help"])
+        self.assertIn("e1002", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 

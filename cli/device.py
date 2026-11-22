@@ -44,7 +44,26 @@ BOARDS = {
         "mac_prefix": "28:84:85",           # 2026-11-18 真機 chip_id 量到（MAC 02:00:5e:00:01:05）
         "env": "edgeweave-touchbar-1.env",
     },
+    "e1002": {
+        "board": "seeed-reterminal-e1002",
+        "project": "firmware/idf/e1002",
+        "chip": "esp32s3",
+        "flash_bytes": 0x2000000,           # 32MB（2026-11-23 esptool flash_id：製造商 0xef、device 0x4019）
+        "mac_prefix": "68:9d:d2",           # 2026-11-23 esptool 唯讀量到（MAC 02:00:5e:00:01:09）
+        "env": "edgeweave-e1002-1.env",
+        # USB 是 CH340（1a86:7523）：/dev/serial/by-id 的名字沒有 MAC（也沒有序號），所以另外用名字認；認到之後 chip_id 的 MAC 前綴還是會再確認一次身分
+        "usb_by_id": "usb-1a86_USB_Serial",
+    },
 }
+
+
+def board_names():
+    """板子清單（--help 與錯誤訊息用）：從 BOARDS 產生，加新板子不用改說明文字。"""
+    return "、".join(BOARDS)
+
+
+def env_help():
+    return "secrets 檔路徑（預設按板子分流：%s）" % "、".join("%s 用 %s" % (k, v.get("env", SECRETS.name)) for k, v in BOARDS.items())
 
 
 class DeviceError(Exception):
@@ -178,7 +197,7 @@ def refresh_sdkconfig(project, out):
 def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
     """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
     key, info = board_info(board)
-    v = load_values(test_values, env_path or default_env(key))
+    v = load_values(test_values, env_path or (None if test_values else default_env(key)))   # --test-values 不需要 secrets 檔（這塊板子還沒有自己的 secrets 檔）
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
         raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
@@ -309,12 +328,15 @@ def list_ports():
 # 就直接進 ROM 下載模式不用按 BOOT／RESET。所以以後燒錄／備份一律走這條路，
 # BOOT＋RESET 只留給變磚救援。燒完用 --after hard_reset 重開機（不斷電已驗證）。
 
-def pick_port(ports, mac_prefix):
-    """從 list_ports() 的結果挑板子：by_id 含 MAC 前綴的優先；完全沒有序號資訊且只有一個埠時用那個。
-    回傳路徑；一個都沒有回傳 None；多個對不上就丟 DeviceError（要 --port 指明）。"""
+def pick_port(ports, mac_prefix, by_id_hint=None):
+    """從 list_ports() 的結果挑板子：by_id 含 MAC 前綴的優先（ESP32-S3 原生 USB 的序號就是 MAC）；
+    橋接晶片的板子（CH340 這類，by_id 沒有 MAC）用 by_id_hint（by_id 名稱開頭）認，認到之後身分仍由 chip_id 的 MAC 前綴確認；
+    完全沒有序號資訊且只有一個埠時用那個。回傳路徑；一個都沒有回傳 None；多個對不上就丟 DeviceError（要 --port 指明）。"""
     norm = mac_prefix.lower().replace(":", "")
     matched = [p["path"] for p in ports
                if norm in (p.get("by_id") or "").lower().replace(":", "")]
+    if not matched and by_id_hint:
+        matched = [p["path"] for p in ports if (p.get("by_id") or "").lower().startswith(by_id_hint.lower())]
     if len(matched) == 1:
         return matched[0]
     if matched:
@@ -351,7 +373,7 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
             if want in present:
                 cand = want
         else:
-            cand = pick_port(ports, mac_prefix)
+            cand = pick_port(ports, mac_prefix, info.get("usb_by_id"))
         if cand is not None and cand not in tried:
             say("看到序列埠 %s，試著連進下載模式…" % cand)
             mac = read_mac_via_esptool(info, cand, log_path)
@@ -597,7 +619,7 @@ def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
                 port = port_arg
         else:
             try:
-                port = pick_port(ports, info["mac_prefix"])
+                port = pick_port(ports, info["mac_prefix"], info.get("usb_by_id"))
             except DeviceError:
                 if time.monotonic() >= deadline:
                     raise
@@ -918,12 +940,12 @@ def add_parser(sub):
         q.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
         return q
     q = mk("build", "建置韌體（ESP-IDF）")
-    q.add_argument("board", help="板子（epd154g）")
+    q.add_argument("board", help="板子（%s）" % board_names())
     q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
-    q.add_argument("--env", default=None, help="secrets 檔路徑（預設按板子分流：lcd349 用 edgeweave-touchbar-1.env，其餘用 edgeweave.env）")
+    q.add_argument("--env", default=None, help=env_help())
     q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
     q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
-    q.add_argument("board", help="板子（epd154g）")
+    q.add_argument("board", help="板子（%s）" % board_names())
     q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
     q.add_argument("--wait", type=int, default=90, help="等序列埠與上線最多幾秒")
     q.add_argument("--hold", type=int, default=120, help="喚醒後請節點多醒著幾秒（0＝不 hold）")
@@ -932,7 +954,7 @@ def add_parser(sub):
     os_ = q.add_subparsers(dest="ota_cmd", required=True)
     qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
-    qq.add_argument("--board", default="epd154g", help="映像是哪種板子的（epd154g、lcd349）：Hub 只推給同一種板子的節點，映像的專案名也要相符")
+    qq.add_argument("--board", default="epd154g", help="映像是哪種板子的（%s）：Hub 只推給同一種板子的節點，映像的專案名也要相符" % board_names())
     qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
     qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
     qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
@@ -965,7 +987,7 @@ def add_parser(sub):
     for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
                     ("restore", "用備份還原")):
         q = mk(name, h)
-        q.add_argument("board", help="板子（epd154g）")
+        q.add_argument("board", help="板子（%s）" % board_names())
         q.add_argument("--port", default=None, help="序列埠（可省略：自動等板子醒來出現再挑）")
         q.add_argument("--wait", type=int, default=1800, help="等板子醒來出現序列埠最多幾秒（深睡約 15–30 分鐘醒一次；0＝不等）")
         q.add_argument("--execute", action="store_true", help="真的執行；不加只印計畫")
