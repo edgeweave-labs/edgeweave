@@ -27,6 +27,8 @@ from hub import deployplan as P
 from hub import deploysrc as SRC
 from hub import ids, simcheck
 from hub.apphost import RT_PATH, AppError, AppHost, load_app
+from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
+from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
 from hub.hub import Endpoint
 from link import message as M
@@ -39,7 +41,7 @@ DEFAULT_WAIT = 15.0
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
-READ_ONLY = {"nodes", "versions", "check", "status", "evidence"}
+READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get"}
 
 
 def _clean(v):
@@ -56,10 +58,13 @@ class _Caller(Endpoint):
         self.hub = hub
         self.futs = {}
         self._seq = 0
+        self.on_data = None            # 訂閱來的數據點（螢幕排程借用的換頁鍵）：on_data(source_id, topic, payload)
 
     def send_deliver(self, did, source_id, topic, payload):
         self.hub.ack(self, did)
         if topic != self.hub.T["rpc_reply"]:
+            if self.on_data is not None:
+                self.on_data(source_id, topic, payload)
             return
         try:
             rep = cbor.loads(payload)
@@ -109,8 +114,9 @@ class Run:
 class Deployer:
     def __init__(self, hub, state_dir=None, repo=ROOT, clock=time.time, rt_path=RT_PATH, virtual_clock=False,
                  fault_threshold=FAULT_THRESHOLD, keep_versions=KEEP_VERSIONS, hold_seconds=HOLD_SECONDS, sim_check=True,
-                 sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600):
-        """sim_check＝False 只給不在乎模擬檢查的單元測試用（結果會寫明「略過」）。virtual_clock 是測試用：app 用虛擬時鐘。"""
+                 sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None):
+        """sim_check＝False 只給不在乎模擬檢查的單元測試用（結果會寫明「略過」）。virtual_clock 是測試用：app 用虛擬時鐘。
+        tz_offset_minutes：螢幕排程的本地時間偏移（分鐘；預設用這台機器的本地時間，測試給固定值）。"""
         self.hub = hub
         self.state = state_dir if isinstance(state_dir, StateDir) else StateDir(state_dir)
         self.repo, self.clock, self.rt_path, self.virtual_clock = Path(repo), clock, Path(rt_path), virtual_clock
@@ -125,6 +131,7 @@ class Deployer:
         self._specs = {}
         self._tasks = set()
         self._started = False
+        self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
 
     # ================================================================ 啟動／結束
 
@@ -135,6 +142,7 @@ class Deployer:
         self.hub.trace.listeners.append(self._on_trace)
         self.hub.listeners.append(self._on_directory)
         self._started = True
+        self.sched.start()
         self._on_directory()
         for app, rec in sorted(self.data["deployments"].items()):
             if rec["state"] == "active":
@@ -144,6 +152,7 @@ class Deployer:
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
         self._started = False
+        self.sched.stop()
         if self._on_trace in self.hub.trace.listeners:
             self.hub.trace.listeners.remove(self._on_trace)
         if self._on_directory in self.hub.listeners:
@@ -215,6 +224,7 @@ class Deployer:
                     self._boot_changed(n["name"])
             if changed:
                 self.save()
+            self.sched.on_directory()
             for run in list(self.runs.values()):
                 self._kick(run)
         except Exception as e:  # noqa: BLE001  這是 Hub 的回呼，不能讓它丟例外
@@ -491,7 +501,9 @@ class Deployer:
             except (AppError, KeyError, OSError):
                 continue
             for node, cap, _ in P.claims(pl):
-                out.setdefault((node, cap), app)
+                skip, name = self.sched.claim_name(node, cap, app, exclude)       # 同一個螢幕排程的頁面互相不算衝突
+                if not skip:
+                    out.setdefault((node, cap), name)
         return out
 
     def _node_view(self, name, caps, fit=None, claims=None):
@@ -616,6 +628,8 @@ class Deployer:
             if owner:
                 out["conflicts"].append({"node": node, "cap": cap, "kind": kind, "label": P.label(kind), "used_by": owner,
                                          "text": "%s 的%s現在是 %s 在用" % (node, P.label(kind), owner)})
+                if owner.startswith(SCHEDULE_PREFIX):
+                    out["conflicts"][-1]["schedule"] = owner[len(SCHEDULE_PREFIX):]
         # ---- 權限
         uses = P.perms_used(spec)
         approved = list((rec or {}).get("approved_permissions", []))
@@ -706,49 +720,56 @@ class Deployer:
 
     async def _deploy(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
         async with self._mut:
-            rec = self.data["deployments"].get(app)
-            if nodes is None:
-                nodes = list(rec["targets"]) if rec else []
-            nodes = list(dict.fromkeys(nodes))
-            c = await self._check_core(app, version, nodes, rec, settings, recheck, sim=(action == "deploy"),
-                                       why_sim_skipped="回到上一版不重跑模擬檢查（這一版上線時已經檢查過）")
-            pub = {k: v for k, v in c.items() if k != "_hard"}
-            if c["_hard"]:
-                return self._fail(c.get("code", "blocked"), c["message"], c["reasons"], check=pub)
-            if c["conflicts"] and not replace:
-                return self._fail("conflict", self._check_message(c), [x["text"] for x in c["conflicts"]],
-                                  conflicts=c["conflicts"], check=pub)
-            missing_confirm = [p for p in c["needs_confirm"] if p not in (confirm or [])]
-            if missing_confirm:
-                return self._fail("needs_confirm", self._check_message({**c, "needs_confirm": missing_confirm}),
-                                  needs_confirm=missing_confirm, check=pub)
-            sha, spec = c["version"], self._spec(app, c["version"])
-            # ---- 放行：開始換
-            for conflict_app in sorted({x["used_by"] for x in c["conflicts"]}):
-                await self._displace(conflict_app, {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app}, app)
-            old = self.runs.pop(app, None)
-            if old is not None:
-                await self._halt(old)
-            now = self.clock()
-            if rec is None:
-                rec = {"app": app, "targets": [], "approved_permissions": [], "settings": {}, "history": []}
-                self.data["deployments"][app] = rec
-            overrides = c["settings"]["overrides"]
-            rec.update(version=sha, short=sha[:8], subject=c["subject"], targets=nodes, state="active", fault=None,
-                       deployed_at=now, permissions=c["permissions"]["uses"], settings=overrides, evidence={}, last_update={},
-                       summary=spec["summary"], sim_check={k: c["sim_check"].get(k) for k in ("state", "ok", "at", "key", "boards", "pictures", "seconds")})
-            rec["approved_permissions"] = [p for p in self.c["permissions"] if p in set(rec["approved_permissions"]) | set(c["permissions"]["uses"])]
-            rec["history"].insert(0, {"version": sha, "short": sha[:8], "subject": c["subject"], "at": now, "action": action, "targets": nodes})
-            del rec["history"][HISTORY_MAX:]
-            self._prune(app, rec)
-            self.save()
-            self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
-            run = await self._launch(app)
-            if wait and wait > 0:
-                await self._wait_pictures(run, wait)
-            what = "回到" if action == "rollback" else "已上線"
-            return {"ok": True, "message": "%s %s 的版本 %s（%s）" % (what, app, sha[:8], c["subject"] or "無說明"),
-                    "reasons": [], "conflicts": [], "needs_confirm": [], "check": pub, "deployment": self._describe(app)}
+            return await self._deploy_locked(app, version, nodes, replace, confirm, settings, recheck, wait, action)
+
+    async def _deploy_locked(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
+        """上線的本體（呼叫端已經拿著 _mut；螢幕排程一次上好幾頁時也走這裡）。"""
+        rec = self.data["deployments"].get(app)
+        if nodes is None:
+            nodes = list(rec["targets"]) if rec else []
+        nodes = list(dict.fromkeys(nodes))
+        c = await self._check_core(app, version, nodes, rec, settings, recheck, sim=(action == "deploy"),
+                                   why_sim_skipped="回到上一版不重跑模擬檢查（這一版上線時已經檢查過）")
+        pub = {k: v for k, v in c.items() if k != "_hard"}
+        if c["_hard"]:
+            return self._fail(c.get("code", "blocked"), c["message"], c["reasons"], check=pub)
+        if c["conflicts"] and not replace:
+            return self._fail("conflict", self._check_message(c), [x["text"] for x in c["conflicts"]],
+                              conflicts=c["conflicts"], check=pub)
+        missing_confirm = [p for p in c["needs_confirm"] if p not in (confirm or [])]
+        if missing_confirm:
+            return self._fail("needs_confirm", self._check_message({**c, "needs_confirm": missing_confirm}),
+                              needs_confirm=missing_confirm, check=pub)
+        sha, spec = c["version"], self._spec(app, c["version"])
+        # ---- 放行：開始換
+        for conflict_app in sorted({x["used_by"] for x in c["conflicts"]}):
+            if conflict_app.startswith(SCHEDULE_PREFIX):           # 佔著的是螢幕排程：整個排程拆掉（裡面的頁面撤下）
+                await self.sched.drop(conflict_app[len(SCHEDULE_PREFIX):], by=app)
+                continue
+            await self._displace(conflict_app, {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app}, app)
+        old = self.runs.pop(app, None)
+        if old is not None:
+            await self._halt(old)
+        now = self.clock()
+        if rec is None:
+            rec = {"app": app, "targets": [], "approved_permissions": [], "settings": {}, "history": []}
+            self.data["deployments"][app] = rec
+        overrides = c["settings"]["overrides"]
+        rec.update(version=sha, short=sha[:8], subject=c["subject"], targets=nodes, state="active", fault=None,
+                   deployed_at=now, permissions=c["permissions"]["uses"], settings=overrides, evidence={}, last_update={},
+                   summary=spec["summary"], sim_check={k: c["sim_check"].get(k) for k in ("state", "ok", "at", "key", "boards", "pictures", "seconds")})
+        rec["approved_permissions"] = [p for p in self.c["permissions"] if p in set(rec["approved_permissions"]) | set(c["permissions"]["uses"])]
+        rec["history"].insert(0, {"version": sha, "short": sha[:8], "subject": c["subject"], "at": now, "action": action, "targets": nodes})
+        del rec["history"][HISTORY_MAX:]
+        self._prune(app, rec)
+        self.save()
+        self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
+        run = await self._launch(app)
+        if wait and wait > 0:
+            await self._wait_pictures(run, wait)
+        what = "回到" if action == "rollback" else "已上線"
+        return {"ok": True, "message": "%s %s 的版本 %s（%s）" % (what, app, sha[:8], c["subject"] or "無說明"),
+                "reasons": [], "conflicts": [], "needs_confirm": [], "check": pub, "deployment": self._describe(app)}
 
     async def _displace(self, app, nodes, by):
         """被別的小專案取代：這些裝置從它的上線清單拿掉；清單空了就停掉它。"""
@@ -911,6 +932,15 @@ class Deployer:
             return {"ok": True, "message": "已更新 %s 的設定（沒有產生新版本）" % app, "reasons": [], "conflicts": [],
                     "needs_confirm": [], "deployment": self._describe(app)}
 
+    async def m_schedule_get(self, a):
+        return await self.sched.m_schedule_get(a)
+
+    async def m_schedule_set(self, a):
+        return await self.sched.m_schedule_set(a)
+
+    async def m_schedule_clear(self, a):
+        return await self.sched.m_schedule_clear(a)
+
     async def m_register_node(self, a):
         name, kind = a["node"], a["kind"]
         if kind not in NODE_KINDS:
@@ -1012,7 +1042,8 @@ class Deployer:
                "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
                             "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
-               "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None)}
+               "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
+               "schedules": self.sched.keys_for_app(app)}
         if rec.get("fault"):
             out["fault"] = rec["fault"]
         return _clean(out)

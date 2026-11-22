@@ -144,6 +144,8 @@ class Hub:
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
         self.night_wash = night_wash
+        self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
+        self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.T = self.c["topics"]
 
@@ -588,6 +590,23 @@ class Hub:
         cat = self.c["capabilities"][decl["kind"]]["permission"]
         if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
             return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
+        gated = self._gate_rpc(ep, rec, decl, req["method"], args)
+        if gated is not None and "reply" in gated:
+            self.trace.emit("rpc_request", status="held", **base)
+            self._send_reply(ep.node_id, req["id"], self.hub_id, True, gated["reply"])
+            return M.ACK_ACCEPTED
+        if gated is not None:
+            cap_id, method, args = gated["forward"]
+            if (cap_id, method) != (req["cap"], req["method"]):
+                decl = next((d for d in rec.caps if d["id"] == cap_id), None)
+                if decl is None or method not in decl["methods"]:
+                    return fail("no_such_method: 檢查點改送的 %s.%s 節點沒宣告" % (cap_id, method))
+                try:
+                    args = self.ck.fields(self.c["capabilities"][decl["kind"]]["methods"][method]["args"], args, "args")
+                except ValueError as e:
+                    return fail("bad_args: %s" % e)
+                req = {**req, "cap": cap_id, "method": method}
+                base = {**base, "cap": cap_id, "method": method}
         args, wash = self._night_wash(rec, decl, req["method"], args)
         self._rpc_seq += 1
         hid = self._rpc_seq
@@ -612,6 +631,19 @@ class Hub:
         if want not in (None, "auto") or not nw.due(rec.name):
             return args, None
         return dict(args, refresh="full"), rec.name
+
+    def _gate_rpc(self, ep, rec, decl, method, args):
+        """跑 rpc_gates（第一個有意見的算數）。檢查點壞掉不能讓請求消失：記一筆 trace，照常送。"""
+        for g in self.rpc_gates:
+            try:
+                out = g(ep, rec, decl, method, args)
+            except Exception as e:  # noqa: BLE001
+                self.trace.emit("rpc_gate_error", caller=ep.name, target=rec.name, cap=decl["id"], method=method,
+                                msg="%s: %s" % (type(e).__name__, e))
+                continue
+            if out is not None:
+                return out
+        return None
 
     def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:

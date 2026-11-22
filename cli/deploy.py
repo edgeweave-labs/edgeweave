@@ -11,6 +11,8 @@
   weave deploy versions <app>                        可上線的版本與最近上線過的版本
   weave deploy set <app> 鍵=值… [--reset 鍵]         覆寫設定值（不產生新版本）
   weave deploy node-kind <節點> <fw-host|device|unknown>   登記節點種類（模擬節點自動認出）
+  weave deploy schedule <節點>/<能力> [--slot HH:MM-HH:MM=頁面,頁面]… [--prev-key 鍵 --next-key 鍵] [--replace] [--confirm 權限]
+                                  螢幕排程：依時段換 app，兩頁以上的時段用兩顆鍵換頁（沒給 --slot＝看現況；--clear [--keep app]＝回到單一 app）
 
 連線資訊在正式場的狀態目錄（<state>/hub.json，--state-dir 或環境變數 EDGEWEAVE_STATE_DIR；預設 ~/.local/state/edgeweave）。
 輸出預設是白話摘要，--json 給 agent；完整輸出在 out/logs/。
@@ -25,15 +27,15 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "up"}
+SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
 STATE_LABEL = {"running": "線上運作", "applying": "啟動中（等第一張畫面）", "waiting_wake": "等它醒來換上", "faulted": "故障（已停掉）",
                "stopped": "已停止", "offline": "離線", "sleeping": "睡眠中"}
 LINK_LABEL = {"online": "在線", "sleeping": "睡眠中", "overdue": "超過預期時間還沒醒", "lost": "失聯", "offline": "離線"}
 
 
 def add_parser(sub):
-    p = sub.add_parser("deploy", help="小專案上線到正式場：上線、check、status、rollback、stop、retry、nodes、versions、set、node-kind")
-    p.add_argument("words", nargs="*", help="<app>，或 check／status／rollback／stop／retry／nodes／versions／set／node-kind 加參數")
+    p = sub.add_parser("deploy", help="小專案上線到正式場：上線、check、status、rollback、stop、retry、nodes、versions、set、node-kind、schedule")
+    p.add_argument("words", nargs="*", help="<app>，或 check／status／rollback／stop／retry／nodes／versions／set／node-kind／schedule 加參數")
     p.add_argument("--to", action="append", default=None, metavar="節點", help="要上線的裝置（可重複；完整清單）")
     p.add_argument("--version", default=None, metavar="commit", help="版本（git commit；預設是最近動過 apps/<app>/ 的那個）")
     p.add_argument("--replace", action="store_true", help="允許取代正在用同一個能力的別的小專案")
@@ -44,6 +46,11 @@ def add_parser(sub):
     p.add_argument("--no-sim", action="store_true", help="check：不跑模擬檢查")
     p.add_argument("--wait", type=float, default=None, metavar="秒", help="最多等幾秒讓在線的裝置畫出第一張畫面並讀回（預設 15；0＝不等）")
     p.add_argument("--readback", action="store_true", help="status：即時讀回在線螢幕的畫面")
+    p.add_argument("--slot", action="append", default=None, metavar="HH:MM-HH:MM=頁面,頁面", help="schedule：一個時段和它的頁面（可重複；本地時間、終點不含、可跨午夜、合起來要蓋滿 24 小時）")
+    p.add_argument("--prev-key", default=None, metavar="鍵", help="schedule：上一頁的鍵（input.button 的能力 id；預設是板子宣告的 LEFT）")
+    p.add_argument("--next-key", default=None, metavar="鍵", help="schedule：下一頁的鍵（預設是板子宣告的 RIGHT）")
+    p.add_argument("--clear", action="store_true", help="schedule：清除排程，回到單一 app")
+    p.add_argument("--keep", default=None, metavar="app", help="schedule --clear：留下哪個 app（預設是現在螢幕上那一頁）")
     p.add_argument("--limit", type=int, default=None, help="versions：列幾個")
     p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄")
 
@@ -198,6 +205,29 @@ def lines_deployment(d, now):
     return out
 
 
+def lines_schedule(v):
+    """一個螢幕排程的白話現況。"""
+    now = v["now"]
+    out = ["● %s　現在 %s　時段 %s-%s" % (v["key"], now["time"], v["slots"][now["slot"]]["start"], v["slots"][now["slot"]]["end"])]
+    for sl in v["slots"]:
+        out.append("  %s-%s　%s%s" % (sl["start"], sl["end"], " → ".join(sl["pages"]), "　← 現在" if sl["current"] else ""))
+    page = now["page"]
+    out.append("  這個時段現在顯示：%s%s" % (page or "（頁面都沒在線上）",
+                                      "（第 %d 頁／共 %d 頁）" % (now["index"] + 1, now["pages"]) if now["pages"] > 1 else ""))
+    if v["on_screen"] and v["on_screen"] != page:
+        out.append("  螢幕上現在畫的是 %s 的畫面（等它醒來或下一次更新換成 %s）" % (v["on_screen"], page or "—"))
+    if now["keys_lent"]:
+        out.append("  換頁鍵：%s 上一頁、%s 下一頁（平台借走，不會送給頁面 app）" % (v["keys"]["prev"], v["keys"]["next"]))
+    else:
+        out.append("  這個時段只有一頁：不借鍵")
+    if v["to_boundary_seconds"] is not None:
+        out.append("  離下一個時段交界 %s；會睡的節點下次醒來時間不會超過交界" % _in(v["to_boundary_seconds"]))
+    off = [p["app"] for p in v["pages"] if not p["live"]]
+    if off:
+        out.append("  沒在線上的頁面：%s（換頁會跳過）" % "、".join(off))
+    return out
+
+
 def lines_check(c):
     out = [c["message"]]
     if c.get("version"):
@@ -289,8 +319,54 @@ def _confirm(a):
     return out
 
 
+async def _schedule(a, rest, rep):
+    from hub import schedule as S
+    target = _need(rest, "螢幕（<節點>/<能力>，例如 e1002-1/screen）")
+    node, _, cap = target.partition("/")
+    cap = cap or "screen"
+    if a.clear:
+        r = await rpc(a, "schedule_clear", {"node": node, "cap": cap, **({"keep": a.keep} if a.keep else {})})
+        return _show_reply(rep, r, time.time())
+    if not a.slot:
+        r = await rpc(a, "schedule_get", {"node": node, "cap": cap})
+        if not r["schedules"]:
+            rep.say("%s/%s 沒有排程（單一 app）。設定：weave deploy schedule %s/%s --slot 07:00-22:00=app1,app2 --slot 22:00-07:00=app3" % (node, cap, node, cap))
+        for v in r["schedules"]:
+            for l in lines_schedule(v):
+                rep.say(l)
+        rep.data.update(r)
+        return rep.finish()
+    args = {"node": node, "cap": cap, "slots": [S.parse_slot_spec(x) for x in a.slot]}
+    if a.prev_key:
+        args["prev_key"] = a.prev_key
+    if a.next_key:
+        args["next_key"] = a.next_key
+    if a.replace:
+        args["replace"] = True
+    if a.confirm:
+        args["confirm"] = _confirm(a)
+    r = await rpc(a, "schedule_set", args)
+    rep.say(r["message"])
+    if not r["ok"]:
+        for x in r.get("reasons", []):
+            if x != r["message"] and not r["message"].endswith(x):
+                rep.say("  " + x)
+        if r.get("code") == "conflict":
+            rep.say("  要換掉的話加 --replace。")
+        if r.get("code") == "needs_confirm":
+            rep.say("  同意的話加 --confirm %s。" % ",".join(r["needs_confirm"]))
+    if r.get("schedule"):
+        for l in lines_schedule(r["schedule"]):
+            rep.say(l)
+    rep.ok = r["ok"]
+    rep.data.update(r)
+    return rep.finish()
+
+
 async def _dispatch(a, sub, rest, rep):
     now = time.time()
+    if sub == "schedule":
+        return await _schedule(a, rest, rep)
     if sub in ("up", "check"):
         app = _need(rest, "小專案名稱")
         args = {"app": app}

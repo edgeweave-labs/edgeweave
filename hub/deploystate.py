@@ -34,7 +34,7 @@ def default_state_dir():
 
 
 def empty_state():
-    return {"schema": SCHEMA, "deployments": {}, "nodes": {}, "seq": 0}
+    return {"schema": SCHEMA, "deployments": {}, "nodes": {}, "seq": 0, "schedules": {}}
 
 
 class StateDir:

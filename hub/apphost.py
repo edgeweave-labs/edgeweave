@@ -399,6 +399,8 @@ class AppHost:
 
     def on_deliver(self, ep, did, source_id, topic, payload):
         self.hub.ack(ep, did)          # app 端點自己收下，不需要重送
+        if topic != self.T["rpc_reply"] and self._filtered(ep, source_id, topic):
+            return                     # 被平台擋下的數據（螢幕排程借走的換頁鍵、不是目前這頁的鍵）：這個 app 看不到
         try:
             if topic == self.T["rpc_reply"]:
                 rep = cbor.loads(payload)
@@ -418,6 +420,15 @@ class AppHost:
         except Exception as e:  # noqa: BLE001
             self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub",
                                 msg="轉交 Hub 訊息失敗：%s" % e)
+
+    def _filtered(self, ep, source_id, topic):
+        for f in self.hub.deliver_filters:
+            try:
+                if f(ep, source_id, topic):
+                    return True
+            except Exception as e:  # noqa: BLE001  過濾器壞掉不能讓 app 收不到東西
+                self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub", msg="過濾器出錯：%s" % e)
+        return False
 
     def _on_directory_change(self):
         for handle, cap in self.handles.items():

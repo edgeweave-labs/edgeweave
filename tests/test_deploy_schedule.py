@@ -1,0 +1,456 @@
+"""螢幕排程（SPEC-SCREEN-SCHEDULE §1）的端到端：真的 Hub、真的 weave-rt（虛擬時鐘）、E1002 的板子描述（模擬節點）。
+
+頁面 app 是測試自己寫的小專案（每頁畫自己的名字加一個流水號，並把收到的鍵寫在畫面上）；
+Deployer 的牆上時間用假的（FakeWall，UTC 偏移 0，起點 08:00），所以「白天／晚上」由測試決定。
+驗：時段蓋不滿／重疊被拒、換頁鍵借走不送給 app、非目前頁的 show 被擋、醒來時選對頁、next_wake 夾在交界、
+Hub 重啟後頁碼還在、單頁單時段跟舊行為一樣。
+"""
+import asyncio
+import json
+import unittest
+
+from tests.support import build
+from tests.support_deploy import HOST, TOKEN, FakeWall, ProdEnv  # noqa: F401
+
+BOARD = "seeed-reterminal-e1002"          # key0＝GREEN、key1＝RIGHT、key2＝LEFT；能力 id 是 screen／sleep
+DAY, NIGHT = "07:00-22:00", "22:00-07:00"
+
+
+def run(coro):
+    return asyncio.run(asyncio.wait_for(coro, 150))
+
+
+def toml(app):
+    return ('id = "%s"\nsummary = "排程測試用的頁面"\n[needs.s]\nkind = "display.scene"\ncount = "all"\n'
+            '[needs.b]\nkind = "input.button"\ncount = "all"\noptional = true\n'
+            '[needs.z]\nkind = "node.sleep"\ncount = "all"\noptional = true\n' % app)
+
+
+# 計時器驅動（不會深睡的螢幕）：開機畫一張，每 60 虛擬秒再畫一張；鍵事件寫在畫面上（看得出哪個 app 收到哪顆鍵）
+TIMER_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local buttons = weave.need("b") or {}
+local n, last, keys = 0, "-", 0
+local function draw()
+  n = n + 1
+  for _, s in ipairs(screens) do
+    s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "%(word)s #" .. n .. " key=" .. last .. " x" .. keys, tier = "small", color = "black" } } }, %(wake)d)
+  end
+end
+draw()
+for _, b in ipairs(buttons) do
+  b:on("event", function(ev)
+    last = tostring(b.spec.label) .. ":" .. tostring(ev)
+    keys = keys + 1
+    draw()
+  end)
+end
+weave.every(60, draw)
+'''
+
+# 會深睡的螢幕：醒了才畫（和 home-panel 一樣）；hint_after_first＝第一次畫過之後，內容沒變只回 hint
+WOKE_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local sleeps = weave.need("z") or {}
+local drawn = false
+for _, c in ipairs(sleeps) do
+  c:on("woke", function()
+    if %(hint_only)s and drawn then
+      c:hint(%(wake)d)
+      return
+    end
+    drawn = true
+    for _, s in ipairs(screens) do
+      s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "%(word)s", tier = "small", color = "black" } } }, %(wake)d)
+    end
+  end)
+end
+'''
+
+
+def shows(env, node="e1"):
+    """對節點下過的 show（送到節點的）：[(caller, 畫面文字, next_wake_seconds)]。"""
+    out = []
+    for e in env.events("rpc_request", method="show", target=node, status="forwarded"):
+        els = e["args"]["scene"]["elements"]
+        out.append((e["caller"], " ".join(x["text"] for x in els if x.get("kind") == "text"), e["args"].get("next_wake_seconds")))
+    return out
+
+
+def keys_seen(text):
+    """頁面畫面上寫的「收到幾個鍵事件」（x 後面的數字；一次按鍵會有好幾個事件：down、up、click）。"""
+    return int(text.rsplit(" x", 1)[1])
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        build("build/weave-rt")
+        build("build/libweave_scene.so")
+
+    @staticmethod
+    def pages(env, wake=1800, **words):
+        """寫進暫存 repo：words＝{app: 畫面上的字}。以 'woke:' 開頭的字＝會深睡的版本；'hint:' 開頭＝畫過一次之後只回 hint。"""
+        for app, word in words.items():
+            if word.startswith(("woke:", "hint:")):
+                kind, _, word = word.partition(":")
+                lua = WOKE_LUA % {"word": word, "wake": wake, "hint_only": "true" if kind == "hint" else "false"}
+            else:
+                lua = TIMER_LUA % {"word": word, "wake": wake}
+            env.repo.commit(app, "%s 頁面" % app, toml=toml(app), lua=lua)
+
+    @staticmethod
+    def slots(day_pages, night_pages=("pn",)):
+        return [{"start": "07:00", "end": "22:00", "pages": list(day_pages)}, {"start": "22:00", "end": "07:00", "pages": list(night_pages)}]
+
+    async def set_schedule(self, env, slots, node="e1", **kw):
+        r = await env.call("schedule_set", node=node, cap="screen", slots=slots, **kw)
+        await env.settle()
+        return r
+
+
+def env_of(**kw):
+    return ProdEnv(wall=FakeWall(), tz_offset_minutes=0, schedule_kw={"wake_replay_delay": 0.2}, **kw)
+
+
+class RejectTests(Base):
+    def test_gaps_and_overlaps_are_refused_with_the_minutes_named(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pn="PN")
+                await env.add_node("e1", BOARD)
+                gap = await self.set_schedule(env, [{"start": "07:00", "end": "21:00", "pages": ["pa"]},
+                                                    {"start": "22:00", "end": "07:00", "pages": ["pn"]}])
+                self.assertFalse(gap["ok"])
+                self.assertEqual(gap["code"], "bad_schedule")
+                self.assertIn("21:00-22:00", " ".join(gap["reasons"]))
+                over = await self.set_schedule(env, [{"start": "07:00", "end": "23:00", "pages": ["pa"]},
+                                                     {"start": "22:00", "end": "07:00", "pages": ["pn"]}])
+                self.assertEqual(over["code"], "bad_schedule")
+                self.assertIn("22:00-23:00", " ".join(over["reasons"]))
+                self.assertEqual(env.deployer.data["schedules"], {})              # 拒絕＝什麼都沒改
+                self.assertEqual(env.deployer.data["deployments"], {})            # 頁面也沒被偷偷上線
+        run(go())
+
+    def test_unknown_screen_and_missing_keys_are_refused(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN")
+                await env.add_node("e1", BOARD)
+                await env.add_node("plain", "sim-mono-128x64")
+                bad = await env.call("schedule_set", node="nope", cap="screen", slots=self.slots(["pa"]))
+                self.assertEqual(bad["code"], "bad_target")
+                # 這塊板子沒有 LEFT／RIGHT 的鍵，又有兩頁的時段：要明說缺什麼，不亂借
+                nokeys = await env.call("schedule_set", node="plain", cap="screen", slots=self.slots(["pa", "pb"]))
+                self.assertFalse(nokeys["ok"], nokeys)
+                self.assertEqual(nokeys["code"], "bad_keys")
+                self.assertEqual(env.deployer.data["schedules"], {})
+        run(go())
+
+    def test_a_page_that_cannot_go_online_rolls_the_whole_schedule_back(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pn="PN")
+                await env.add_node("e1", BOARD)
+                r = await self.set_schedule(env, self.slots(["pa", "missing-app"]))
+                self.assertFalse(r["ok"])
+                self.assertIn("missing-app", r["message"])
+                self.assertEqual(env.deployer.data["schedules"], {})
+        run(go())
+
+
+class TwoPagesTests(Base):
+    async def day(self, env):
+        self.pages(env, pa="PA", pb="PB", pn="PN")
+        await env.add_node("e1", BOARD)
+        r = await self.set_schedule(env, self.slots(["pa", "pb"]))
+        self.assertTrue(r["ok"], r)
+        await env.tick(0)
+        return r
+
+    def test_only_the_current_page_draws_the_other_is_held_and_not_an_error(self):
+        async def go():
+            async with env_of() as env:
+                r = await self.day(env)
+                self.assertEqual(set(r["deployed"]), {"pa", "pb", "pn"})
+                await env.tick(60)
+                callers = {c for c, _, _ in shows(env)}
+                self.assertEqual(callers, {"app:pa"}, shows(env))                  # 送到節點的畫面只有目前這頁畫的
+                held = env.events("schedule_held")
+                self.assertTrue(any(e["app"] == "pb" for e in held), held)         # 第二頁照常畫，是平台擋下來的
+                self.assertFalse(any(e["app"] == "pa" for e in held))
+                for app in ("pa", "pb", "pn"):
+                    st = await env.status(app)
+                    self.assertEqual(st["state"], "running", (app, st["headline"]))
+                    self.assertIsNone(st.get("fault"))
+                self.assertEqual(env.events("app_error"), [])
+        run(go())
+
+    def test_borrowed_keys_turn_the_page_and_are_not_sent_to_the_apps(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                e1 = env.nodes["e1"]
+                await e1.inject("key1", "click")                                   # RIGHT＝下一頁
+                await env.settle()
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})
+                last = shows(env)[-1]
+                self.assertEqual(last[0], "hub-deploy")                           # 平台用 pb 記住的最後一張重畫
+                self.assertTrue(last[1].startswith("PB #"), last)
+                await env.tick(60)                                                # 之後 pb 自己畫的才通過
+                self.assertEqual(shows(env)[-1][0], "app:pb")
+                await e1.inject("key2", "click")                                   # LEFT＝上一頁
+                await env.settle()
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 0})
+                self.assertTrue(shows(env)[-1][1].startswith("PA #"))
+                await e1.inject("key2", "click")                                   # 頭尾相接：往前一頁回到最後一頁
+                await env.settle()
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})
+                # 兩個 app 都沒有收到被借走的鍵（有收到的話畫面上會寫 key=RIGHT:click／LEFT:click）
+                await env.tick(60)
+                for _, text, _ in shows(env):
+                    self.assertNotIn("RIGHT", text)
+                    self.assertNotIn("LEFT", text)
+        run(go())
+
+    def test_other_keys_go_to_the_current_page_only(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                e1 = env.nodes["e1"]
+                await e1.inject("key0", "click")                                   # GREEN：沒被借走，給目前這頁（pa）
+                await env.settle()
+                self.assertIn("key=GREEN:click", shows(env)[-1][1])
+                self.assertTrue(shows(env)[-1][1].startswith("PA"))
+                pa_seen = keys_seen(shows(env)[-1][1])
+                self.assertGreaterEqual(pa_seen, 1)
+                await e1.inject("key1", "click")
+                await env.settle()
+                await e1.inject("key0", "click")                                   # 換到 pb 之後，綠鍵給 pb
+                await env.settle()
+                self.assertTrue(shows(env)[-1][1].startswith("PB"), shows(env)[-1])
+                self.assertIn("key=GREEN:click", shows(env)[-1][1])               # pb 收到了
+                await env.tick(60)
+                self.assertEqual(keys_seen([t for c, t, _ in shows(env) if c == "app:pa"][-1]), pa_seen)   # pa 換頁之後沒再收到
+        run(go())
+
+    def test_a_single_page_slot_borrows_no_keys(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pn="PN")
+                await env.add_node("e1", BOARD)
+                r = await self.set_schedule(env, self.slots(["pa"]))
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["schedule"]["keys"], {})
+                self.assertFalse(r["schedule"]["now"]["keys_lent"])
+                await env.nodes["e1"].inject("key1", "click")                      # 一頁：鍵照舊給 app
+                await env.settle()
+                self.assertIn("key=RIGHT:click", shows(env)[-1][1])
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 0})
+        run(go())
+
+    def test_the_default_keys_follow_the_boards_left_and_right_and_can_be_overridden(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["keys"], {"prev": "key2", "next": "key1"})
+                r = await self.set_schedule(env, self.slots(["pa", "pb"]), prev_key="key0", next_key="key1")
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["schedule"]["keys"], {"prev": "key0", "next": "key1"})
+        run(go())
+
+    def test_slot_change_swaps_the_page_and_redraws_from_memory_then_comes_back(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                await env.tick(60)
+                self.assertTrue(shows(env)[-1][1].startswith("PA"))
+                env.wall.advance(14 * 3600)                                        # 22:00
+                env.deployer.sched.tick()
+                await env.settle()
+                self.assertEqual(shows(env)[-1][0], "hub-deploy")
+                self.assertTrue(shows(env)[-1][1].startswith("PN"), shows(env)[-1])
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 1, "index": 0})
+                n = len(shows(env))
+                await env.tick(60)                                                 # 晚上：pa、pb 被擋，只有 pn 通過
+                self.assertEqual({c for c, _, _ in shows(env)[n:]}, {"app:pn"})
+                env.wall.advance(9 * 3600)                                         # 隔天 07:00：回到白天，頁碼回到第一頁
+                env.deployer.sched.tick()
+                await env.settle()
+                self.assertTrue(shows(env)[-1][1].startswith("PA"), shows(env)[-1])
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 0})
+        run(go())
+
+    def test_a_stopped_or_faulted_page_is_skipped_instead_of_leaving_the_screen_blank(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                await env.call("stop", app="pb")
+                await env.nodes["e1"].inject("key1", "click")                      # 下一頁：pb 停了，跳過它回到 pa
+                await env.settle()
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 0})
+        run(go())
+
+
+class RestartAndOldBehaviourTests(Base):
+    def test_the_page_number_survives_a_hub_restart(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN")
+                await env.add_node("e1", BOARD)
+                await self.set_schedule(env, self.slots(["pa", "pb"]))
+                await env.nodes["e1"].inject("key1", "click")
+                await env.settle()
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})
+                saved = json.loads((env.state_path / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})     # 寫進狀態檔
+                await env.restart()
+                await env.add_node("e1", BOARD)
+                await env.wait_for(lambda: env.deployer.runs["pb"].host is not None, 10)
+                await env.tick(0)
+                self.assertEqual(env.deployer.sched.current("e1/screen")[2], "pb")                       # 還停在第二頁
+                await env.tick(60)
+                self.assertEqual(shows(env)[-1][0], "app:pb")                                            # 重啟後畫的是 pb
+        run(go())
+
+    def test_one_slot_one_page_behaves_like_a_plain_deploy(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, wake=7200, pa="PA")
+                await env.add_node("e1", BOARD)
+                r = await self.set_schedule(env, [{"start": "00:00", "end": "24:00", "pages": ["pa"]}])
+                self.assertTrue(r["ok"], r)
+                self.assertIsNone(r["schedule"]["to_boundary_seconds"])            # 沒有交界
+                await env.tick(60)
+                sh = shows(env)
+                self.assertEqual({c for c, _, _ in sh}, {"app:pa"})
+                self.assertEqual({w for _, _, w in sh}, {7200})                     # next_wake 不夾
+                self.assertEqual(env.events("schedule_held"), [])
+                await env.nodes["e1"].inject("key1", "click")
+                await env.settle()
+                self.assertIn("key=RIGHT:click", shows(env)[-1][1])                 # 鍵照舊給 app
+        run(go())
+
+    def test_a_deploy_without_a_schedule_is_untouched(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, wake=7200, pa="PA")
+                await env.add_node("e1", BOARD)
+                r = await env.deploy("pa", ["e1"])
+                self.assertTrue(r["ok"], r)
+                await env.tick(60)
+                self.assertEqual({w for _, _, w in shows(env)}, {7200})
+                self.assertEqual(env.events("schedule_held"), [])
+                st = await env.call("schedule_get")
+                self.assertEqual(st["schedules"], [])
+        run(go())
+
+
+class ClaimTests(Base):
+    def test_another_app_cannot_take_a_scheduled_screen_without_replace(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN", intruder="XX")
+                await env.add_node("e1", BOARD)
+                await self.set_schedule(env, self.slots(["pa", "pb"]))
+                r = await env.deploy("intruder", ["e1"])
+                self.assertFalse(r["ok"])
+                self.assertEqual(r["code"], "conflict")
+                self.assertIn("排程 e1/screen", r["conflicts"][0]["used_by"])
+                r = await env.deploy("intruder", ["e1"], replace=True)             # 取代＝整個排程拆掉
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(env.deployer.data["schedules"], {})
+                self.assertEqual(env.deployer.data["deployments"]["pa"]["state"], "stopped")
+        run(go())
+
+    def test_replace_the_schedule_and_clear_back_to_one_app(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN", pz="PZ")
+                await env.add_node("e1", BOARD)
+                await self.set_schedule(env, self.slots(["pa", "pb"]))
+                r = await self.set_schedule(env, self.slots(["pa", "pz"]))          # 改排程：pb 不用了
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(env.deployer.data["deployments"]["pb"]["state"], "stopped")
+                got = await env.call("schedule_get", node="e1")
+                self.assertEqual([p["app"] for p in got["schedules"][0]["pages"]], ["pa", "pz", "pn"])
+                r = await env.call("schedule_clear", node="e1", cap="screen", keep="pa")
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(env.deployer.data["schedules"], {})
+                self.assertEqual(env.deployer.data["deployments"]["pa"]["state"], "active")
+                self.assertEqual(env.deployer.data["deployments"]["pz"]["state"], "stopped")
+                self.assertFalse((await env.call("schedule_clear", node="e1", cap="screen"))["ok"])    # 已經沒有了
+        run(go())
+
+
+class SleepyScreenTests(Base):
+    """E1002 是會深睡的螢幕：醒了才換頁、next_wake_seconds 夾在時段交界。"""
+
+    async def sleepy(self, env, day=("pa",), wake=7200, **words):
+        self.pages(env, wake=wake, pn="woke:PN", **words)
+        await env.add_node("e1", BOARD, deep=True)
+        await env.cycle("e1", "first_boot", wait=0.3)                              # 先醒來一次、沒人理：正式場記住它的能力
+        r = await self.set_schedule(env, self.slots(day))
+        self.assertTrue(r["ok"], r)
+
+    def test_wake_picks_the_page_of_the_time_slot_and_clamps_next_wake_to_the_boundary(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, pa="woke:PA")
+                w = await env.cycle("e1", "timer", wait=6.0)                       # 08:00，白天，離交界 14 小時 > 7200
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+                self.assertEqual(shows(env)[-1][2], 7200)
+                self.assertEqual(w["sleep_seconds"], 7200)
+                env.wall.advance(13 * 3600 + 30 * 60)                              # 21:30：離 22:00 只剩 1800 秒
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+                self.assertEqual(shows(env)[-1][2], 1800)                          # 7200 被夾到交界
+                self.assertEqual(w["sleep_seconds"], 1800)
+                env.wall.advance(1800 + 3600)                                      # 22:30：晚上
+                n = len(shows(env))
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(shows(env)[-1][:2], ("app:pn", "PN"))              # 醒來時選對頁：這時候 pa 也會醒來、但被擋
+                self.assertEqual(shows(env)[-1][2], 7200)                          # 離 07:00 還有 8.5 小時：不夾
+                self.assertEqual({c for c, _, _ in shows(env)[n:]}, {"app:pn"})
+        run(go())
+
+    def test_a_hint_is_clamped_too(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, pa="hint:PA")
+                await env.cycle("e1", "timer", wait=6.0)                           # 08:00 第一次：畫
+                env.wall.advance(13 * 3600 + 45 * 60)                              # 21:45：只剩 900 秒
+                w = await env.cycle("e1", "timer", wait=6.0)                       # pa 內容沒變，只回 hint
+                self.assertEqual(w["sleep_seconds"], 900)
+        run(go())
+
+    def test_a_page_that_only_hints_gets_its_last_picture_back_after_another_page_drew(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, pa="hint:PA")
+                await env.cycle("e1", "timer", wait=6.0)                           # 白天：pa 畫
+                env.wall.advance(14 * 3600 + 1800)                                 # 22:30
+                await env.cycle("e1", "timer", wait=6.0)                           # 晚上：pn 畫（pa 只回 hint，被擋）
+                self.assertEqual(shows(env)[-1][0], "app:pn")
+                env.wall.advance(9 * 3600)                                         # 07:30 隔天：pa 內容沒變，只回 hint
+                before = len(shows(env))
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertTrue(w["answered"], w)
+                new = shows(env)[before:]
+                self.assertEqual([(c, t) for c, t, _ in new], [("app:pa", "PA")])  # 平台把 hint 換成 pa 最後一張畫面
+                self.assertEqual(new[0][2], 7200)
+        run(go())
+
+    def test_early_wake_just_before_the_boundary_counts_as_the_new_slot(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, pa="woke:PA")
+                env.wall.advance(14 * 3600 - 10)                                   # 21:59:50，節點計時器早了 10 秒醒來
+                await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(shows(env)[-1][:2], ("app:pn", "PN"))
+        run(go())
+
+
+if __name__ == "__main__":
+    unittest.main()

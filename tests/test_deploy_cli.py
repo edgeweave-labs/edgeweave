@@ -188,6 +188,61 @@ class CliTests(unittest.TestCase):
                 await prod.stop()
         asyncio.run(asyncio.wait_for(go(), 240))
 
+    def test_screen_schedule_through_the_commands(self):
+        """weave deploy schedule：設定（時段蓋不滿會被拒、原因說清楚）、看現況、清除；頁面是 repo 裡已經 commit 的真 app。"""
+        async def go():
+            prod, nodes = Prod(self.state), []
+            try:
+                await prod.start()
+                clock = FakeClock()
+                host = SimNode(HOST, "host", prod.info["token"], clock=clock, usage=usage_for(clock))
+                await host.connect("127.0.0.1", prod.info["port"])
+                e1 = SimNode("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
+                await e1.connect("127.0.0.1", prod.info["port"])
+                nodes = [host, e1]
+                await asyncio.sleep(0.4)
+                sched = ["deploy", "schedule", "e1/screen"]
+                code, out, _ = await weave(*sched, state=self.state)                     # 還沒有排程
+                self.assertEqual(code, 0)
+                self.assertIn("沒有排程", out)
+                self.assertIn("--slot", out)
+                code, out, err = await weave(*sched, "--slot", "07:00-22:00", state=self.state)       # 寫法不對：還沒問 Hub 就擋下
+                self.assertEqual(code, 2)
+                self.assertIn("HH:MM-HH:MM=頁面", out + err)
+                code, out, _ = await weave(*sched, "--slot", "07:00-21:00=layout-demo", state=self.state)   # 沒蓋滿 24 小時
+                self.assertEqual(code, 1)
+                self.assertIn("沒有蓋滿 24 小時", out)
+                self.assertIn("21:00-07:00", out)
+                self.assertFalse((self.state / "state.json").exists() and json.loads((self.state / "state.json").read_text()).get("deployments"))
+                t = time.localtime()                                  # 「現在」落在兩頁的時段正中間（前後各兩小時），不管測試什麼時候跑
+                m = t.tm_hour * 60 + t.tm_min
+                a, b = (m - 120) % 1440, (m + 120) % 1440
+                day = "%02d:%02d-%02d:%02d" % (a // 60, a % 60, b // 60, b % 60)
+                night = "%02d:%02d-%02d:%02d" % (b // 60, b % 60, a // 60, a % 60)
+                code, j = await weave_json(*sched, "--slot", day + "=layout-demo,ai-quota", "--slot", night + "=layout-demo", state=self.state)
+                self.assertEqual(code, 0, j)
+                self.assertEqual(sorted(j["deployed"]), ["ai-quota", "layout-demo"])
+                self.assertEqual(j["schedule"]["keys"], {"prev": "key2", "next": "key1"})     # 板子宣告的 LEFT／RIGHT
+                code, out, _ = await weave(*sched, state=self.state)
+                self.assertEqual(code, 0)
+                for word in (day, night, "layout-demo → ai-quota", "← 現在", "第 1 頁／共 2 頁", "換頁鍵：key2 上一頁、key1 下一頁"):
+                    self.assertIn(word, out)
+                code, j = await weave_json("deploy", "status", "ai-quota", state=self.state)
+                self.assertEqual(j["deployments"][0]["schedules"], ["e1/screen"])
+                code, out, _ = await weave(*sched, "--clear", "--keep", "layout-demo", state=self.state)
+                self.assertEqual(code, 0, out)
+                self.assertIn("回到只跑 layout-demo", out)
+                code, out, _ = await weave(*sched, state=self.state)
+                self.assertIn("沒有排程", out)
+            finally:
+                for n in nodes:
+                    try:
+                        await n.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                await prod.stop()
+        asyncio.run(asyncio.wait_for(go(), 240))
+
     def test_a_hub_that_is_not_production_has_no_deploy_interface(self):
         from hub.client import RpcError
         from hub.control import HubControl
