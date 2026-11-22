@@ -213,6 +213,24 @@ class TwoPagesTests(Base):
                     self.assertNotIn("LEFT", text)
         run(go())
 
+    def test_a_page_change_redraw_asks_for_a_full_refresh_but_the_pages_own_draws_do_not(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                await env.tick(60)
+
+                def args_of(caller):
+                    return [e["args"] for e in env.events("rpc_request", method="show", target="e1", status="forwarded") if e["caller"] == caller]
+                self.assertTrue(all("refresh" not in a for a in args_of("app:pa")))       # 頁面自己畫的：照 app 給的（沒給＝節點自己決定）
+                await env.nodes["e1"].inject("key1", "click")                              # 換頁：平台重畫新頁最後一張，整頁刷新
+                await env.settle()
+                self.assertEqual(args_of("hub-deploy")[-1]["refresh"], "full")
+                env.wall.advance(14 * 3600)                                                # 換時段也是
+                env.deployer.sched.tick()
+                await env.settle()
+                self.assertEqual(args_of("hub-deploy")[-1]["refresh"], "full")
+        run(go())
+
     def test_other_keys_go_to_the_current_page_only(self):
         async def go():
             async with env_of() as env:
