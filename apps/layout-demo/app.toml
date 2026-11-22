@@ -1,0 +1,20 @@
+id = "layout-demo"
+summary = "版面樣板示範：用假資料畫出 weave.layout 的整頁版面（相框、卡片格、主卡＋清單、橫條、今日），給設計確認與驗證用。"
+tags = ["display", "demo"]
+
+[settings]
+layout = "card_grid"     # photo_full、photo_sidebar、card_grid、hero_list、bar_panel、today
+
+[needs.screen]
+kind  = "display.scene"
+count = "all"
+
+[needs.text]
+kind     = "raster.text"
+count    = "one"
+optional = true
+
+[needs.photos]
+kind     = "photo.library"
+count    = "one"
+optional = true

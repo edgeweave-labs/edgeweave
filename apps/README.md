@@ -31,3 +31,4 @@ apps/<name>/
 | `comfort` | 把一個節點的溫濕度顯示在所有螢幕上，按鈕換頁（P1 示範） | 實作中 |
 | `ai-quota` | 把 host 的 AI 用量顯示在電子紙上 | 模擬版完成（設計圖、模擬驗收、真的 usage tool 跑過）；真機等 P2／P3 |
 | `countdown-days-screens` | 在所有螢幕上用大數字顯示離目標日期還有幾天 | 工作台的 vibe 迴圈用一句話做出來的（SPEC-VIBE 驗收）；只在模擬節點驗證過 |
+| `layout-demo` | 用假資料示範 `weave.layout` 的整頁版面（相框、卡片格、主卡＋清單、橫條、今日），給設計確認與驗證用；版面由 `[settings] layout` 選 | 只在模擬節點驗證過；不是正式功能 |
