@@ -91,3 +91,4 @@ description: 把一塊實體板子（新板子、新版次，或「驅動說成�
 | 板子 | 實測資料 |
 | --- | --- |
 | Waveshare ESP32-S3-Touch-LCD-3.49 V2 | [`boards/waveshare-esp32-s3-touch-lcd-3.49.md`](boards/waveshare-esp32-s3-touch-lcd-3.49.md) |
+| Seeed reTerminal E1002 V1.2 | [`boards/seeed-reterminal-e1002.md`](boards/seeed-reterminal-e1002.md) |

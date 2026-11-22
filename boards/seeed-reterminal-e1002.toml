@@ -1,0 +1,144 @@
+# 腳位與板上零件的唯一來源是這個檔案的 [pins.*]（出處在各段註解）；韌體的 firmware/idf/e1002/components/e1002_board/include/e1002_pins.h
+# 逐項照抄這裡，tests/test_e1002_board.py 核對兩邊一致。esp32-bench（bench/boards_more.py 的 seeed-reterminal-e1002）是桌上 3D 示意用的另一份，同樣核對過。
+id   = "seeed-reterminal-e1002"
+name = "Seeed reTerminal E1002"
+chip = "esp32s3"
+flash_mb = 32
+psram_mb = 8
+source = "Seeed reTerminal E1002 V1.2（原理圖 202004321_reTerminal_E1002_V1_2_SCH_251120.pdf）：7.3 吋 E Ink Spectra 6 六色電子紙 800×480（控制器 ED2208-GCA／EL073TF1，只能整頁刷新約 15–20 秒）、ESP32-S3R8（8MB octal PSRAM）＋32MB flash，三顆按鍵、SHT40、PCF8563、綠色 LED、蜂鳴器、鋰電池；EdgeWeave 只跑自己的韌體，不刷 ESPHome"
+
+# ---- 腳位與周邊。版次：reTerminal E1002 **V1.2**。不同版次的資料不能混用（board-bringup 鐵則 1、2）。
+# 出處代號（SPEC-E1002.md 同）：
+#  [SCH]  Seeed 官方原理圖 V1.2（2025-11-20）https://files.seeedstudio.com/wiki/reterminal_e10xx/res/202004321_reTerminal_E1002_V1_2_SCH_251120.pdf
+#         頁碼＝PDF 頁：第 4 頁電源（SY6974B、VBAT 量測）、第 5 頁 USB 轉 UART 與按鍵／LED／J2 排針、第 6 頁周邊（SHT40、PCF8563、麥克風、SD、蜂鳴器）、第 7 頁 50P FPC、第 8 頁 24P FPC
+#  [GFX]  Seeed 官方函式庫 Seeed-Studio/Seeed_GFX@592af1f（2025-12-05）User_Setups/Setup521_Seeed_reTerminal_E1002.h、TFT_Drivers/ED2208_Init.h、ED2208_Defines.h、Extensions/EPaper.cpp
+#  [ZEP]  Zephyr main：boards/seeed/reterminal_e1002/reterminal_e1002_procpu.dts、-pinctrl.dtsi、drivers/display/display_ed2208_gca.c、drivers/display/color_dither.c
+#  [ESPH] ESPHome dev esphome/components/epaper_spi/models/spectra_e6.py（Seeed-reTerminal-E1002）：初始化序列和 [GFX] 不同（01 只帶 1 byte、06 6F 1F 17 49、30 03、少幾條），不要混用
+#  [WIKI] Seeed wiki reterminal_e10xx_with_esphome*、getting_started_with_reterminal_e1002
+#  [實機] 2026-11-23 esptool 唯讀：ESP32-S3 (QFN56) rev v0.2、內建 PSRAM 8MB、flash 32MB（製造商 0xef、device 0x4019）、MAC 02:00:5e:00:01:09、USB 轉序列 CH340（1a86:7523，/dev/ttyUSB0）
+# 和 SPEC-E1002.md 原本寫法不同的地方（以原理圖為準）：SY6974B 充電晶片在 I2C1（GPIO39／40），不是 I2C0；晶片原生 USB 的腳（GPIO19／20）被當成 I2C0，
+# USB 接頭只接 CH340，所以 console 是 UART0（GPIO43／44）。
+[pins.epd]            # SPI2，螢幕與 SD 卡共用 SCK／MOSI／MISO
+sck  = 7              # [SCH 第 7 頁 50P FPC：ESP_IO7/SCK][GFX TFT_SCLK 7][ZEP spim2 SCLK 7]
+mosi = 9              # [SCH][GFX TFT_MOSI 9][ZEP spim2 MOSI 9]
+miso = 8              # [SCH][ZEP spim2 MISO 8]（面板單向，MISO 留給 SD 卡）
+cs   = 10             # [SCH SCREEN_CS#][GFX TFT_CS 10][ZEP spi2 cs-gpios 第二個 = gpio 10][ESPH]
+dc   = 11             # [SCH SCREEN_DC#][GFX TFT_DC 11][ZEP dc-gpios 11]
+rst  = 12             # [SCH SCREEN_RST#][GFX TFT_RST 12][ZEP reset-gpios 12 ACTIVE_LOW]：低有效。重置時序 [GFX]：低 20 ms、高 10 ms
+busy = 13             # [SCH SCREEN_BUSY#][GFX TFT_BUSY 13][ZEP busy-gpios 13，上拉][ESPH]。極性：BUSY# 低＝忙、高＝閒。[GFX] CHECK_BUSY 是 delay(10) 後讀到高才離開；
+                      # [ZEP] 的 dts 標 ACTIVE_LOW 而驅動把「邏輯為真」當閒，和網路名與 [GFX] 對不起來，以 [GFX]（Seeed 自己的函式庫）為準；真機上看 `epd refresh … drf_ms=` 判斷（約 15000 才對）
+spi_hz = 4000000      # [ZEP] mipi-max-frequency 4 MHz（[GFX] 用 10 MHz）；192 KB 約 0.4 秒，取保守的
+
+[pins.sd]             # 這次不用，但深睡前要關電
+cs  = 14              # [SCH SD_CS][ZEP spi2 cs-gpios 第一個 = gpio 14]
+det = 15              # [SCH SD_DET：1M 上拉，卡座開關閉合接地][ZEP cd-gpios 15 ACTIVE_LOW]：低＝有卡
+en  = 16              # [SCH SD_EN → TPS22916 EN][ZEP pwr-gpios 16 ACTIVE_HIGH]：高＝供電
+
+[pins.keys]           # 10K 上拉到 SYS_3V3、按鍵接地、100nF 去彈跳電容；按下為低 [SCH 第 5 頁][ZEP gpio-keys PULL_UP|ACTIVE_LOW]
+key0 = 3              # [SCH ESP_IO3/KEY0][ZEP sw0 "Refresh" INPUT_KEY_0]。GPIO3 是 strapping 腳（JTAG 來源），只讀不驅動
+key1 = 4              # [SCH ESP_IO4/KEY1][ZEP sw1 "Left"][WIKI 註解寫 4＝右（白）]：左右兩個來源相反，待實機確認
+key2 = 5              # [SCH ESP_IO5/KEY2][ZEP sw2 "Right"][WIKI 註解寫 5＝左（白）]：待實機確認；確認前韌體與 app 只用 key0／key1／key2 這三個中性名
+boot = 0              # [SCH 第 5 頁 K4 ESP_BOOT]：開機前按住＝ROM 下載模式。應用程式只用它進安全模式
+
+[pins.led]
+green = 6             # [SCH D7：SYS_3V3 → 10K → LED → ESP_IO6/LED][ZEP led_0 ACTIVE_LOW][WIKI]：低電位才亮
+
+[pins.buzzer]
+pwm = 45              # [SCH 第 6 頁：ESP_IO45/BUZZER_EN → 1K → NPN Q7 → MLT-8530 被動蜂鳴器][ZEP ledc0 channel 0 在 GPIO45]。高電位推電晶體＝響；GPIO45 是 strapping 腳（VDD_SPI），腳位平常是低
+
+[pins.battery]
+adc = 1               # [SCH VBAT_ADC：V_BAT 經 TPS22916 後 10K／10K 分壓][ZEP vbatt：adc0 channel 0＝GPIO1、output-ohms 10000／full-ohms 20000＝÷2、ADC_GAIN_1_4]
+en  = 21              # [SCH VBAT_EN → TPS22916 EN][ZEP power-gpios 21 ACTIVE_HIGH][power-on-sample-delay-us 10000]：量測前拉高、等 10 ms、量完拉低
+
+[pins.i2c0]           # SHT40（0x44，[SCH 第 6 頁] 4.7K 上拉）、PCF8563 RTC（0x51）；也拉到排針 J2。[ZEP i2c0 19/20，sht4x@44、pfc8563@51]
+sda = 19
+scl = 20
+
+[pins.i2c1]           # SY6974B 充電晶片 0x6B：[SCH 第 4 頁 ESP_IO40/I2C1_SCL、ESP_IO39/I2C1_SDA][ZEP i2c1 39/40，sy6974b@6b]。SPEC 表原本寫在 I2C0，原理圖與 Zephyr 都不是；這次韌體不讀它
+sda = 39
+scl = 40
+
+[pins.uart0]          # CH340C：[SCH 第 5 頁 TXD→ESP_RX0、RXD→ESP_TX0，DTR／RTS 經 BC817 接 ESP_BOOT／ESP_RST＝esptool 自動進下載模式不用按鍵][ZEP uart0 43／44]
+tx = 43
+rx = 44
+
+[pins.not_used]       # 查證過但這次不用：先記下來，免得下一個人再推導一次
+pdm_en = 38           # [SCH 第 6 頁] 麥克風電源開關；麥克風 U17（MSM261DHP006）在原理圖上被打叉＝未焊
+pdm_data = 41
+pdm_clk = 42
+touch_int = 47        # [SCH] 網路名 TOUCH_INT／TOUCH_RES 在 50P／24P FPC 上，E1002 沒有觸控
+touch_res = 48
+uart1_tx = 17         # [SCH 第 5 頁 J2 排針 TX1／RX1][ZEP uart1]
+uart1_rx = 18
+header_io46 = 46      # [SCH J2 pin 3]
+header_io2 = 2        # [SCH J2 pin 4，ADC1_CH4]
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 800
+  height = 480
+  # 六個色名＝這塊面板的六種顏色（面板色索引 [ZEP color-palette]：0 黑、1 白、2 黃、3 紅、4 保留不能用、5 藍、6 綠）。
+  # 色名 → 面板索引的對照在板子層（e1002_logic.c 的 e1002_panel_index），palette 裡的名字都要認得，tests/test_e1002_board.py 核對。
+  # palette 的順序是 framebuffer 的索引（和 3.49 的前六個同一順序），不是面板的索引。
+  palette = ["white", "black", "red", "yellow", "green", "blue"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 40
+  max_mask_bytes = 12000    # 節點一次收得下的請求是 NODE_RPC_MAX（16384）；滿版 800×480 的 1 bpp 遮罩要 48000，裝不下，所以取 12000（800×120 的 1 bpp）
+  refresh = "slow"          # 只能整頁刷新，約 15–20 秒 [ZEP display_ed2208_gca.c REFRESH_TIMEOUT 40 秒]
+  sleepy = true             # 電池供電、深睡，醒來才顯示（SPEC-E1002 A1）
+
+[[capability]]
+id   = "key0"
+kind = "input.button"
+  [capability.spec]
+  label = "KEY0"            # 左右語意待實機確認，所以不叫 Refresh／Left／Right
+
+[[capability]]
+id   = "key1"
+kind = "input.button"
+  [capability.spec]
+  label = "KEY1"
+
+[[capability]]
+id   = "key2"
+kind = "input.button"
+  [capability.spec]
+  label = "KEY2"
+
+[[capability]]
+id   = "temp"
+kind = "sense.temperature"
+
+[[capability]]
+id   = "humidity"
+kind = "sense.humidity"
+
+[[capability]]
+id   = "battery"
+kind = "sense.battery"
+
+[[capability]]
+id   = "led"
+kind = "actuator.led"
+  [capability.spec]
+  colors = ["green"]
+
+[[capability]]
+id   = "buzzer"
+kind = "audio.tone"
+
+[[capability]]
+id   = "sleep"
+kind = "node.sleep"
+  [capability.spec]
+  deep = true               # 計時器＋ KEY0..2 任一鍵（ext1 低電位）喚醒；深睡電流沒有電表，沒量
+
+[[capability]]
+id   = "fw"
+kind = "sys.firmware"
+
+[[capability]]
+id   = "log"
+kind = "sys.log"
