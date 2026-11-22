@@ -14,7 +14,7 @@ from scene.binding import lib
 from tests.support_photos import blocks, gradient, landscape
 
 PAL6 = ["white", "black", "red", "yellow", "green", "blue"]
-PANEL = {"white": "#f5f5f0", "black": "#000000", "red": "#c43240", "yellow": "#e6c828", "green": "#3c8c4b", "blue": "#2855b4"}
+PANEL = {"white": "#f5f5f0", "black": "#000000", "red": "#c4323a", "yellow": "#e6c828", "green": "#3c8c4b", "blue": "#2855b4"}
 SPEC = {"width": 48, "height": 30, "palette": PAL6, "font_tiers": ["small"], "max_elements": 4, "max_mask_bytes": 10,
         "max_image_bytes": 48 * 30 // 2, "refresh": "slow", "sleepy": False, "panel_rgb": PANEL}
 

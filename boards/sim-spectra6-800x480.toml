@@ -23,7 +23,7 @@ kind = "display.scene"
   [capability.spec.panel_rgb]     # 面板實拍色（[ZEP] 調色盤）：轉圖時抖動的目標
   white  = "#f5f5f0"
   black  = "#000000"
-  red    = "#c43240"
+  red    = "#c4323a"
   yellow = "#e6c828"
   green  = "#3c8c4b"
   blue   = "#2855b4"
