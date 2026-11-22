@@ -1,4 +1,4 @@
-"""ha.entity 的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
+"""ha.entity（唯讀：get／subscribe）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
 
 規矩（SPEC-E1002.md C 塊）：
 - 憑證（HA_URL、HA_TOKEN）只讀 ~/.config/edgeweave/edgeweave-ha.env（EDGEWEAVE_HA_ENV 可覆寫）。token 只放在 Authorization 標頭與 WebSocket 的 auth 訊息裡：
@@ -284,8 +284,10 @@ class HaSource:
 
     # ---- 規格與檢查
 
-    def spec_defaults(self):
-        return {"max_entities": MAX_ENTITIES, "callable": list(self.cfg["call_allow"])}
+    def spec_defaults(self, kind="ha.entity"):
+        if kind == "ha.control":
+            return {"callable": list(self.cfg["call_allow"])}
+        return {"max_entities": MAX_ENTITIES}
 
     def start(self):
         pass                                  # 沒人訂閱就不連線；匯出由節點上線時 start_export
@@ -603,13 +605,13 @@ def from_environment(log=None, warn=True):
 
 
 SANDBOX_STATES = {
-    "sensor.living_room_temperature": ("23.5", {"unit_of_measurement": "°C", "friendly_name": "Living Room Temperature", "device_class": "temperature"}),
-    "sensor.living_room_humidity": ("52", {"unit_of_measurement": "%", "friendly_name": "Living Room Humidity", "device_class": "humidity"}),
-    "sensor.air_purifier_pm25": ("18", {"unit_of_measurement": "µg/m³", "friendly_name": "Air Purifier PM2.5", "device_class": "pm25"}),
-    "fan.air_purifier": ("on", {"friendly_name": "Air Purifier", "percentage": 60, "preset_mode": "auto"}),
-    "light.living_room": ("on", {"friendly_name": "Living Room Light", "brightness": 180}),
-    "light.bedroom": ("off", {"friendly_name": "Bedroom Light"}),
-    "weather.home": ("partlycloudy", {"friendly_name": "Home", "temperature": 27, "humidity": 68, "temperature_unit": "°C"}),
+    # 節點匯出的實體名稱規則：sensor.edgeweave_<節點名>_<temperature|humidity|battery>（sim/haexport.py）；這裡假裝有個叫 e1002-1 的節點
+    "sensor.edgeweave_e1002_1_temperature": ("23.5", {"unit_of_measurement": "°C", "friendly_name": "EdgeWeave e1002-1 temperature", "device_class": "temperature"}),
+    "sensor.edgeweave_e1002_1_humidity": ("52", {"unit_of_measurement": "%", "friendly_name": "EdgeWeave e1002-1 humidity", "device_class": "humidity"}),
+    "light.desk": ("on", {"friendly_name": "Desk Light", "brightness": 180}),
+    "light.bed": ("off", {"friendly_name": "Bed Light"}),
+    "light.hall": ("on", {"friendly_name": "Hall Light", "brightness": 90}),
+    "weather.forecast_home": ("partlycloudy", {"friendly_name": "Forecast Home", "temperature": 27, "humidity": 68, "temperature_unit": "°C"}),
 }
 
 
@@ -617,7 +619,7 @@ class FixedHa(HaSource):
     """模擬場、小專案上線前的模擬檢查、vibe、demo 用：固定的假實體，不連任何網路，call 只改記憶體裡的狀態。
     這些場合跑的是還沒驗證過的 app，絕對不能讓它碰到主機真正的 HA。"""
 
-    def __init__(self, states=None, allow=("light.living_room", "fan.air_purifier"), **kw):
+    def __init__(self, states=None, allow=("light.desk", "light.bed", "light.hall"), **kw):
         super().__init__(normalize_config({"call": {"allow": list(allow)}}), **kw)
         self.states = {k: {"state": v[0], "attributes": dict(v[1])} for k, v in (states or SANDBOX_STATES).items()}
         self.calls = []

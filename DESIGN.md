@@ -105,7 +105,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 | `node.sleep` | 通用的「下次什麼時候再來」：方法的選用參數 `next_wake_seconds`（`display.scene.show` 已有）與 `hint`／`status`；節點據此決定睡多久（P3 真機） |
 | `sys` | 時間、睡眠、記錄、小型 key-value |
 
-之後才加：`audio.mic`／`audio.speaker`（串流）、`motion.imu`、`bus.i2c`／`bus.gpio`（外接模組，接 esp32-bench 的電氣層）、`ha.entity`（Home Assistant 橋接；2026-11-23 起由 SPEC-E1002 C 塊先做：`sim/ha.py`、`sim/haexport.py`，設定見 `config/ha.example.toml`）。
+之後才加：`audio.mic`／`audio.speaker`（串流）、`motion.imu`、`bus.i2c`／`bus.gpio`（外接模組，接 esp32-bench 的電氣層）、`ha.entity`／`ha.control`（Home Assistant 橋接，讀與控制分兩個能力；2026-11-23 起由 SPEC-E1002 C 塊先做：`sim/ha.py`、`sim/haexport.py`，設定見 `config/ha.example.toml`）。
 
 ### 4.4 App
 

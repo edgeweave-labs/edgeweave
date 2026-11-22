@@ -1,8 +1,9 @@
 # Home Assistant（HA）橋接的設定：複製到 ~/.config/edgeweave/ha.toml（EDGEWEAVE_HA_CONFIG 可覆寫），重啟 host 服務節點（bin/weave sim host services）才生效。
 # 憑證不放這裡：HA_URL 與 HA_TOKEN 在 ~/.config/edgeweave/edgeweave-ha.env（權限 0600，EDGEWEAVE_HA_ENV 可覆寫）。
+# （讀＝ha.entity、權限 read；控制＝ha.control、權限 control：控制設成先問我或拒絕時，讀照樣可用。）
 # 整份驗證，有任何不合格（多打的欄位、不是 entity_id 的字串）就整份拒絕，ha.entity 暫時不能用，原因印在 stderr。核心：sim/ha.py。
 
-# app 能用 ha.entity 的 call 控制的實體（精確的 entity_id，不收萬用字元）。沒寫或空＝一個都不能控制。
+# app 能用 ha.control 的 call 控制的實體（精確的 entity_id，不收萬用字元）。沒寫或空＝一個都不能控制。
 # 不在名單裡的 call 一律拒絕；感測器、鎖、相機之類不要放進來。
 [call]
 allow = ["light.living_room", "fan.air_purifier"]

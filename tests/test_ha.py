@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import contract
 from contract import cbor
 from hub.client import Client, RpcError
 from hub.hub import Hub
@@ -23,6 +24,8 @@ from sim.node import SimNode
 from tests.support_async import TOKEN
 from tests.support_ha import TOKEN as HA_TOKEN
 from tests.support_ha import FakeHa
+
+BOTH_CAPS = '[[capability]]\nid = "ha"\nkind = "ha.entity"\n[[capability]]\nid = "hactl"\nkind = "ha.control"\n'
 
 SENSORS = {"sensor.living_room_temperature": ("23.5", {"unit_of_measurement": "°C", "friendly_name": "Living Room Temperature"}),
            "sensor.pm25": ("18", {"unit_of_measurement": "µg/m³", "friendly_name": "PM2.5", "entity_picture": "/api/x?token=abc",
@@ -247,7 +250,7 @@ class ConfigTests(TmpDir):
     def test_from_environment_without_anything_is_quiet_and_not_configured(self):
         src = H.from_environment(warn=False)
         self.assertIsNotNone(src.error)
-        self.assertEqual(src.spec_defaults()["callable"], [])
+        self.assertEqual(src.spec_defaults("ha.control")["callable"], [])
         with self.assertRaises(H.HaRpc) as cm:
             run(src.get(["sensor.a"]))
         self.assertTrue(str(cm.exception).startswith("not_configured"))
@@ -263,7 +266,7 @@ class ConfigTests(TmpDir):
             for k, v in old.items():
                 os.environ[k] = v
         self.assertIsNone(src.error)
-        self.assertEqual(src.spec_defaults()["callable"], ["light.a"])
+        self.assertEqual(src.spec_defaults("ha.control")["callable"], ["light.a"])
 
 
 class TestsNeverTouchTheLiveHa(unittest.TestCase):
@@ -588,7 +591,7 @@ class OnTheSimNodeTests(FakeHaCase):
         src = await self.make(config)
         board = self.tmp / "host-ha.toml"
         board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
-                         '[[capability]]\nid = "ha"\nkind = "ha.entity"\n', encoding="utf-8")
+                         + BOTH_CAPS, encoding="utf-8")
         self.node = SimNode(str(board), "host", TOKEN, ha=src)
         await self.node.connect("127.0.0.1", self.hub.port)
         self.tool = Client("tool", "cli", [], TOKEN)
@@ -607,14 +610,19 @@ class OnTheSimNodeTests(FakeHaCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def rpc(self, method, args):
-        return self.tool.rpc(self.node.client.node_id, "ha", method, args)
+        cap = "hactl" if method == "call" else "ha"           # 讀（ha.entity）與控制（ha.control）是兩個能力
+        return self.tool.rpc(self.node.client.node_id, cap, method, args)
 
     def test_capability_is_declared_with_spec_and_works_over_the_hub(self):
         async def go():
             await self.hub_with_ha_node()
-            decl = next(c for c in self.tool.find_node("host")["caps"] if c["kind"] == "ha.entity")
-            self.assertEqual(decl["spec"], {"max_entities": 64, "callable": ["light.living_room", "light.bedroom"]})
-            self.assertEqual(sorted(decl["methods"]), ["call", "get", "subscribe"])
+            caps = {c["kind"]: c for c in self.tool.find_node("host")["caps"]}
+            self.assertEqual(caps["ha.entity"]["spec"], {"max_entities": 64})
+            self.assertEqual(sorted(caps["ha.entity"]["methods"]), ["get", "subscribe"])             # 讀：沒有 call
+            self.assertEqual(caps["ha.control"]["spec"], {"callable": ["light.living_room", "light.bedroom"]})
+            self.assertEqual(caps["ha.control"]["methods"], ["call"])
+            c = contract.load()["capabilities"]
+            self.assertEqual((c["ha.entity"]["permission"], c["ha.control"]["permission"]), ("read", "control"))
             r = await self.rpc("get", {"entity_ids": ["sensor.living_room_temperature"]})
             self.assertEqual(r["entities"][0]["state"], "23.5")
             r = await self.rpc("call", {"domain": "light", "service": "turn_off", "entity_id": "light.living_room"})
@@ -642,15 +650,20 @@ class OnTheSimNodeTests(FakeHaCase):
             await self.stop()
         run(go())
 
-    def test_permission_control_deny_blocks_the_whole_capability(self):
+    def test_control_ask_or_deny_blocks_call_but_reading_still_works(self):
         async def go():
-            pol = Policy(["read", "control", "capture", "network"], {"control": "deny"})
-            await self.hub_with_ha_node(policy=pol)
-            with self.assertRaises(RpcError) as cm:
-                await self.rpc("call", {"domain": "light", "service": "turn_on", "entity_id": "light.living_room"})
-            self.assertIn("permission_denied", str(cm.exception))
-            self.assertEqual(self.fake.services, [])
-            await self.stop()
+            for mode in ("deny", "ask"):
+                pol = Policy(["read", "control", "capture", "network"], {"control": mode})
+                await self.hub_with_ha_node(policy=pol)
+                with self.assertRaises(RpcError) as cm:
+                    await self.rpc("call", {"domain": "light", "service": "turn_on", "entity_id": "light.living_room"})
+                self.assertIn("permission_denied", str(cm.exception))
+                self.assertEqual(self.fake.services, [])
+                r = await self.rpc("get", {"entity_ids": ["sensor.living_room_temperature"]})          # 儀表板照樣讀得到
+                self.assertEqual(r["entities"][0]["state"], "23.5")
+                r = await self.rpc("subscribe", {"entity_ids": ["light.living_room"]})
+                self.assertEqual(r["watching"], 1)
+                await self.stop()
         run(go())
 
     def test_unconfigured_ha_is_an_rpc_error_not_a_crash(self):
@@ -659,7 +672,7 @@ class OnTheSimNodeTests(FakeHaCase):
             await self.hub.start()
             board = self.tmp / "host-ha.toml"
             board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
-                             '[[capability]]\nid = "ha"\nkind = "ha.entity"\n', encoding="utf-8")
+                             + BOTH_CAPS, encoding="utf-8")
             self.node = SimNode(str(board), "host", TOKEN)            # ha 不給：讀環境（測試指到不存在的檔案）
             await self.node.connect("127.0.0.1", self.hub.port)
             self.tool = Client("tool", "cli", [], TOKEN)
@@ -680,17 +693,18 @@ class OnTheSimNodeTests(FakeHaCase):
             self.fake = await FakeHa().start()           # 只為了 stop() 成對；沙箱不會連它
             board = self.tmp / "host-ha.toml"
             board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
-                             '[[capability]]\nid = "ha"\nkind = "ha.entity"\n', encoding="utf-8")
+                             + BOTH_CAPS, encoding="utf-8")
             self.node = SimNode(str(board), "host", TOKEN, ha=H.sandbox_source())
             await self.node.connect("127.0.0.1", self.hub.port)
             self.tool = Client("tool", "cli", [], TOKEN)
             await self.tool.connect("127.0.0.1", self.hub.port)
             await self.tool.watch_directory()
-            r = await self.rpc("get", {"entity_ids": ["light.living_room", "weather.home"]})
-            self.assertEqual([e["state"] for e in r["entities"]], ["on", "partlycloudy"])
-            r = await self.rpc("call", {"domain": "light", "service": "toggle", "entity_id": "light.living_room"})
+            lamp = "light.desk"
+            r = await self.rpc("get", {"entity_ids": [lamp, "weather.forecast_home", "sensor.edgeweave_e1002_1_temperature"]})
+            self.assertEqual([e["state"] for e in r["entities"]], ["on", "partlycloudy", "23.5"])
+            r = await self.rpc("call", {"domain": "light", "service": "toggle", "entity_id": lamp})
             self.assertTrue(r["ok"])
-            self.assertEqual((await self.rpc("get", {"entity_ids": ["light.living_room"]}))["entities"][0]["state"], "off")
+            self.assertEqual((await self.rpc("get", {"entity_ids": [lamp]}))["entities"][0]["state"], "off")
             self.assertEqual(self.fake.requests, [])
             await self.stop()
         run(go())
@@ -712,7 +726,7 @@ class ExportTests(FakeHaCase):
         src = await self.make(H.normalize_config(raw))
         board = self.tmp / "host-ha.toml"
         board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
-                         '[[capability]]\nid = "ha"\nkind = "ha.entity"\n', encoding="utf-8")
+                         + BOTH_CAPS, encoding="utf-8")
         self.host = SimNode(str(board), "host", TOKEN, ha=src)
         await self.host.connect("127.0.0.1", self.hub.port)
         self.nodes = []
