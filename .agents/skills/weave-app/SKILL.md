@@ -104,6 +104,9 @@ end
 - 呼叫方法一定檢查 `res.ok`，失敗用 `weave.log` 寫下 `res.error`。
 - main.lua 結束、沒有任何 `weave.every`／`on` 回呼時 app 就結束了（狀態顯示「已停止」）；畫完一次就結束的 app 是合法的，但要定時更新或回應按鈕就要留著回呼。
 - 不要在 main.lua 出現節點名稱（epaper、c6）、板子 id、寬高數字。
+- 圖片（照片、大圖）用 `image` 元素，不要拿 1 bpp 遮罩拼：只有 `spec.max_image_bytes` 有值的螢幕才收（`weave.need` 拿到的螢幕物件 `.spec.max_image_bytes`，沒有就略過那個螢幕）。
+  像素是 `spec.palette` 的索引（`bpp` 1、2、4），照片要先轉成該螢幕的色盤：app 向 `photo.library` 要（`photos:next(w, h, palette, panel_rgb, "cover", "fs")`，見 `apps/photo-frame`）；
+  設計稿用 `bin/weave image <檔> --node <節點>` 轉成場景 JSON 再 `weave mock`。app 不碰檔案系統，照片資料夾在 host 主機那一側設定（`EDGEWEAVE_PHOTOS_DIR`）。
 
 ## 0. 開工前（一般模式；vibe 模式照上面一節）
 

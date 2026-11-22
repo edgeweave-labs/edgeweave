@@ -93,11 +93,12 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 
 | 能力 | 內容 |
 | --- | --- |
-| `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁） |
+| `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩、索引像素的圖片（`image`，1／2／4 bpp，螢幕要宣告 `max_image_bytes` 才收）。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁），選用的面板實拍色 `panel_rgb`（轉圖抖動的目標） |
 | `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標；`input.touch` 另有觸控校準 `calibration_get`／`calibration_set`／`calibration_reset`（軸的轉換 swap、flip_x、flip_y，節點自己存；touch-bar 的 SET → TOUCH 校準畫面用） |
 | `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
 | `actuator.led`、`audio.tone` | 簡單輸出 |
 | `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |
+| `photo.library` | host 提供：照片資料夾（隨機不重複），依螢幕的尺寸、色盤、實拍色轉成 `image` 元素；相框 app（`apps/photo-frame`）用 |
 | `usage.ai` | host 提供：各個 AI 額度的用量（來源 usage tool，不含帳號資訊；ai-quota 用） |
 | `host.status` | host 提供：主機現在的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀；touch-bar v2 的 HOST 功能用；見 `SPEC-HOST-ACTIONS.md` §9） |
 | `host.actions` | host 提供：主機動作目錄。列出這台主機可以替觸控鍵做的事（鍵、中文標題、即時狀態）、執行其中一個；動作只能由主機設定檔定義（固定 argv、不經 shell），呼叫端只能傳 id（touch-bar 用；見 `SPEC-HOST-ACTIONS.md`） |
