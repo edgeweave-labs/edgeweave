@@ -36,8 +36,8 @@ en  = 16              # [SCH SD_EN → TPS22916 EN][ZEP pwr-gpios 16 ACTIVE_HIGH
 
 [pins.keys]           # 10K 上拉到 SYS_3V3、按鍵接地、100nF 去彈跳電容；按下為低 [SCH 第 5 頁][ZEP gpio-keys PULL_UP|ACTIVE_LOW]
 key0 = 3              # [SCH ESP_IO3/KEY0][ZEP sw0 "Refresh" INPUT_KEY_0]。GPIO3 是 strapping 腳（JTAG 來源），只讀不驅動
-key1 = 4              # [SCH ESP_IO4/KEY1][ZEP sw1 "Left"][WIKI 註解寫 4＝右（白）]：左右兩個來源相反，待實機確認
-key2 = 5              # [SCH ESP_IO5/KEY2][ZEP sw2 "Right"][WIKI 註解寫 5＝左（白）]：待實機確認；確認前韌體與 app 只用 key0／key1／key2 這三個中性名
+key1 = 4              # [SCH ESP_IO4/KEY1][ZEP sw1 "Left"][WIKI 註解寫 4＝右（白）]：左右兩個來源相反；2026-11-23 實機：GPIO4＝右白鍵（WIKI 對、ZEP 錯）
+key2 = 5              # [SCH ESP_IO5/KEY2][ZEP sw2 "Right"][WIKI 註解寫 5＝左（白）]：2026-11-23 實機（owner 按左白鍵 → key2 down/up/click）：GPIO5＝左白鍵（WIKI 對、ZEP 錯）；能力 id 仍用中性的 key0／key1／key2
 boot = 0              # [SCH 第 5 頁 K4 ESP_BOOT]：開機前按住＝ROM 下載模式。應用程式只用它進安全模式
 
 [pins.led]
@@ -101,19 +101,19 @@ kind = "display.scene"
 id   = "key0"
 kind = "input.button"
   [capability.spec]
-  label = "KEY0"            # 左右語意待實機確認，所以不叫 Refresh／Left／Right
+  label = "GREEN"           # 上方綠鍵（GPIO3；ZEP "Refresh"、WIKI 綠鍵，兩來源一致）
 
 [[capability]]
 id   = "key1"
 kind = "input.button"
   [capability.spec]
-  label = "KEY1"
+  label = "RIGHT"           # 右白鍵（GPIO4，實機 2026-11-23）
 
 [[capability]]
 id   = "key2"
 kind = "input.button"
   [capability.spec]
-  label = "KEY2"
+  label = "LEFT"            # 左白鍵（GPIO5，實機 2026-11-23）
 
 [[capability]]
 id   = "temp"

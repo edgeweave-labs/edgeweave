@@ -39,4 +39,5 @@
 ## 真機紀錄
 - 2026-11-23 首次燒錄（4a8bd49）：owner 目視開機測試圖，左到右「黑白黃紅藍綠」，與色索引對照（0 黑、1 白、2 黃、3 紅、5 藍、6 綠）及 4 bit 打包方向一致；初始化序列（Seeed_GFX）被面板接受。對照組：燒錄前出廠韌體畫面正常（owner 確認）。
 - 同日：Wi-Fi 連上正式 Hub（RSSI -43），以 e1002-1 登記 13 項能力，之後照深睡循環睡下。
-- 待驗：BUSY 極性與 drf_ms（要約 15–20 秒）、KEY1／KEY2 左右、SHT40／電池讀數、按鍵喚醒、深睡電流。
+- 同日按鍵喚醒（owner 按左白鍵）：woke reason=button、key2 down/up/click → 左白鍵＝KEY2＝GPIO5、右白鍵＝KEY1＝GPIO4（Seeed wiki 對、Zephyr dts 的 Left/Right 反了）；SHT40 25.4°C／58.2%、電池 4116 mV（90%）合理。
+- 待驗：BUSY 極性與 drf_ms（要約 15–20 秒）、深睡電流。
