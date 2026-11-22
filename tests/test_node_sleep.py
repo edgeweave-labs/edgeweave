@@ -111,7 +111,7 @@ class ContractTests(unittest.TestCase):
     def test_contract_declares_the_new_pieces(self):
         import contract
         c = contract.load()["capabilities"]
-        self.assertEqual(c["display.scene"]["methods"]["show"]["args"], {"scene": "Scene", "next_wake_seconds": "int?"})
+        self.assertEqual(c["display.scene"]["methods"]["show"]["args"], {"scene": "Scene", "next_wake_seconds": "int?", "refresh": "RefreshMode?"})
         self.assertEqual(sorted(c["node.sleep"]["methods"]), ["hint", "hold", "status"])
         self.assertEqual(list(c["usage.ai"]["methods"]), ["snapshot"])
         self.assertIn("UsageItem", contract.load()["types"])

@@ -123,3 +123,19 @@ OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 
 `woke.reset`／`woke.boot` 是這次**開機**的值（`esp_reset_reason()`＋Molt 的 RTC 計數）；有線待命的 check-in 輪每輪帶同一組值（同一次開機）。
 2026-11-21 Hub trace 裡「reason timer、reset software、boot 1 每一輪都一樣」就是這樣：板子在 USB 有線待命，從 OTA 重開機（software）之後一直是同一次開機，沒有深睡過；
 真的深睡醒來時 IDF 的 reset 是 `deep_sleep`，boot 加一（主機版 `--sim-boot` 照這個規則驗 node_core 的回報）。真機上要驗：拔掉 USB 睡一輪，`weave device timeline` 的 reset 應該是 deep_sleep、boot 跳號。
+
+## 電子紙：沒變就不刷新、局部刷新（2026-11-23）
+
+一輪結束（有人答覆了 `show`）時，核心不是直接刷新面板，而是先決定「要不要動、怎麼動」（`firmware/node_core/node_refresh.c`，模擬節點 `sim/node.py` 經 `build/libnode_refresh.so` 用同一份）：
+
+1. 拿新畫面和**存檔裡的舊畫面**（`fbstore`，醒來時還原的那一份）逐像素比，算出差異的外框。
+2. 規則（第一條成立就停）：`refresh=full`→整頁（歸零，畫面沒變也刷）；沒有可信的舊畫面（沒存過、讀不回來、上次刷新失敗）→整頁；**完全沒變→跳過：不刷新、也不重寫存檔**（log 印 `epd skip unchanged`）；
+   板子沒宣告 `partial_max`→整頁；`refresh=partial`→局部（不看上限與面積，實驗用）；改變外框的面積超過整頁一半→整頁（歸零）；連續局部次數已到 `partial_max`→整頁（歸零）；其他→局部（次數加一）。
+3. 連續局部次數放在 NVS 的 `state`（第 11 個 byte），不放 RTC：深睡、重開機、斷電（面板內容還在）都接著數，不會因為斷電歸零而多做幾次局部。
+   第 12 個 byte 是「面板上是什麼不確定」（上次刷新失敗、或畫了離線標記但存檔沒跟上）：下一次一定整頁，並且不拿存檔當舊畫面。
+4. 發光螢幕（`spec.emissive`，LCD／OLED）不比對，行為完全照舊；沒有存檔的板子（比不了）一律整頁。
+5. 離線標記（右上角 10×10）：畫面沒變，所以支援局部刷新的板子只驅動那一小塊；連上之後下一輪把標記擦掉時，這一塊會併進差異外框。
+6. 夜間洗白不在節點：Hub 在每天 03:00–05:00（預設）對宣告了 `partial_max` 的螢幕送一次 `refresh=full`（`hub/nightwash.py`），所以節點只需要認 `refresh` 參數。
+
+每一輪的結果在 `node_result`（`present_mode`＝none／skip／full／partial、`present_rect`、`partial_n`），Linux 版 C 節點的 `cycle` 那一行和模擬節點的 `cycle()` 回傳同樣的欄位（`present`、`rect`、`partial_n`），測試用它們逐輪對照（`tests/test_epd_refresh.py`）。
+

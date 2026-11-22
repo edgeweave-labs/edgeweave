@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
 
 gen:
 	$(PY) contract/gen.py
@@ -36,6 +36,11 @@ MOLT_LOGRING = deps/molt/src/logring.c
 build/libmolt_logring.so: $(MOLT_LOGRING) deps/molt/include/molt/logring.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ideps/molt/include $< -o $@
+
+# ---- 電子紙「沒變就不刷新」與局部刷新的決策（firmware/node_core/node_refresh.c，純函式）：節點核心和模擬節點（sim/node.py 經 ctypes）用同一份
+build/libnode_refresh.so: firmware/node_core/node_refresh.c firmware/node_core/node_refresh.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/node_core $< -o $@
 
 # ---- 場景（C）：同一份原始碼之後編進韌體；這裡編成 .so 給 Python 與模擬器
 SCENE_SRC = scene/weave_scene.c scene/font_data.c

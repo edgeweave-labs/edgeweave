@@ -87,7 +87,9 @@ kind = "display.scene"
   max_elements = 120        # 相框＋文字疊在圖上用得到；核心的 NODE_MAX_ELEMENTS（firmware/idf/e1002/node_limits.h）要容得下
   max_mask_bytes = 48000    # 滿版 800×480 的 1 bpp 遮罩
   max_image_bytes = 192000  # 滿版 800×480 的 4 bpp 圖；節點一則請求收得下（NODE_RPC_MAX ＝ 256 KiB，見 node_limits.h；接收緩衝放 PSRAM）
-  refresh = "slow"          # 只能整頁刷新，約 15–20 秒 [ZEP display_ed2208_gca.c REFRESH_TIMEOUT 40 秒]
+  refresh = "slow"          # 沒有快速波形，一次刷新約 15–20 秒（局部刷新也不會比較快）[ZEP display_ed2208_gca.c REFRESH_TIMEOUT 40 秒]
+  partial_max = 4           # 連續局部刷新 4 次後下一次整頁（owner 2026-11-23 指定 3–5 次，先用 4）：局部刷新只驅動一個視窗（0x83），連續做白色會逐次偏藍；
+                            # 局部指令 0x83 的出處是 GxEPD2（Seeed_GFX 對 ED2208 沒有視窗指令、Zephyr 明寫不支援），見 firmware/idf/e1002/components/e1002_board/SOURCE.md。真機還沒驗
   sleepy = true             # 電池供電、深睡，醒來才顯示（SPEC-E1002 A1）
   [capability.spec.panel_rgb]   # 面板實拍色 [ZEP dts color-palette]：黑 0,0,0／白 245,245,240／黃 230,200,40／紅 196,50,58／藍 40,85,180／綠 60,140,75；轉圖時當抖動目標
   white  = "#f5f5f0"
