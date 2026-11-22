@@ -32,3 +32,4 @@ apps/<name>/
 | `ai-quota` | 把 host 的 AI 用量顯示在電子紙上 | 模擬版完成（設計圖、模擬驗收、真的 usage tool 跑過）；真機等 P2／P3 |
 | `home-panel` | 家裡的儀表板：從 Home Assistant 讀溫濕度、空氣清淨機、燈，加 host 的流程與 AI 用量；資料整理在 `model.lua`，版面暫用 `bar_list`（等共用版面） | 模擬版（SPEC-E1002 C3）；版面待 owner 確認、真機未驗 |
 | `countdown-days-screens` | 在所有螢幕上用大數字顯示離目標日期還有幾天 | 工作台的 vibe 迴圈用一句話做出來的（SPEC-VIBE 驗收）；只在模擬節點驗證過 |
+| `layout-demo` | 用假資料示範 `weave.layout` 的整頁版面（相框、卡片格、主卡＋清單、橫條、今日），給設計確認與驗證用；版面由 `[settings] layout` 選 | 只在模擬節點驗證過；不是正式功能 |

@@ -145,6 +145,9 @@ bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在�
 - 會睡覺／電子紙這類省電螢幕：內容沒變就不要 `show`（每次刷新都耗電）；每個週期仍用 `node.sleep` 的 `hint(秒)` 或 `show(scene, 秒)` 的第二個參數告訴節點「下次什麼時候再來」。
 - app 自己的設定放 `app.toml` 的 `[settings]`（頂層可有 `interval_minutes`），main.lua 用 `weave.settings` 讀；`weave.now()` 是單調時鐘，日期時間要向提供者要。
 - 「一列一個項目」的畫面用 `weave.layout.bar_list`／`notice`，不要自己算座標；它會依螢幕選字級、挑顏色、列數太多時自動縮。
+- 大螢幕（800×480 一類）的整頁版面用 `weave.layout.photo_full`／`photo_sidebar`／`card_grid`／`hero_list`／`bar_panel`／`today`（用法與限制見 `runtime/lua/layout_panels.lua` 檔頭；每個都有 `*_capacity`）。
+  文字由 app 給字串、版面自己決定字高：`local render = weave.layout.renderer(weave.need("text"))`，把 `render` 放進 opts；沒有 raster.text 就退回 ASCII。
+  時間由 app 給字串，版面不讀時鐘；電子紙整頁刷新要 15–20 秒，不要每分鐘更新時間，建議整點更新或只給日期。照片先用 `weave.layout.photo_area` 取得大小再向 photo.library 要。
 
 - 不要在 `main.lua` 出現板子 id、寬高數字；尺寸、調色盤、字級都從 `.spec` 讀，排版用 `weave.layout`。
 - 每個需要的能力寫進 `app.toml` 的 `[needs.<名字>]`：`kind`、`count`（`one`／`all`）、`optional`、`where`。
