@@ -17,6 +17,8 @@ def spec_text(kind, spec):
         return "AI 用量（來源平台 global quota），最短 %d 秒問一次" % spec["cache_seconds"]
     if kind == "host.actions":
         return "主機動作目錄（設定檔定義，只能傳 id），狀態最多每 %d 秒重讀" % spec["refresh_seconds"]
+    if kind == "ha.entity":
+        return "Home Assistant 的實體：讀狀態、訂閱變化、呼叫服務（只有設定檔白名單內的實體能控制；憑證不給 app，目前可控制 %d 個）" % len(spec["callable"])
     if kind == "host.status":
         return "主機的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀）"
     if kind == "node.sleep":
