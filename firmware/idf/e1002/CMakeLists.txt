@@ -17,6 +17,9 @@ set(COMPONENTS main edgeweave_node e1002_board ew_compat ew_fbstore borrowlink e
                esp_timer driver esp_adc esp_partition esp_psram)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# 節點核心的容量（接收緩衝 256 KiB、framebuffer 384,000 bytes、128 個元素）：所有元件（node_core 與 app_main）都要看到同一組值，
+# 所以用 -include 帶進每一個編譯單元；Linux 版（Makefile）帶同一個檔案。node 結構與 framebuffer 由 app_main 放 PSRAM。
+idf_build_set_property(COMPILE_OPTIONS "-include${CMAKE_CURRENT_LIST_DIR}/node_limits.h" APPEND)
 project(edgeweave_e1002)
 # 產生的 dependencies.lock 放在建置目錄，不要弄髒原始碼樹
 idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")

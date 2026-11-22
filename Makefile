@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
 
 gen:
 	$(PY) contract/gen.py
@@ -96,9 +96,18 @@ E1002_DIR = firmware/idf/e1002/components/e1002_board
 build/gen/board_e1002.h: boards/$(E1002_BOARD).toml firmware/tools/gen_board.py build/gen/contract_defs.py
 	$(PY) firmware/tools/gen_board.py $(E1002_BOARD) $@
 
-build/fw/edgeweave-node-host-e1002: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_e1002.h firmware/node_core/node_core.h
+# E1002 的容量（接收緩衝、framebuffer、元素數）用 -include 帶板子自己的標頭覆寫預設值；韌體（ESP-IDF 專案）帶同一個檔案
+E1002_LIMITS = firmware/idf/e1002/node_limits.h
+
+build/fw/edgeweave-node-host-e1002: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_e1002.h firmware/node_core/node_core.h $(E1002_LIMITS)
 	@mkdir -p build/fw
-	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_e1002.h"' $(FW_INC) \
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -include $(E1002_LIMITS) -DBOARD_HEADER='"board_e1002.h"' $(FW_INC) \
+	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# 同一塊板子、沒覆寫容量（預設的 16 KB 接收緩衝）：驗核心對「打包後放不進接收緩衝的大螢幕」的存檔暫存區（framebuffer 後面多給的那一段）
+build/fw/edgeweave-node-host-e1002-default-limits: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_e1002.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DNODE_FB_MAX=384000 -DBOARD_HEADER='"board_e1002.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 # reTerminal E1002 板子層的純函式（色名→面板索引、4 bit 打包、SHT40、電池、按鍵狀態機）：沒有 ESP-IDF，編成 .so 給 tests/test_e1002_board.py

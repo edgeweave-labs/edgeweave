@@ -14,13 +14,16 @@ import unittest
 from hub import ids
 from hub.client import Client, RpcError
 from hub.hub import Hub
+from cli import imageconv
 from link import session as link_session
 from scene.binding import lib as scene_lib
 from tests.support import ROOT, build
 from tests.support_aiq import TOKEN
 from tests.support_fw import FwNode
+from tests.support_photos import landscape
 
-HOST = "build/fw/edgeweave-node-host-e1002"
+HOST = "build/fw/edgeweave-node-host-e1002"                                   # 帶 firmware/idf/e1002/node_limits.h（和韌體同一組容量）
+HOST_DEFAULT_LIMITS = "build/fw/edgeweave-node-host-e1002-default-limits"      # 同一塊板子、預設的 16 KB 接收緩衝
 W, H = 800, 480
 
 SCENE = {"background": "white", "elements": [
@@ -49,13 +52,14 @@ async def read_json_line(node, timeout=5.0):
 class Env:
     """一個 Hub、一個 e1002 的 C 節點（awake 或 deep）、一個工具用戶端。"""
 
-    def __init__(self, **node_kw):
+    def __init__(self, binary=HOST, **node_kw):
+        self.binary = binary
         self.node_kw = node_kw
 
     async def __aenter__(self):
         self.hub = Hub(TOKEN)
         await self.hub.start()
-        self.node = FwNode("e1002", self.hub.port, binary=str(build(HOST)), **self.node_kw)
+        self.node = FwNode("e1002", self.hub.port, binary=str(build(self.binary)), **self.node_kw)
         self.tool = Client("tool", "cli", [], TOKEN)
         await self.node.start()
         await self.node.wait_in_pool(self.hub)
@@ -111,11 +115,17 @@ class Picture(unittest.TestCase):
     def test_the_hubs_message_limit_is_bigger_than_a_full_snapshot(self):
         self.assertGreater(link_session.DEFAULT_MAX_MESSAGE, W * H + 4096)
 
-    def test_the_picture_survives_deep_sleep_even_though_its_packed_size_is_over_the_receive_buffer(self):
+    def test_the_picture_survives_deep_sleep_with_either_receive_buffer_size(self):
         """睡前把畫面壓成 4 bit 存起來（192,000 bytes），醒來還原。打包區要用 framebuffer 後面多給的那一段，
-        不然（核心的收訊緩衝只有 16,384）存檔被略過、醒來讀回的是空白。"""
+        不然（核心的收訊緩衝只有 16,384）存檔被略過、醒來讀回的是空白。E1002 的韌體把接收緩衝加大到 256 KiB（用它打包）；
+        預設容量的那一版（-default-limits）走的是 framebuffer 後面多給的暫存區。兩條路都要存得住。"""
+        for binary in (HOST, HOST_DEFAULT_LIMITS):
+            with self.subTest(binary=binary):
+                self.one_deep_sleep(binary)
+
+    def one_deep_sleep(self, binary):
         async def go():
-            async with Env(deep=True, wait_ms=8000, linger_ms=300) as e:
+            async with Env(binary=binary, deep=True, wait_ms=8000, linger_ms=300) as e:
                 shown = await e.tool.rpc(e.nid, "screen", "show", {"scene": SCENE, "next_wake_seconds": 600})
                 self.assertTrue(shown["ok"], shown)
                 r1 = await e.node.read_cycle()
@@ -135,6 +145,39 @@ class Picture(unittest.TestCase):
                 self.assertEqual(len(snap["pixels"]), W * H)
                 self.assertEqual(snap["pixels"], want)                       # 睡一覺之後還是同一張
                 self.assertTrue(any(snap["pixels"]))
+        run(go())
+
+
+
+    def test_a_full_192000_byte_image_show_fits_and_a_384000_byte_snapshot_comes_back(self):
+        """整張 800×480 的圖（4 bpp ＝ 192,000 bytes）一則 show 收得下，而且畫出來的和函式庫直接畫的逐像素相同；snapshot 回讀 384,000 bytes。
+        預設容量（16 KB 接收緩衝）的版本會把這則請求擋下來，所以 E1002 的容量一定要覆寫。"""
+        pal = ["white", "black", "red", "yellow", "green", "blue"]
+        el = imageconv.convert(landscape(1000, 600), pal, None, (W, H))
+        self.assertEqual(len(el["bits"]), 192000)
+        scene = {"background": "white", "elements": [el, {"kind": "rect", "x": 5, "y": 5, "w": 40, "h": 40, "color": "red", "filled": True}]}
+
+        async def go():
+            async with Env() as e:
+                self.assertEqual(e.spec["max_image_bytes"], 192000)
+                shown = await e.tool.rpc(e.nid, "screen", "show", {"scene": scene})
+                self.assertTrue(shown["ok"], shown)
+                snap = await e.tool.rpc(e.nid, "screen", "snapshot", {})
+                r, want = scene_lib().render(e.spec, scene)
+                self.assertTrue(r.ok, r.message)
+                self.assertEqual(len(snap["pixels"]), 384000)
+                self.assertEqual(snap["pixels"], want)
+        run(go())
+
+    def test_with_the_default_limits_the_same_show_is_refused(self):
+        """對照：沒覆寫容量的版本（16 KB 接收緩衝）收不下整張圖——所以 node_limits.h 不是多餘的。"""
+        from hub.client import RpcError
+        scene = {"background": "white", "elements": [imageconv.convert(landscape(1000, 600), ["white", "black", "red", "yellow", "green", "blue"], None, (W, H))]}
+
+        async def go():
+            async with Env(binary=HOST_DEFAULT_LIMITS) as e:
+                with self.assertRaises(RpcError):
+                    await e.tool.rpc(e.nid, "screen", "show", {"scene": scene})
         run(go())
 
 

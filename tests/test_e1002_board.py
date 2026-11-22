@@ -513,11 +513,58 @@ class BoardDeclaration(unittest.TestCase):
         self.assertIn('"actuator.led"', text)
         self.assertIn('"audio.tone"', text)
 
-    def test_scene_limits_fit_the_nodes_request_buffer(self):
+    def test_image_and_panel_colors_are_declared_as_the_coordinator_asked(self):
         s = next(c["spec"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
-        node_h = (ROOT / "firmware" / "node_core" / "node_core.h").read_text()
-        rpc_max = int(re.search(r"#define NODE_RPC_MAX (\d+)", node_h).group(1))
-        self.assertLess(s["max_mask_bytes"] + s["max_elements"] * 80, rpc_max)
+        self.assertEqual(s["max_image_bytes"], 192000)                       # 800×480 × 4 bpp
+        self.assertGreaterEqual(s["max_elements"], 120)
+        rgb = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5)) for k, v in s["panel_rgb"].items()}
+        self.assertEqual(rgb, {"black": (0, 0, 0), "white": (245, 245, 240), "yellow": (230, 200, 40),    # Zephyr dts color-palette
+                               "red": (196, 50, 58), "blue": (40, 85, 180), "green": (60, 140, 75)})
+        self.assertEqual(sorted(s["panel_rgb"]), sorted(s["palette"]))
+
+
+def limits():
+    text = code(IDF / "node_limits.h")
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r"#define (NODE_\w+)\s+(\d+)", text)}
+
+
+class NodeCapacity(unittest.TestCase):
+    """E1002 的節點核心容量：一則 show 帶整張 192,000 bytes 的圖、snapshot 回讀 384,000 bytes，預設的 16 KB／131,072 不夠。
+    容量由板子自己的標頭覆寫（node_limits.h），Linux 版與 ESP-IDF 專案帶同一個檔案；其他板子的預設值不動。"""
+
+    def spec(self):
+        return next(c["spec"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
+
+    def test_the_receive_buffer_holds_a_full_image_show_and_the_framebuffer_holds_a_snapshot(self):
+        L, s = limits(), self.spec()
+        self.assertGreaterEqual(L["NODE_RPC_MAX"], s["max_image_bytes"] + s["max_elements"] * 100)   # 圖＋最多 120 個元素（每個保守算 100 bytes）
+        self.assertGreaterEqual(L["NODE_RPC_MAX"], 192000 + 4096)
+        self.assertGreaterEqual(L["NODE_FB_MAX"], 800 * 480)                                          # snapshot 回讀 384,000 bytes
+        self.assertGreaterEqual(L["NODE_MAX_ELEMENTS"], s["max_elements"])
+        self.assertGreaterEqual(L["NODE_POOL_BYTES"], 2048)
+        self.assertLess(s["max_mask_bytes"] + s["max_elements"] * 100, L["NODE_RPC_MAX"])
+
+    def test_the_defaults_for_every_other_board_are_unchanged_and_only_overridable(self):
+        h = (ROOT / "firmware" / "node_core" / "node_core.h").read_text(encoding="utf-8")
+        for name, default in (("NODE_MAX_ELEMENTS", 64), ("NODE_POOL_BYTES", 2048), ("NODE_RPC_MAX", 16384), ("NODE_FB_MAX", 131072)):
+            self.assertRegex(h, r"#ifndef %s\s+#define %s %d\b" % (name, name, default))
+
+    def test_the_host_build_and_the_firmware_take_the_same_limits_file(self):
+        mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("E1002_LIMITS = firmware/idf/e1002/node_limits.h", mk)
+        host = re.search(r"build/fw/edgeweave-node-host-e1002:.*?\n\t@mkdir.*?\n\t\$\(CC\)[^\n]*", mk, re.S).group(0)
+        self.assertIn("-include $(E1002_LIMITS)", host)
+        cm = (IDF / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertRegex(cm, r'idf_build_set_property\(COMPILE_OPTIONS "-include\$\{CMAKE_CURRENT_LIST_DIR\}/node_limits\.h" APPEND\)')
+        self.assertLess(cm.index("idf_build_set_property(COMPILE_OPTIONS"), cm.index("project(edgeweave_e1002)"))     # project() 之前才會套到每個元件
+
+    def test_the_node_and_the_framebuffer_live_in_psram(self):
+        app = code(IDF / "main" / "app_main.cpp")
+        self.assertRegex(app, r"g_node = static_cast<node \*>\(heap_caps_calloc\(1, sizeof\(node\), MALLOC_CAP_SPIRAM\)\)")
+        self.assertRegex(app, r"g_fb = static_cast<uint8_t \*>\(heap_caps_malloc\(node_fb_needed\(&EDGEWEAVE_BOARD\), MALLOC_CAP_SPIRAM\)\)")
+        self.assertNotRegex(app, r"\bnode g_node\b")                                                  # 256 KiB 的結構不在 DRAM 裡
+        self.assertIn("node_init(g_node,", app)
+        self.assertIn("CONFIG_SPIRAM=y", (IDF / "sdkconfig.defaults").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -53,3 +53,9 @@
 - 面板沒有電源開關腳：深睡時靠 DSLP（`07 A5`）省電，RST 要鎖在高電位（`board_power.cpp`）。
 - framebuffer 800×480、每像素 1 byte ＝ 384,000 bytes，放 PSRAM；睡前存檔是 4 bit 打包的 192,000 bytes，存在 `fbstore` 分區（`firmware/idf/common/ew_fbstore`）。
 - 麥克風（U17）在原理圖上被打叉＝未焊；觸控網路名（TOUCH_INT／TOUCH_RES）E1002 沒有觸控。兩者都不用。
+
+## 節點核心的容量（`firmware/idf/e1002/node_limits.h`）
+
+800×480 的整張圖一則 `show` 約 192 KB、`snapshot` 回讀 384,000 bytes，核心的預設（接收緩衝 16 KB、framebuffer 131,072、64 個元素）不夠。
+容量是編譯時的值，由板子自己的標頭用 `-include` 覆寫（`NODE_RPC_MAX` 256 KiB、`NODE_FB_MAX` 384,000、`NODE_MAX_ELEMENTS` 128、`NODE_POOL_BYTES` 8192）；
+Linux 版（Makefile）與 ESP-IDF 專案帶同一個檔案，其他板子沒有覆寫、行為不變。`node` 結構（內含 256 KiB 接收緩衝）與 framebuffer 都由 `app_main` 放在 PSRAM。

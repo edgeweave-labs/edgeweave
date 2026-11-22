@@ -61,7 +61,7 @@ constexpr int kGotIp = BIT0;
 constexpr int kWifiFail = BIT1;
 
 uint8_t *g_fb = nullptr;  // PSRAM：width*height bytes 的畫面，後面多一段給核心存檔時打包用（node_fb_needed）
-node g_node;
+node *g_node = nullptr;   // PSRAM：接收緩衝 256 KiB 在裡面（node_limits.h），DRAM 放不下
 
 struct State {
   int fd = -1;
@@ -353,8 +353,10 @@ extern "C" void app_main(void) {
   board::sensors_init();
 
   g_fb = static_cast<uint8_t *>(heap_caps_malloc(node_fb_needed(&EDGEWEAVE_BOARD), MALLOC_CAP_SPIRAM));
-  if (g_fb == nullptr) {
-    ESP_LOGE(TAG, "no PSRAM for the frame buffer (%u bytes)", static_cast<unsigned>(node_fb_needed(&EDGEWEAVE_BOARD)));
+  g_node = static_cast<node *>(heap_caps_calloc(1, sizeof(node), MALLOC_CAP_SPIRAM));
+  if (g_fb == nullptr || g_node == nullptr) {
+    ESP_LOGE(TAG, "no PSRAM for the frame buffer (%u bytes) or the node (%u bytes)", static_cast<unsigned>(node_fb_needed(&EDGEWEAVE_BOARD)),
+             static_cast<unsigned>(sizeof(node)));
     p_sleep(nullptr, 3600);
   }
 
@@ -398,10 +400,10 @@ extern "C" void app_main(void) {
   // 沒有 wired_present／wired_wait：USB 走 CH340（UART），晶片看不出有沒有接 USB 主機，所以一律照深睡循環走（見 SOURCE.md）。
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
-  if (node_init(&g_node, &cfg, &plat, g_fb, node_fb_needed(&EDGEWEAVE_BOARD)) != 0) {
+  if (node_init(g_node, &cfg, &plat, g_fb, node_fb_needed(&EDGEWEAVE_BOARD)) != 0) {
     ESP_LOGE(TAG, "node_init failed");
     p_sleep(nullptr, 3600);
   }
-  node_run_cycle(&g_node);   // 正常不會返回（結尾是深睡）
+  node_run_cycle(g_node);   // 正常不會返回（結尾是深睡）
   p_sleep(nullptr, 900);     // 萬一返回了（平台錯誤）：睡一般的間隔再試
 }
