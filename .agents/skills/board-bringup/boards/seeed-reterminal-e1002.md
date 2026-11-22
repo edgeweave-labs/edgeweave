@@ -40,4 +40,5 @@
 - 2026-11-23 首次燒錄（4a8bd49）：owner 目視開機測試圖，左到右「黑白黃紅藍綠」，與色索引對照（0 黑、1 白、2 黃、3 紅、5 藍、6 綠）及 4 bit 打包方向一致；初始化序列（Seeed_GFX）被面板接受。對照組：燒錄前出廠韌體畫面正常（owner 確認）。
 - 同日：Wi-Fi 連上正式 Hub（RSSI -43），以 e1002-1 登記 13 項能力，之後照深睡循環睡下。
 - 同日按鍵喚醒（owner 按左白鍵）：woke reason=button、key2 down/up/click → 左白鍵＝KEY2＝GPIO5、右白鍵＝KEY1＝GPIO4（Seeed wiki 對、Zephyr dts 的 Left/Right 反了）；SHT40 25.4°C／58.2%、電池 4116 mV（90%）合理。
-- 待驗：BUSY 極性與 drf_ms（要約 15–20 秒）、深睡電流。
+- 同日相框上線：192,000 bytes 整張 image 經 Wi-Fi 1.7 秒送達、snapshot（384,000 bytes）讀回成功；owner 目視整張照片正確顯示 → BUSY 極性（高＝閒，照 Seeed_GFX）正確。HA 收到 sensor.edgeweave_e1002_1_*。
+- 待量：drf_ms 實際秒數、深睡電流與電池續航。
