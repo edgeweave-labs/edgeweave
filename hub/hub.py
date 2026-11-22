@@ -100,16 +100,19 @@ class Rec:
 
 
 class Pending:
-    def __init__(self, caller_id, caller_rpc, target_id, cap, method, timer):
+    def __init__(self, caller_id, caller_rpc, target_id, cap, method, timer, wash=None):
         self.caller_id, self.caller_rpc, self.target_id = caller_id, caller_rpc, target_id
         self.cap, self.method, self.timer = cap, method, timer
+        self.wash = wash                   # 夜間洗白：這則 show 的 refresh 是 full（Hub 加的或 app 自己送的），回覆成功就記下這個節點名稱（hub/nightwash.py）
 
 
 class Hub:
     def __init__(self, token, trace=None, policy=None, clock=time.monotonic, host="127.0.0.1", port=0,
-                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None, rpc_timeouts=None):
+                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None, rpc_timeouts=None, night_wash=None):
         """keys：{節點名稱: 金鑰 bytes}。lan_listen：(位址, port)，另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；
-        一定要有 keys，位址不可以是「所有介面」）。127.0.0.1 上的 token 監聽照舊，給本機的工具與 app 用。"""
+        一定要有 keys，位址不可以是「所有介面」）。127.0.0.1 上的 token 監聽照舊，給本機的工具與 app 用。
+        night_wash：hub.nightwash.NightWash（每天夜間對支援局部刷新的螢幕送一次 refresh=full）；None＝不做（測試的預設，免得結果看牆上時間；
+        `weave hub` 與正式場 `weave deploy serve` 會裝上）。"""
         self.c = contract.load()
         self.ck = contract.checker()
         self.token = token
@@ -140,6 +143,7 @@ class Hub:
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
+        self.night_wash = night_wash
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.T = self.c["topics"]
 
@@ -584,16 +588,30 @@ class Hub:
         cat = self.c["capabilities"][decl["kind"]]["permission"]
         if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
             return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
+        args, wash = self._night_wash(rec, decl, req["method"], args)
         self._rpc_seq += 1
         hid = self._rpc_seq
         loop = asyncio.get_event_loop()
         timeout = self.rpc_timeouts.get(decl["kind"], self.rpc_timeout)
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
-        self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer)
-        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base)
+        self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
+        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **({"night_wash": True} if wash else {}))
         fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
         return M.ACK_ACCEPTED
+
+    def _night_wash(self, rec, decl, method, args):
+        """夜間整頁洗白（hub/nightwash.py）：對宣告了 partial_max 的螢幕，時段內每天第一則沒指定 refresh 的 show 改成 refresh=full。
+        回傳 (要轉送的 args, 回覆成功時要記下的節點名稱或 None)。app 自己在時段內送 full 也算洗過（不重複洗）。"""
+        nw = self.night_wash
+        if nw is None or decl["kind"] != "display.scene" or method != "show" or not (decl["spec"].get("partial_max") or 0) > 0:
+            return args, None
+        want = args.get("refresh")
+        if want == "full":
+            return args, (rec.name if nw.in_window() else None)
+        if want not in (None, "auto") or not nw.due(rec.name):
+            return args, None
+        return dict(args, refresh="full"), rec.name
 
     def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:
@@ -630,5 +648,7 @@ class Hub:
         except ValueError as e:
             self._finish_pending(rep["id"], False, error="bad_result: 節點回的結果不合契約：%s" % e)
             return M.ACK_ACCEPTED
+        if p.wash and result.get("ok") is not False and self.night_wash is not None:
+            self.night_wash.done(p.wash)               # 節點收下了整頁刷新：今天洗過了（失敗就留到下一次 show 再試）
         self._finish_pending(rep["id"], True, result=result)
         return M.ACK_ACCEPTED

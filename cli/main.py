@@ -228,7 +228,8 @@ async def _hub_main(apps, trace_path, port, as_json):
         hub_auth.check_listen(host, {"x": b""})          # 先擋「所有介面」，再讀 secrets 檔
         keys = hub_auth.keys_from_env(hub_auth.load_env(a_lan["secrets"]))
         lan_kw = {"keys": keys, "lan_listen": (host, int(lport or 0))}
-    hub = Hub(token, trace=trace, port=port, **lan_kw)
+    from hub.nightwash import NightWash
+    hub = Hub(token, trace=trace, port=port, night_wash=NightWash.from_env(), **lan_kw)      # 每天夜間對支援局部刷新的螢幕洗白一次（hub/nightwash.py）
     await hub.start()
     if hub.lan_port:
         print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)

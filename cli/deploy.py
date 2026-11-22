@@ -88,7 +88,8 @@ async def _serve(a):
         token = secrets.token_hex(16)
         tpath = state.new_trace_path()
         trace = Trace(tpath, max_events=5000)
-        hub = Hub(token, trace=trace, port=a.port, **lan_kw)
+        from hub.nightwash import NightWash
+        hub = Hub(token, trace=trace, port=a.port, night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
         await hub.start()
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
         deployer = Deployer(hub, state, repo=Path(a.repo).expanduser() if getattr(a, "repo", None) else ROOT)
