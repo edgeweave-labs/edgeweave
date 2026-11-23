@@ -1,0 +1,12 @@
+id   = "demo-node"
+name = "Demo service node"
+chip = "host"
+flash_mb = 0
+psram_mb = 0
+source = "Made up for the demonstration plugin test; not a real board."
+
+[[capability]]
+id   = "counter"
+kind = "demo.counter"
+  [capability.spec]
+  start = 5

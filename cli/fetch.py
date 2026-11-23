@@ -18,7 +18,7 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 3
 TIMEOUT = 15
 USER_AGENT = "weave-fetch/1.0"
-_NET100 = ipaddress.ip_network((ipaddress.IPv4Address(bytes((100, 64, 0, 0))), 10))
+_NET100 = ipaddress.ip_network((ipaddress.IPv4Address(bytes((100, 64, 0, 0))), 10))      # shared address space (carrier-grade NAT, tailnets)
 
 
 class FetchError(Exception):

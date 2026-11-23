@@ -13,7 +13,7 @@ Object.assign(window.ICONS = window.ICONS || {}, {
 
 const STATUS_ZH = { idle: '', queued: '排隊中', running: '正在做', waiting: '等你選', failed: '沒成功', needs_platform: '需要平台先支援', stopped: '已停止' };
 const TARGETS = [['all', '所有螢幕'], ['epaper', '只有電子紙'], ['c6', '只有 C6 彩色螢幕']];
-const NODE_ZH = { epaper: '電子紙', c6: 'C6 彩色螢幕', host: 'host 服務' };
+const NODE_ZH = { epaper: '電子紙', c6: 'C6 彩色螢幕', host: '主機服務' };
 let EW = null;
 const E = () => EW || (EW = window.EW);
 

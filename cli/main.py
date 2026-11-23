@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import contract  # noqa: E402
+import plugins  # noqa: E402
+from plugins import sources as plugin_sources  # noqa: E402
 from cli import describe, doctor, hubfile, imaging, scaffold  # noqa: E402
 from cli.report import Report, die  # noqa: E402
 
@@ -36,18 +38,15 @@ def parser():
     _orig = sub.add_parser
     sub.add_parser = lambda *a, **k: _orig(*a, parents=[common], **k)
 
-    p = sub.add_parser("demo", help="一個指令跑完整劇本：兩塊假板子＋host 服務＋示範 app，輸出 PNG 與 trace")
+    p = sub.add_parser("demo", help="一個指令跑完整劇本：兩塊假板子＋主機服務＋示範 app，輸出 PNG 與 trace")
     p.add_argument("--out", default="out", help="輸出目錄（預設 out）")
     p.add_argument("--board", action="append", default=[], metavar="ID或路徑", help="多加一塊假板子（可重複）")
-    p.add_argument("--no-host", action="store_true", help="不啟動 host 服務節點（驗證 raster.text 缺席時 app 的退路）")
-    p.add_argument("--app", default=None, metavar="目錄", help="跑別的 app（預設 apps/comfort）；不是 comfort 時只啟動、等畫完、讀回每個螢幕")
-    p.add_argument("--photos", default=None, metavar="資料夾", help="host 服務節點的照片資料夾（photo.library，相框用；預設用主機的 EDGEWEAVE_PHOTOS_DIR）")
+    p.add_argument("--no-host", action="store_true", help="不啟動主機服務節點（驗證 raster.text 缺席時 app 的退路）")
+    p.add_argument("--app", default=None, metavar="目錄", help="跑別的 app（預設 examples/comfort）；不是 comfort 時只啟動、等畫完、讀回每個螢幕")
+    p.add_argument("--photos", default=None, metavar="資料夾", help="主機服務節點的照片資料夾（photo.library，相框用；預設用主機的 EDGEWEAVE_PHOTOS_DIR）")
 
     p = sub.add_parser("pool", help="印出能力池（連到執行中的 Hub；或加 --demo 先跑一次劇本）")
     p.add_argument("--demo", action="store_true")
-
-    p = sub.add_parser("usage", help="讀 usage.ai 的快照（和 ai-quota 看到的是同一份；--json 給 agent）")
-    p.add_argument("node", nargs="?", default=None, help="節點名稱（預設全部有 usage.ai 的節點都列）")
 
     p = sub.add_parser("hub", help="前景執行 Hub（Ctrl-C 結束）；可用 --app 同時載入 app")
     p.add_argument("--app", action="append", default=[], metavar="目錄")
@@ -55,7 +54,7 @@ def parser():
     p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
     p.add_argument("--listen-lan", metavar="位址:port", default=None,
                    help="另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；不可以是 0.0.0.0；金鑰從 secrets 檔讀，見 docs/auth.md）")
-    p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/edgeweave.env）")
+    p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/secrets.env；edgeweave.toml 的 secrets 可改）")
     p.add_argument("--production", action="store_true", help="正式場：只跑「已上線」的版本（從 git commit 取出），狀態存在 --state-dir，重啟後接回；上線用 weave deploy（SPEC-DEPLOY）")
     p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄（預設 ~/.local/state/edgeweave 或環境變數 EDGEWEAVE_STATE_DIR）")
     p.add_argument("--repo", default=None, metavar="目錄", help="正式場：從哪個 git repo 取出版本（預設是這個 repo；之後正式場跑固定版本的副本時指向那份）")
@@ -63,7 +62,7 @@ def parser():
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
     p.add_argument("--name", help="節點名稱（預設用板子 id）")
-    p.add_argument("--usage-fixture", metavar="檔案", help="只對有 usage.ai 的板子（host services）：用假的 usage tool 回覆（例如 apps/ai-quota/fixtures/one-95.json），不呼叫真的 usage tool")
+    p.add_argument("--fixture", action="append", default=[], metavar="種類=檔案", help="外掛的能力用假資料回答（例如 vendor.thing=fixtures/x.json）：該提供者要有 source_from_fixture；不呼叫真的來源")
 
     p = sub.add_parser("app", help="app 相關：run、new")
     asub = p.add_subparsers(dest="app_cmd", required=True)
@@ -71,7 +70,7 @@ def parser():
     r = asub.add_parser("run", help="前景啟動 Hub 並載入這個 app（等於 weave hub --app DIR）")
     r.add_argument("dir")
     r.add_argument("--trace", default="out/trace.jsonl")
-    n = asub.add_parser("new", help="從範本產生 apps/<name>/")
+    n = asub.add_parser("new", help="從範本在工作區產生 <name>/（工作區在 edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps）")
     n.add_argument("name")
     n.add_argument("--dry-run", action="store_true")
 
@@ -107,6 +106,7 @@ def parser():
     p.add_argument("--no-vibe", action="store_true", help="不要掛上「說一句話做出功能」（vibe）")
 
     sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
+    sub.add_parser("plugins", help="列出載入的外掛、被拒絕的外掛（和原因）、app 與板子的來源")
     p = sub.add_parser("ble-bridge", help="Host 端的 BLE 橋：把 BorrowLink GATT 節點接到 Hub（只轉框，不跑 session）")
     p.add_argument("device", help="裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）")
     p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
@@ -147,14 +147,35 @@ def cmd_doctor(a):
     return rep.finish()
 
 
+def cmd_plugins(a):
+    import plugins
+    from plugins import sources
+    rep = Report("plugins", a.json)
+    try:
+        d = plugins.discover()
+    except plugins.PluginError as e:
+        return die(str(e), a.json, 1)
+    for p in d.loaded:
+        rep.say("外掛 %s %s（%s）：能力 %s；板子 %s" % (p.id, p.version, p.root, "、".join(sorted(p.fragment["capabilities"])) or "無", "、".join(p.board_ids()) or "無"))
+    for r in d.rejected:
+        rep.say("拒絕載入 %s（%s）：%s" % (r["id"] or "?", r["path"], r["reason"]))
+    if not d.loaded and not d.rejected:
+        rep.say("沒有設定外掛（edgeweave.toml 的 plugins 或環境變數 EDGEWEAVE_PLUGINS）；本體照常運作。")
+    for s in sources.app_sources():
+        rep.say("app 來源 %s：%s（%d 個）" % (s.label, s.dir, len(s.app_dirs())))
+    rep.data.update(loaded=[p.describe() for p in d.loaded], rejected=d.rejected,
+                    app_sources=[dict(s.describe(), dir=str(s.dir)) for s in sources.app_sources()])
+    return rep.finish()
+
+
 def cmd_app_new(a):
     try:
         d, files = scaffold.create(a.name, dry_run=a.dry_run)
     except ValueError as e:
         return die(str(e), a.json, 2)
     rep = Report("app-new", a.json)
-    rel = str(d.relative_to(ROOT))
-    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files))
+    rel = str(d)
+    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files) + "（工作區）")
     if not a.dry_run:
         rep.say("下一步：寫好 %s/main.lua，再 `bin/weave app run %s`，另開終端機 `bin/weave sim <board>`。" % (rel, rel))
     rep.data.update(dir=rel, files=files, dry_run=a.dry_run)
@@ -234,7 +255,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     if hub.lan_port:
         print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
-    control = HubControl(hub, ROOT / "apps")
+    control = HubControl(hub, plugin_sources.app_sources())
     info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
@@ -299,12 +320,16 @@ def cmd_sim(a):
         return die(str(e), a.json, 1)
 
     async def go():
-        usage = None
-        if a.usage_fixture:
-            from sim import usage as usage_mod
-            runner = usage_mod.FixtureRunner(a.usage_fixture)
-            usage = usage_mod.UsageSource(runner.config, runner=runner)
-        n = SimNode(a.board, a.name, info["token"], usage=usage)
+        from plugins import registry
+        registry.load_providers()
+        sources = {}
+        for item in a.fixture:
+            kind, _, path = item.partition("=")
+            cls = registry.get(kind)
+            if cls is None or not hasattr(cls, "source_from_fixture"):
+                raise SystemExit("--fixture %s：沒有這個能力，或它的提供者不吃假資料檔" % item)
+            sources[kind] = cls.source_from_fixture(path)
+        n = SimNode(a.board, a.name, info["token"], sources=sources)
         await n.connect(info["host"], info["port"])
         print("節點 %s 已連上 Hub（node_id 0x%016x，boot_id %s），提供：%s。Ctrl-C 結束。" % (
             n.name, n.client.node_id, n.client.boot_id, "、".join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
@@ -340,15 +365,6 @@ def _find(c, ref):
         names = "、".join(x["name"] for x in c.directory["nodes"]) or "（沒有節點）"
         raise LookupError("能力池裡沒有節點「%s」。現在有：%s" % (ref, names))
     return n
-
-
-def cmd_usage(a):
-    from cli import usage as usage_mod
-
-    async def rpc(c, node_id, cap):
-        return await c.rpc(node_id, cap, "snapshot", {})
-
-    return usage_mod.cmd_usage(a, rpc)
 
 
 def cmd_pool(a):
@@ -532,8 +548,8 @@ def main(argv=None):
             return _deploy.run(a, die, Report)
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
-        return {"demo": cmd_demo, "pool": cmd_pool, "usage": cmd_usage, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
+        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
                 "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
-                "ble-bridge": cmd_ble_bridge}[a.cmd](a)
+                "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins}[a.cmd](a)
     except KeyboardInterrupt:
         return 130

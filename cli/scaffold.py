@@ -1,6 +1,9 @@
-"""weave app new：從範本產生 apps/<name>/。已存在就拒絕覆蓋；--dry-run 只列出會建立的檔案。"""
+"""weave app new：從範本在工作區（edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps）產生 <name>/。
+已存在就拒絕覆蓋；--dry-run 只列出會建立的檔案。使用者的 app 不寫進平台 repo。"""
 import re
 from pathlib import Path
+
+import plugins
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -36,7 +39,7 @@ end
 
 
 def plan(name, base=None):
-    base = Path(base) if base else ROOT / "apps"
+    base = Path(base) if base else plugins.workspace_apps_dir()
     d = base / name
     return d, {"app.toml": APP_TOML.replace("{name}", name), "main.lua": MAIN_LUA.replace("{name}", name)}
 
@@ -45,10 +48,15 @@ def create(name, dry_run=False, base=None):
     """回傳 (目錄, 檔案清單)。名稱不合法或已存在時丟 ValueError。"""
     if not NAME_RE.match(name):
         raise ValueError("app 名稱要是小寫英文開頭、只含小寫英數與 - _（最多 32 字）：%r" % name)
-    d, files = plan(name, base)
+    try:
+        d, files = plan(name, base)
+    except plugins.PluginError as e:
+        raise ValueError(str(e)) from None
     if d.exists():
         raise ValueError("%s 已經存在，不覆蓋。換個名字，或自己先刪掉。" % d)
     if not dry_run:
+        if base is None:
+            plugins.ensure_workspace()          # 第一次用：建立工作區並 git init，之後 deploy、vibe 才有版本可用
         d.mkdir(parents=True)
         for fn, text in files.items():
             (d / fn).write_text(text, encoding="utf-8")

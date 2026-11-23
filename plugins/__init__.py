@@ -1,0 +1,11 @@
+"""Plugins: extra capability kinds, providers, boards and apps that live outside this repository.
+
+A plugin is a directory with a `plugin.toml` (see docs/plugins.md). The core never imports a plugin by name:
+the list comes from `~/.config/edgeweave/edgeweave.toml` (`plugins = [...]`) or the `EDGEWEAVE_PLUGINS`
+environment variable, and everything a plugin adds goes through the same registries the core uses itself.
+
+    discover()        static checks only (plugin.toml, contract.toml, name clashes, contract version); no plugin code runs
+    load_providers()  imports the provider modules of every discovered plugin into sim.registry
+"""
+from plugins.loader import (Discovery, Plugin, PluginError, config_path, configure, discover, ensure_workspace, read_config, reset, secrets_dir, secrets_file,  # noqa: F401
+                            workspace_apps_dir, workspace_root)

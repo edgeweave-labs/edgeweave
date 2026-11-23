@@ -1,6 +1,7 @@
-"""上線的版本從 git 取出來：版本＝git commit，取出的是那個 commit 裡的 apps/<name>/，不是工作目錄。
+"""上線的版本從 git 取出來：版本＝git commit，取出的是那個 commit 裡的 <apps 資料夾>/<name>/（工作區與外掛是 apps/，範例是 examples/），不是工作目錄。
 
 只用 `git rev-parse／log／archive／status`，這些都不會動到工作目錄與索引（SPEC-DEPLOY「上線的是版本」）。
+repo 參數可以是 git repo 的路徑（app 在它的 apps/ 底下），或帶 .repo、.prefix 的來源物件（plugins.sources.AppSource：app 放在 repo 裡的哪個資料夾）。
 取出的檔案放進狀態目錄（hub/deploystate.py），之後工作目錄怎麼改都不影響線上。
 """
 import io
@@ -22,6 +23,13 @@ class SourceError(Exception):
     pass
 
 
+def _rp(repo):
+    """(git repo 路徑, app 資料夾在 repo 裡的相對路徑)。"""
+    if hasattr(repo, "prefix"):
+        return Path(repo.repo), repo.prefix
+    return Path(repo), "apps"
+
+
 def check_app_name(name):
     if not isinstance(name, str) or not APP_NAME_RE.match(name):
         raise SourceError("小專案名稱不合法：%r（只能是英數字、- _）" % (name,))
@@ -41,7 +49,8 @@ def git(repo, *args, timeout=GIT_TIMEOUT, binary=False):
 def resolve(repo, app, version=None):
     """回傳完整的 commit sha。沒指定版本＝最近一次動過 apps/<app>/ 的 commit（和小專案無關的 commit 不算新版本）。"""
     check_app_name(app)
-    path = "apps/" + app
+    repo, prefix = _rp(repo)
+    path = prefix + "/" + app
     if version in (None, ""):
         sha = git(repo, "log", "-1", "--format=%H", "--", path).strip()
         if not sha:
@@ -77,7 +86,8 @@ def commit_time(repo, sha):
 def log(repo, app, limit=20):
     """最近動過 apps/<app>/ 的 commit，新的在前。"""
     check_app_name(app)
-    out = git(repo, "log", "-%d" % max(1, min(int(limit), 200)), "--format=%H%x1f%ct%x1f%s", "--", "apps/" + app)
+    repo, prefix = _rp(repo)
+    out = git(repo, "log", "-%d" % max(1, min(int(limit), 200)), "--format=%H%x1f%ct%x1f%s", "--", prefix + "/" + app)
     rows = []
     for line in out.splitlines():
         parts = line.split("\x1f", 2)
@@ -89,7 +99,8 @@ def log(repo, app, limit=20):
 def dirty(repo, app):
     """工作目錄裡 apps/<app>/ 有沒有還沒 commit 的改動（有的話它們不會上線）。"""
     check_app_name(app)
-    return bool(git(repo, "status", "--porcelain", "--", "apps/" + app).strip())
+    repo, prefix = _rp(repo)
+    return bool(git(repo, "status", "--porcelain", "--", prefix + "/" + app).strip())
 
 
 def content_ids(repo, app, shas):
@@ -97,11 +108,12 @@ def content_ids(repo, app, shas):
     所以只改了縮圖或設計稿的 commit 和上一版算同一個內容；vibe「回到這一版」產生的新 commit 也會和原本那一版算同一個內容。"""
     import hashlib
     check_app_name(app)
-    prefix = "apps/%s/" % app
+    repo, base = _rp(repo)
+    prefix = "%s/%s/" % (base, app)
     out = {}
     for sha in dict.fromkeys(shas):
         try:
-            raw = git(repo, "ls-tree", "-r", "-z", sha, "--", "apps/" + app)
+            raw = git(repo, "ls-tree", "-r", "-z", sha, "--", prefix.rstrip("/"))
         except SourceError:
             continue
         h = hashlib.sha1()
@@ -116,7 +128,8 @@ def content_ids(repo, app, shas):
 
 
 def app_exists_in_tree(repo, app):
-    return (Path(repo) / "apps" / app / "app.toml").exists()
+    path, prefix = _rp(repo)
+    return (path / prefix / app / "app.toml").exists()
 
 
 def list_apps(repo):
@@ -126,7 +139,8 @@ def list_apps(repo):
     version 是最近動過 apps/<app>/ 的 commit，沒有就是還沒 commit，不能上線。
     讀不出來的不隱藏：id 照目錄名，summary 說明原因。
     """
-    base = Path(repo) / "apps"
+    path, prefix = _rp(repo)
+    base = path / prefix
     out = []
     if not base.is_dir():
         return out
@@ -158,11 +172,12 @@ def extract(repo, app, sha, dest):
     """把 sha 裡的 apps/<app>/ 取出到 dest（已存在就不動：版本內容不會變）。回傳 dest。
     先取到暫存資料夾再改名，中途失敗不會留下半份。只收一般檔案；路徑跳出 apps/<app>/ 或有符號連結都整份拒絕。"""
     check_app_name(app)
+    repo, base = _rp(repo)
     dest = Path(dest)
     if (dest / "app.toml").exists():
         return dest
-    prefix = "apps/%s/" % app
-    raw = git(repo, "archive", "--format=tar", sha, "--", "apps/" + app, binary=True, timeout=120)
+    prefix = "%s/%s/" % (base, app)
+    raw = git(repo, "archive", "--format=tar", sha, "--", prefix.rstrip("/"), binary=True, timeout=120)
     tmp = dest.with_name(dest.name + ".tmp-%d" % os.getpid())
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -170,7 +185,7 @@ def extract(repo, app, sha, dest):
         with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
             for m in tf.getmembers():
                 name = m.name
-                if m.isdir() and name.rstrip("/") in ("apps", "apps/" + app):
+                if m.isdir() and name.rstrip("/") in (base, prefix.rstrip("/")):
                     continue
                 if not name.startswith(prefix) or ".." in Path(name).parts:
                     raise SourceError("版本裡有不合法的路徑：%s" % name)

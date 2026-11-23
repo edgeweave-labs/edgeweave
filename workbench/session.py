@@ -11,6 +11,7 @@ from cli.demo import HOST, STANDARD
 from hub.control import HubControl
 from hub.hub import Hub
 from hub.trace import Trace
+from plugins import sources as plugin_sources
 from workbench import server
 from workbench.core import Workbench
 
@@ -42,14 +43,14 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             trace = Trace(str(trace_path), max_events=TRACE_KEEP)
             hub = Hub(token, trace=trace)
             await hub.start()
-            control = HubControl(hub, ROOT / "apps", watch=watch)
+            control = HubControl(hub, plugin_sources.app_sources(), watch=watch)
             info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
             hubfile.write(info, hub_file)
             wrote_hubfile = True
             mode = "own"
             say("沒有執行中的 Hub，已經自己起了一個（127.0.0.1:%d）。" % hub.port)
 
-        wb = Workbench(info, ROOT / "boards", mode)
+        wb = Workbench(info, plugin_sources.board_dirs(), mode)
         await wb.start()
         if mode == "own" and defaults:
             for board, name in list(STANDARD) + [HOST]:
@@ -65,7 +66,8 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
         if vibe:
             from vibe import web as vibe_web
             from vibe.engine import Engine
-            engine = vibe_engine or Engine(ROOT)
+            import plugins
+            engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
             vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host

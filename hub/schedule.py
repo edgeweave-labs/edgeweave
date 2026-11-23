@@ -45,9 +45,9 @@ def slot_length(start, end):
 
 
 def parse_slot_spec(text):
-    """命令列的 '07:00-22:00=home-panel,status board' → {start, end, pages}；'01:00-07:00=freeze' → {start, end, pages: [], freeze: True}。"""
+    """命令列的 '07:00-22:00=dashboard,clock' → {start, end, pages}；'01:00-07:00=freeze' → {start, end, pages: [], freeze: True}。"""
     if "=" not in text:
-        raise ScheduleError("時段要寫成 HH:MM-HH:MM=頁面,頁面（例如 07:00-22:00=home-panel,status board），不是 %r" % text)
+        raise ScheduleError("時段要寫成 HH:MM-HH:MM=頁面,頁面（例如 07:00-22:00=dashboard,clock），不是 %r" % text)
     rng, _, pages = text.partition("=")
     if rng.count("-") != 1:
         raise ScheduleError("時段的時間範圍要寫成 HH:MM-HH:MM，不是 %r" % rng)

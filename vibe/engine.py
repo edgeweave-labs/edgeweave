@@ -396,7 +396,7 @@ class Engine:
         new = bool(m.get("created_by_vibe")) and not any(v.get("ok") for v in p.store.versions)
         lines = ["小專案：apps/%s/（%s）" % (p.name, "全新的，已經有範本的 app.toml 和 main.lua" if new else "已經存在，在它上面改"),
                  "目標裝置：" + self.target_text(m.get("target", "all")),
-                 "模擬場裡的節點：%s、host（有 raster.text 和 usage.ai）" % "、".join(TARGETS.get(m.get("target", "all"), TARGETS["all"]))]
+                 "模擬場裡的節點：%s、host（主機服務：有 raster.text；外掛帶的服務節點也在）" % "、".join(TARGETS.get(m.get("target", "all"), TARGETS["all"]))]
         if fix:
             lines += ["", "工作台自己驗證了這個小專案（從模擬節點讀回畫面，不是採信你的說法），沒通過：", *["- " + x for x in fix],
                       "請修好；修完用 bin/weave vibe check 自己再確認一次，再用一兩句話告訴使用者結果。"]
@@ -443,7 +443,7 @@ class Engine:
                                                   session=session, resume=resume, prompt=self.build_prompt(p, sentence, fix),
                                                   max_budget=lim["max_budget_usd"])
             env = agent_mod.build_env(self.cfg, WEAVE_HUB_FILE=field.hub_file, WEAVE_VIBE_APP=name, WEAVE_VIBE_OUT=out_dir,
-                                      WEAVE_VIBE_REPLY=reply_path, EW_VIBE_ROOT=self.root, EW_VIBE_APP=name)
+                                      WEAVE_VIBE_REPLY=reply_path, EW_VIBE_ROOT=self.root, EW_VIBE_CODE_ROOT=self.code_root, EW_VIBE_APP=name)
             denied = [0]
 
             def on_msg(msg, rnd=rnd):

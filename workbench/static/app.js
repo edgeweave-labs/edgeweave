@@ -255,7 +255,7 @@ function addBoardDialog() {
     list.replaceChildren(...store.boards.map(b => {
       const r = h('input', { type: 'radio', name: 'board' });
       const lab = h('label', { class: 'boardpick' }, r, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
-        h('div', { class: 'muted', style: { fontSize: '12.5px' } }, b.screen ? `${b.screen.width}×${b.screen.height}　${b.screen.palette.length} 色　${b.screen.refresh === 'slow' ? '電子紙' : 'LCD'}` : 'host 上的服務，沒有螢幕')));
+        h('div', { class: 'muted', style: { fontSize: '12.5px' } }, b.screen ? `${b.screen.width}×${b.screen.height}　${b.screen.palette.length} 色　${b.screen.refresh === 'slow' ? '電子紙' : 'LCD'}` : '主機上的服務，沒有螢幕')));
       r.addEventListener('change', () => { sel.board = b.id; go.disabled = false; list.querySelectorAll('.boardpick').forEach(x => x.classList.remove('on')); lab.classList.add('on'); });
       return lab;
     }));
@@ -312,7 +312,7 @@ function nodeCard(n) {
   return view;
 }
 
-/* 服務能力（沒有螢幕的節點，例如 host）：一列講完「它提供什麼、現在能不能用」，不放螢幕框。 */
+/* 服務能力（沒有螢幕的節點，例如主機服務）：一列講完「它提供什麼、現在能不能用」，不放螢幕框。 */
 function serviceCard(n) {
   const head = h('div', { class: 'node-head' });
   const info = h('div', { class: 'svc-info' });
@@ -520,7 +520,7 @@ function appButtons(a, small) {
     h('button', { class: cls, onclick: doit('restart') }, icon('restart'), '重新啟動'),
   ];
 }
-const KIND_ZH = { 'display.scene': '螢幕', 'input.button': '按鈕', 'input.touch': '觸控', 'sense.temperature': '溫度計', 'sense.humidity': '濕度計', 'sense.battery': '電量', 'actuator.led': 'LED', 'audio.tone': '蜂鳴器', 'raster.text': '中文點陣化', 'ai.llm': 'AI 語言模型', 'net.http': '網路代理', 'usage.ai': 'AI 用量' };
+const KIND_ZH = { 'display.scene': '螢幕', 'input.button': '按鈕', 'input.touch': '觸控', 'sense.temperature': '溫度計', 'sense.humidity': '濕度計', 'sense.battery': '電量', 'actuator.led': 'LED', 'audio.tone': '蜂鳴器', 'raster.text': '中文點陣化', 'ai.llm': 'AI 語言模型', 'net.http': '網路代理' };
 const nodesOf = list => [...new Set(list.map(x => x.split('/')[0]))];
 function boundChips(a) {
   const used = a.needs.filter(n => n.bound.length);
@@ -550,9 +550,9 @@ const Apps = {
     this.sw.disabled = !store.hub.control;
     const online = window.Deploy && store.hub.deploy ? window.Deploy.appsSection() : null;       // 接正式場：先列線上的
     if (!store.hub.control) { this.list.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, '這個 Hub 沒有開管理介面'), '看得到裝置，但不能從這裡管理小專案。')); return; }
-    if (!store.apps.length) { this.list.replaceChildren(...[online, store.hub.deploy ? h('div', { class: 'empty' }, h('h3', {}, '這是正式場，只跑已經上線的版本'), '沒有「存檔就重跑」的開發中小專案。要做新的或改舊的，到首頁用一句話開始，再按「裝到裝置」。') : h('div', { class: 'empty' }, h('h3', {}, 'apps/ 裡還沒有小專案'), '用 bin/weave app new <名稱> 建一個。')].filter(Boolean)); return; }
+    if (!store.apps.length) { this.list.replaceChildren(...[online, store.hub.deploy ? h('div', { class: 'empty' }, h('h3', {}, '這是正式場，只跑已經上線的版本'), '沒有「存檔就重跑」的開發中小專案。要做新的或改舊的，到首頁用一句話開始，再按「裝到裝置」。') : h('div', { class: 'empty' }, h('h3', {}, '還沒有小專案'), '用 bin/weave app new <名稱> 在工作區建一個（範例在 examples/）。')].filter(Boolean)); return; }
     this.list.replaceChildren(...[online].filter(Boolean), ...store.apps.map(a => h('div', { class: 'card app' },
-      h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/apps/' + encodeURIComponent(a.id) }, a.id), statePill(a)),
+      h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/apps/' + encodeURIComponent(a.id) }, a.id), statePill(a), a.source ? h('span', { class: 'pill', title: '來源：' + a.source.label }, a.source.label) : null),
         h('div', { class: 'sum' }, a.summary || '（還沒寫說明：在 app.toml 加一行 summary）')),
       h('div', { class: 'acts' }, appButtons(a, true)),
       h('div', { class: 'more' }, h('div', { class: 'hint', style: { gap: '10px' } }, h('span', {}, '用到：'), boundChips(a)),

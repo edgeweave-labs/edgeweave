@@ -6,7 +6,7 @@
 - 命令的 stdout／stderr 不寫進 log、不傳給呼叫端（可能含私人資訊）：status 的輸出只用來抓那 ≤8 字的 sub，
   run 只回白話摘要（已執行／逾時 N 秒／結束碼 N）。例外訊息也不帶命令的輸出。
 - 逾時會砍掉整個行程群組（start_new_session）。同一個 id 同時只能跑一個 run。
-- status 有快取（refresh_seconds）；list 最多等 wait_seconds 就先回快取，不卡 Hub。背景更新照 sim/usage.py 的做法：
+- status 有快取（refresh_seconds）；list 最多等 wait_seconds 就先回快取，不卡 Hub。背景更新：
   該更新的在背景跑、list 只等一小段。start() 在提供者上線時預熱一次，之後由 list／run 推動（沒人問就不空轉）。
 - Hub 的 RPC 逾時是 10 秒，run 要在它之前回覆：單一命令的 timeout_seconds 上限 8、預設 6，run 總共（命令加事後重讀狀態）最多 8 秒。
 """
@@ -30,7 +30,7 @@ SUB_MAX = 8
 ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
 LABEL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 ._+-]{0,7}$")
 SUB_CHARS = re.compile(r"[^A-Z0-9 ._%+:/?-]")
-BUILTINS = ("usage.ai",)            # status_builtin 認得的內建來源；實作由掛載的節點提供
+BUILTIN_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")     # status_builtin 的名稱；實作由掛載的節點（它的提供者）提供，沒人提供時讀不到（ok＝false）
 
 TOP_KEYS = {"refresh_seconds", "wait_seconds", "action"}
 ACTION_KEYS = {"id", "label", "zh", "run", "status", "status_regex", "status_map", "status_builtin", "status_scale",
@@ -164,8 +164,8 @@ def normalize_config(raw):
                 raise ConfigError("%s 的 confirm 要是 true 或 false" % where)
             act["confirm"] = a["confirm"]
         if "status_builtin" in a:
-            if a["status_builtin"] not in BUILTINS:
-                raise ConfigError("%s 的 status_builtin 只能是：%s" % (where, "、".join(BUILTINS)))
+            if not isinstance(a["status_builtin"], str) or not BUILTIN_RE.match(a["status_builtin"]):
+                raise ConfigError("%s 的 status_builtin 要是小寫名稱（例如 vendor.source）" % where)
             if "status" in a:
                 raise ConfigError("%s：status 和 status_builtin 只能二選一" % where)
             act["status_builtin"] = a["status_builtin"]
@@ -279,18 +279,10 @@ def parse_status(act, out):
     return clean_sub(act["sub_prefix"] + raw + act["sub_suffix"]) or None
 
 
-def usage_headline(snapshot):
-    """usage.ai 的快照 → 鍵上的 sub：第一個讀得到的額度的百分比（和 touch-bar 的底線同一個規則）；都讀不到回 None。"""
-    for it in (snapshot or {}).get("items", []):
-        if it.get("ok") and it.get("used_percent") is not None:
-            return clean_sub("%d%%" % int(it["used_percent"] + 0.5)) or None
-    return None
-
-
 # ---------------------------------------------------------------- 目錄
 
 class Catalog:
-    """builtins：{"usage.ai": async callable() -> sub 文字或 None}，由掛載的節點提供；沒提供的內建來源讀不到（ok＝false）。"""
+    """builtins：{名稱: async callable() -> sub 文字或 None}，由掛載的節點提供；沒提供的內建來源讀不到（ok＝false）。"""
 
     def __init__(self, config=None, runner=None, builtins=None, clock=time.time, error=None):
         self.cfg = normalize_config(config)
@@ -446,13 +438,15 @@ def from_environment(runner=None, builtins=None, clock=time.time, warn=True):
         return Catalog.broken(str(e), runner=runner, builtins=builtins, clock=clock)
 
 
-def sandbox_catalog(clock=time.time):
-    """模擬場、小專案上線前的模擬檢查、vibe 用：固定的三個示範動作，命令是假的（不碰主機）。
-    這些場合跑的是還沒驗證過的 app，絕對不能讓它碰到主機真正的設定檔。"""
+def sandbox_catalog(clock=time.time, extra_actions=(), extra_fixtures=None):
+    """模擬場、小專案上線前的模擬檢查、vibe 用：固定的示範動作，命令是假的（不碰主機）。
+    這些場合跑的是還沒驗證過的 app，絕對不能讓它碰到主機真正的設定檔。
+    外掛的提供者可以用 sandbox_host_actions() 多給幾個動作（extra_actions）和它們假命令的輸出（extra_fixtures）。"""
     cfg = {"refresh_seconds": 30, "action": [
-        {"id": "usage", "label": "AI", "zh": "用量", "status_builtin": "usage.ai"},
+        {"id": "queue", "label": "QUEUE", "zh": "佇列", "status": ["demo-queue"], "status_regex": "Q (\\d+)", "sub_prefix": "Q"},
         {"id": "mute", "label": "MUTE", "zh": "靜音", "run": ["demo-mute"], "status": ["demo-vol"],
          "status_map": [{"match": "MUTED", "text": "MUTED"}], "status_regex": "VOL (\\d+)", "sub_suffix": "%"},
-    ]}
-    runner = FixtureRunner({("demo-vol",): (0, "VOL 50"), ("demo-mute",): (0, "")})
-    return Catalog(cfg, runner=runner, clock=clock)
+    ] + list(extra_actions)}
+    fixtures = {("demo-queue",): (0, "Q 7"), ("demo-vol",): (0, "VOL 50"), ("demo-mute",): (0, "")}
+    fixtures.update(extra_fixtures or {})
+    return Catalog(cfg, runner=FixtureRunner(fixtures), clock=clock)

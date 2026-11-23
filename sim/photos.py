@@ -1,6 +1,6 @@
 """photo.library 的核心：一個資料夾裡的照片，隨機不重複（輪完才洗牌重來），轉成螢幕的 image 元素。
 
-app 不碰檔案系統（沙箱沒有 io）；資料夾由 host 主機這一側設定：環境變數 EDGEWEAVE_PHOTOS_DIR，沒設就是
+app 不碰檔案系統（沙箱沒有 io）；資料夾由主機這一側設定：環境變數 EDGEWEAVE_PHOTOS_DIR，沒設就是
 ~/Pictures/edgeweave-frame/。轉圖的規則在 cli/imageconv.py（和 `weave image` 同一份）。
 
 來源（next 的 source 參數）：local（預設，上面的資料夾）或 web（網路來源，核心在 sim/photoweb_source.py，提供者在
@@ -10,6 +10,8 @@ sim/photoweb.py，預設 Wikimedia Commons；query 是搜尋關鍵字，空字�
 import logging
 import os
 import random
+import shutil
+import tempfile
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
@@ -38,9 +40,11 @@ def list_photos(folder):
 
 
 class PhotoLibrary:
-    def __init__(self, folder=None, rng=None, web=None):
-        """web：photoweb_source.WebPhotoSource（測試放假的）；不給就在第一次用到 web 時依主機設定建立。"""
+    def __init__(self, folder=None, rng=None, web=None, owns_folder=False):
+        """web：photoweb_source.WebPhotoSource（測試放假的）；不給就在第一次用到 web 時依主機設定建立。
+        owns_folder：資料夾是這個物件建的暫存資料夾，close() 時刪掉。"""
         self.folder = Path(folder) if folder is not None else photos_dir()
+        self._owns_folder = owns_folder
         self.rng = rng or random.Random()
         self._web = web
         self.bag = []                  # 這一輪還沒出現過的檔名（洗過的）
@@ -48,6 +52,11 @@ class PhotoLibrary:
 
     def total(self):
         return len(list_photos(self.folder))
+
+    def close(self):
+        if self._owns_folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self._owns_folder = False
 
     def _draw(self):
         """抽下一張：袋子空了才重新洗牌；重新洗牌時避開上一張剛出現的（輪與輪的交界不連續出同一張）。"""
@@ -120,3 +129,25 @@ class PhotoLibrary:
             return {"ok": True, "name": path.name, "total": total, "w": el["w"], "h": el["h"], "bpp": el["bpp"],
                     "bits": el["bits"]}
         return {"ok": False, "error": "bad_photos: 資料夾裡的圖都打不開：%s" % "；".join(skipped[:3])}
+
+
+class _NoWeb:
+    def next(self, *a, **kw):
+        raise photoweb.WebPhotoError("沙箱不連網")
+
+
+def sandbox_library(count=5):
+    """模擬場、上線前的模擬檢查、示範用：幾張程式畫出來的測試圖（漸層、色塊、圓），不是真實照片、不讀主機的照片資料夾、不連網。"""
+    folder = Path(tempfile.mkdtemp(prefix="edgeweave-sandbox-photos-"))
+    for i in range(count):
+        im = Image.new("RGB", (800, 480))
+        px = im.load()
+        for y in range(480):
+            for x in range(800):
+                px[x, y] = ((x * 255 // 799 + i * 40) % 256, (y * 255 // 479) % 256, ((x + y) * 255 // 1279 + i * 60) % 256)
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(im)
+        d.ellipse((100 + i * 90, 80, 300 + i * 90, 280), fill=(230, 40 + i * 30, 40))
+        d.rectangle((420, 260 + i * 15, 740, 440), outline=(250, 250, 250), width=6)
+        im.save(folder / ("generated-%02d.png" % i))
+    return PhotoLibrary(folder, rng=random.Random(7), web=_NoWeb(), owns_folder=True)

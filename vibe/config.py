@@ -24,8 +24,7 @@ DEFAULTS = {
                "max_concurrent_rounds": 2, "max_fields": 4, "field_idle_seconds": 900},
     "network": {"enabled": False, "tools": ["WebSearch", "WebFetch"]},
     "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
-    "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"},
-              "usage_fixture": "apps/ai-quota/fixtures/all-ok.json"},
+    "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"}},
 }
 
 

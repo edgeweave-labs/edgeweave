@@ -15,11 +15,12 @@ import json
 import os
 from pathlib import Path
 
+import plugins
 from cli import hubfile
 from cli.report import Report, die
 
 ROOT = Path(__file__).resolve().parent.parent
-WORK = Path(os.environ.get("EW_VIBE_ROOT") or ROOT)       # 工作區（小專案和 git 在這裡）；平常和 ROOT 是同一個
+WORK = Path(os.environ.get("EW_VIBE_ROOT") or plugins.workspace_root())       # 工作區（小專案和 git 在這裡），不是平台 repo
 
 
 def add_parser(sub, common):

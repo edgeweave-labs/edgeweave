@@ -1,7 +1,7 @@
 """區網節點的認證：每個節點一把預先配好的金鑰，連線時做 HMAC-SHA256 的挑戰—回應，Hub 與節點互相驗證（docs/auth.md）。
 
 通過之前 Hub 不處理任何訊息：session 建立之後，第一則必須是 auth topic 的 AuthHello，其他一律 RESET: SECURITY_ERROR。
-金鑰只存在記憶體，不進 log／trace；secrets 檔（~/.config/edgeweave/edgeweave.env，權限 0600）由 load_env 讀。
+金鑰只存在記憶體，不進 log／trace；secrets 檔（預設 ~/.config/edgeweave/secrets.env，權限 0600；edgeweave.toml 的 secrets 可換）由 load_env 讀。
 """
 import asyncio
 import hashlib
@@ -19,7 +19,13 @@ from link import session, wire
 LABEL_HUB = b"edgeweave-auth-v1:hub"
 LABEL_NODE = b"edgeweave-auth-v1:node"
 NONCE_LEN = 16
-DEFAULT_ENV = Path.home() / ".config" / "edgeweave" / "edgeweave.env"
+
+
+def default_env():
+    import plugins
+    return plugins.secrets_file("secrets", "secrets.env")
+
+
 WILDCARD_HOSTS = {"", "0.0.0.0", "::", "0:0:0:0:0:0:0:0", "*"}
 
 
@@ -38,7 +44,7 @@ def proof(key, hub_side, node_id, hub_id, nonce_node, nonce_hub):
 
 def load_env(path=None, require_private=True):
     """讀 KEY=VALUE 的 env 檔（不執行它、不展開變數）。檔案不存在、權限太寬都明確報錯，並說明要放哪些欄位。"""
-    p = Path(path) if path else DEFAULT_ENV
+    p = Path(path) if path else default_env()
     if not p.exists():
         raise AuthError("找不到 secrets 檔 %s。複製 config/edgeweave.env.example 過去、填好欄位、權限設 0600（chmod 600）。" % p)
     mode = stat.S_IMODE(p.stat().st_mode)

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import contract
 from hub.apphost import AppError, AppHost, load_app
+from plugins import sources as plugin_sources
 from link import message as M
 
 TRACE_LIMIT_MAX = 2000
@@ -23,8 +24,8 @@ WATCH_QUIET = 0.25          # 檔案停止變動這麼久才重啟（編輯器�
 
 
 class _Entry:
-    def __init__(self, name, path):
-        self.name, self.path = name, Path(path)
+    def __init__(self, name, path, source=None):
+        self.name, self.path, self.source = name, Path(path), source
         self.host = None
         self.wanted = False             # 使用者（或一開始的設定）要它跑；明確停止後是 False，檔案變動就不會再叫醒它
         self.last_error = None          # {"t", "where", "msg"}
@@ -60,8 +61,13 @@ def _signature(path):
 
 class HubControl:
     def __init__(self, hub, apps_dir, watch=False, poll=WATCH_POLL, quiet=WATCH_QUIET):
+        """apps_dir：一個 app 資料夾，或 plugins.sources.AppSource 的清單（範例、工作區、外掛；排在前面的同名 app 優先）。"""
         self.hub = hub
-        self.apps_dir = Path(apps_dir)
+        if isinstance(apps_dir, (list, tuple)):
+            self.app_sources = list(apps_dir)
+        else:
+            self.app_sources = [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(apps_dir), Path(apps_dir).parent, "apps")]
+        self.apps_dir = self.app_sources[0].dir if self.app_sources else Path(".")
         self.watch = watch
         self.poll, self.quiet = poll, quiet
         self.entries = {}
@@ -100,10 +106,10 @@ class HubControl:
 
     def scan(self):
         """掃 apps 目錄，補上新出現的 app（有 app.toml 的子目錄）。"""
-        if self.apps_dir.is_dir():
-            for d in sorted(self.apps_dir.iterdir()):
-                if d.is_dir() and (d / "app.toml").exists() and d.name not in self.entries:
-                    self.entries[d.name] = _Entry(d.name, d)
+        for src in self.app_sources:
+            for d in src.app_dirs():
+                if d.name not in self.entries:
+                    self.entries[d.name] = _Entry(d.name, d, src)
         return self.entries
 
     def _summary(self, e):
@@ -134,7 +140,8 @@ class HubControl:
     def describe(self, e):
         state = self._state(e)
         item = {"id": e.name, "summary": self._summary(e), "state": state, "wanted": e.wanted,
-                "since": e.started_t, "last_error": e.last_error, "needs": [], "problem": None, "unused": []}
+                "since": e.started_t, "last_error": e.last_error, "needs": [], "problem": None, "unused": [],
+                "source": e.source.describe() if e.source is not None else None}
         try:
             spec = load_app(e.path)
         except AppError as err:
