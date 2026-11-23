@@ -240,9 +240,10 @@ class RemoveTests(unittest.TestCase):
                 env.repo.commit("clock", "clock: one", toml='version = "1.3"\n' + SHOW_TOML % "clock", lua=SHOW_LUA % ("tick", "tick"))
                 env.repo.show_app("plain", "tick")                              # no version in its app.toml
                 await env.add_node("e1", EPAPER)
+                await env.add_node("c1", C6)
                 self.assertTrue((await env.deploy("clock", ["e1"]))["ok"])
-                self.assertTrue((await env.deploy("plain", ["e1"]))["ok"])
-                apps = {a["app"]: a for a in (await env.device("e1"))["apps"]}
+                self.assertTrue((await env.deploy("plain", ["c1"]))["ok"])
+                apps = {a["app"]: a for a in (await env.device("e1"))["apps"] + (await env.device("c1"))["apps"]}
                 self.assertEqual(apps["clock"]["app_version"], "1.3")
                 self.assertIsNone(apps["plain"]["app_version"])
                 self.assertGreater(apps["clock"]["deployed_at"], 0)
