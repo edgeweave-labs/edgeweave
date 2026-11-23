@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import contract
@@ -584,6 +585,135 @@ class WriteGuardTests(FakeHaCase):
 
 # ---------------------------------------------------------------- 掛在模擬節點上（Hub、RPC、權限、數據點）
 
+# HA weather.get_forecasts（daily）的真實形狀（2026-11-23 用 host 的 HA 讀過）：每天有 condition、datetime、temperature（高溫）、templow、precipitation 等
+FORECAST = [{"datetime": "2026-11-23T00:00:00+08:00", "condition": "partlycloudy", "temperature": 26.0, "templow": 19.0, "precipitation": 0.0,
+             "humidity": 68, "uv_index": 5.2, "wind_speed": 11.0, "wind_bearing": 90.0},
+            {"datetime": "2026-11-24T00:00:00+08:00", "condition": "rainy", "temperature": 20.4, "templow": 16.1, "precipitation": 4.1, "humidity": 90},
+            {"datetime": "2026-11-25T00:00:00+08:00", "condition": "cloudy", "temperature": 19, "templow": 16}]
+
+
+class ForecastTests(FakeHaCase):
+    """ha.entity.forecast：唯讀、寫死只對 weather.* 與 daily、讀取範圍照 [read] allow、不放寬 [call] allow。"""
+
+    async def weather(self, config=None):
+        src = await self.make(config)
+        self.fake.set_state("weather.home", "partlycloudy", {"friendly_name": "Home", "temperature": 27})
+        self.fake.forecasts["weather.home"] = FORECAST
+        return src
+
+    def test_reads_the_daily_forecast_and_keeps_only_the_five_fields(self):
+        async def go():
+            src = await self.weather()
+            r = await src.forecast("weather.home")
+            self.assertTrue(r["ok"], r)
+            self.assertEqual((r["entity_id"], r["type"]), ("weather.home", "daily"))
+            self.assertIsInstance(r["now"], int)
+            self.assertIsInstance(r["utc_offset_minutes"], int)
+            self.assertEqual(r["days"][0], {"datetime": "2026-11-23T00:00:00+08:00", "condition": "partlycloudy", "temperature": 26.0,
+                                            "templow": 19.0, "precipitation": 0.0})        # 濕度、紫外線、風都不傳
+            self.assertEqual(r["days"][1]["precipitation"], 4.1)
+            self.assertEqual(r["days"][2], {"datetime": "2026-11-25T00:00:00+08:00", "condition": "cloudy", "temperature": 19.0, "templow": 16.0})   # 沒有雨量就沒有這個欄位
+            # 送給 HA 的就是固定的那一個只回傳資料的服務；token 只在標頭
+            self.assertEqual(self.fake.forecast_calls, [{"entity_id": "weather.home", "type": "daily"}])
+            req = [q for q in self.fake.requests if "get_forecasts" in q["path"]][0]
+            self.assertEqual((req["method"], req["path"], req["auth_ok"]), ("POST", "/api/services/weather/get_forecasts?return_response", True))
+            self.assertEqual(self.fake.services, [])                                       # 沒有呼叫任何會改變東西的服務
+            self.assertEqual(self.fake.posted_states, {})
+            self.assertNoToken(r)
+            await self.finish()
+        run(go())
+
+    def test_it_is_read_only_the_call_whitelist_is_not_involved_or_relaxed(self):
+        async def go():
+            src = await self.weather(H.normalize_config({"read": {"allow": ["weather.*"]}}))     # 一個 [call] allow 都沒有
+            self.assertEqual(src.cfg["call_allow"], [])
+            r = await src.forecast("weather.home")
+            self.assertTrue(r["ok"], r)                                                    # 讀預報不需要 call 的許可
+            before = len(self.fake.requests)
+            for service in ("get_forecasts", "turn_on", "reload"):                         # 想經 ha.control 呼叫同一個服務：照舊被白名單擋下，連請求都不送
+                c = await src.call("weather", service, "weather.home", {"type": "daily"})
+                self.assertEqual((c["ok"], c["error"]), (False, "not_allowed"), service)
+            self.assertEqual(len(self.fake.requests), before)
+            self.assertEqual(src.cfg["call_allow"], [])
+            await self.finish()
+        run(go())
+
+    def test_only_weather_entities_and_only_daily_and_bad_arguments_never_reach_ha(self):
+        async def go():
+            src = await self.weather()
+            for eid in ("light.living_room", "sensor.pm25", "lock.front_door", "shell_command.x", "weather", "weather.a/../b", "Weather.home",
+                        "weather.home?x=1", None, 5, ["weather.home"]):
+                with self.assertRaises(H.HaRpc, msg=repr(eid)) as cm:
+                    await src.forecast(eid)
+                self.assertTrue(str(cm.exception).startswith("bad_args"), eid)
+            for t in ("hourly", "twice_daily", "daily/../x", "", 3):
+                if t == "":
+                    continue                                                                # 空字串＝沒給＝daily
+                with self.assertRaises(H.HaRpc, msg=repr(t)) as cm:
+                    await src.forecast("weather.home", t)
+                self.assertTrue(str(cm.exception).startswith("bad_args"), t)
+            self.assertEqual(self.fake.forecast_calls, [])
+            self.assertEqual([q for q in self.fake.requests if "get_forecasts" in q["path"]], [])
+            await self.finish()
+        run(go())
+
+    def test_read_allow_applies_like_get(self):
+        async def go():
+            src = await self.weather(cfg(read={"allow": ["sensor.*"]}))                    # weather.* 不在讀取名單
+            r = await src.forecast("weather.home")
+            self.assertEqual((r["ok"], r["error"]), (False, "not_allowed"))
+            self.assertEqual(self.fake.forecast_calls, [])
+            await self.finish()
+            src = await self.weather(cfg(read={"allow": ["weather.*"]}))
+            self.assertTrue((await src.forecast("weather.home"))["ok"])
+            await self.finish()
+        run(go())
+
+    def test_unknown_entity_and_ha_failures_are_plain(self):
+        async def go():
+            src = await self.weather()
+            r = await src.forecast("weather.nope")
+            self.assertEqual((r["ok"], r["error"]), (False, "not_found"))
+            self.fake.leak_token_in_errors = True
+            self.assertNoToken(await src.forecast("weather.nope"))
+            self.fake.forecasts["weather.home"] = "not a list"                              # HA 回怪東西：當作沒有預報，不丟例外
+            self.assertEqual((await src.forecast("weather.home"))["error"], "not_found")
+            self.fake.forecasts["weather.home"] = [{"condition": "x"}, 5, {"datetime": "2026-11-23", "temperature": True, "templow": "9"}]
+            r = await src.forecast("weather.home")
+            self.assertEqual(r["days"], [{"datetime": "2026-11-23"}])                       # 沒有 datetime 的丟掉；布林、字串不算數字
+            self.fake.forecasts["weather.home"] = [{"datetime": "2026-11-%02d" % (i % 28 + 1)} for i in range(40)]
+            self.assertEqual(len((await src.forecast("weather.home"))["days"]), H.MAX_FORECAST_DAYS)
+            await self.finish()
+            src = await self.weather()
+            self.fake.token = "other-token"                                                  # HA 拒絕憑證
+            with self.assertRaises(H.HaRpc) as cm:
+                await src.forecast("weather.home")
+            self.assertTrue(str(cm.exception).startswith("ha_auth"))
+            await self.finish()
+            src = await self.weather()
+            await self.fake.stop()
+            with self.assertRaises(H.HaRpc) as cm:
+                await src.forecast("weather.home")
+            self.assertTrue(str(cm.exception).split(":")[0] in ("unreachable", "timeout"))
+            await src.close()
+        run(go())
+
+    def test_not_configured_is_an_rpc_error_and_the_sandbox_has_a_fixed_forecast(self):
+        async def go():
+            with self.assertRaises(H.HaRpc) as cm:
+                await H.HaSource.broken("沒設定").forecast("weather.home")
+            self.assertTrue(str(cm.exception).startswith("not_configured"))
+            fixed = H.sandbox_source()                                                       # 模擬場：不連網路，從「現在」起六天
+            r = await fixed.forecast("weather.forecast_home")
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(len(r["days"]), 6)
+            self.assertEqual(r["days"][0]["datetime"][:10], datetime.fromtimestamp(r["now"]).astimezone().date().isoformat())
+            self.assertEqual((await fixed.forecast("weather.nope"))["error"], "not_found")
+            with self.assertRaises(H.HaRpc):
+                await fixed.forecast("light.desk")
+        run(go())
+
+
 class OnTheSimNodeTests(FakeHaCase):
     async def hub_with_ha_node(self, config=None, policy=None):
         self.hub = Hub(TOKEN, policy=policy) if policy else Hub(TOKEN)
@@ -618,13 +748,17 @@ class OnTheSimNodeTests(FakeHaCase):
             await self.hub_with_ha_node()
             caps = {c["kind"]: c for c in self.tool.find_node("host")["caps"]}
             self.assertEqual(caps["ha.entity"]["spec"], {"max_entities": 64})
-            self.assertEqual(sorted(caps["ha.entity"]["methods"]), ["get", "subscribe"])             # 讀：沒有 call
+            self.assertEqual(sorted(caps["ha.entity"]["methods"]), ["forecast", "get", "subscribe"])  # 讀：沒有 call
             self.assertEqual(caps["ha.control"]["spec"], {"callable": ["light.living_room", "light.bedroom"]})
             self.assertEqual(caps["ha.control"]["methods"], ["call"])
             c = contract.load()["capabilities"]
             self.assertEqual((c["ha.entity"]["permission"], c["ha.control"]["permission"]), ("read", "control"))
             r = await self.rpc("get", {"entity_ids": ["sensor.living_room_temperature"]})
             self.assertEqual(r["entities"][0]["state"], "23.5")
+            self.fake.set_state("weather.home", "cloudy", {})
+            self.fake.forecasts["weather.home"] = FORECAST
+            r = await self.rpc("forecast", {"entity_id": "weather.home"})                  # type 省略＝daily；結果過契約檢查（HaForecastDay）
+            self.assertEqual((r["ok"], len(r["days"]), r["days"][1]["precipitation"]), (True, 3, 4.1))
             r = await self.rpc("call", {"domain": "light", "service": "turn_off", "entity_id": "light.living_room"})
             self.assertTrue(r["ok"])
             r = await self.rpc("call", {"domain": "light", "service": "turn_off", "entity_id": "lock.front_door", "data": {"a": 1}})

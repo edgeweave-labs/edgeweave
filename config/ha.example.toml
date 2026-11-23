@@ -10,6 +10,7 @@ allow = ["light.living_room", "fan.air_purifier"]
 
 # （選用）app 能用 get／subscribe 讀的實體，可用 * ? 當萬用字元。沒有這一節＝HA 裡的實體都讀得到。
 # 想讓 app 只看得到儀表板要的東西，就列在這裡。
+# 天氣預報（ha.entity 的 forecast 方法，唯讀）也照這份名單：weather.* 要在裡面；它不需要 [call] allow，也不會放寬 [call] allow。
 [read]
 allow = ["sensor.*", "light.*", "fan.*", "weather.*", "climate.*"]
 

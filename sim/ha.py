@@ -1,4 +1,4 @@
-"""ha.entity（唯讀：get／subscribe）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
+"""ha.entity（唯讀：get／subscribe／forecast）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
 
 規矩（SPEC-E1002.md C 塊）：
 - 憑證（HA_URL、HA_TOKEN）只讀 ~/.config/edgeweave/edgeweave-ha.env（EDGEWEAVE_HA_ENV 可覆寫）。token 只放在 Authorization 標頭與 WebSocket 的 auth 訊息裡：
@@ -10,6 +10,9 @@
 - call 的安全邊界（提供者端，不信任呼叫端）：entity_id 要在白名單；domain 只能是該實體自己的 domain 或 homeassistant
   （不然 shell_command.xxx 這種不看 entity_id 的服務能被白名單內的實體夾帶執行）；data 不准帶 entity_id／area_id／device_id／floor_id／label_id
   （HA 會把它們展開成別的目標）；data 最多 4 KB。HA 回的內容不傳回。
+- forecast（唯讀）：天氣預報。HA 的預報不在實體狀態裡，要呼叫 weather.get_forecasts（回傳資料的服務，不改變任何東西）。這個呼叫寫死在提供者裡：
+  只對 weather.* 實體、type 只有 daily、服務名稱不從呼叫端來；讀取範圍照 [read] allow（跟 get 一樣），不看 [call] allow，也不放寬 [call] allow——
+  用 ha.control 呼叫 weather.get_forecasts 照樣被白名單擋下。回傳只留每天的 datetime、condition、temperature、templow、precipitation。
 - 寫進 HA 的只有兩種（C2）：sensor.edgeweave_* 的狀態、事件 edgeweave_button；其他路徑提供者自己就拒絕。
 - 沒人訂閱就不連 WebSocket（沒人問就不空轉）；第一次 subscribe 才在背景連，斷線用退避重連，重連後補讀一次被訂閱的實體、有差異才發。
 """
@@ -24,7 +27,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sim import wsclient
@@ -39,6 +42,10 @@ MAX_DATA_BYTES = 4096
 MAX_ATTRS = 24
 ATTR_STR_MAX = 80
 STATE_MAX = 255
+FORECAST_TYPES = ("daily",)        # forecast 只支援每日預報（hourly 沒有 templow，twice_daily 一天兩筆；要的時候再加）
+MAX_FORECAST_DAYS = 16
+FORECAST_STR_MAX = 40              # datetime（ISO 字串）與 condition 的長度上限
+FORECAST_NUMS = ("temperature", "templow", "precipitation")
 
 ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 PATTERN_RE = re.compile(r"^[a-z0-9_*?]+\.[a-z0-9_*?]+$")
@@ -252,6 +259,31 @@ def _fingerprint(e):
     return json.dumps([e.get("state"), e.get("attributes")], sort_keys=True)
 
 
+def forecast_days(raw):
+    """HA 的 weather.get_forecasts 回應裡某個實體的 forecast 清單 → 契約的 HaForecastDay 清單（最多 MAX_FORECAST_DAYS 天）。
+    每天只留 datetime、condition（短字串）與 temperature、templow、precipitation（數字）；沒有 datetime 的、不是物件的丟掉，其他欄位一律不傳。"""
+    out = []
+    for d in raw if isinstance(raw, list) else []:
+        if len(out) >= MAX_FORECAST_DAYS:
+            break
+        if not isinstance(d, dict) or not isinstance(d.get("datetime"), str) or not d["datetime"]:
+            continue
+        day = {"datetime": d["datetime"][:FORECAST_STR_MAX]}
+        if isinstance(d.get("condition"), str) and d["condition"]:
+            day["condition"] = d["condition"][:FORECAST_STR_MAX]
+        for k in FORECAST_NUMS:
+            v = d.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                day[k] = float(v)
+        out.append(day)
+    return out
+
+
+def utc_offset_minutes(epoch):
+    """這台機器（提供者）在 epoch 那一刻的時區（分鐘）。app 用它從 now 算本地日期。"""
+    return int(datetime.fromtimestamp(epoch).astimezone().utcoffset().total_seconds() // 60)
+
+
 # ---------------------------------------------------------------- 提供者
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -357,6 +389,21 @@ class HaSource:
         status, _ = await self._request("POST", "/api/services/%s/%s" % (domain, service), body)
         return status
 
+    async def _fetch_forecast(self, eid, ftype):
+        """weather.get_forecasts 的回應裡這個實體的 forecast 清單（原樣，沒整理）；實體不存在或沒有預報回 None。
+        路徑與服務名稱是固定的（只讀、回傳資料的服務），不經過 call 的白名單與檢查。"""
+        status, raw = await self._request("POST", "/api/services/weather/get_forecasts?return_response", {"entity_id": eid, "type": ftype})
+        if status in (400, 404):
+            return None                                             # HA 不認得這個實體或它沒有預報
+        if status not in (200, 201):
+            raise HaError("http_%d" % status, "HA 回了 %d" % status)
+        try:
+            body = json.loads(raw)
+            fc = body["service_response"][eid]["forecast"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return fc if isinstance(fc, list) else None
+
     # ---- get
 
     async def get(self, args_ids):
@@ -387,6 +434,33 @@ class HaSource:
         out = [missing_entity(i, results[i].code if results[i].code in ("unreachable", "timeout") else "ha_error")
                if isinstance(results[i], HaError) else results[i] for i in ids]
         return {"entities": out, "now": int(self.clock())}
+
+    # ---- forecast（唯讀）
+
+    async def forecast(self, entity_id, ftype=None):
+        self._need_ready()
+        ftype = ftype or "daily"
+        if not isinstance(entity_id, str) or not ENTITY_RE.match(entity_id) or not entity_id.startswith("weather."):
+            raise HaRpc("bad_args: entity_id 要是 weather.* 的實體")
+        if ftype not in FORECAST_TYPES:
+            raise HaRpc("bad_args: type 只支援 %s" % "、".join(FORECAST_TYPES))
+        now = int(self.clock())
+        base = {"entity_id": entity_id, "type": ftype, "now": now, "utc_offset_minutes": utc_offset_minutes(now)}
+        if not self.can_read(entity_id):
+            return {**base, "ok": False, "error": "not_allowed"}
+        try:
+            raw = await asyncio.wait_for(self._fetch_forecast(entity_id, ftype), GET_BUDGET)
+        except asyncio.TimeoutError:
+            raise HaRpc("timeout: HA 在 %d 秒內沒有回完" % GET_BUDGET) from None
+        except HaError as e:
+            if e.code == "auth":
+                raise HaRpc("ha_auth: %s" % e.message) from None
+            if e.code in ("unreachable", "timeout"):
+                raise HaRpc("%s: %s" % (e.code, e.message)) from None
+            return {**base, "ok": False, "error": "ha_error"}
+        if raw is None:
+            return {**base, "ok": False, "error": "not_found"}
+        return {**base, "ok": True, "days": forecast_days(raw)}
 
     # ---- call
 
@@ -615,14 +689,37 @@ SANDBOX_STATES = {
 }
 
 
+SANDBOX_CONDITIONS = (("partlycloudy", 26, 19, 0), ("rainy", 20, 16, 4.1), ("cloudy", 19, 16, 0), ("partlycloudy", 22, 17, 0),
+                      ("sunny", 25, 18, 0), ("cloudy", 23, 18, 0))
+
+
+def sandbox_forecast(now):
+    """模擬場的假預報：從 now 那天（本地日期）起六天，HA 的格式（datetime 是當天 00:00 加時區）。"""
+    start = datetime.fromtimestamp(now).astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return [{"datetime": (start + timedelta(days=i)).isoformat(), "condition": c, "temperature": hi, "templow": lo, "precipitation": rain,
+             "humidity": 70, "wind_speed": 10.0}
+            for i, (c, hi, lo, rain) in enumerate(SANDBOX_CONDITIONS)]
+
+
 class FixedHa(HaSource):
     """模擬場、小專案上線前的模擬檢查、vibe、demo 用：固定的假實體，不連任何網路，call 只改記憶體裡的狀態。
     這些場合跑的是還沒驗證過的 app，絕對不能讓它碰到主機真正的 HA。"""
 
-    def __init__(self, states=None, allow=("light.desk", "light.bed", "light.hall"), **kw):
+    def __init__(self, states=None, allow=("light.desk", "light.bed", "light.hall"),
+                 forecasts=None, **kw):
         super().__init__(normalize_config({"call": {"allow": list(allow)}}), **kw)
         self.states = {k: {"state": v[0], "attributes": dict(v[1])} for k, v in (states or SANDBOX_STATES).items()}
         self.calls = []
+        self.forecast_calls = 0                     # forecast 被問了幾次（測試看「開關關著就不碰 HA」）
+        self.forecasts = forecasts                  # entity_id -> HA 格式的每日預報清單；沒給就用 sandbox_forecast（從「現在」起算六天）
+
+    async def _fetch_forecast(self, eid, ftype):
+        self.forecast_calls += 1
+        if eid not in self.states:
+            return None
+        if self.forecasts is not None:
+            return self.forecasts.get(eid)
+        return sandbox_forecast(self.clock())
 
     async def _fetch_state(self, eid):
         st = self.states.get(eid)

@@ -3,6 +3,8 @@
 只做測試要的部分：
 - REST：GET /api/states、GET /api/states/<id>、POST /api/states/<id>、POST /api/events/<type>、POST /api/services/<domain>/<service>。
   都要 Authorization: Bearer <token>，否則 401。每個請求記進 requests（method、path、body、token 對不對）。
+  預報：POST /api/services/weather/get_forecasts?return_response（和真的 HA 一樣要帶 return_response，回 {changed_states, service_response: {實體: {forecast}}}）；
+  資料放在 forecasts（實體 → 每日預報清單）；沒有的實體回 400。
 - WebSocket：auth_required → auth → auth_ok／auth_invalid → subscribe_events（state_changed）→ result；ping → pong；push_change() 推 state_changed。
 - 故障注入：redirect_to（GET 回 302）、leak_token_in_errors（錯誤回應的內容塞進 token，驗證提供者不會把回應內容傳出去）、
   down（一接上就關）、drop_ws()（切斷所有 WebSocket，測重連）、slow（GET 先睡幾秒）。
@@ -30,6 +32,8 @@ class FakeHa:
         self.posted_states = {}              # entity_id -> body（POST /api/states）
         self.events = []                     # (event_type, body)
         self.services = []                   # (domain, service, body)
+        self.forecasts = {}                  # entity_id -> 每日預報清單（HA 的格式）
+        self.forecast_calls = []             # get_forecasts 收到的 body
         self.known_services = {"light": {"turn_on", "turn_off", "toggle"}, "fan": {"turn_on", "turn_off"}, "homeassistant": {"turn_on", "turn_off"}}
         self.redirect_to = None
         self.leak_token_in_errors = False
@@ -163,6 +167,13 @@ class FakeHa:
         elif method == "POST" and path.startswith("/api/events/"):
             self.events.append((path[len("/api/events/"):], parsed))
             await self._reply(w, 200, {"message": "Event fired."})
+        elif method == "POST" and path.split("?", 1)[0] == "/api/services/weather/get_forecasts":
+            self.forecast_calls.append(parsed)
+            eid = parsed.get("entity_id") if isinstance(parsed, dict) else None
+            if "return_response" not in path or eid not in self.forecasts:
+                await self._reply(w, 400, {"message": "Entity not found. " + (self.token if self.leak_token_in_errors else "")})
+            else:
+                await self._reply(w, 200, {"changed_states": [], "service_response": {eid: {"forecast": self.forecasts[eid]}}})
         elif method == "POST" and path.startswith("/api/services/"):
             parts = path[len("/api/services/"):].split("/")
             d, s = parts[0], parts[1] if len(parts) > 1 else ""
