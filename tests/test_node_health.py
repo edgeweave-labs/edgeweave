@@ -109,6 +109,17 @@ class HealthCli(unittest.TestCase):
         self.assertAlmostEqual(r["uptime_s"], 3600 + 10, places=0)               # 到 11:00:10 它離線為止
         self.assertIn("最後一次看到", "\n".join(health.render(r)))
 
+    def test_uptime_is_not_online_when_the_hub_was_killed_without_writing_hub_stop(self):
+        import subprocess
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        (self.fx.dir / "hub.json").write_text(json.dumps({"pid": dead.pid}))
+        ev = wake(at("10:00:00"), 6, "power_on") + still_online(wake(at("11:00:00"), 6))
+        self.fx.trace("09:59:00", ev, hub_stop=False)
+        r = self.run_health(since="09:00:00", now="23:00:00")
+        self.assertFalse(r["uptime_online"])
+        self.assertLess(r["uptime_s"], 3700)                                     # 到 Hub 最後有記錄的時間為止，不是到現在
+
     def test_no_checkins_at_all_is_an_error_naming_known_nodes(self):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5, node="other-1"))
         with self.assertRaises(health.HealthError) as c:

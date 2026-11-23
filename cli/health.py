@@ -55,6 +55,27 @@ def _hub_stopped(path):
     return False
 
 
+def _hub_running(state_dir, trace_path):
+    """Hub 現在還在跑嗎：trace 不是以 hub_stop 結尾，而且（有 hub.json 的話）裡面記的 pid 還活著。
+    Hub 被直接殺掉時不會寫 hub_stop，所以光看 trace 會誤以為節點還連著。"""
+    import os
+    if _hub_stopped(trace_path):
+        return False
+    try:
+        pid = json.loads((state_dir / "hub.json").read_text()).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return True
+    if not isinstance(pid, int):
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def _abnormal_detail(state_dir, node, at, reset, boot):
     """最近一次異常的細節：版本、槽、重開機前的 log（從 resets.jsonl 找同一次開機）。"""
     out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None}
@@ -125,7 +146,7 @@ def build(state_dir, node, since, now=None):
             while j > 0 and rows[j - 1]["boot"] == last["boot"]:
                 j -= 1
             res["uptime_since"] = rows[j]["at"]
-            res["uptime_online"] = last["online_s"] is None and not _hub_stopped(files[-1][1])
+            res["uptime_online"] = last["online_s"] is None and _hub_running(state_dir, files[-1][1])
             end = now if res["uptime_online"] else (last["at"] + last["online_s"] if last["online_s"] is not None else cover[-1][1])
             res["uptime_s"] = max(0.0, end - rows[j]["at"])
     return res
