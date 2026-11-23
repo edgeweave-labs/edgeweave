@@ -109,6 +109,8 @@ async def _serve(a):
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
         FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
+        from hub.nodehealth import NodeHealth
+        NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
         await deployer.start()
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
                 "state_dir": str(state.path)}
