@@ -161,6 +161,13 @@ class Rect(ctypes.Structure):
     _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int)]
 
 
+class PRect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("w", ctypes.c_int), ("h", ctypes.c_int)]
+
+    def tup(self):
+        return (self.x, self.y, self.w, self.h)
+
+
 class EpdStep(ctypes.Structure):
     _fields_ = [("cmd", ctypes.c_uint8), ("n", ctypes.c_uint8), ("params", ctypes.c_uint8 * 16), ("delay_ms", ctypes.c_uint16)]
 
@@ -205,6 +212,28 @@ def lib():
     L.ml_epd_lut_regs_of.argtypes = [ctypes.c_char_p, ctypes.POINTER(LutRegs)]
     L.ml_epd_plan.restype = ctypes.c_int
     L.ml_epd_plan.argtypes = [ctypes.c_int] * 3
+    L.ml_epd_pick_mode.restype = ctypes.c_int
+    L.ml_epd_pick_mode.argtypes = [ctypes.c_int] * 5
+    L.ml_epd_ctrl2.restype = ctypes.c_uint8
+    L.ml_epd_ctrl2.argtypes = [ctypes.c_int, ctypes.c_int]
+    L.ml_epd_lut_of_mode.restype = ctypes.c_int
+    L.ml_epd_lut_of_mode.argtypes = [ctypes.c_int]
+    L.ml_epd_lut_after.restype = ctypes.c_int
+    L.ml_epd_lut_after.argtypes = [ctypes.c_int]
+    L.ml_epd_post_full.restype = ctypes.c_int
+    L.ml_epd_post_full.argtypes = [ctypes.c_int, ctypes.c_int]
+    L.ml_epd_is_gray.restype = ctypes.c_int
+    L.ml_epd_is_gray.argtypes = [ctypes.c_int]
+    L.ml_region_from_scene.restype = ctypes.c_int
+    L.ml_region_from_scene.argtypes = [ctypes.c_int] * 4 + [ctypes.POINTER(PRect)]
+    L.ml_region_bytes.restype = ctypes.c_uint
+    L.ml_region_bytes.argtypes = [ctypes.POINTER(PRect)]
+    L.ml_region_is_whole.restype = ctypes.c_int
+    L.ml_region_is_whole.argtypes = [ctypes.POINTER(PRect)]
+    L.ml_idx_to_panel_region.restype = None
+    L.ml_idx_to_panel_region.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(PRect), ctypes.c_char_p]
+    L.ml_region_gather.restype = None
+    L.ml_region_gather.argtypes = [ctypes.c_char_p, ctypes.POINTER(PRect), ctypes.c_char_p]
     L.ml_key_init.restype = None
     L.ml_key_init.argtypes = [ctypes.POINTER(Key)]
     L.ml_key_step.restype = ctypes.c_int
@@ -475,6 +504,173 @@ class Ssd1677(unittest.TestCase):
         d = code(BOARD / "board_display.cpp")
         self.assertIn("g_started = false", d)
         self.assertIn("g_panel_known = false", d)
+
+
+# 原廠 esp_lcd_ssd1677_refresh_mode_t 的順序（FULL、FULL_FAST、PARTIAL、STANDBY、GRAY）；LUT 編號：沒有、快刷、局刷、4 灰
+RM_FULL, RM_FULL_FAST, RM_PARTIAL, RM_STANDBY, RM_GRAY = range(5)
+LUT_NONE, LUT_FAST, LUT_PARTIAL, LUT_GRAY = range(4)
+
+
+class RefreshModes(unittest.TestCase):
+    """原廠五種刷新模式的 0x22 位元組、LUT 切換、全刷後的 0x3F：照 esp_lcd_panel_ssd1677.c epaper_panel_refresh_screen 與 esp_lcd_ssd1677_commands.h 逐項核對。"""
+
+    def test_ctrl2_bytes_of_the_legacy_and_the_optimised_path(self):
+        L = lib()
+        want = {   # (legacy, optimised)：SSD1677_EPD_OPT_PATH＝0／1
+            RM_FULL: (0xC7, 0xC4), RM_STANDBY: (0xC7, 0xC4), RM_PARTIAL: (0xCF, 0xCC),
+            RM_FULL_FAST: (0xD7, 0xD7), RM_GRAY: (0xCC, 0xCC),
+        }
+        for mode, (legacy, opt) in want.items():
+            with self.subTest(mode=mode):
+                self.assertEqual(L.ml_epd_ctrl2(mode, 0), legacy)
+                self.assertEqual(L.ml_epd_ctrl2(mode, 1), opt)
+        self.assertEqual(L.ml_epd_ctrl2(99, 0), 0)                  # 不認得的模式不送任何東西（驅動拒絕）
+
+    def test_lut_switch_follows_the_factory_rules(self):
+        L = lib()
+        # 原廠：GRAY→灰 LUT；FULL、STANDBY、FULL_FAST 都先載快刷 LUT（FULL_FAST 的 0xD7 再從 OTP 載一次）；PARTIAL→局刷 LUT
+        self.assertEqual([L.ml_epd_lut_of_mode(m) for m in (RM_FULL, RM_FULL_FAST, RM_PARTIAL, RM_STANDBY, RM_GRAY)],
+                         [LUT_FAST, LUT_FAST, LUT_PARTIAL, LUT_FAST, LUT_GRAY])
+        # 刷完之後晶片裡是哪一份：FULL_FAST 的 0xD7 把 OTP 波形載進來蓋掉我們寫的（偏差），其他都是剛載的那一份
+        self.assertEqual([L.ml_epd_lut_after(m) for m in (RM_FULL, RM_FULL_FAST, RM_PARTIAL, RM_STANDBY, RM_GRAY)],
+                         [LUT_FAST, LUT_NONE, LUT_PARTIAL, LUT_FAST, LUT_GRAY])
+
+    def test_post_full_option_is_only_written_on_the_legacy_path_and_never_after_a_partial_refresh(self):
+        L = lib()
+        for mode in (RM_FULL, RM_FULL_FAST, RM_STANDBY, RM_GRAY):
+            self.assertEqual(L.ml_epd_post_full(mode, 0), 1, mode)    # 原廠 full_sync 區塊（含 GRAY）：BUSY 之後補 0x3F 0x01
+            self.assertEqual(L.ml_epd_post_full(mode, 1), 0, mode)    # 優化檔不補
+        self.assertEqual(L.ml_epd_post_full(RM_PARTIAL, 0), 0)
+        self.assertEqual(L.ml_epd_post_full(RM_PARTIAL, 1), 0)
+
+    def test_only_gray_needs_the_second_plane_and_ctrl1(self):
+        L = lib()
+        self.assertEqual([L.ml_epd_is_gray(m) for m in range(5)], [0, 0, 0, 0, 1])
+
+    def test_pick_mode_never_trusts_a_panel_it_does_not_know(self):
+        L = lib()
+        pick = lambda partial, fast, standby, known, failed: L.ml_epd_pick_mode(partial, fast, standby, known, failed)
+        self.assertEqual(pick(1, 0, 0, 1, 0), RM_PARTIAL)
+        self.assertEqual(pick(0, 0, 0, 1, 0), RM_FULL)
+        self.assertEqual(pick(0, 1, 0, 1, 0), RM_FULL_FAST)           # 核心要求快速整頁（清殘影）：面板可信才用
+        self.assertEqual(pick(0, 0, 1, 1, 0), RM_STANDBY)             # 待機頁／關機畫面
+        self.assertEqual(pick(1, 0, 0, 0, 0), RM_FULL)                # 面板內容不明：局部改整頁
+        self.assertEqual(pick(1, 0, 0, 1, 1), RM_FULL)                # 上一次失敗：整頁
+        self.assertEqual(pick(0, 1, 0, 0, 0), RM_FULL)                # 面板不可信時不用快速（要一次洗乾淨）
+        self.assertEqual(pick(0, 1, 0, 1, 1), RM_FULL)
+        self.assertEqual(pick(0, 1, 1, 1, 0), RM_STANDBY)             # 待機優先於快速
+        self.assertEqual(pick(1, 1, 1, 1, 0), RM_PARTIAL)             # 局部優先（核心不會同時要求，這裡只定順序）
+
+
+def region_of_scene(L, x, y, w, h):
+    r = PRect()
+    rc = L.ml_region_from_scene(x, y, w, h, ctypes.byref(r))
+    return rc, r.tup()
+
+
+class Region(unittest.TestCase):
+    """局部刷新只送改變的那一塊：直向場景的矩形換成面板的矩形（x 對齊 8 個像素），只轉換與送出那一塊。"""
+
+    def test_scene_rect_to_panel_rect_follows_the_rotation(self):
+        L = lib()
+        # 面板 px＝場景 y、py＝479－場景 x；面板 x 方向對齊 8
+        self.assertEqual(region_of_scene(L, 0, 0, 480, 800), (0, (0, 0, 800, 480)))                 # 整頁
+        self.assertEqual(region_of_scene(L, 100, 10, 50, 20), (0, (8, 330, 24, 50)))                  # px 10..29→8..31；py 480-150=330、高＝50（場景寬）
+        self.assertEqual(region_of_scene(L, 479, 799, 1, 1), (0, (792, 0, 8, 1)))                     # 右下角一個像素
+        self.assertEqual(region_of_scene(L, 0, 0, 1, 1), (0, (0, 479, 8, 1)))                         # 左上角一個像素
+        self.assertEqual(region_of_scene(L, 10, 16, 5, 8), (0, (16, 465, 8, 5)))                      # 已經對齊的不放大
+
+    def test_out_of_range_and_empty_rects(self):
+        L = lib()
+        self.assertEqual(region_of_scene(L, 0, 0, 0, 10)[0], -1)
+        self.assertEqual(region_of_scene(L, 0, 0, 10, 0)[0], -1)
+        self.assertEqual(region_of_scene(L, -5, -5, 10, 10), (0, (0, 475, 8, 5)))                     # 夾到螢幕內：x 0..4、y 0..4
+        self.assertEqual(region_of_scene(L, 470, 790, 100, 100), (0, (784, 0, 16, 10)))               # x 470..479、y 790..799
+        self.assertEqual(region_of_scene(L, 480, 0, 10, 10)[0], -1)
+        self.assertEqual(region_of_scene(L, 0, 800, 10, 10)[0], -1)
+
+    def test_region_is_always_inside_the_panel_aligned_and_covers_the_scene_rect(self):
+        L = lib()
+        rnd = random.Random(5)
+        for _ in range(2000):
+            x, y = rnd.randrange(480), rnd.randrange(800)
+            w, h = rnd.randrange(1, 481 - x), rnd.randrange(1, 801 - y)
+            rc, (px, py, pw, ph) = region_of_scene(L, x, y, w, h)
+            self.assertEqual(rc, 0)
+            self.assertEqual((px % 8, pw % 8), (0, 0))
+            self.assertTrue(0 <= px and px + pw <= 800 and 0 <= py and py + ph <= 480 and pw > 0 and ph > 0)
+            self.assertTrue(px <= y and y + h <= px + pw)                      # 蓋住場景的 y 範圍
+            self.assertEqual((py, ph), (480 - x - w, w))                       # 面板 y 範圍正好是場景 x 範圍轉過來
+
+    def test_whole_panel_and_byte_count(self):
+        L = lib()
+        r = PRect(0, 0, 800, 480)
+        self.assertEqual(L.ml_region_is_whole(ctypes.byref(r)), 1)
+        self.assertEqual(L.ml_region_bytes(ctypes.byref(r)), 48000)
+        r = PRect(8, 330, 24, 50)
+        self.assertEqual(L.ml_region_is_whole(ctypes.byref(r)), 0)
+        self.assertEqual(L.ml_region_bytes(ctypes.byref(r)), 3 * 50)
+
+    def full(self, L, idx, names=(b"white", b"black")):
+        m = ctypes.create_string_buffer(16)
+        L.ml_build_map((ctypes.c_char_p * 2)(*names), 2, m)
+        out = ctypes.create_string_buffer(48000)
+        L.ml_idx_to_panel(idx, m, out)
+        return m, out
+
+    def test_converting_only_the_region_gives_exactly_the_same_panel_bytes_as_converting_everything(self):
+        L = lib()
+        rnd = random.Random(21)
+        for _ in range(40):
+            old = bytearray(rnd.randrange(2) for _ in range(480 * 800))
+            x, y = rnd.randrange(480), rnd.randrange(800)
+            w, h = rnd.randrange(1, min(481 - x, 200)), rnd.randrange(1, min(801 - y, 300))
+            new = bytearray(old)
+            for yy in range(y, y + h):                                          # 新畫面只在這個矩形裡和舊的不同
+                for xx in range(x, x + w):
+                    new[yy * 480 + xx] = rnd.randrange(2)
+            m, frame = self.full(L, bytes(old))
+            _, want = self.full(L, bytes(new))
+            r = PRect()
+            self.assertEqual(L.ml_region_from_scene(x, y, w, h, ctypes.byref(r)), 0)
+            L.ml_idx_to_panel_region(bytes(new), m, ctypes.byref(r), frame)    # 只改舊面板緩衝裡這一塊
+            self.assertEqual(frame.raw, want.raw)
+
+    def test_a_whole_panel_region_equals_a_full_conversion(self):
+        L = lib()
+        rnd = random.Random(3)
+        idx = bytes(rnd.randrange(2) for _ in range(480 * 800))
+        m, want = self.full(L, idx)
+        frame = ctypes.create_string_buffer(b"\x00" * 48000, 48000)
+        r = PRect()
+        L.ml_region_from_scene(0, 0, 480, 800, ctypes.byref(r))
+        L.ml_idx_to_panel_region(idx, m, ctypes.byref(r), frame)
+        self.assertEqual(frame.raw, want.raw)
+
+    def test_gather_cuts_the_window_rows_out_of_the_frame_in_row_order(self):
+        L = lib()
+        rnd = random.Random(8)
+        frame = bytes(rnd.randrange(256) for _ in range(48000))
+        r = PRect(16, 100, 40, 7)
+        out = ctypes.create_string_buffer(5 * 7)
+        L.ml_region_gather(frame, ctypes.byref(r), out)
+        want = b"".join(frame[(100 + i) * 100 + 2:(100 + i) * 100 + 7] for i in range(7))
+        self.assertEqual(out.raw, want)
+
+    def test_the_ram_window_puts_every_window_row_where_the_full_frame_puts_it(self):
+        """控制器模型：資料進入模式 XY_INC_Y_DEC，Y 位址計數器從 RAMY 起點開始每列減一。整頁寫入時第 r 列在 RAM y＝479－r；
+        視窗寫入的第 i 列（面板第 y0+i 列）必須落在同一個 RAM y，局部刷新才不會把畫面上下顛倒。"""
+        L = lib()
+        for (x, y, w, h) in ((0, 0, 800, 480), (8, 100, 16, 50), (792, 0, 8, 1), (0, 479, 8, 1), (400, 200, 64, 100)):
+            ramx, ramy, xc, yc = (ctypes.create_string_buffer(n) for n in (4, 4, 2, 2))
+            L.ml_epd_ram_area(x, y, w, h, ramx, ramy, xc, yc)
+            ys = ramy.raw[0] | (ramy.raw[1] << 8)
+            ye = ramy.raw[2] | (ramy.raw[3] << 8)
+            self.assertEqual(ys, yc.raw[0] | (yc.raw[1] << 8))                  # 起點＝Y 計數器初值
+            self.assertEqual(ys - ye + 1, h)
+            for i in range(h):
+                self.assertEqual(ys - i, 479 - (y + i), (x, y, w, h, i))
+            self.assertEqual((ramx.raw[0] | (ramx.raw[1] << 8), ramx.raw[2] | (ramx.raw[3] << 8)), (x, x + w - 1))
 
 
 class Buttons(unittest.TestCase):

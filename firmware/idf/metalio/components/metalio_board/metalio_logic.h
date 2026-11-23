@@ -80,8 +80,16 @@ int ml_bq27220_soc(uint16_t mv);
 #define ML_EPD_CMD_RAMY 0x45
 #define ML_EPD_CMD_XCOUNTER 0x4E
 #define ML_EPD_CMD_YCOUNTER 0x4F
-#define ML_EPD_CTRL2_FULL 0xC7     /* MCU LUT 全刷 */
-#define ML_EPD_CTRL2_PARTIAL 0xCF  /* MCU LUT 局刷 */
+#define ML_EPD_CMD_TEMP_WRITE 0x1A /* 寫溫度暫存器（FULL_FAST 前寫 0x6A：叫 OTP 選快速那一檔波形） */
+#define ML_EPD_CTRL2_FULL 0xC7     /* MCU LUT 全刷（SSD1677_EPD_OPT_PATH＝0：0xC7，電源序列跑完會關類比與時脈） */
+#define ML_EPD_CTRL2_PARTIAL 0xCF  /* MCU LUT 局刷（同上，顯示模式 2） */
+#define ML_EPD_CTRL2_FULL_OPT 0xC4     /* 優化檔（SSD1677_EPD_OPT_PATH＝1）全刷：刷完不關類比與時脈 */
+#define ML_EPD_CTRL2_PARTIAL_OPT 0xCC  /* 優化檔局刷：同上 */
+#define ML_EPD_CTRL2_FULL_FAST 0xD7    /* 快速全刷：多載一次 OTP 波形（bit4），溫度用暫存器的值（bit5＝0） */
+#define ML_EPD_CTRL2_GRAY 0xCC         /* 4 灰：外置 LUT、不重載 OTP */
+#define ML_EPD_CTRL2_POWER_OFF 0x83    /* 掉電序列（disp_on_off(false)；優化檔刷完類比還開著，要用它關掉） */
+#define ML_EPD_TEMP_FAST 0x6A          /* 原廠 epaper_panel_refresh_screen FULL_FAST：寫進 0x1A 的一個位元組 */
+#define ML_EPD_CTRL1_NORMAL 0x00       /* 4 灰要用 RED 平面，不旁路（原廠：單一位元組 CTRL1_NORMAL） */
 #define ML_EPD_BORDER_FULL 0x01
 #define ML_EPD_BORDER_PARTIAL 0x80 /* 局刷前：邊框 floating（epaper_panel_prepare_for_partial） */
 #define ML_EPD_DEEP_SLEEP_PARAM 0x01
@@ -111,6 +119,41 @@ typedef struct {
     uint8_t vcom, gate, source[3];
 } ml_epd_lut_regs;
 void ml_epd_lut_regs_of(const uint8_t lut[ML_EPD_LUT_BYTES], ml_epd_lut_regs *out);
+
+/* ---- 刷新模式（原廠 esp_lcd_ssd1677_refresh_mode_t，順序相同）與每種模式用的 0x22 位元組、LUT、全刷後的 0x3F。
+ * opt_path＝0 是原廠預設（SSD1677_EPD_OPT_PATH＝0：0xC7／0xCF，每次刷新跑完整電源序列）；＝1 是優化檔（0xC4／0xCC，類比一直開著，刷完要用 0x83 關）。 */
+enum { ML_RM_FULL = 0, ML_RM_FULL_FAST = 1, ML_RM_PARTIAL = 2, ML_RM_STANDBY = 3, ML_RM_GRAY = 4, ML_RM_COUNT = 5 };
+/* 晶片裡現在載著哪一份 LUT（驅動記著，不同才重載；原廠 epd_loaded_lut_t） */
+enum { ML_LUT_NONE = 0, ML_LUT_FAST = 1, ML_LUT_PARTIAL = 2, ML_LUT_GRAY = 3 };
+
+/* 這個模式的 0x22 參數；不認得的模式回 0（驅動拒絕，不送）。 */
+uint8_t ml_epd_ctrl2(int mode, int opt_path);
+/* 刷新前要載的 LUT：GRAY→灰、PARTIAL→局刷、其餘（FULL、STANDBY、FULL_FAST）→快刷（原廠 full_sync 區塊）。 */
+int ml_epd_lut_of_mode(int mode);
+/* 刷完之後晶片裡的 LUT：FULL_FAST 的 0xD7 會從 OTP 再載一次波形蓋掉剛寫的，所以記成沒有（和原廠不同，SOURCE.md 偏差 33）；其餘就是剛載的那份。 */
+int ml_epd_lut_after(int mode);
+/* BUSY 完成之後要不要補 0x3F 0x01：只有原廠預設路徑（opt_path＝0）的非局刷模式（含 GRAY，原廠 full_sync 區塊）要。 */
+int ml_epd_post_full(int mode, int opt_path);
+/* 4 灰要寫兩個平面（0x24＝LSB、0x26＝MSB）並先送 0x21 0x00。 */
+int ml_epd_is_gray(int mode);
+/* 板子層的決定：核心要局部（partial）而且面板可信才局部；否則 standby（待機頁／關機畫面）、fast（核心要的快速整頁，清殘影用，面板可信才用）、一般整頁。
+ * 面板不可信（第一次、重新初始化之後、上一次失敗）一律一般整頁。 */
+int ml_epd_pick_mode(int want_partial, int want_fast, int want_standby, int panel_known, int last_failed);
+
+/* ---- 局部視窗：直向場景的一個矩形 → 面板上的矩形（x、w 對齊 8 個像素，因為一個位元組是 8 個像素；面板 x＝場景 y，所以對齊的是場景的 y 方向）。
+ * 面板矩形的座標是 0..799／0..479；資料是緊緻的（每列 w/8 位元組、列從 y 往下排），RAM 視窗用 ml_epd_ram_area(x, y, w, h)（Y 遞減，和整頁寫入同一個對應）。 */
+typedef struct {
+    int x, y, w, h;
+} ml_rect;
+/* 場景矩形先夾進螢幕（480×800）；空的或完全在螢幕外回 -1。成功回 0。 */
+int ml_region_from_scene(int sx, int sy, int sw, int sh, ml_rect *out);
+unsigned ml_region_bytes(const ml_rect *r);
+int ml_region_is_whole(const ml_rect *r);
+/* 只把 r 這一塊從 palette 索引畫面轉進面板緩衝 frame（整面板 ML_PANEL_BYTES，每列 100 位元組），其餘位元組不動；
+ * 結果和「整張 ml_idx_to_panel」逐位元相同，只要新舊畫面差異都在 r 之內。 */
+void ml_idx_to_panel_region(const uint8_t *idx_fb, const uint8_t map[16], const ml_rect *r, uint8_t *frame);
+/* 把面板緩衝裡 r 這一塊的列依序切出來（緊緻、每列 r->w/8 位元組），out 要 ml_region_bytes(r) 位元組。 */
+void ml_region_gather(const uint8_t *frame, const ml_rect *r, uint8_t *out);
 
 /* ---- 刷新規劃：第一次（面板內容不明）、上一次失敗、連續局刷達上限、或呼叫端要整頁，就整頁；其餘局部。
  * 原廠 kPartialsPerFull＝15（LVGL 用）；我們的上限來自 node_core 的 partial_max（板子 toml 的 4），這裡只做「面板是否有可靠的上一幀」的判斷。 */
