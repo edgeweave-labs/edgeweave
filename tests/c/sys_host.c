@@ -351,12 +351,12 @@ static void cmd_shutdown(const char *line)
     cv.f28 = fonts_ok ? &F28 : NULL;
     cv.work = work;
     cv.work_cap = work_cap;
-    cv.fb = fb;
-    cv.fb_size = (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height;
+    cv.pixels = fb;
+    cv.pixels_size = (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height;
     rc = !strcmp(kind, "low_notice") ? ew_lowbatt_render(&cv, in.battery_pct, &st) : ew_shutdown_render(&cv, &in, &st);
     if (rc == 0 && out[0] != '\0') {
         FILE *fp = fopen(out, "wb");
-        if (fp != NULL) { fwrite(fb, 1, cv.fb_size, fp); fclose(fp); }
+        if (fp != NULL) { fwrite(fb, 1, cv.pixels_size, fp); fclose(fp); }
     }
     printf("{\"event\":\"shutdown\",\"rc\":%d,\"weave\":%d,\"elements\":%u,\"missing\":%u,\"max_mask_w\":%u,\"max_mask_h\":%u,\"images\":0,\"work_used\":%u,\"wrote\":%d,\"labels\":[",
            rc, st.weave_code, st.elements, st.missing, st.max_mask_w, st.max_mask_h, st.work_used, rc == 0 && out[0] != '\0');

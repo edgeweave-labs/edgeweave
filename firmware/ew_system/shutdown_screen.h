@@ -41,8 +41,8 @@ typedef struct {
     const ew_font *f16, *f28;        /* 內文與標題字型（韌體內嵌的備用字型） */
     void *work;                      /* 工作區（至少 EW_SHUTDOWN_WORK_BYTES） */
     size_t work_cap;
-    uint8_t *fb;                     /* 畫面（每像素 1 byte＝palette 索引） */
-    size_t fb_size;
+    uint8_t *pixels;                 /* 畫面（每像素 1 byte＝palette 索引） */
+    size_t pixels_size;
 } ew_shutdown_canvas;
 
 enum { EW_SHUTDOWN_USER = 0, EW_SHUTDOWN_LOW_BATTERY = 1 };   /* 為什麼關機：人按的、電量過低 */

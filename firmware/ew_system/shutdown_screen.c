@@ -31,7 +31,7 @@ typedef struct {
     ew_shutdown_stats *st;
     uint8_t *arena;
     size_t cap, used;
-    weave_element *els;
+    weave_element *elems;
     unsigned n;
     unsigned missing;
     unsigned max_mask_w, max_mask_h;
@@ -64,7 +64,7 @@ static weave_element *add_el(ctx *c)
         c->err = EW_SHUTDOWN_E_WORK;
         return NULL;
     }
-    e = &c->els[c->n++];
+    e = &c->elems[c->n++];
     memset(e, 0, sizeof(*e));
     return e;
 }
@@ -348,8 +348,8 @@ static void card_end(ctx *c, card k, int x, int y, int w, int h)
     if (k.outer < 0 || k.inner < 0 || c->err != 0) {
         return;
     }
-    set_rect(&c->els[k.outer], x, y, w, h, BLACK, 8);
-    set_rect(&c->els[k.inner], x + 2, y + 2, w - 4, h - 4, WHITE, 6);
+    set_rect(&c->elems[k.outer], x, y, w, h, BLACK, 8);
+    set_rect(&c->elems[k.inner], x + 2, y + 2, w - 4, h - 4, WHITE, 6);
 }
 
 /* ---- 標籤：右側（圓角在左、右緣貼螢幕邊）與底部（上緣圓角、下緣貼螢幕邊）*/
@@ -405,8 +405,8 @@ static int ctx_open(ctx *c, const ew_shutdown_canvas *cv, ew_shutdown_stats *st)
     }
     c->cv = cv;
     c->st = st;
-    if (cv == NULL || cv->spec == NULL || cv->work == NULL || cv->fb == NULL ||
-        cv->fb_size < (size_t)cv->spec->width * (size_t)cv->spec->height) {
+    if (cv == NULL || cv->spec == NULL || cv->work == NULL || cv->pixels == NULL ||
+        cv->pixels_size < (size_t)cv->spec->width * (size_t)cv->spec->height) {
         return EW_SHUTDOWN_E_ARG;
     }
     if (cv->f16 == NULL || cv->f28 == NULL) {
@@ -419,8 +419,8 @@ static int ctx_open(ctx *c, const ew_shutdown_canvas *cv, ew_shutdown_stats *st)
     }
     c->arena = (uint8_t *)cv->work + pad;
     c->cap = cv->work_cap - pad;
-    c->els = (weave_element *)take(c, sizeof(weave_element) * EW_SHUTDOWN_MAX_ELEMENTS);
-    return c->els != NULL ? 0 : EW_SHUTDOWN_E_WORK;
+    c->elems = (weave_element *)take(c, sizeof(weave_element) * EW_SHUTDOWN_MAX_ELEMENTS);
+    return c->elems != NULL ? 0 : EW_SHUTDOWN_E_WORK;
 }
 
 static int ctx_finish(ctx *c)
@@ -439,9 +439,9 @@ static int ctx_finish(ctx *c)
         return c->err;
     }
     sc.background = WHITE;
-    sc.elements = c->els;
+    sc.elements = c->elems;
     sc.count = c->n;
-    ws = weave_render(c->cv->spec, &sc, c->cv->fb, c->cv->fb_size);
+    ws = weave_render(c->cv->spec, &sc, c->cv->pixels, c->cv->pixels_size);
     if (c->st != NULL) {
         c->st->weave_code = ws.code;
     }
