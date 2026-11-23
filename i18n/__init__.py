@@ -91,3 +91,32 @@ def t(key, lang=None, **params):
         except (KeyError, IndexError, ValueError):
             return text
     return text
+
+
+class Tr:
+    """A message that is not written yet: a catalog key with parameters (which may be Tr, lists of them, or plain values).
+    Pure code builds these; the surface that knows the language turns them into text with `text()`."""
+    __slots__ = ("key", "params")
+
+    def __init__(self, key, **params):
+        self.key, self.params = key, params
+
+    def __repr__(self):
+        return "Tr(%r, %r)" % (self.key, self.params)
+
+    def __eq__(self, other):
+        return isinstance(other, Tr) and (self.key, self.params) == (other.key, other.params)
+
+    def __hash__(self):
+        return hash(self.key)
+
+
+def text(msg, lang=None):
+    """A plain string, a Tr, or a list (joined with the language's list separator `sep`) -> text in `lang`."""
+    if isinstance(msg, Tr):
+        if msg.key == "":                                   # Tr("", parts=[...]): pieces written one after the other
+            return "".join(text(x, lang) for x in msg.params["parts"])
+        return t(msg.key, lang, **{k: text(v, lang) for k, v in msg.params.items()})
+    if isinstance(msg, (list, tuple)):
+        return t("sep", lang).join(text(x, lang) for x in msg)
+    return "" if msg is None else str(msg)

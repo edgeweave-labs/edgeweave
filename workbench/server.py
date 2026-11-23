@@ -3,7 +3,8 @@ import asyncio
 import time
 from pathlib import Path
 
-from workbench import deployview, design
+import i18n
+from workbench import deployview, design, devicesview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -19,7 +20,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
             try:
                 return await fn(req, *a)
             except WorkbenchError as e:
-                raise HttpError(e.status, str(e)) from None
+                raise HttpError(e.status, str(e), **e.params) from None
         return inner
 
     def get(pattern):
@@ -37,9 +38,16 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
 
     # ---------------------------------------------------------------- 讀
 
+    @get(r"/i18n/([A-Za-z-]+)\.json")
+    async def catalog(req, lang):
+        """The words for the browser (every key except the command line's)."""
+        if lang not in i18n.LANGS:
+            raise HttpError(404, "srv.not_found", path=lang)
+        return json_response({k: v for k, v in i18n.catalog(lang).items() if not k.startswith("cli.")})
+
     @get("/api/state")
     async def state(req):
-        return json_response(wb.state_payload())
+        return json_response(wb.state_payload(req.lang))
 
     @get("/api/boards")
     async def boards(req):
@@ -47,34 +55,34 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
 
     @get("/api/timeline")
     async def timeline(req):
-        return json_response({"items": wb.timeline_view(int(req.arg("limit", "500")))})
+        return json_response({"items": wb.timeline_view(int(req.arg("limit", "500")), req.lang)})
 
     @get(r"/api/event/(\d+)")
     async def event(req, n):
         raw = wb.raw_event(int(n))
         if raw is None:
-            raise HttpError(404, "這筆事件已經不在了")
+            raise HttpError(404, "srv.event_gone")
         return json_response(raw)
 
     @get(r"/api/node/([^/]+)")
     async def node(req, name):
         d = wb.node_detail(name)
         if d is None:
-            raise HttpError(404, "沒有這個裝置：%s" % name)
+            raise HttpError(404, "srv.no_device", name=name)
         return json_response(d)
 
     @get(r"/api/app/([^/]+)")
     async def app(req, app_id):
-        d = wb.app_detail(app_id)
+        d = wb.app_detail(app_id, req.lang)
         if d is None:
-            raise HttpError(404, "沒有這個小專案：%s" % app_id)
+            raise HttpError(404, "srv.no_app", name=app_id)
         return json_response(d)
 
     @get(r"/api/screen/([^/]+)/([^/]+)\.png")
     async def screen_latest(req, node, cap):
         sc = wb.screens.get((node, cap))
         if sc is None or sc.last is None:
-            raise HttpError(404, "這個螢幕還沒有讀回過畫面")
+            raise HttpError(404, "srv.no_screen_yet")
         return png(sc.last.png)
 
     @get(r"/api/screen/([^/]+)/([^/]+)/(\d+)\.png")
@@ -82,14 +90,14 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
         sc = wb.screens.get((node, cap))
         f = sc.find(int(i)) if sc else None
         if f is None:
-            raise HttpError(404, "這一格歷史已經不在了")
+            raise HttpError(404, "srv.frame_gone")
         return Response(f.png, 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
 
     @get(r"/api/rejected/(\d+)")
     async def rejected(req, rid):
-        r = wb.rejection(int(rid))
+        r = wb.rejection(int(rid), req.lang)
         if r is None:
-            raise HttpError(404, "這份被拒絕的畫面已經不在了")
+            raise HttpError(404, "srv.rejected_gone")
         return json_response({"id": r["id"], "node": r["node"], "app": r["app"], "wall": r["wall"], "error": r["error"],
                               "info": r["info"], "png": "/api/rejected/%d.png" % r["id"],
                               "screen": {"width": r["spec"]["width"], "height": r["spec"]["height"]}})
@@ -98,14 +106,14 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
     async def rejected_png(req, rid):
         r = wb.rejection(int(rid))
         if r is None:
-            raise HttpError(404, "這份被拒絕的畫面已經不在了")
+            raise HttpError(404, "srv.rejected_gone")
         return Response(r["png"], 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
 
     @get("/api/events")
     async def events(req):
-        s = Stream()
+        s = Stream(req.lang)
         wb.streams.add(s)
-        s.send(wb.state_payload(), "hello")
+        s.send(wb.state_payload(req.lang), "hello")
         return s
 
     # ---------------------------------------------------------------- 寫
@@ -122,7 +130,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
         try:
             x, y = int(a["x"]), int(a["y"])
         except (KeyError, TypeError, ValueError):
-            raise HttpError(400, "要有整數的 x、y") from None
+            raise HttpError(400, "srv.xy_needed") from None
         await wb.inject(str(a.get("node")), str(a.get("cap")), {"kind": "tap", "x": x, "y": y})
         return json_response({"ok": True})
 
@@ -151,20 +159,21 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
     @post("/api/design")
     async def design_preview(req):
         a = req.json()
-        scene, err = design.parse_scene(a.get("scene", ""))
+        scene, err = design.parse_scene(a.get("scene", ""), req.lang)
         if err:
             return json_response({"ok": False, "error": err, "results": []})
         ids = a.get("boards") or []
         if not ids:
-            raise HttpError(400, "至少選一塊板子")
+            raise HttpError(400, "srv.pick_board")
         results = []
         for b in ids[:8]:
             try:
-                results.append(design.preview(str(b), scene))
+                results.append(design.preview(str(b), scene, req.lang))
             except (FileNotFoundError, ValueError) as e:
                 results.append({"board": str(b), "name": str(b), "ok": False, "error": str(e)})
         return json_response({"ok": True, "results": results,
-                              "note": "預覽：沒有經過 Hub，也不是節點讀回的畫面，不能當驗收證據。"})
+                              "note": i18n.t("srv.design_note", req.lang)})
 
-    deployview.mount(wb, get, post)       # 裝到裝置（接的是正式場才有用）
+    deployview.mount(wb, get, post)       # 安裝到裝置（接的是 Live Hub 才有用）
+    devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）
     return srv

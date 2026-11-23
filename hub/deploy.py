@@ -1062,7 +1062,8 @@ class Deployer:
             state = "waiting_wake"
         else:
             state = "applying"
-        out = {"app": app, "summary": rec.get("summary", ""), "version": rec["version"], "short": rec["short"],
+        out = {"app": app, "summary": rec.get("summary", ""), "app_version": spec["version"] if spec else None,
+               "version": rec["version"], "short": rec["short"],
                "subject": rec["subject"], "deployed_at": rec["deployed_at"], "state": state,
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},

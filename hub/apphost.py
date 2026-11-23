@@ -59,6 +59,9 @@ def load_app(app_dir):
     summary, tags = raw.get("summary", ""), raw.get("tags", [])
     if not isinstance(summary, str) or not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise AppError("app.toml 的 summary 要是文字、tags 要是文字清單")
+    version = raw.get("version")                 # optional: the app's own version for people ("1.3"); not the commit
+    if version is not None and (not isinstance(version, str) or not version.strip() or len(version) > 24):
+        raise AppError("app.toml 的 version 要是 1–24 字的文字（例如 \"1.3\"）")
     settings = dict(raw.get("settings", {}))
     if "interval_minutes" in raw:
         iv = raw["interval_minutes"]
@@ -66,7 +69,7 @@ def load_app(app_dir):
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
     return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings,
-            "example": raw.get("example") is True}
+            "example": raw.get("example") is True, "version": version.strip() if version else None}
 
 
 class AppEndpoint(Endpoint):

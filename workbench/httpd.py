@@ -13,26 +13,33 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import i18n
+
 MAX_HEADER = 16 * 1024
 MAX_BODY = 2 * 1024 * 1024
 WB_HEADER = "x-weave-wb"
 
 
 class HttpError(Exception):
-    def __init__(self, status, message):
+    """`message` is a catalog key (i18n/*/srv.json) with `params`, or plain text (shown as it is); the server writes it in the language of the request."""
+
+    def __init__(self, status, message, **params):
         super().__init__(message)
-        self.status, self.message = status, message
+        self.status, self.message, self.params = status, message, params
 
 
 class Request:
     def __init__(self, method, path, query, headers, body):
         self.method, self.path, self.query, self.headers, self.body = method, path, query, headers, body
+        # language: ?lang= (the page's choice), X-Weave-Lang, Accept-Language, English
+        chosen = (query.get("lang") or [None])[0] or headers.get("x-weave-lang")
+        self.lang = i18n.normalize(chosen) or i18n.pick(headers.get("accept-language"))
 
     def json(self):
         try:
             return json.loads(self.body.decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
-            raise HttpError(400, "內容不是合法的 JSON") from None
+            raise HttpError(400, "srv.bad_json") from None
 
     def arg(self, name, default=None):
         v = self.query.get(name)
@@ -58,9 +65,10 @@ def _default(o):
 class Stream:
     """Server-Sent Events 的回應：路由回傳它，伺服器就一直開著連線，直到 close()。"""
 
-    def __init__(self):
+    def __init__(self, lang=i18n.DEFAULT):
         self.q = asyncio.Queue(2000)
         self.closed = False
+        self.lang = lang                # the language of this browser tab: texts in events are written in it
 
     def send(self, obj, event=None):
         if self.closed:
@@ -173,15 +181,15 @@ class Server:
         body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
         req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)
         if not self.host_ok(headers.get("host")):
-            return await self._send(writer, Response("不認得的 Host 標頭（擋 DNS rebinding）".encode(), 403, "text/plain; charset=utf-8"))
+            return await self._send(writer, Response(i18n.t("srv.bad_host", req.lang).encode(), 403, "text/plain; charset=utf-8"))
         if req.method == "POST":
             origin = headers.get("origin")
             if WB_HEADER not in headers or (origin and urlsplit(origin).netloc.lower() != headers.get("host", "").lower()):
-                return await self._send(writer, Response("缺少 X-Weave-Wb 標頭，或來源不符".encode(), 403, "text/plain; charset=utf-8"))
+                return await self._send(writer, Response(i18n.t("srv.bad_origin", req.lang).encode(), 403, "text/plain; charset=utf-8"))
         try:
             res = await self._dispatch(req)
         except HttpError as e:
-            res = json_response({"ok": False, "error": e.message}, e.status)
+            res = json_response({"ok": False, "error": i18n.t(e.message, req.lang, **e.params)}, e.status)
         except Exception as e:  # noqa: BLE001
             res = json_response({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}, 500)
         if isinstance(res, Stream):
@@ -197,10 +205,10 @@ class Server:
                     return await fn(req, *m.groups())
                 allowed.append(method)
         if allowed:
-            raise HttpError(405, "這個網址不接受 %s" % req.method)
+            raise HttpError(405, "srv.bad_method", method=req.method)
         if req.method in ("GET", "HEAD") and self.static_dir is not None:
             return self._static(req.path)
-        raise HttpError(404, "找不到 %s" % req.path)
+        raise HttpError(404, "srv.not_found", path=req.path)
 
     def _static(self, path):
         if path in ("", "/"):
@@ -208,7 +216,7 @@ class Server:
         rel = path.lstrip("/")
         p = (self.static_dir / rel).resolve()
         if self.static_dir.resolve() not in p.parents or not p.is_file():
-            raise HttpError(404, "找不到 %s" % path)
+            raise HttpError(404, "srv.not_found", path=path)
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
             ctype += "; charset=utf-8"
