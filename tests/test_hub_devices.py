@@ -233,6 +233,23 @@ class RemoveTests(unittest.TestCase):
                 self.assertEqual([a["app"] for a in (await env.device("e1"))["apps"]], ["clock"])
         run(go())
 
+    def test_the_apps_on_a_device_carry_their_own_version_and_the_install_date(self):
+        async def go():
+            from tests.support_deploy import SHOW_LUA, SHOW_TOML
+            async with DevEnv() as env:
+                env.repo.commit("clock", "clock: one", toml='version = "1.3"\n' + SHOW_TOML % "clock", lua=SHOW_LUA % ("tick", "tick"))
+                env.repo.show_app("plain", "tick")                              # no version in its app.toml
+                await env.add_node("e1", EPAPER)
+                self.assertTrue((await env.deploy("clock", ["e1"]))["ok"])
+                self.assertTrue((await env.deploy("plain", ["e1"]))["ok"])
+                apps = {a["app"]: a for a in (await env.device("e1"))["apps"]}
+                self.assertEqual(apps["clock"]["app_version"], "1.3")
+                self.assertIsNone(apps["plain"]["app_version"])
+                self.assertGreater(apps["clock"]["deployed_at"], 0)
+                self.assertEqual((await env.status("clock"))["app_version"], "1.3")           # hub.deploy status says it too
+                self.assertEqual(apps["clock"]["short"], (await env.status("clock"))["short"])
+        run(go())
+
     def test_remove_unknown_and_restore_unknown(self):
         async def go():
             async with DevEnv() as env:

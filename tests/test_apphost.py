@@ -57,6 +57,15 @@ class AppTomlTests(unittest.TestCase):
             with self.assertRaises(AppError):
                 load_app(Path(d))            # 沒有 app.toml
 
+    def test_the_apps_own_version_is_optional_text(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            self.assertEqual(load_app(make_app(d, 'version = " 1.3 "\n' + TOML_SCREEN, ""))["version"], "1.3")
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            self.assertIsNone(load_app(make_app(d, TOML_SCREEN, ""))["version"])
+        self.check_bad('version = 3\n' + TOML_SCREEN, "version")                 # a number is not a version text
+        self.check_bad('version = ""\n' + TOML_SCREEN, "version")
+        self.check_bad('version = "%s"\n' % ("9" * 25) + TOML_SCREEN, "version")
+
     def test_comfort_declares_what_the_spec_says(self):
         a = load_app(ROOT / "examples" / "comfort")
         n = a["needs"]

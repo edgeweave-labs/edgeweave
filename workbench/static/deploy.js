@@ -421,7 +421,7 @@ D.appsSection = function appsSection() {
   if (avail.length) box.append(h('h2', {}, T('apps.available')), ...avail.map(v => h('div', { class: 'card app' },
     h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/make/' + encodeURIComponent(v.id) }, v.id),
       h('span', { class: 'pill warn' }, T('apps.not_installed')), v.source ? h('span', { class: 'pill', title: T('app.source', { label: v.source.label }) }, v.source.label) : null),
-      h('div', { class: 'sum' }, (v.summary || T('app.no_summary')) + (v.version ? ' · ' + T('apps.installable') : ' · ' + T('apps.no_commit'))))));
+      h('div', { class: 'sum' }, (v.summary || T('app.no_summary')) + (v.version ? ' · ' + T('apps.installable') : ' · ' + T('apps.no_commit')))))));
   return box;
 };
 
