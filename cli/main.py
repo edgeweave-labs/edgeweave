@@ -25,7 +25,7 @@ def ensure_built(*targets):
     if missing or not (ROOT / "build" / "gen" / "contract_defs.py").exists():
         r = subprocess.run(["make", "-s"] + (missing or ["gen"]), cwd=ROOT, capture_output=True, text=True)
         if r.returncode != 0:
-            raise SystemExit("建置失敗：\n" + r.stdout + r.stderr)
+            raise SystemExit(T("cli.build_failed") + r.stdout + r.stderr)
 
 
 def parser():
