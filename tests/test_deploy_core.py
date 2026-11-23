@@ -11,6 +11,7 @@ import contract
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from hub.apphost import load_app
+from plugins import sources as plugin_sources
 from hub.deploystate import SCHEMA, StateDir, StateError, StateLocked, default_state_dir
 from sim.node import SimNode
 from tests.support import ROOT
@@ -45,61 +46,96 @@ class ContractTests(unittest.TestCase):
 
 
 class SourceTests(TmpCase):
+    """Every app is a git repository of its own (app.toml at the root); the examples are folders of the platform repository."""
+
     def setUp(self):
         super().setUp()
-        self.repo = Repo(Path(self.tmp) / "repo")
+        self.repo = Repo(Path(self.tmp) / "ws")
+        self.src = plugin_sources.AppSource(plugin_sources.WORKSPACE, self.repo.root)
 
-    def test_default_version_is_the_latest_commit_that_touched_the_app(self):
+    def loc(self, app):
+        return self.src.loc_for(self.repo.root / app)
+
+    def test_default_version_is_the_latest_commit_of_the_apps_own_repo(self):
         a1 = self.repo.show_app("a", "one")
-        self.repo.show_app("b", "other")             # 別的小專案的 commit 不算 a 的新版本
-        self.assertEqual(SRC.resolve(self.repo.root, "a"), a1)
+        self.repo.show_app("b", "other")             # 別的小專案是別的 repo，不影響 a
+        self.assertEqual(SRC.resolve(self.loc("a")), a1)
         a2 = self.repo.show_app("a", "two")
-        self.assertEqual(SRC.resolve(self.repo.root, "a"), a2)
-        self.assertEqual(SRC.resolve(self.repo.root, "a", a1[:10]), a1)
-        self.assertEqual([r["version"] for r in SRC.log(self.repo.root, "a")], [a2, a1])
+        self.assertEqual(SRC.resolve(self.loc("a")), a2)
+        self.assertEqual(SRC.resolve(self.loc("a"), a1[:10]), a1)
+        self.assertEqual([r["version"] for r in SRC.log(self.loc("a"))], [a2, a1])
 
     def test_bad_versions_and_names_are_refused_with_a_reason(self):
         self.repo.show_app("a", "one")
-        for args in (("nope",), ("a", "deadbeef"), ("a", "--output=x"), ("a", "HEAD;rm")):
+        for version in ("nope", "deadbeef", "--output=x", "HEAD;rm"):
             with self.assertRaises(SRC.SourceError):
-                SRC.resolve(self.repo.root, *args)
+                SRC.resolve(self.loc("a"), version)
         for bad in ("../x", "a/b", "", ".hidden", "a b"):
             with self.assertRaises(SRC.SourceError):
                 SRC.check_app_name(bad)
         with self.assertRaises(SRC.SourceError) as cm:
-            SRC.resolve(self.repo.root, "missing")
+            SRC.resolve(self.loc("missing"))
+        self.assertIn("找不到小專案", str(cm.exception))
+
+    def test_a_repo_without_a_commit_says_so(self):
+        self.repo.write("a", toml=SHOW_TOML % "a", lua=SHOW_LUA % ("x", "x"))        # git init, nothing committed
+        with self.assertRaises(SRC.SourceError) as cm:
+            SRC.resolve(self.loc("a"))
         self.assertIn("還沒有任何 commit", str(cm.exception))
+
+    def test_an_app_folder_that_is_not_its_own_repo_is_refused(self):
+        """A plain folder inside some other repository must not be versioned by that outer repository."""
+        outer = Repo(Path(self.tmp) / "outer-ws")
+        subprocess.run(["git", "-C", str(outer.root), "init", "-q"], check=True)
+        (outer.root / "a").mkdir()
+        (outer.root / "a" / "app.toml").write_text(SHOW_TOML % "a", encoding="utf-8")
+        loc = plugin_sources.AppSource(plugin_sources.WORKSPACE, outer.root).loc_for(outer.root / "a")
+        for fn in (lambda: SRC.resolve(loc), lambda: SRC.log(loc), lambda: SRC.dirty(loc)):
+            with self.assertRaises(SRC.SourceError) as cm:
+                fn()
+            self.assertIn("不是 git repo", str(cm.exception))
+
+    def test_examples_are_versioned_by_the_platform_repository(self):
+        loc = plugin_sources.examples_source().locs()[0]
+        self.assertEqual(loc.repo, plugin_sources.ROOT)
+        self.assertEqual(loc.path, "examples/" + loc.app)
+        sha = SRC.resolve(loc)
+        self.assertTrue(SRC.log(loc))
+        dest = Path(self.tmp) / "ex"
+        SRC.extract(loc, sha, dest)
+        self.assertTrue((dest / "app.toml").is_file())
 
     def test_extract_gives_the_commit_not_the_working_tree(self):
         v1 = self.repo.show_app("a", "one")
         dest = Path(self.tmp) / "out" / "a" / v1
-        SRC.extract(self.repo.root, "a", v1, dest)
-        (self.repo.root / "apps" / "a" / "main.lua").write_text("-- 工作目錄亂改\n", encoding="utf-8")   # 沒 commit
+        SRC.extract(self.loc("a"), v1, dest)
+        (self.repo.root / "a" / "main.lua").write_text("-- 工作目錄亂改\n", encoding="utf-8")   # 沒 commit
         v2 = self.repo.show_app("a", "two")
         d2 = Path(self.tmp) / "out" / "a" / v2
-        SRC.extract(self.repo.root, "a", v2, d2)
+        SRC.extract(self.loc("a"), v2, d2)
         self.assertIn("one", (dest / "main.lua").read_text(encoding="utf-8"))
         self.assertIn("two", (d2 / "main.lua").read_text(encoding="utf-8"))
         self.assertNotIn("工作目錄亂改", (dest / "main.lua").read_text(encoding="utf-8"))
 
     def test_extract_does_not_touch_the_working_tree_or_index(self):
         v1 = self.repo.show_app("a", "one")
-        (self.repo.root / "apps" / "a" / "main.lua").write_text("-- dirty\n", encoding="utf-8")
-        before = self.repo.git("status", "--porcelain")
-        SRC.extract(self.repo.root, "a", v1, Path(self.tmp) / "x")
-        self.assertEqual(self.repo.git("status", "--porcelain"), before)
-        self.assertEqual((self.repo.root / "apps" / "a" / "main.lua").read_text(encoding="utf-8"), "-- dirty\n")
-        self.assertTrue(SRC.dirty(self.repo.root, "a"))
+        (self.repo.root / "a" / "main.lua").write_text("-- dirty\n", encoding="utf-8")
+        before = self.repo.git("a", "status", "--porcelain")
+        SRC.extract(self.loc("a"), v1, Path(self.tmp) / "x")
+        self.assertEqual(self.repo.git("a", "status", "--porcelain"), before)
+        self.assertEqual((self.repo.root / "a" / "main.lua").read_text(encoding="utf-8"), "-- dirty\n")
+        self.assertTrue(SRC.dirty(self.loc("a")))
 
-    def test_extract_skips_shots_fixtures_and_is_idempotent(self):
+    def test_extract_skips_shots_fixtures_tests_and_is_idempotent(self):
         v = self.repo.commit("a", "with extras", toml=SHOW_TOML % "a", lua=SHOW_LUA % ("x", "x"),
-                             extra={"shots/sim-1.png": "png", "fixtures/f.json": "{}", "design/d.json": "{}", "SPEC.md": "# spec"})
+                             extra={"shots/sim-1.png": "png", "fixtures/f.json": "{}", "design/d.json": "{}", "SPEC.md": "# spec",
+                                    "tests/test_a.py": "x = 1\n", ".gitignore": ".vibe/\n"})
         dest = Path(self.tmp) / "o"
-        SRC.extract(self.repo.root, "a", v, dest)
+        SRC.extract(self.loc("a"), v, dest)
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["SPEC.md", "app.toml", "main.lua"])
         marker = dest / "marker"
         marker.write_text("m")
-        SRC.extract(self.repo.root, "a", v, dest)           # 已經取出過：不動
+        SRC.extract(self.loc("a"), v, dest)           # 已經取出過：不動
         self.assertTrue(marker.exists())
 
     def test_extract_keeps_submodules_for_require(self):
@@ -107,21 +143,27 @@ class SourceTests(TmpCase):
         v1 = self.repo.commit("a", "mod one", toml=SHOW_TOML % "a", lua=SHOW_LUA % ("x", "x"),
                               extra={"ui/keys.lua": "return 1\n", "fn/home.lua": "return 2\n"})
         dest = Path(self.tmp) / "o"
-        SRC.extract(self.repo.root, "a", v1, dest)
+        SRC.extract(self.loc("a"), v1, dest)
         self.assertEqual((dest / "ui" / "keys.lua").read_text(), "return 1\n")
         self.assertEqual((dest / "fn" / "home.lua").read_text(), "return 2\n")
         v2 = self.repo.commit("a", "mod two", extra={"ui/keys.lua": "return 11\n"})
-        ids = SRC.content_ids(self.repo.root, "a", [v1, v2])
+        ids = SRC.content_ids(self.loc("a"), [v1, v2])
         self.assertNotEqual(ids[v1], ids[v2])
+
+    def test_a_commit_that_only_changes_tests_is_the_same_content(self):
+        v1 = self.repo.show_app("a", "one")
+        v2 = self.repo.commit("a", "tests only", extra={"tests/test_a.py": "x = 1\n"})
+        ids = SRC.content_ids(self.loc("a"), [v1, v2])
+        self.assertEqual(ids[v1], ids[v2])
 
     def test_symlinks_in_a_version_are_refused(self):
         self.repo.show_app("a", "one")
-        os.symlink("/etc/passwd", self.repo.root / "apps" / "a" / "link")
-        self.repo.git("add", "-A")
-        self.repo.git("commit", "-q", "-m", "link")
-        v = self.repo.git("rev-parse", "HEAD")
+        os.symlink("/etc/passwd", self.repo.root / "a" / "link")
+        self.repo.git("a", "add", "-A")
+        self.repo.git("a", "commit", "-q", "-m", "link")
+        v = self.repo.git("a", "rev-parse", "HEAD")
         with self.assertRaises(SRC.SourceError) as cm:
-            SRC.extract(self.repo.root, "a", v, Path(self.tmp) / "o")
+            SRC.extract(self.loc("a"), v, Path(self.tmp) / "o")
         self.assertIn("符號連結", str(cm.exception))
         self.assertFalse((Path(self.tmp) / "o").exists())
 

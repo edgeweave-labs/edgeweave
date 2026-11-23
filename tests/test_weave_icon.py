@@ -34,7 +34,7 @@ def bits(hexs):
 class IconTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ew-icon-", dir="/var/tmp")).resolve()
-        self.assets = self.root / "apps/foo/assets"
+        self.assets = self.root / "foo/assets"
         self.assets.mkdir(parents=True)
 
     def tearDown(self):
@@ -121,7 +121,7 @@ class IconTests(unittest.TestCase):
 class IconGuardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ew-icong-", dir="/var/tmp")).resolve()
-        for d in ("apps/foo/assets", "apps/bar/assets", "out/vibe/foo"):
+        for d in ("foo/assets", "bar/assets", "out/vibe/foo"):
             (self.root / d).mkdir(parents=True)
         self.g = Guard(self.root, "foo")
 
@@ -129,16 +129,16 @@ class IconGuardTests(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def test_icon_is_allowed_on_own_assets_even_with_network_off(self):
-        for cmd in ("bin/weave icon apps/foo/assets/claude.svg",
-                    "bin/weave icon apps/foo/assets/claude.svg -o out/vibe/foo/claude-icon.png"):
+        for cmd in ("bin/weave icon foo/assets/claude.svg",
+                    "bin/weave icon foo/assets/claude.svg -o out/vibe/foo/claude-icon.png"):
             try:
                 self.g.decide("Bash", {"command": cmd})
             except Deny as e:
                 self.fail("%s 應該放行：%s" % (cmd, e))
 
     def test_icon_input_and_output_stay_in_own_app(self):
-        for cmd in ("bin/weave icon /etc/passwd", "bin/weave icon apps/bar/assets/x.svg", "bin/weave icon hub/hub.json",
-                    "bin/weave icon apps/foo/assets/x.svg -o hub/x.png", "bin/weave icon apps/foo/assets/x.svg; ls"):
+        for cmd in ("bin/weave icon /etc/passwd", "bin/weave icon bar/assets/x.svg", "bin/weave icon hub/hub.json",
+                    "bin/weave icon foo/assets/x.svg -o hub/x.png", "bin/weave icon foo/assets/x.svg; ls"):
             with self.assertRaises(Deny, msg=cmd):
                 self.g.decide("Bash", {"command": cmd})
 

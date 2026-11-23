@@ -113,11 +113,11 @@ class HubSideTests(Base):
         b = repo.commit("x", "only a shot and a design note", extra={"shots/sim.png": "png-a", "design/note.md": "hi"}, toml=SHOW_TOML % "x", lua=SHOW_LUA % ("one", "one"))
         c = repo.show_app("x", "two")
         d = repo.show_app("x", "one")                                   # 內容回到第一版（像 vibe 的「回到這一版」：新 commit、同內容）
-        ids = SRC.content_ids(repo.root, "x", [a, b, c, d, a])
+        ids = SRC.content_ids(repo.loc("x"), [a, b, c, d, a])
         self.assertEqual(ids[a], ids[b])
         self.assertEqual(ids[a], ids[d])
         self.assertNotEqual(ids[a], ids[c])
-        self.assertEqual(SRC.content_ids(repo.root, "x", ["0" * 40]), {})          # 不存在的 commit：不報錯，只是沒有
+        self.assertEqual(SRC.content_ids(repo.loc("x"), ["0" * 40]), {})          # 不存在的 commit：不報錯，只是沒有
 
     def test_versions_say_which_ones_have_the_same_content_as_online(self):
         async def go():

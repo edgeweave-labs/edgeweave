@@ -3,7 +3,7 @@
 一個小專案同一時間只跑一輪，後來的話排隊；全站同時進行的輪數有上限。每一輪：
   1. 開這個小專案自己的模擬場（Field）；2. 叫 agent（外部指令，config/vibe.toml）；3. 檢查有沒有越界的變動（越界的還原、這一輪失敗）；
   4. 工作台自己從模擬節點讀回畫面判斷成不成功（不採信 agent）；沒成功就把問題交回 agent 再修（次數有上限）；
-  5. 做成一個版本（git commit，只含 apps/<名稱>/）。
+  5. 做成一個版本（git commit，在這個小專案自己的 repo 裡）。
 """
 import asyncio
 import json
@@ -24,7 +24,7 @@ from vibe.config import load as load_config
 from vibe.field import TARGETS, Field
 
 def tree_digest(app_dir):
-    """apps/<名稱>/ 底下會影響執行的檔案（app.toml、main.lua…；不含設計稿、說明、.vibe）的內容指紋：用來知道 agent 這一輪有沒有真的改東西。"""
+    """小專案資料夾底下會影響執行的檔案（app.toml、main.lua…；不含設計稿、說明、.vibe）的內容指紋：用來知道 agent 這一輪有沒有真的改東西。"""
     import hashlib
     h = hashlib.sha1()
     base = Path(app_dir)
@@ -74,8 +74,8 @@ class Engine:
     # ------------------------------------------------------------------ 對外：查
 
     def app_names(self):
-        d = self.root / "apps"
-        return sorted(p.name for p in d.iterdir() if p.is_dir() and (p / "app.toml").exists()) if d.is_dir() else []
+        d = self.root
+        return sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "app.toml").exists()) if d.is_dir() else []
 
     def proj(self, name, create=False):
         p = self.projects.get(name)
@@ -105,7 +105,7 @@ class Engine:
     def _app_summary(self, name):
         try:
             import tomllib
-            s = str(tomllib.loads((self.root / "apps" / name / "app.toml").read_text(encoding="utf-8")).get("summary", ""))
+            s = str(tomllib.loads((self.root / name / "app.toml").read_text(encoding="utf-8")).get("summary", ""))
         except (OSError, ValueError):
             return ""
         return "" if s.startswith("一句白話") else s            # 範本裡的提示文字不算說明
@@ -135,7 +135,7 @@ class Engine:
         v = dict(v)
         v["thumbs"] = [{"node": t["node"], "url": self._file_url(name, t["file"]), "width": t.get("width"),
                         "height": t.get("height"), "refresh": t.get("refresh")} for t in v.get("thumbs", [])
-                       if (self.root / "apps" / name / ".vibe" / t["file"]).is_file()]
+                       if (self.root / name / ".vibe" / t["file"]).is_file()]
         return v
 
     def _public_entry(self, name, e):
@@ -173,9 +173,11 @@ class Engine:
         if target not in TARGET_ZH:
             target = "all"
         name = await self._unique_name(text)
-        base = self.root / "apps"
-        base.mkdir(exist_ok=True)
-        scaffold.create(name, base=base)
+        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            scaffold.create(name, base=self.root)          # 資料夾＋自己的 git repo＋第一個 commit
+        except ValueError as e:
+            raise EngineError(str(e)) from None
         st = store.Store(self.root, name)
         st.init()
         st.save_meta(target=target, created_by_vibe=True, title="", sentence=text, status="idle", rounds=0)
@@ -301,7 +303,7 @@ class Engine:
     async def _unique_name(self, text):
         slug = await self._slug_from_agent(text) or "app-%s" % secrets.token_hex(2)
         base, name, i = slug, slug, 1
-        while (self.root / "apps" / name).exists():
+        while (self.root / name).exists() or name in scaffold.RESERVED:
             i += 1
             name = "%s-%d" % (base[:28], i)
         return name
@@ -394,7 +396,7 @@ class Engine:
     def build_prompt(self, p, text, fix=None):
         m = p.store.meta
         new = bool(m.get("created_by_vibe")) and not any(v.get("ok") for v in p.store.versions)
-        lines = ["小專案：apps/%s/（%s）" % (p.name, "全新的，已經有範本的 app.toml 和 main.lua" if new else "已經存在，在它上面改"),
+        lines = ["小專案：%s/（%s）" % (p.name, "全新的，已經有範本的 app.toml 和 main.lua" if new else "已經存在，在它上面改"),
                  "目標裝置：" + self.target_text(m.get("target", "all")),
                  "模擬場裡的節點：%s、host（主機服務：有 raster.text；外掛帶的服務節點也在）" % "、".join(TARGETS.get(m.get("target", "all"), TARGETS["all"]))]
         if fix:
@@ -420,10 +422,15 @@ class Engine:
         except EngineError as e:
             self._finish(p, rnd, "failed", str(e), agg)
             return
-        if not st.versions and not st.meta.get("created_by_vibe") and await store.last_commit_of(self.root, name):
+        try:
+            await store.ensure_repo(st.app_dir)
+        except RuntimeError as e:
+            self._finish(p, rnd, "failed", "這個小專案還不是 git repo，也建不起來：%s" % e, agg)
+            return
+        if not st.versions and not st.meta.get("created_by_vibe") and await store.last_commit_of(st.app_dir):
             await self._baseline(p, field)
         before = await store.dirty_outside(self.root, name)
-        head0 = await store.head(self.root)
+        head0 = await store.head(st.app_dir)
         digest0 = tree_digest(st.app_dir)
         versions0 = len(st.versions)
         out_dir = self.root / "out" / "vibe" / name
@@ -475,12 +482,12 @@ class Engine:
             # ---- 越界檢查
             after = await store.dirty_outside(self.root, name)
             fixed, stuck = await store.undo_outside(self.root, before, after)
-            head1 = await store.head(self.root)
+            head1 = await store.head(st.app_dir)
             if fixed or stuck or head1 != head0:
-                msg = "agent 動了 apps/%s/ 以外的東西（%s），這一輪不算數" % (name, "、".join((fixed + stuck)[:4]) or "git 的歷史")
+                msg = "agent 動了 %s/ 以外的東西（%s），這一輪不算數" % (name, "、".join((fixed + stuck)[:4]) or "git 的歷史")
                 self._step(p, rnd, {"kind": "blocked", "text": msg + ("；已自動還原" if fixed and not stuck else ""), "lvl": "error",
                                     "main": True, "detail": json.dumps({"還原": fixed, "還原不了": stuck})})
-                final = ("failed", "agent 越界修改了平台的檔案（%s）。%s" % ("、".join((fixed + stuck)[:4]), "已經自動還原。" if not stuck else "有些還原不了，請檢查 git status。"))
+                final = ("failed", "agent 越界修改了別的檔案（%s）。%s" % ("、".join((fixed + stuck)[:4]), "已經自動還原。" if not stuck else "有些還原不了，請檢查那些 app 的 git status。"))
                 break
             if res.killed == "stopped":
                 final = ("stopped", "已停止。")
@@ -602,16 +609,16 @@ class Engine:
                                                       "main": True, "detail": None})
         try:
             return await check_mod.run_check(field.info, p.name, out_dir / "shots", restart=True, timeout=self.check_timeout, name="vibe-judge",
-                                             app_dir=self.root / "apps" / p.name)
+                                             app_dir=self.root / p.name)
         except check_mod.CheckError as e:
             return {"ok": False, "app": p.name, "state": "failed", "screens": [], "logs": [], "seconds": 0,
                     "problems": [{"sev": "error", "kind": "check", "text": str(e), "node": None}]}
 
     async def _version(self, p, rnd, sentence, verdict, ok, reverted_from=None, baseline=False, message=None, commit=None):
         st = p.store
-        sha = commit if commit is not None else await store.commit_app(self.root, p.name, message or sentence)
+        sha = commit if commit is not None else await store.commit_app(st.app_dir, message or sentence)
         if sha is None and not baseline:
-            sha = await store.last_commit_of(self.root, p.name)
+            sha = await store.last_commit_of(st.app_dir)
         n_next = (st.versions[-1]["n"] + 1) if st.versions else (0 if baseline else 1)
         thumbs = st.save_thumbs(n_next, verdict.get("screens", [])) if verdict else []
         v = st.add_version(commit=sha, sentence=sentence, ok=ok, thumbs=thumbs, round=rnd, baseline=baseline or None,
@@ -625,7 +632,7 @@ class Engine:
 
     async def _baseline(self, p, field):
         """既有小專案第一次被改之前，把「原本的版本」記成第 0 版（含縮圖），之後才回得去。"""
-        sha = await store.last_commit_of(self.root, p.name)
+        sha = await store.last_commit_of(p.store.app_dir)
         out_dir = self.root / "out" / "vibe" / p.name
         verdict = await self._judge(p, field, out_dir)
         await self._version(p, 0, "原本的版本", verdict, ok=verdict["ok"], baseline=True, commit=sha)
@@ -639,7 +646,7 @@ class Engine:
         p.round_t0 = time.monotonic()
         try:
             field = await self._field(p)
-            await store.restore_app(self.root, name, v["commit"])
+            await store.restore_app(st.app_dir, v["commit"])
             verdict = await self._judge(p, field, self.root / "out" / "vibe" / name)
             sentence = "回到第 %d 版" % n
             await self._version(p, rnd, sentence, verdict, ok=verdict["ok"], reverted_from=n,

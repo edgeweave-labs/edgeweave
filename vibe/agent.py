@@ -30,7 +30,8 @@ def settings_for(root, code_root, app, network=False):
     return {
         "permissions": {
             "allow": ["Read", "Glob", "Grep"],
-            "deny": ["Read(//%s/**/hub.json)" % r, "Write(//%s/apps/%s/.vibe/**)" % (r, app), "Edit(//%s/apps/%s/.vibe/**)" % (r, app),
+            "deny": ["Read(//%s/**/hub.json)" % r, "Write(//%s/%s/.vibe/**)" % (r, app), "Edit(//%s/%s/.vibe/**)" % (r, app),
+                     "Write(//%s/%s/.git/**)" % (r, app), "Edit(//%s/%s/.git/**)" % (r, app),
                      *([] if network else ["WebFetch", "WebSearch"]), "Task", "Agent"],
         },
         "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "%s %s%s" % (PY, guard, " --network" if network else ""), "timeout": 10}]}]},
@@ -39,11 +40,11 @@ def settings_for(root, code_root, app, network=False):
 
 SYSTEM = ("你在 EdgeWeave 工作台的 vibe 模式：使用者只用一句話說想要什麼，你負責做完。"
           "先讀 {code}/AGENTS.md 和 {code}/.agents/skills/weave-app/SKILL.md（裡面的「vibe 模式」一節是這次的流程；範例 app 在 {code}/examples/），照它做。"
-          "你只能寫 apps/<小專案>/ 裡的檔案、只能執行 bin/weave；平台做不到的事用 bin/weave vibe needs 說明，不要自己去改平台。"
+          "你只能寫 <小專案>/ 裡的檔案（工作區裡自己那個資料夾，它是自己的 git repo，不要碰 .git；版本由工作台 commit）、只能執行 bin/weave；平台做不到的事用 bin/weave vibe needs 說明，不要自己去改平台。"
           "回覆使用者用繁體中文、白話、一兩句，不貼程式碼。")
 
 
-NETWORK_SYSTEM = ("網路已開啟：需要品牌或官方圖示時，先用 WebSearch 搜尋官方素材，再用 bin/weave fetch <網址> -o apps/<小專案>/assets/<檔名> "
+NETWORK_SYSTEM = ("網路已開啟：需要品牌或官方圖示時，先用 WebSearch 搜尋官方素材，再用 bin/weave fetch <網址> -o <小專案>/assets/<檔名> "
                   "抓下來，接著用 bin/weave icon 轉成圖示；不要憑記憶手畫。")
 
 

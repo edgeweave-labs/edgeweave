@@ -1,6 +1,7 @@
 """vibe 引擎：一句話 → 設計稿 → 寫 → 模擬場讀回驗證 → 自動修正 → 版本／回到上一版。全程用假 agent（tests/fake_vibe_agent.py），不呼叫模型。"""
 import asyncio
 import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -53,8 +54,8 @@ class EngineFlowTests(unittest.TestCase):
         mock = {"background": "white", "elements": [{"kind": "text", "x": 4, "y": 4, "text": "12 DAYS", "tier": "large", "color": "black"}]}
         env.script(
             [{"write": "design/a.json", "content": json.dumps(mock)},
-             {"weave": ["mock", "waveshare-esp32-s3-epaper-1.54g", "apps/countdown/design/a.json", "-o", "out/vibe/countdown/a-epaper.png"]},
-             {"weave": ["mock", "waveshare-esp32-c6-touch-lcd-1.83", "apps/countdown/design/a.json", "-o", "out/vibe/countdown/a-c6.png"]},
+             {"weave": ["mock", "waveshare-esp32-s3-epaper-1.54g", "countdown/design/a.json", "-o", "out/vibe/countdown/a-epaper.png"]},
+             {"weave": ["mock", "waveshare-esp32-c6-touch-lcd-1.83", "countdown/design/a.json", "-o", "out/vibe/countdown/a-c6.png"]},
              {"weave": ["vibe", "title", "倒數計時器"]},
              {"weave": ["vibe", "designs", "--option", "大數字", "只有數字", "out/vibe/countdown/a-epaper.png,out/vibe/countdown/a-c6.png",
                         "--option", "小數字", "加一行日期", "out/vibe/countdown/a-epaper.png"]},
@@ -81,8 +82,8 @@ class EngineFlowTests(unittest.TestCase):
         for t in v["thumbs"]:
             self.assertTrue((p.store.dir / t["file"]).is_file())
         self.assertEqual(env.git("log", "-1", "--format=%s"), "選第 1 個設計：大數字\n")
-        self.assertEqual(set(env.git("show", "--name-only", "--format=", "HEAD").split()), {"apps/countdown/app.toml", "apps/countdown/main.lua", "apps/countdown/design/a.json"})
-        self.assertEqual(env.git("status", "--porcelain"), "", "工作區要是乾淨的（.vibe 和 out 不進 git）")
+        self.assertEqual(set(env.git("show", "--name-only", "--format=", "HEAD").split()), {"app.toml", "main.lua", "design/a.json"})
+        self.assertEqual(env.git("status", "--porcelain"), "", "小專案的 repo 要是乾淨的（.vibe 不進 git）")
         res = kinds(p, "result")[-1]
         self.assertEqual((res["status"], res["calls"], res["turns"] > 0, res["cost_usd"]), ("ok", 1, True, 0.0123))
         self.assertEqual(res["tokens"]["out"], 20)
@@ -112,7 +113,7 @@ class EngineFlowTests(unittest.TestCase):
             self.assertEqual(len(set(snap["pixels"])) > 1, True)
         finally:
             await c.close()
-        self.assertEqual(len(env.git("log", "--oneline").splitlines()), 3)
+        self.assertEqual(len(env.git("log", "--oneline").splitlines()), 2)
 
     @run
     async def test_one_sentence_change_makes_a_new_version_and_undo_restores_old_pixels(self, env):
@@ -191,24 +192,26 @@ class EngineFlowTests(unittest.TestCase):
 
     @run
     async def test_writes_outside_the_app_are_reverted_and_fail_the_round(self, env):
-        """驗收 4（後備檢查）：越界的變動自動還原，這一輪標為失敗，apps/<name>/ 以外沒有變動。"""
+        """驗收 4（後備檢查）：越界的變動自動還原，這一輪標為失敗，這個小專案以外沒有變動（別的小專案、工作區最上層）。"""
         env.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(1)},
-                    {"write_abs": "hub/platform.py", "content": "# hacked\n"}, {"write_abs": "hub/new_file.py", "content": "x"},
+                    {"write_abs": "neighbour/main.lua", "content": "# hacked\n"}, {"write_abs": "neighbour/new_file.py", "content": "x"},
+                    {"write_abs": "stray.txt", "content": "x"}, {"write_abs": "stray-dir/x.txt", "content": "x"},
                     {"result": "好了"}])
         p = await make(env)
         self.assertEqual(await env.wait_idle("countdown"), "failed")
-        self.assertEqual((env.root / "hub/platform.py").read_text(), "# platform file\n")
-        self.assertFalse((env.root / "hub/new_file.py").exists())
+        self.assertEqual((env.root / "neighbour/main.lua").read_text(), "-- other app\n")
+        for gone in ("neighbour/new_file.py", "stray.txt", "stray-dir"):
+            self.assertFalse((env.root / gone).exists(), gone)
         res = kinds(p, "result")[-1]
         self.assertEqual(res["status"], "failed")
         self.assertIn("越界", res["text"])
         self.assertTrue(steps(p, "blocked"))
         self.assertEqual(p.store.versions, [], "越界的一輪不做版本")
-        self.assertEqual(env.git("status", "--porcelain", "--", "hub"), "")
+        self.assertEqual(env.git("status", "--porcelain", app="neighbour"), "")
 
     @run
     async def test_something_the_platform_cannot_do_becomes_a_todo_not_a_change(self, env):
-        """驗收 4：平台做不到 → 明確說做不到與原因、記成待辦；apps/<name>/ 以外沒有任何變動。"""
+        """驗收 4：平台做不到 → 明確說做不到與原因、記成待辦；這個小專案以外沒有任何變動。"""
         env.script([{"weave": ["vibe", "needs", "音訊輸出（audio.tone 要有提供者）", "--why", "目前沒有任何節點提供聲音能力"]},
                     {"result": "做不到：現在沒有任何裝置提供聲音，要平台先支援音訊輸出。"}])
         p = await make(env, "播放音樂", "music")
@@ -218,8 +221,8 @@ class EngineFlowTests(unittest.TestCase):
         self.assertIn("音訊輸出", n["what"])
         self.assertEqual(env.engine.needs_all()[0]["app"], "music")
         self.assertIn("做不到", kinds(p, "reply")[0]["text"])
-        out = env.git("status", "--porcelain", "--", ".", ":(exclude)apps/music")
-        self.assertEqual(out, "")
+        self.assertEqual(env.git("status", "--porcelain", app="music"), "")
+        self.assertEqual(env.git("status", "--porcelain", app="neighbour"), "")
 
     @run
     async def test_agent_error_is_reported_verbatim_not_worked_around(self, env):
@@ -232,7 +235,7 @@ class EngineFlowTests(unittest.TestCase):
 
     @run
     async def test_blocked_tool_calls_are_visible(self, env):
-        env.script([{"denied": "vibe 權限：只能寫 apps/countdown/ 裡的檔案，不能寫 /etc/x"}, {"write": "app.toml", "content": app_toml("countdown")},
+        env.script([{"denied": "vibe 權限：只能寫 countdown/ 裡的檔案，不能寫 /etc/x"}, {"write": "app.toml", "content": app_toml("countdown")},
                     {"write": "main.lua", "content": lua_ok(3)}, {"result": "好了"}])
         p = await make(env)
         await env.wait_idle("countdown")
@@ -332,25 +335,50 @@ class ExistingAppTests(unittest.TestCase):
     @run
     async def test_existing_app_gets_a_baseline_version_and_can_be_changed_and_restored(self, env):
         """驗收 6 的形狀：既有小專案（已經在 git 裡）打開就能改；改之前先記下原本的版本（第 0 版）。"""
-        d = env.root / "apps" / "old"
+        d = env.root / "old"
         d.mkdir()
         (d / "app.toml").write_text(app_toml("old", "舊的小專案"))
         (d / "main.lua").write_text(lua_ok(5))
-        subprocess.run(["git", "add", "-A"], cwd=env.root, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-q", "-m", "add old"], cwd=env.root, check=True, capture_output=True)
+        for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "add old"]):
+            subprocess.run(["git", *cmd], cwd=d, check=True, capture_output=True)
         env.script([{"write": "main.lua", "content": lua_ok(77)}, {"weave": ["vibe", "check"]}, {"result": "改成 77"}])
         await env.engine.say("old", "數字改成 77")
         self.assertEqual(await env.wait_idle("old"), "idle")
         p = env.engine.proj("old")
         self.assertEqual([(v["n"], v["ok"], v["sentence"]) for v in p.store.versions], [(0, True, "原本的版本"), (1, True, "數字改成 77")])
         self.assertEqual(len(p.store.versions[0]["thumbs"]), 2)
-        self.assertEqual(env.git("log", "-1", "--format=%s"), "數字改成 77\n")
+        self.assertEqual(env.git("log", "-1", "--format=%s", app="old"), "數字改成 77\n")
         await env.engine.revert("old", 0)
         self.assertIn("lua_ok" if False else "5", (d / "main.lua").read_text())
         self.assertEqual(p.store.versions[-1]["reverted_from"], 0)
         a = px(p.store.dir / p.store.versions[0]["thumbs"][0]["file"])
         c = px(p.store.dir / p.store.versions[-1]["thumbs"][0]["file"])
         self.assertEqual(a, c)
+
+    @run
+    async def test_an_app_folder_that_is_not_a_repo_gets_one_and_never_touches_an_outer_repo(self, env):
+        """A folder put into the workspace by hand is not versioned by whatever repository happens to surround it: vibe makes it its own."""
+        subprocess.run(["git", "init", "-q"], cwd=env.root, check=True, capture_output=True)       # the workspace itself sits inside a repository
+        d = env.root / "hand"
+        d.mkdir()
+        (d / "app.toml").write_text(app_toml("hand", "手放進來的"))
+        (d / "main.lua").write_text(lua_ok(5))
+        env.script([{"write": "main.lua", "content": lua_ok(8)}, {"weave": ["vibe", "check"]}, {"result": "改成 8"}])
+        await env.engine.say("hand", "數字改成 8")
+        self.assertEqual(await env.wait_idle("hand"), "idle")
+        self.assertTrue((d / ".git").is_dir())
+        log = env.git("log", "--format=%s", app="hand").split("\n")
+        self.assertEqual([x for x in log if x][:1], ["數字改成 8"])
+        self.assertEqual(env.git("rev-list", "--all", "--count", app="hand").strip(), "2")             # the import and the round's own
+        self.assertEqual(subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=env.root, capture_output=True).returncode, 1)   # the outer repository got no commit
+
+    @run
+    async def test_commits_use_the_users_git_identity_not_one_of_the_platform(self, env):
+        env.script(good("countdown", 12))
+        await make(env)
+        self.assertEqual(await env.wait_idle("countdown"), "idle")
+        ident = env.git("log", "-1", "--format=%an <%ae>").strip()
+        self.assertEqual(ident, "%s <%s>" % (os.environ["GIT_AUTHOR_NAME"], os.environ["GIT_AUTHOR_EMAIL"]))
 
     @run
     async def test_unknown_project_and_bad_names(self, env):
@@ -363,16 +391,17 @@ class StoreTests(unittest.TestCase):
     def test_vibe_dir_is_never_committed_and_safe_file_is_confined(self):
         root = make_workspace()
         try:
-            (root / "apps/a").mkdir()
-            (root / "apps/a/app.toml").write_text("id='a'\n")
+            (root / "a").mkdir()
+            (root / "a/app.toml").write_text("id='a'\n")
+            asyncio.run(store.ensure_repo(root / "a"))
             st = store.Store(root, "a")
             st.init()
             st.add("user", text="hi")
             st.save_meta(title="x")
             (st.dir / "shots/v1-epaper.png").write_bytes(b"png")
-            asyncio.run(store.commit_app(root, "a", "first"))
-            files = subprocess.run(["git", "ls-files", "apps/a"], cwd=root, capture_output=True, text=True).stdout.split()
-            self.assertEqual(files, ["apps/a/app.toml"])
+            asyncio.run(store.commit_app(root / "a", "first"))
+            files = subprocess.run(["git", "ls-files"], cwd=root / "a", capture_output=True, text=True).stdout.split()
+            self.assertEqual(files, [".gitignore", "app.toml"])
             self.assertIsNotNone(st.safe_file("shots/v1-epaper.png"))
             for bad in ("../app.toml", "chat.json", "shots/../chat.json", "/etc/passwd", "shots", "shots/none.png"):
                 self.assertIsNone(st.safe_file(bad), bad)

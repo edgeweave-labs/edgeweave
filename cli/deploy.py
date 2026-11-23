@@ -101,11 +101,12 @@ async def _serve(a):
         hub = Hub(token, trace=trace, port=a.port, night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
         await hub.start()
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
-        if getattr(a, "repo", None):
-            deployer = Deployer(hub, state, repo=Path(a.repo).expanduser())
+        from plugins import sources as plugin_sources
+        if getattr(a, "workspace", None):
+            srcs = [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(a.workspace).expanduser()), plugin_sources.examples_source()]
         else:
-            from plugins import sources as plugin_sources
-            deployer = Deployer(hub, state, sources=plugin_sources.app_sources())    # 工作區、外掛、範例；各自的 git repo
+            srcs = plugin_sources.app_sources()
+        deployer = Deployer(hub, state, sources=srcs)    # 工作區（每個 app 自己的 repo）、範例（平台 repo）
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
         FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
@@ -442,7 +443,7 @@ async def _dispatch(a, sub, rest, rep):
             args["readback"] = True
         r = await rpc(a, "status", args)
         if not r["deployments"] and not r.get("available"):
-            rep.say("正式場上沒有任何上線的小專案，repo 裡也沒有小專案。上線：bin/weave deploy <app> --to <節點>")
+            rep.say("正式場上沒有任何上線的小專案，工作區裡也沒有小專案。上線：bin/weave deploy <app> --to <節點>")
         for d in r["deployments"]:
             for l in lines_deployment(d, r["now"]):
                 rep.say(l)

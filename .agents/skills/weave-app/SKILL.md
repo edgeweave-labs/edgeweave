@@ -11,15 +11,15 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 
 ## vibe 模式（工作台裡的「說一句話做出功能」）
 
-提示詞開頭寫著「小專案：apps/<名稱>/」、環境變數有 `WEAVE_VIBE_APP` 時，你就在這個模式。使用者只說想要什麼、只看結果；
+提示詞開頭寫著「小專案：<名稱>/」、環境變數有 `WEAVE_VIBE_APP` 時，你就在這個模式。使用者只說想要什麼、只看結果；
 寫程式、跑模擬、看圖、修錯全部是你的事，而且要自己做到「看過讀回的畫面、確認對了」才結束。
 
-**你的範圍（工具層面就是這樣，不是客氣）**：只能寫 `apps/<名稱>/` 裡的檔案；只能執行 `bin/weave` 的
+**你的範圍（工具層面就是這樣，不是客氣）**：只能寫 `<名稱>/` 裡的檔案（工作區裡自己那個資料夾，它是自己的 git repo；`.git/` 和 `.vibe/` 不能碰，版本由工作台 commit）；只能執行 `bin/weave` 的
 `mock`、`shot`、`press`、`set`、`pool`、`doctor`、`vibe`、`icon` 子指令，一次一個指令，不能串接、不能重新導向、不能用 `$`、反引號；
-圖檔（`-o`）只能放 `out/vibe/<名稱>/` 或 `apps/<名稱>/`；不能碰 `hub/`、`contract/`、`scene/`、`workbench/` 等平台檔案，不能上網、不能 git。
-圖示要從 assets 的真圖用 `bin/weave icon apps/<名稱>/assets/<檔>.svg [-o out/vibe/<名稱>/預覽.png]` 轉成 16x16 點陣（印出一行 `名稱 = "<64 hex>",`，不用上網），不要手畫。
+圖檔（`-o`）只能放 `out/vibe/<名稱>/` 或 `<名稱>/`；不能碰 `hub/`、`contract/`、`scene/`、`workbench/` 等平台檔案，不能上網、不能 git。
+圖示要從 assets 的真圖用 `bin/weave icon <名稱>/assets/<檔>.svg [-o out/vibe/<名稱>/預覽.png]` 轉成 16x16 點陣（印出一行 `名稱 = "<64 hex>",`，不用上網），不要手畫。
 找檔案用 Glob／Grep、看檔案用 Read（不要用 `ls`、`cat`、`&&`、`;`，會被擋）。被擋下時不要找旁門，換成合規的做法；做不到的事照下面「平台做不到」處理。
-模擬場已經替你開好（環境變數指到它），`press`、`set`、`shot`、`pool` 直接用，不要加 `--hub-file`。`apps/<名稱>/` 的 app.toml 和 main.lua 已經有範本（既有的小專案則是原本的內容）。
+模擬場已經替你開好（環境變數指到它），`press`、`set`、`shot`、`pool` 直接用，不要加 `--hub-file`。`<名稱>/` 的 app.toml 和 main.lua 已經有範本（既有的小專案則是原本的內容）。
 
 ### 流程
 
@@ -29,8 +29,8 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 
 **2. 設計確認（出圖）**
 1. 看「目標裝置」那行（提示詞給了每塊螢幕的節點名、尺寸、顏色、刷新方式）和 `boards/*.toml`、`build/gen/api.md` 的「場景」。
-2. 想 2–3 個不同的設計（版面或重點不同，不是只改顏色）。每個設計、每種螢幕各寫一份場景 JSON 到 `apps/<名稱>/design/`，
-   再 `bin/weave mock <板子id> apps/<名稱>/design/a-epaper.json -o out/vibe/<名稱>/a-epaper.png`。
+2. 想 2–3 個不同的設計（版面或重點不同，不是只改顏色）。每個設計、每種螢幕各寫一份場景 JSON 到 `<名稱>/design/`，
+   再 `bin/weave mock <板子id> <名稱>/design/a-epaper.json -o out/vibe/<名稱>/a-epaper.png`。
    中文用 `raster_text` 捷徑（見下面第 1 節）。**被拒絕就改到通過**，圖不出來不能交。
 3. 用 Read 看每一張 PNG，自己先挑掉明顯不行的（切字、擠在一起、顏色超出該螢幕的色盤）。
 4. 交給使用者：
@@ -138,7 +138,8 @@ bin/weave mock waveshare-esp32-c6-touch-lcd-1.83 scene.json -o out/design-c6.png
 ## 2. 寫 app 並在模擬節點上驗證
 
 ```
-bin/weave app new <name>             # 從範本在工作區產生 <name>/（工作區＝edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps；已存在會拒絕覆蓋；--dry-run 只列出會建立的檔案）
+bin/weave app new <name>             # 從範本在工作區產生 <name>/，並做成它自己的 git repo（工作區見 `bin/weave config`；已存在會拒絕覆蓋；--dry-run 只列出會建立的檔案）
+bin/weave app test <name>            # 跑這個 app 自己 repo 裡 tests/ 的 unittest
 ```
 
 寫法規則（細節在 `build/gen/api.md`）：
@@ -170,7 +171,7 @@ bin/weave demo --no-host             # 不啟動主機服務節點（沒有 rast
 驗自己的 app（三個終端機，或後台執行）：
 
 ```
-bin/weave app run <工作區>/apps/<name>                 # 前景：啟動 Hub 並載入 app，Ctrl-C 結束
+bin/weave app run <工作區>/<name>                 # 前景：啟動 Hub 並載入 app，Ctrl-C 結束
 bin/weave sim waveshare-esp32-s3-epaper-1.54g --name epaper   # 另一個：電子紙假節點
 bin/weave sim waveshare-esp32-c6-touch-lcd-1.83 --name c6     # 另一個：C6 假節點
 bin/weave pool                       # 看能力池：哪些節點、哪些能力、規格

@@ -146,7 +146,7 @@ async def main(out):
         plain_hub = Hub("plain-token")
         await plain_hub.start()
         stack.append(_Closer(plain_hub.stop))
-        plain_ctl = HubControl(plain_hub, ws / "apps", watch=False)
+        plain_ctl = HubControl(plain_hub, ws, watch=False)
         stack.append(_Closer(plain_ctl.shutdown))
         for board, name in ((EPAPER, "epaper"), (C6, "c6")):
             n = SimNode(board, name, "plain-token")

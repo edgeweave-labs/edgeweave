@@ -1,12 +1,12 @@
 """vibe agent 的工具層權限檢查（Claude Code 的 PreToolUse hook）。
 
 提示詞不算數：每一次工具呼叫在執行前都經過這裡，不合規矩就擋下。規則（root＝工作區根目錄，app＝小專案名）：
-- 寫檔（Write／Edit／MultiEdit／NotebookEdit）：真實路徑必須在 root/apps/<app>/ 之內（root＝工作區，不是平台 repo），而且不在 .vibe/ 裡（那是工作台的紀錄）。
+- 寫檔（Write／Edit／MultiEdit／NotebookEdit）：真實路徑必須在 root/<app>/ 之內（root＝工作區，app 是裡面自己的 git repo，不是平台 repo），而且不在 .vibe/（工作台的紀錄）或 .git/（版本由工作台 commit）裡。
 - 讀檔（Read／Glob／Grep）：只能在 root 之內；不能讀 hub.json（有連線金鑰）、.git、別的小專案的 .vibe。
 - Bash：只准「一個」bin/weave 指令；不准任何 shell 的組合、重新導向、變數展開；子指令只有
   mock／shot／press／set／pool／doctor／vibe；不准 --hub-file（模擬場由環境變數指定）；輸出檔（-o）只能放在 out/vibe/<app>/。
 - 其他工具（上網、子 agent…）一律拒絕；hook 帶 --network（[network] enabled）時多放行 WebSearch、不連內網的 WebFetch、
-  以及輸出在 apps/<app>/assets/ 的 bin/weave fetch。
+  以及輸出在 <app>/assets/ 的 bin/weave fetch。
 這個檔案同時可以當 hook 執行（`python3 vibe/guard.py`，stdin 是 hook 的 JSON，環境變數 EW_VIBE_ROOT、EW_VIBE_APP）。
 出任何錯都當作拒絕（fail-closed）。
 """
@@ -54,7 +54,7 @@ class Guard:
         self.root = os.path.realpath(root)
         self.code_root = os.path.realpath(code_root) if code_root else None
         self.app = app
-        self.app_dir = os.path.join(self.root, "apps", app)
+        self.app_dir = os.path.join(self.root, app)
         self.out_dir = os.path.join(self.root, "out", "vibe", app)
 
     # ------------------------------------------------------------------ 路徑
@@ -69,10 +69,10 @@ class Guard:
     def check_write(self, p):
         r = self._resolve(p)
         if not _inside(r, self.app_dir):
-            raise Deny("只能寫 apps/%s/ 裡的檔案，不能寫 %s" % (self.app, p))
+            raise Deny("只能寫 %s/ 裡的檔案，不能寫 %s" % (self.app, p))
         top = os.path.relpath(r, self.app_dir).split(os.sep)[0]
         if top in (".vibe", ".git"):
-            raise Deny("apps/%s/%s 是工作台自己的紀錄，不能寫" % (self.app, top))
+            raise Deny("%s/%s 是工作台自己的%s，不能寫" % (self.app, top, "紀錄" if top == ".vibe" else "版本庫（commit 由工作台做）"))
         return r
 
     def check_read(self, p):
@@ -86,18 +86,18 @@ class Guard:
             raise Deny("%s 含有連線金鑰，不能讀" % os.path.basename(r))
         if ".git" in parts:
             raise Deny("不能讀 .git")
-        if len(parts) > 2 and parts[0] == "apps" and parts[2] == ".vibe":
-            raise Deny("apps/%s/.vibe 是工作台的紀錄，不能讀" % parts[1])
+        if len(parts) > 1 and parts[1] == ".vibe":
+            raise Deny("%s/.vibe 是工作台的紀錄，不能讀" % parts[0])
         return r
 
     def check_out(self, p):
-        """weave 指令的輸出檔：只能放在 out/vibe/<app>/ 或 apps/<app>/（不是 .vibe）裡。"""
+        """weave 指令的輸出檔：只能放在 out/vibe/<app>/ 或 <app>/（不是 .vibe、.git）裡。"""
         r = self._resolve(p)
         if _inside(r, self.out_dir):
             return r
         if _inside(r, self.app_dir) and os.path.relpath(r, self.app_dir).split(os.sep)[0] not in (".vibe", ".git"):
             return r
-        raise Deny("輸出檔只能放在 out/vibe/%s/ 或 apps/%s/，不能放 %s" % (self.app, self.app, p))
+        raise Deny("輸出檔只能放在 out/vibe/%s/ 或 %s/，不能放 %s" % (self.app, self.app, p))
 
     # ------------------------------------------------------------------ Bash
 
@@ -204,9 +204,9 @@ class Guard:
                 else:
                     pos.append(a)
             if len(pos) != 1:
-                raise Deny("bin/weave icon 要剛好一個圖檔：apps/%s/assets/<檔名>" % self.app)
+                raise Deny("bin/weave icon 要剛好一個圖檔：%s/assets/<檔名>" % self.app)
             if not _inside(self._resolve(pos[0]), self.app_dir):
-                raise Deny("輸入圖檔要在 apps/%s/ 裡：%s" % (self.app, pos[0]))
+                raise Deny("輸入圖檔要在 %s/ 裡：%s" % (self.app, pos[0]))
             return argv
         if sub == "shot":
             self._check_out_flags(rest, need_out=True)
@@ -224,7 +224,7 @@ class Guard:
             raise Deny("網址檢查出錯，一律拒絕：%s" % e)
 
     def _check_fetch(self, rest, argv):
-        """網路模式：bin/weave fetch <url> -o apps/<自己>/assets/<檔>。"""
+        """網路模式：bin/weave fetch <url> -o <自己>/assets/<檔>。"""
         if not self.network:
             raise Deny("沒有開啟上網，不能用 weave fetch")
         pos, out, i = [], None, 0
@@ -244,11 +244,11 @@ class Guard:
                 pos.append(a)
             i += 1
         if len(pos) != 1 or out is None:
-            raise Deny("用法：bin/weave fetch <網址> -o apps/%s/assets/<檔名>" % self.app)
+            raise Deny("用法：bin/weave fetch <網址> -o %s/assets/<檔名>" % self.app)
         self._check_url(pos[0])
         r = self._resolve(out)
         if not _inside(r, os.path.join(self.app_dir, "assets")) or r == os.path.join(self.app_dir, "assets"):
-            raise Deny("下載的檔案只能放在 apps/%s/assets/，不能放 %s" % (self.app, out))
+            raise Deny("下載的檔案只能放在 %s/assets/，不能放 %s" % (self.app, out))
         return argv
 
     def _check_out_flags(self, args, need_out=False):

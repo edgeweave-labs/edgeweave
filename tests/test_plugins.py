@@ -3,9 +3,11 @@ plugins, and the core running with no plugin at all. The demonstration plugin li
 import asyncio
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import contract
 import plugins
@@ -126,16 +128,24 @@ class DemoPluginTests(PluginCase):
         plugins.reset()
         self.assertEqual([p.id for p in plugins.discover().loaded], ["demo"])
 
-    def test_board_and_app_of_the_plugin_are_found_next_to_the_core_ones(self):
+    def test_board_of_the_plugin_is_found_next_to_the_core_ones(self):
         self.assertEqual(board_path("demo-node"), DEMO / "boards" / "demo-node.toml")
         self.assertEqual(board_path(EPAPER), ROOT / "boards" / (EPAPER + ".toml"))
-        kinds = {(s.kind, s.plugin) for s in plugin_sources.app_sources()}
-        self.assertIn((plugin_sources.PLUGIN, "demo"), kinds)
-        self.assertIn((plugin_sources.EXAMPLE, None), kinds)
-        src, d = plugin_sources.find_app("demo-counter")
-        self.assertEqual((src.kind, src.plugin, src.label), ("plugin", "demo", "外掛 demo"))
+
+    def test_apps_have_two_sources_only_examples_and_the_workspace(self):
+        plugins.configure(plugins=[DEMO], workspace=self.tmp / "ws")
+        (self.tmp / "ws").mkdir()
+        self.assertEqual([s.kind for s in plugin_sources.app_sources()], ["workspace", "example"])
+        self.assertEqual([s.label for s in plugin_sources.app_sources()], ["我的", "範例"])
         src, d = plugin_sources.find_app("comfort")
         self.assertEqual((src.kind, src.label), ("example", "範例"))
+        self.assertIsNone(plugin_sources.find_app("demo-counter")[0])               # the plugin carries no apps
+
+    def test_a_plugin_that_still_carries_apps_is_refused_with_the_way_out(self):
+        d = self.make("old", PLUGIN_TOML % ("old", 0, ""), files={"apps/x/app.toml": 'id = "x"\n'})
+        reason = self.rejected_reason(d)
+        self.assertIn("does not carry apps", reason)
+        self.assertIn("own git repository", reason)
 
     def test_a_node_serves_the_plugin_capability_over_the_hub_and_permissions_apply(self):
         async def go():
@@ -197,7 +207,7 @@ class DemoPluginTests(PluginCase):
                 await node.close()
         run(go())
 
-    def test_the_plugin_app_runs_on_a_screen_and_a_core_sim_node(self):
+    def test_an_app_runs_on_a_plugin_node_and_a_core_screen(self):
         from cli import demo
         from hub.apphost import AppHost
 
@@ -206,7 +216,7 @@ class DemoPluginTests(PluginCase):
                 n = SimNode("demo-node", "demo", TOKEN, clock=env.clock)
                 await n.connect("127.0.0.1", env.hub.port)
                 env.nodes["demo"] = n
-                app = AppHost(env.hub, DEMO / "apps" / "demo-counter", virtual_clock=True)
+                app = AppHost(env.hub, ROOT / "tests" / "apps" / "demo-counter", virtual_clock=True)
                 try:
                     await app.start()
                     await demo.settle(env.hub, quiet=0.3)
@@ -219,23 +229,22 @@ class DemoPluginTests(PluginCase):
         run(go())
 
     def test_hub_control_lists_apps_with_their_source(self):
+        ws = self.tmp / "ws"
+        shutil.copytree(ROOT / "tests" / "apps" / "demo-counter", ws / "demo-counter")
+        plugins.configure(workspace=ws)
+
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
             try:
                 ctl = HubControl(hub, plugin_sources.app_sources())
                 items = {a["id"]: a for a in (await ctl.m_apps_list({}))["apps"]}
-                self.assertEqual(items["comfort"]["source"]["kind"], "example")
-                self.assertEqual(items["demo-counter"]["source"], {"kind": "plugin", "label": "外掛 demo", "plugin": "demo"})
+                self.assertEqual(items["comfort"]["source"], {"kind": "example", "label": "範例"})
+                self.assertEqual(items["demo-counter"]["source"], {"kind": "workspace", "label": "我的"})
                 await ctl.shutdown()
             finally:
                 await hub.stop()
         run(go())
-
-    def test_workspace_that_is_also_a_plugin_apps_folder_is_listed_once_as_workspace(self):
-        plugins.configure(plugins=[DEMO], workspace=DEMO / "apps")
-        srcs = plugin_sources.app_sources()
-        self.assertEqual([s.kind for s in srcs if s.dir == DEMO / "apps"], ["workspace"])
 
 
 class RefusalTests(PluginCase):
@@ -343,25 +352,149 @@ class RefusalTests(PluginCase):
 
 
 class WorkspaceTests(PluginCase):
-    def test_default_workspace_and_its_rules(self):
+    def test_default_workspace_is_the_platforms_only_default(self):
         plugins.configure()
-        self.addCleanup(lambda: os.environ.__setitem__("EDGEWEAVE_WORKSPACE", "/nonexistent/edgeweave-test-workspace/apps"))
+        self.addCleanup(lambda: os.environ.__setitem__("EDGEWEAVE_WORKSPACE", "/nonexistent/edgeweave-test-workspace"))
         os.environ.pop("EDGEWEAVE_WORKSPACE")
-        self.assertEqual(plugins.workspace_apps_dir(), Path.home() / ".local" / "share" / "edgeweave" / "apps")
-        os.environ["EDGEWEAVE_WORKSPACE"] = str(self.tmp / "notapps")
-        with self.assertRaises(plugins.PluginError):
-            plugins.workspace_apps_dir()
+        self.assertEqual(plugins.workspace_dir(), Path.home() / ".local" / "share" / "edgeweave" / "apps")
+        os.environ["EDGEWEAVE_WORKSPACE"] = str(self.tmp / "any-name")                 # any folder will do: it is a plain folder
+        self.assertEqual(plugins.workspace_dir(), self.tmp / "any-name")
 
-    def test_ensure_workspace_makes_a_git_repository_and_new_apps_go_there(self):
+    def test_ensure_workspace_makes_a_plain_folder_not_a_repository(self):
+        plugins.configure(workspace=self.tmp / "ws")
+        root = plugins.ensure_workspace()
+        self.assertEqual(root, self.tmp / "ws")
+        self.assertFalse((root / ".git").exists())
+        self.assertTrue((root / "bin").is_symlink())                                   # the vibe agent's view of the platform tools
+
+    def test_a_new_app_is_its_own_repository_with_a_first_commit(self):
         from cli import scaffold
-        plugins.configure(workspace=self.tmp / "ws" / "apps")
+        plugins.configure(workspace=self.tmp / "ws")
         d, files = scaffold.create("hello")
-        self.assertEqual(d, self.tmp / "ws" / "apps" / "hello")
+        self.assertEqual(d, self.tmp / "ws" / "hello")
         self.assertTrue((d / "main.lua").is_file())
-        self.assertTrue((self.tmp / "ws" / ".git").exists())
+        self.assertTrue((d / ".git").is_dir())
+        self.assertFalse((self.tmp / "ws" / ".git").exists())                          # the workspace is not a repository
+        self.assertIn(".vibe/", (d / ".gitignore").read_text())
+        log = subprocess.run(["git", "-C", str(d), "log", "--format=%an <%ae>|%s"], capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(len(log), 1)
+        self.assertEqual(log[0].split("|")[0], "%s <%s>" % (os.environ["GIT_AUTHOR_NAME"], os.environ["GIT_AUTHOR_EMAIL"]))   # the user's own git identity
+        self.assertEqual(subprocess.run(["git", "-C", str(d), "status", "--porcelain"], capture_output=True, text=True).stdout, "")
         self.assertFalse((ROOT / "apps").exists())                                      # nothing is written into the platform repository
         with self.assertRaises(ValueError):
             scaffold.create("hello")
+        for bad in ("bin", "out", "Hello", "x y"):
+            with self.assertRaises(ValueError):
+                scaffold.create(bad)
+
+    def test_without_a_git_identity_nothing_is_created(self):
+        from cli import scaffold
+        plugins.configure(workspace=self.tmp / "ws")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(self.tmp), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", GIT_CONFIG_NOSYSTEM="1", EMAIL="")
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            with mock.patch("cli.scaffold._git", side_effect=lambda cwd, *a: subprocess.CompletedProcess(a, 128, "", "fatal: unable to auto-detect email address")):
+                with self.assertRaises(ValueError) as cm:
+                    scaffold.create("hello")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertIn("git config --global user.email", str(cm.exception))
+        self.assertFalse((self.tmp / "ws" / "hello").exists())
+
+
+class ConfigTests(PluginCase):
+    """edgeweave.toml: `weave config` shows the value in effect and where it came from; `config set` keeps the rest of the file."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.tmp / "edgeweave.toml"
+        self.saved = {k: os.environ.get(k) for k in ("EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_HA_ENV")}
+        os.environ["EDGEWEAVE_CONFIG"] = str(self.cfg)
+        for k in ("EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_HA_ENV"):
+            os.environ.pop(k, None)
+        plugins.configure()
+
+        def restore():
+            for k, v in self.saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+
+    def row(self, key):
+        return next(r for r in plugins.effective_settings() if r["key"] == key)
+
+    def test_every_key_has_a_value_and_a_source(self):
+        keys = [r["key"] for r in plugins.effective_settings()]
+        self.assertEqual(keys, ["plugins", "workspace", "secrets_dir", "secrets", "ha_secrets"])
+        for r in plugins.effective_settings():
+            self.assertEqual(r["source"], "default", r)
+        self.assertEqual(self.row("workspace")["value"], str(Path.home() / ".local/share/edgeweave/apps"))
+        self.assertEqual(self.row("secrets")["value"], str(Path.home() / ".config/edgeweave/secrets.env"))
+
+    def test_the_source_is_the_file_the_environment_or_the_default(self):
+        self.cfg.write_text('workspace = "~/ws-from-file"\nsecrets_dir = "/s"\n', encoding="utf-8")
+        self.assertEqual((self.row("workspace")["value"], self.row("workspace")["source"]), (str(Path.home() / "ws-from-file"), "edgeweave.toml"))
+        self.assertEqual(self.row("secrets")["value"], "/s/secrets.env")                # derived from secrets_dir
+        os.environ["EDGEWEAVE_WORKSPACE"] = "/from/env"
+        self.assertEqual((self.row("workspace")["value"], self.row("workspace")["source"]), ("/from/env", "environment variable EDGEWEAVE_WORKSPACE"))
+        os.environ["EDGEWEAVE_HA_ENV"] = "/ha.env"
+        self.assertEqual(self.row("ha_secrets")["value"], "/ha.env")
+        os.environ["EDGEWEAVE_PLUGINS"] = "/p1:/p2"
+        self.assertEqual(self.row("plugins")["value"], ["/p1", "/p2"])
+        os.environ["EDGEWEAVE_PLUGINS"] = ""
+        self.assertEqual((self.row("plugins")["value"], self.row("plugins")["source"]), ([], "environment variable EDGEWEAVE_PLUGINS"))
+
+    def test_set_keeps_everything_else_in_the_file(self):
+        self.cfg.write_text('# my own note\nplugins = [\n  "/a",\n  "/b",\n]\nsecrets_dir = "/s"   # where the keys are\n\n[extra]\nx = 1\n', encoding="utf-8")
+        plugins.set_setting("workspace", ["/w"])
+        plugins.set_setting("plugins", ["/c"])                                             # replaces a value that spans lines
+        text = self.cfg.read_text(encoding="utf-8")
+        self.assertIn("# my own note", text)
+        self.assertIn('secrets_dir = "/s"   # where the keys are', text)
+        self.assertIn("[extra]\nx = 1", text)
+        import tomllib
+        self.assertEqual(tomllib.loads(text), {"plugins": ["/c"], "secrets_dir": "/s", "workspace": "/w", "extra": {"x": 1}})
+        self.assertEqual(self.row("workspace")["source"], "edgeweave.toml")
+        self.assertTrue(plugins.unset_setting("workspace"))
+        self.assertFalse(plugins.unset_setting("workspace"))
+        self.assertNotIn("workspace", tomllib.loads(self.cfg.read_text(encoding="utf-8")))
+        self.assertEqual(self.row("workspace")["source"], "default")
+
+    def test_set_creates_the_file_and_refuses_bad_input(self):
+        plugins.set_setting("workspace", ["/w"])
+        self.assertEqual(self.cfg.read_text(encoding="utf-8"), 'workspace = "/w"\n')
+        for key, vals in (("nope", ["x"]), ("workspace", []), ("workspace", ["a", "b"]), ("workspace", [" "])):
+            with self.assertRaises(plugins.PluginError, msg=(key, vals)):
+                plugins.set_setting(key, vals)
+        self.cfg.write_text("this is = = not toml", encoding="utf-8")
+        with self.assertRaises(plugins.PluginError):
+            plugins.set_setting("workspace", ["/w"])
+        self.assertEqual(self.cfg.read_text(encoding="utf-8"), "this is = = not toml")      # a broken file is left alone
+
+    def test_weave_config_cli(self):
+        env = dict(os.environ, EDGEWEAVE_CONFIG=str(self.cfg))
+        py = "/usr/bin/python3"
+        r = subprocess.run([py, str(ROOT / "bin/weave"), "config", "set", "workspace", str(self.tmp / "w")], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = subprocess.run([py, str(ROOT / "bin/weave"), "config", "--json"], capture_output=True, text=True, env=env)
+        import json
+        rows = {x["key"]: x for x in json.loads(r.stdout)["settings"]}
+        self.assertEqual((rows["workspace"]["value"], rows["workspace"]["source"]), (str(self.tmp / "w"), "edgeweave.toml"))
+        r = subprocess.run([py, str(ROOT / "bin/weave"), "config", "set", "bogus", "x"], capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_the_example_file_lists_every_key_and_is_valid(self):
+        import tomllib
+        text = (ROOT / "config" / "edgeweave.example.toml").read_text(encoding="utf-8")
+        for key in plugins.SETTINGS:
+            self.assertIn(key, text, key)
+        tomllib.loads(text)                                                            # the file parses as it is (every setting is commented out)
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ class SkillRecipeTests(unittest.TestCase):
         async def go():
             root = make_workspace()
             self.addCleanup(shutil.rmtree, root, True)
-            d = root / "apps" / "foo"
+            d = root / "foo"
             d.mkdir()
             (d / "app.toml").write_text(APP)
             (d / "main.lua").write_text(lua)

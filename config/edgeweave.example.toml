@@ -1,0 +1,23 @@
+# EdgeWeave settings. Copy to ~/.config/edgeweave/edgeweave.toml (or set EDGEWEAVE_CONFIG to another path).
+# `weave config` shows every setting with the value in effect and where it came from; `weave config set <key> <value>` writes it back
+# to this file and keeps everything else in it. docs/configuration.md describes each one.
+#
+# Order of precedence: environment variable (where one exists) > this file > the platform's default.
+
+# Folders of plugins (each has a plugin.toml; see docs/plugins.md). Default: none.
+# Environment variable EDGEWEAVE_PLUGINS: paths separated by `:` (replaces this list; empty = no plugin).
+# plugins = ["~/src/my-plugin"]
+
+# The workspace: a plain folder (not a git repository) that holds your own apps. Every sub-folder with an app.toml is an app
+# and its own git repository; `weave app new <name>` creates one, `weave app test <name>` runs its tests/.
+# Environment variable EDGEWEAVE_WORKSPACE. Default: ~/.local/share/edgeweave/apps
+# workspace = "~/.local/share/edgeweave/apps"
+
+# Folder of secret env files (device builds read the board's env file from here). Default: ~/.config/edgeweave
+# secrets_dir = "~/.config/edgeweave"
+
+# LAN node keys of the Hub (weave hub --listen-lan). Default: <secrets_dir>/secrets.env
+# secrets = "~/.config/edgeweave/secrets.env"
+
+# Home Assistant credentials (HA_URL, HA_TOKEN). Environment variable EDGEWEAVE_HA_ENV. Default: <secrets_dir>/ha.env
+# ha_secrets = "~/.config/edgeweave/ha.env"

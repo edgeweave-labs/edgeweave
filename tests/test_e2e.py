@@ -224,7 +224,8 @@ class ScaffoldTests(unittest.TestCase):
             dpath, files = scaffold.create("hello", dry_run=True, base=d)
             self.assertFalse(dpath.exists())
             dpath, files = scaffold.create("hello", base=d)
-            self.assertEqual(files, ["app.toml", "main.lua"])
+            self.assertEqual(files, [".gitignore", "app.toml", "main.lua"])
+            self.assertTrue((dpath / ".git").is_dir())
             before = (dpath / "main.lua").read_text()
             with self.assertRaises(ValueError):
                 scaffold.create("hello", base=d)
@@ -290,21 +291,50 @@ class CliTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_app_new_cli(self):
-        """Apps are created in the workspace (a folder named apps, a git repository around it), never in the platform repository."""
+        """Apps are created in the workspace (a plain folder; the app is a git repository of its own), never in the platform repository."""
         with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
-            env = {**os.environ, "EDGEWEAVE_WORKSPACE": str(Path(d) / "ws" / "apps")}
+            env = {**os.environ, "EDGEWEAVE_WORKSPACE": str(Path(d) / "ws")}
             r = self.sh("app", "new", "zz-dry", "--dry-run", "--json", env=env)
             self.assertEqual(r.returncode, 0)
             self.assertFalse((Path(d) / "ws").exists())                     # a dry run writes nothing
             self.assertFalse((ROOT / "apps").exists())
             r = self.sh("app", "new", "hello", env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertTrue((Path(d) / "ws" / "apps" / "hello" / "main.lua").is_file())
-            self.assertTrue((Path(d) / "ws" / ".git").exists())
+            self.assertTrue((Path(d) / "ws" / "hello" / "main.lua").is_file())
+            self.assertTrue((Path(d) / "ws" / "hello" / ".git").exists())
+            self.assertFalse((Path(d) / "ws" / ".git").exists())
             self.assertFalse((ROOT / "apps").exists())
             r = self.sh("app", "new", "hello", env=env)
             self.assertEqual(r.returncode, 2)
             self.assertIn("不覆蓋", r.stderr)
+
+    def test_app_test_cli_runs_the_apps_own_tests_with_the_platform_import_path(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            env = {**os.environ, "EDGEWEAVE_WORKSPACE": str(Path(d) / "ws")}
+            self.assertEqual(self.sh("app", "new", "hello", env=env).returncode, 0)
+            r = self.sh("app", "test", "hello", env=env)
+            self.assertEqual(r.returncode, 2)                                  # no tests/ yet
+            self.assertIn("tests/", r.stderr + r.stdout)
+            t = Path(d) / "ws" / "hello" / "tests"
+            t.mkdir()
+            (t / "support.py").write_text("VALUE = 7\n")
+            (t / "test_it.py").write_text(
+                "import os, unittest\nfrom pathlib import Path\n\nfrom tests.support import ROOT as PLATFORM_TESTS_ROOT\nfrom .support import VALUE\n\n\nclass T(unittest.TestCase):\n"
+                "    def test_platform_import_and_root(self):\n"
+                "        import contract, sim.node\n"
+                "        self.assertEqual(Path(os.environ['EDGEWEAVE_ROOT']), Path(contract.__file__).resolve().parent.parent)\n"
+                "        self.assertEqual(PLATFORM_TESTS_ROOT, Path(os.environ['EDGEWEAVE_ROOT']))      # `tests` is the platform's, not the app's\n"
+                "        self.assertEqual(VALUE, 7)                                                     # the app's own support, by relative import\n"
+                "        self.assertEqual(Path(os.environ['EDGEWEAVE_APP_DIR']), Path.cwd())\n"
+                "        self.assertTrue((Path.cwd() / 'app.toml').is_file())\n\n\n"
+                "    def test_fails_on_purpose(self):\n        self.assertEqual(os.environ.get('FAIL_ME'), None)\n")
+            self.assertEqual(self.sh("app", "test", "hello", env=env).returncode, 0)
+            r = self.sh("app", "test", "hello", env={**env, "FAIL_ME": "1"})
+            self.assertEqual(r.returncode, 1)                                  # the app's own failures come back as a failing exit code
+            self.assertIn("test_fails_on_purpose", r.stdout)
+            r = self.sh("app", "test", "hello", "-k", "platform_import", env={**env, "FAIL_ME": "1"})
+            self.assertEqual(r.returncode, 0, r.stdout)                        # arguments after the app go to unittest
+            self.assertEqual(self.sh("app", "test", "nope", env=env).returncode, 2)
 
     def test_usage_errors(self):
         r = self.sh("shot", "nobody", "--hub-file", "/var/tmp/definitely-not-here.json")

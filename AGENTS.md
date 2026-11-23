@@ -13,14 +13,14 @@
 - **渲染器和 validator 是純函式**，沒有全域狀態，裝置和模擬器編同一份 C。
 - app 不直接碰某一塊板子，只用 `weave.need()` 拿到的能力。
 - 修正要通用，不寫死某個裝置 id 或某個 app 的特例。
-- **本體只放通用的東西**：別人拿到 EdgeWeave 也會想要的才放這裡；只有某個人、某個家才有意義的能力、板子、app，做成外掛放在別的 repo（`docs/plugins.md`），本體不引用它。
+- **本體只放通用的東西**：別人拿到 EdgeWeave 也會想要的才放這裡；只有某個人、某個家才有意義的能力、提供者、板子，做成外掛放在別的 repo（`docs/plugins.md`），本體不引用它；外掛不帶 app。
   `make check-clean`（也在 `make test` 裡）擋私人字眼、私人位址、個人信箱、`examples/` 裡不是範例的 app，沒有白名單；要例外就改寫成通用說法。
-- **app 的位置**：`examples/` 只放刻意維護的範例（`app.toml` 要有 `example = true`）；使用者做的 app 放工作區（`edgeweave.toml` 的 `workspace`，預設 `~/.local/share/edgeweave/apps/`），
-  `weave app new`、vibe、工作台都寫到那裡，不寫進這個 repo。
+- **app 的位置**：`examples/` 只放刻意維護的範例（`app.toml` 要有 `example = true`）；使用者做的 app 放工作區（設定檔 `edgeweave.toml` 的 `workspace`，用 `weave config` 看，預設 `~/.local/share/edgeweave/apps/`；程式裡不准寫死別的路徑）。
+  工作區是普通資料夾，裡面每個 app 是自己的 git repo（`app.toml` 在 repo 根目錄）；`weave app new` 建資料夾、`git init`、第一個 commit，vibe 每一輪在該 app 的 repo commit，測試放 app 自己的 `tests/`、用 `weave app test <app>` 跑。這些都不寫進這個 repo。
 
 ## 工作台的 vibe 模式
 
-工作台裡「說一句話做出功能」叫起來的 agent 照 `.agents/skills/weave-app/SKILL.md` 的「vibe 模式」一節做事：只能寫工作區裡的 `apps/<名稱>/`（不是這個 repo）、只能跑 `bin/weave`（`mock`／`shot`／`press`／`set`／`pool`／`doctor`／`vibe`／`icon`）；圖示要從 assets 的真圖用 `weave icon` 轉成 16x16 點陣，不要手畫，自己用 `bin/weave vibe check` 讀回畫面看圖、修到對；平台做不到的用 `bin/weave vibe needs` 說明，不要改平台。
+工作台裡「說一句話做出功能」叫起來的 agent 照 `.agents/skills/weave-app/SKILL.md` 的「vibe 模式」一節做事：只能寫工作區裡的 `<名稱>/`（那個 app 自己的 repo，不碰 `.git/`；不是這個 repo）、只能跑 `bin/weave`（`mock`／`shot`／`press`／`set`／`pool`／`doctor`／`vibe`／`icon`）；圖示要從 assets 的真圖用 `weave icon` 轉成 16x16 點陣，不要手畫，自己用 `bin/weave vibe check` 讀回畫面看圖、修到對；平台做不到的用 `bin/weave vibe needs` 說明，不要改平台。
 
 ## 做功能的順序（照 Mosaico Vibe 的三個回饋圈）
 

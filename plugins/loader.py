@@ -3,6 +3,7 @@
 A plugin is accepted only if every check passes. Nothing is half-loaded: a rejected plugin contributes no
 capability kinds, no boards, no apps and no providers, and `Discovery.rejected` says why.
 """
+import json
 import os
 import re
 import sys
@@ -41,6 +42,24 @@ def read_config():
 _override = {}          # set by configure(): {"plugins": [...], "workspace": path}
 _discovery = None
 
+DEFAULT_WORKSPACE = "~/.local/share/edgeweave/apps"
+DEFAULT_SECRETS_DIR = "~/.config/edgeweave"
+
+# Every key of edgeweave.toml: how it is read, which environment variable (if any) overrides the file, the default.
+# `weave config` prints this table with the effective value and where it came from; docs/configuration.md describes it.
+SETTINGS = {
+    "plugins":    {"kind": "list", "env": PLUGINS_ENV, "default": [],
+                   "doc": "folders of plugins (each has a plugin.toml); the environment variable holds paths separated by `:` and replaces the file's list"},
+    "workspace":  {"kind": "path", "env": WORKSPACE_ENV, "default": DEFAULT_WORKSPACE,
+                   "doc": "folder that holds your own apps; every sub-folder with an app.toml is an app and its own git repository"},
+    "secrets_dir": {"kind": "path", "env": None, "default": DEFAULT_SECRETS_DIR,
+                    "doc": "folder of secret env files (device builds read the board's env file from here)"},
+    "secrets":    {"kind": "path", "env": None, "default": "<secrets_dir>/secrets.env",
+                   "doc": "LAN node keys of the Hub (weave hub --listen-lan)"},
+    "ha_secrets": {"kind": "path", "env": "EDGEWEAVE_HA_ENV", "default": "<secrets_dir>/ha.env",
+                   "doc": "Home Assistant credentials (HA_URL, HA_TOKEN)"},
+}
+
 
 def configure(plugins=None, workspace=None):
     """Explicit settings (tests, embedding): replaces the config file and environment for this process."""
@@ -62,65 +81,151 @@ def reset():
     registry.reset_plugins()
 
 
+def _raw(key):
+    """(value, source) of one setting: explicit configure() > environment variable > edgeweave.toml > None (the default applies)."""
+    meta = SETTINGS[key]
+    if key in _override:
+        return _override[key], "set by the program"
+    env = os.environ.get(meta["env"]) if meta["env"] else None
+    if env is not None and (key == "plugins" or env != ""):
+        return ([p for p in env.split(os.pathsep) if p.strip()] if meta["kind"] == "list" else env), "environment variable %s" % meta["env"]
+    val = read_config().get(key)
+    if val is not None:
+        return val, "edgeweave.toml"
+    return None, "default"
+
+
 def plugin_paths():
-    if "plugins" in _override:
-        return list(_override["plugins"])
-    env = os.environ.get(PLUGINS_ENV)
-    if env is not None:
-        return [p for p in env.split(os.pathsep) if p.strip()]
-    paths = read_config().get("plugins", [])
+    paths = _raw("plugins")[0]
+    if paths is None:
+        return []
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise PluginError("%s: `plugins` must be a list of paths" % config_path())
     return paths
 
 
+def _path_setting(key, fallback):
+    raw = _raw(key)[0]
+    if raw is not None and (not isinstance(raw, str) or not raw.strip()):
+        raise PluginError("%s: `%s` must be a path" % (config_path(), key))
+    return Path(raw).expanduser() if raw else fallback()
+
+
 def secrets_dir():
     """Folder of secret env files. edgeweave.toml `secrets_dir`, default ~/.config/edgeweave."""
-    raw = read_config().get("secrets_dir")
-    return Path(raw).expanduser() if raw else Path.home() / ".config" / "edgeweave"
+    return _path_setting("secrets_dir", lambda: Path(DEFAULT_SECRETS_DIR).expanduser())
 
 
 def secrets_file(key, default_name):
-    """A secrets file: edgeweave.toml `<key>` if set (explicit path), else <secrets_dir>/<default_name>.
+    """A secrets file: the setting `<key>` if set (explicit path), else <secrets_dir>/<default_name>.
     Keys in use: `secrets` (hub LAN node keys, default secrets.env), `ha_secrets` (Home Assistant credentials, default ha.env)."""
-    raw = read_config().get(key)
-    return Path(raw).expanduser() if raw else secrets_dir() / default_name
+    return _path_setting(key, lambda: secrets_dir() / default_name)
 
 
-def workspace_apps_dir():
-    """Folder that holds the user's own apps (one sub-folder per app). It must be named `apps`: its parent is the
-    workspace root, the git repository that versions the apps (deploy, vibe)."""
-    if "workspace" in _override:
-        raw = _override["workspace"]
+def workspace_dir():
+    """The workspace: a plain folder (not a git repository) that holds your own apps. Every sub-folder with an `app.toml` is
+    an app and its own git repository. The only default is the platform's own: ~/.local/share/edgeweave/apps."""
+    return _path_setting("workspace", lambda: Path(DEFAULT_WORKSPACE).expanduser())
+
+
+def effective_settings():
+    """[{key, value, source, env, default, doc}] for `weave config`: the value in effect and where it came from."""
+    out = []
+    for key, meta in SETTINGS.items():
+        raw, source = _raw(key)
+        if key == "plugins":
+            value = [str(Path(p).expanduser()) for p in (raw or [])]
+        else:
+            value = str({"workspace": workspace_dir, "secrets_dir": secrets_dir,
+                         "secrets": lambda: secrets_file("secrets", "secrets.env"),
+                         "ha_secrets": lambda: secrets_file("ha_secrets", "ha.env")}[key]())
+        out.append({"key": key, "value": value, "source": source, "env": meta["env"], "default": meta["default"], "doc": meta["doc"]})
+    return out
+
+
+def _toml_value(kind, values):
+    if kind == "list":
+        return "[" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + "]"
+    return json.dumps(values[0], ensure_ascii=False)
+
+
+def _find_assignment(lines, key):
+    """(first, last) line index of the top-level `key = ...` assignment (a value may span lines), or None."""
+    pat = re.compile(r"^\s*%s\s*=" % re.escape(key))
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*\[", line):
+            return None                           # reached a table: the key is not at the top level
+        if pat.match(line):
+            for j in range(i, len(lines)):
+                try:
+                    if key in tomllib.loads("\n".join(lines[i:j + 1])):
+                        return i, j
+                except tomllib.TOMLDecodeError:
+                    continue
+            return None
+    return None
+
+
+def set_setting(key, values):
+    """Write `key` into edgeweave.toml and keep everything else in the file (comments, other keys, tables). Returns the file path."""
+    if key not in SETTINGS:
+        raise PluginError("unknown setting %r (known: %s)" % (key, ", ".join(SETTINGS)))
+    meta = SETTINGS[key]
+    if not values or any(not isinstance(v, str) or not v.strip() for v in values):
+        raise PluginError("`%s` needs a value" % key)
+    if meta["kind"] == "path" and len(values) != 1:
+        raise PluginError("`%s` takes exactly one path" % key)
+    path = config_path()
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if text:
+        try:
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as e:
+            raise PluginError("cannot edit %s: it is not valid TOML (%s)" % (path, e)) from None
+    lines = text.splitlines()
+    line = "%s = %s" % (key, _toml_value(meta["kind"], values))
+    hit = _find_assignment(lines, key)
+    if hit:
+        lines[hit[0]:hit[1] + 1] = [line]
     else:
-        raw = os.environ.get(WORKSPACE_ENV) or read_config().get("workspace") or "~/.local/share/edgeweave/apps"
-    p = Path(str(raw)).expanduser()
-    if p.name != "apps":
-        raise PluginError("workspace must be a folder named `apps` (its parent is the workspace repository): %s" % p)
-    return p
+        at = next((i for i, l in enumerate(lines) if re.match(r"^\s*\[", l)), len(lines))     # before the first table
+        while at > 0 and not lines[at - 1].strip():
+            at -= 1                                         # right after the last top-level line, not after the blank gap
+        lines.insert(at, line)
+        if at + 1 < len(lines) and lines[at + 1].strip():
+            lines.insert(at + 1, "")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return path
 
 
-def workspace_root():
-    return workspace_apps_dir().parent
+def unset_setting(key):
+    """Remove `key` from edgeweave.toml (the default applies again). Returns True when the file had it."""
+    if key not in SETTINGS:
+        raise PluginError("unknown setting %r (known: %s)" % (key, ", ".join(SETTINGS)))
+    path = config_path()
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    hit = _find_assignment(lines, key)
+    if not hit:
+        return False
+    del lines[hit[0]:hit[1] + 1]
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return True
 
 
 def ensure_workspace():
-    """Create the workspace (its `apps/` folder) and make it a git repository when it is not inside one already,
-    so apps made by `weave app new` and vibe can be versioned and deployed. Returns the workspace root."""
-    import subprocess
-    apps = workspace_apps_dir()
-    root = apps.parent
-    apps.mkdir(parents=True, exist_ok=True)
-    inside = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if inside.returncode != 0 or Path(inside.stdout.strip()).resolve() != root.resolve():
-        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, capture_output=True)
-    gi = root / ".gitignore"
-    wanted = ["out/", "/bin", "/.agents", "/AGENTS.md"]
-    have = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
-    missing = [w for w in wanted if w not in have]
-    if missing:
-        gi.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
-    for name in ("bin", ".agents", "AGENTS.md"):        # vibe 的 agent 在工作區裡工作：用連結看得到平台的工具和說明（唯讀，不進 git）
+    """Create the workspace folder (a plain folder: every app inside is its own git repository) and link the platform's
+    tools into it for the vibe agent, which works there: bin, .agents, AGENTS.md (read-only for it, no app, not versioned).
+    Returns the workspace folder."""
+    root = workspace_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    for name in ("bin", ".agents", "AGENTS.md"):
         link = root / name
         if not link.is_symlink() and not link.exists() and (ROOT / name).exists():
             link.symlink_to(ROOT / name)
@@ -145,7 +250,6 @@ class Plugin:
                                                else meta.get("python_path", ["."]))]
         self.fragment = fragment                     # {"types", "enums", "capabilities"} (already validated)
         self.boards_dir = root / "boards"
-        self.apps_dir = root / "apps"
 
     def board_ids(self):
         return sorted(p.stem for p in self.boards_dir.glob("*.toml")) if self.boards_dir.is_dir() else []
@@ -157,8 +261,7 @@ class Plugin:
 
     def describe(self):
         return {"id": self.id, "name": self.name, "version": self.version, "path": str(self.root),
-                "kinds": sorted(self.fragment["capabilities"]), "boards": self.board_ids(),
-                "apps_dir": str(self.apps_dir) if self.apps_dir.is_dir() else None}
+                "kinds": sorted(self.fragment["capabilities"]), "boards": self.board_ids()}
 
 
 class Discovery:
@@ -240,6 +343,9 @@ def _load_one(root, base, reserved):
         v = meta.get(key, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise PluginError("`%s` must be a list of module names" % key)
+    if (root / "apps").exists():
+        raise PluginError("a plugin does not carry apps any more: move each app out of %s into its own git repository in the workspace "
+                          "(see docs/plugins.md)" % (root / "apps"))
     fragment = _load_fragment(root / "contract.toml", pid, base)
     return Plugin(root, meta, fragment)
 

@@ -52,8 +52,8 @@ class StatusFileTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="ew-status-test-") as tmp:
             root = Path(tmp)
-            (root / "apps" / "foo").mkdir(parents=True)
-            (root / "apps" / "foo" / "app.toml").write_text("id = \"foo\"\n")
+            (root / "foo").mkdir(parents=True)
+            (root / "foo" / "app.toml").write_text("id = \"foo\"\n")
             st = Store(root, "foo")
             st.init()
             st.save_meta(title="倒數", sentence="做一個倒數計時器", status="running", rounds=1)
@@ -82,8 +82,8 @@ class StatusFileTests(unittest.TestCase):
         from vibe import cli as vibe_cli
         with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="ew-status-test-") as tmp:
             root = Path(tmp)
-            (root / "apps" / "foo").mkdir(parents=True)
-            (root / "apps" / "foo" / "app.toml").write_text("id = \"foo\"\n")
+            (root / "foo").mkdir(parents=True)
+            (root / "foo" / "app.toml").write_text("id = \"foo\"\n")
             st = Store(root, "foo")
             st.init()
             st.save_meta(title="倒數", sentence="做一個倒數計時器", status="idle", rounds=2)

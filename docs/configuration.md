@@ -1,0 +1,47 @@
+# Configuration: `edgeweave.toml`
+
+The platform reads one settings file, `~/.config/edgeweave/edgeweave.toml` (another path: the environment variable `EDGEWEAVE_CONFIG`).
+The file is optional; every setting has a default. `config/edgeweave.example.toml` lists them all, commented out.
+
+```
+bin/weave config                                # every setting: the value in effect and where it comes from
+bin/weave config set workspace ~/src/my-apps    # write one setting; the rest of the file (comments, other keys, tables) is kept
+bin/weave config set plugins ~/src/a ~/src/b    # a list takes several values
+bin/weave config unset workspace                # remove it from the file; the default applies again
+```
+
+The source of a value is one of: `edgeweave.toml`, `environment variable <NAME>`, `default`. Precedence: environment variable (where one exists) >
+file > default. `weave config set` edits the file only; an environment variable still wins when it is set.
+
+| key | meaning | environment variable | default |
+| --- | --- | --- | --- |
+| `plugins` | list of plugin folders (each has a `plugin.toml`, see [plugins.md](plugins.md)) | `EDGEWEAVE_PLUGINS` (paths separated by `:`; replaces the list; empty means no plugin) | none |
+| `workspace` | the workspace: a plain folder with your own apps, each a git repository of its own | `EDGEWEAVE_WORKSPACE` | `~/.local/share/edgeweave/apps` |
+| `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
+| `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
+| `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
+
+The platform's code contains no other location of the workspace: the default above is the only one. `~` in a value is expanded when it is read.
+
+## The workspace
+
+- A plain folder, not a git repository. Every sub-folder that has an `app.toml` is an app, and that sub-folder is the app's own git
+  repository (`app.toml` at its root). Other entries (`out/`, `bin`, `.agents`, `AGENTS.md`) belong to the workbench's vibe mode and are not apps;
+  `bin` and `out` cannot be app names.
+- `bin/weave app new <name>` creates `<workspace>/<name>/`, runs `git init`, writes the template and a `.gitignore` (`.vibe/`: the workbench's
+  own records are not versioned) and makes the first commit. The commit uses your own git settings (`user.name`, `user.email`); the platform
+  has no identity of its own, and `app new` says so before it creates anything when git has none.
+- Vibe commits to the app's repository after every round. It may write inside that app's folder only (never `.git/`).
+- What goes live is a commit of the app's repository (rollback and version history are per app). `tests/` is not shipped with a version.
+- `bin/weave app test <app>` runs the app's `tests/` (unittest, working directory = the app's repository). The tests are loaded as the package
+  `app_tests` (a mirror of `tests/`), so `tests.…` is always the platform's own test support (`from tests.support import build`) and
+  relative imports (`from .support import X`) reach the app's own files. The platform sets the environment:
+
+  | variable | value |
+  | --- | --- |
+  | `PYTHONPATH` | the platform repository, the mirror, and the `python_path` of every loaded plugin (a plugin can ship a test harness) |
+  | `EDGEWEAVE_ROOT` | the platform repository |
+  | `EDGEWEAVE_APP_DIR` | the app's folder (its repository's root) |
+  | `EDGEWEAVE_PLUGINS`, `EDGEWEAVE_WORKSPACE` | the plugins and the workspace in effect (the platform's own `tests` package otherwise resets them) |
+
+  Arguments after the app name go to unittest: `weave app test photo-frame -k web -v`. The exit code is the suite's.

@@ -7,14 +7,14 @@ SPEC-DEPLOY 第 1 步。正式場是一個和模擬場分開的 Hub：**只跑�
 ## 起來
 
 ```
-bin/weave hub --production [--state-dir DIR] [--repo DIR] [--listen-lan 位址:port --secrets 檔]
+bin/weave hub --production [--state-dir DIR] [--workspace DIR] [--listen-lan 位址:port --secrets 檔]
 bin/weave sim <board> --name <節點> --hub-file <狀態目錄>/hub.json     # 假節點連上來（本機、token）
 bin/weave deploy …                                                       # 見下
 ```
 
 - 狀態目錄：`--state-dir`，或環境變數 `EDGEWEAVE_STATE_DIR`，預設 `~/.local/state/edgeweave/`。一個狀態目錄同時只能有一個正式場（`hub.lock`）。
-- app 的來源（沒給 `--repo` 時）：工作區（`edgeweave.toml` 的 `workspace`；它所在的 git repo）、各外掛的 `apps/`（外掛自己的 git repo）、這個 repo 的 `examples/`。同名 app 取排前面的；清單與 `deploy status` 都標出每個 app 來自哪裡。版本＝它所在 repo 的 commit。
-- `--repo`：舊用法，只從指定的 git repo 的 `apps/` 取出版本（單元測試與單一 repo 的部署用）；給了它就不看工作區與外掛。
+- app 只有兩種來源：工作區（`edgeweave.toml` 的 `workspace`，見 `docs/configuration.md`；裡面每個 app 是自己的 git repo，`app.toml` 在 repo 根目錄）和這個 repo 的 `examples/`（範例，跟著平台的版本走）。同名 app 取工作區的；清單與 `deploy status` 都標出每個 app 來自哪裡。版本＝app 自己 repo 的 commit。
+- `--workspace DIR`：這次改用另一個工作區（沒給就用設定檔的 `workspace`）。外掛不帶 app。
 - 只聽 `127.0.0.1`（port 自動分配，寫在 `<state>/hub.json`，0600）；區網監聽沿用 `--listen-lan`（HMAC 認證，見 `docs/auth.md`），預設關。
 - 正式場不跑開發目錄裡的 app，也沒有「存檔就重跑」。
 
@@ -24,7 +24,7 @@ bin/weave deploy …                                                       # 見
 <state>/state.json          唯一的狀態檔（原子寫入）：deployments、nodes
 <state>/hub.lock            單一實例鎖
 <state>/hub.json            這次執行的連線資訊（port、token、pid；結束時刪除）
-<state>/versions/<app>/<sha>/   上線的版本：從 git commit 取出的 <app 資料夾>/<app>/（工作區與外掛是 apps/、範例是 examples/）（shots、design、fixtures 不取）
+<state>/versions/<app>/<sha>/   上線的版本：從 git commit 取出的 app 內容（工作區的 app：自己 repo 的根目錄；範例：平台 repo 的 examples/<app>/）（shots、design、fixtures、tests 不取）
 <state>/evidence/<app>/     從節點讀回的畫面 PNG（<短 sha>-<節點>.png）
 <state>/checks/<key>.json   模擬檢查的結果（同一版、同規格、同設定不重跑）
 <state>/logs/trace-*.jsonl  這次執行的 trace（保留最近 7 份）
@@ -41,7 +41,7 @@ bin/weave deploy …                                                       # 見
 
 ## 版本
 
-- 版本＝git commit。預設上線「最近一次動過 `apps/<app>/` 的 commit」（和它無關的 commit 不算新版本）；`--version` 可指定任何 commit。
+- 版本＝git commit。預設上線「最近一次動過這個 app 的 commit」（工作區的 app 就是它自己 repo 的最新 commit；範例只算動過 `examples/<app>/` 的 commit）；`--version` 可指定任何 commit。
 - 用 `git archive` 取出，不動工作目錄與索引；工作目錄有還沒 commit 的改動時會提醒「它們不會上線」。
 - 每個小專案保留最近 5 個上線過的版本（可用 `Deployer(keep_versions=…)` 調）；回到上一版不重新跑模擬檢查。
 - 狀態目錄裡的版本資料夾不見了，重啟時會從 git 再取一次；連 commit 都不在了就標為故障並說明原因。

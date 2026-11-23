@@ -3,9 +3,11 @@
 Apps that ship with the platform to show how an app is written. They are maintained on purpose and every one of
 them sets `example = true` in its `app.toml`; `make check-clean` fails when `examples/` holds anything else.
 
-**Your own apps do not live here.** They go to the workspace (a folder you choose in `~/.config/edgeweave/edgeweave.toml`,
-default `~/.local/share/edgeweave/apps/`): `bin/weave app new <name>` creates them there, vibe writes there, and the workbench
-and the Hub list examples, workspace apps and plugin apps side by side, each marked with where it comes from.
+**Your own apps do not live here.** They go to the workspace (`weave config` shows it; default `~/.local/share/edgeweave/apps/`):
+a plain folder in which every app is a git repository of its own (`app.toml` at the repository's root). `bin/weave app new <name>`
+creates one there (folder, `git init`, template, first commit), vibe commits its changes there, `bin/weave app test <name>` runs
+its `tests/`, and the workbench and the Hub list examples and workspace apps side by side, each marked with where it comes from.
+The version of an app that goes live is a commit of its own repository; an example's version is a commit of this repository.
 
 ```
 <app>/
@@ -13,6 +15,7 @@ and the Hub list examples, workspace apps and plugin apps side by side, each mar
   main.lua     logic (only the capabilities from weave.need(); no board names or pixel sizes)
   design/      scene drafts for `weave mock` (optional)
   fixtures/    fake data for tests (optional)
+  tests/       unittest of the app (optional; `weave app test <app>`); it does not go live with the app
 ```
 
 Rules for an app (examples and your own):
