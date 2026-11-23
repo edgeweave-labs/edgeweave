@@ -17,6 +17,15 @@ menu "EdgeWeave Metalio E-Ink 4"
             Fast-charge current written to the CX25601N. The factory firmware stores 500 or 1000 in NVS (charge/ichg_ma) and defaults to 1000;
             we use the same default. Use 500 or 1000 only (the factory firmware refuses other values).
 
+    config EW_RT_SELFTEST
+        bool "Run the on-device Lua runtime self test at boot"
+        default y
+        help
+            After the test card, run four small embedded Lua scripts (coroutine plus weave.sleep(0), arithmetic, an infinite loop that the
+            per-turn instruction limit must stop, and a memory bomb that the heap limit must stop) and log one line, tag "rt":
+            rt selftest ok instr_per_s=... heap_peak=... loop_stopped=1 bomb_stopped=1 internal_free=...
+            A failure is only logged; it never stops the boot. instr_per_s is the number used to calibrate the default per-turn instruction limit.
+
     config EW_M0_BENCH
         bool "M0 layout benchmark (experiment; off by default)"
         default n
