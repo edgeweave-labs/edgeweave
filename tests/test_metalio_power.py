@@ -101,15 +101,22 @@ class I2cTimeoutPolicy(unittest.TestCase):
         self.assertEqual(L.ml_i2c_should_retry(1, 2), 0)         # 重試也逾時：放棄（呼叫端記一次失敗）
         self.assertEqual(L.ml_i2c_should_retry(0, 1), 0)         # NACK、其他錯誤：不重試（晶片睡著或不在，重試沒用）
 
-    def test_gauge_read_retries_a_timeout_and_logs_only_the_final_failure(self):
-        c = code(BOARD / "board_power.cpp")
-        body = func_body(c, "bool gauge_read_u16(")
-        self.assertIn("ml_i2c_should_retry(", body)
-        self.assertIn("ESP_ERR_TIMEOUT", body)
-        self.assertRegex(body, r"for \(unsigned attempt = 1;")           # 有上界的迴圈，不是 while (1)
-        self.assertNotIn("portMAX_DELAY", body.replace("xSemaphoreTake(g_gauge_lock, portMAX_DELAY)", ""))
-        # 逾時＝50 ms（和原廠 bq27220_gauge.cc kI2cTimeoutMs 同值），整次讀取最多 (1+重試) × 50 ms
-        self.assertRegex(c, r"kGaugeTimeoutMs = 50;")
+    def test_the_retry_lives_in_one_place_and_every_chip_goes_through_it(self):
+        i2c = code(BOARD / "board_i2c.cpp")
+        for fn in ("esp_err_t i2c_tx(", "esp_err_t i2c_txrx("):
+            body = func_body(i2c, fn)
+            self.assertIn("ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)", body, fn)
+            self.assertRegex(body, r"for \(unsigned attempt = 1;;", fn)           # 有上界：should_retry 在第二次之後一定回 0
+            self.assertLess(body.index("gate_take("), body.index("i2c_master_transmit"), fn)
+            self.assertLess(body.index("gate_give()"), body.index("ml_i2c_should_retry("), fn)   # 重試之間放開閘門，light sleep 可以插進來
+        # 其他地方不再各自重試（不然就是第二份規則）
+        for p in sorted(BOARD.glob("*.cpp")):
+            if p.name != "board_i2c.cpp":
+                self.assertNotIn("ml_i2c_should_retry", code(p), p.name)
+        gauge = func_body(code(BOARD / "board_power.cpp"), "bool gauge_read_u16(")
+        self.assertIn("i2c_note(i2c_txrx(g_gauge", gauge)                          # 只把重試之後的結果報給匯流排恢復計數
+        # 逾時＝50 ms（和原廠 bq27220_gauge.cc kI2cTimeoutMs 同值），整次讀取最多 (1＋重試) × 50 ms
+        self.assertRegex(code(BOARD / "board_power.cpp"), r"kGaugeTimeoutMs = 50;")
 
     def test_source_md_records_the_timeout_conclusion(self):
         t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")
@@ -582,8 +589,7 @@ class TouchInterrupt(unittest.TestCase):
     def test_a_single_i2c_timeout_while_flash_is_written_does_not_drop_the_touch(self):
         c = read(BOARD / "board_touch.cpp")
         body = func_body(c, "bool read_point(")
-        self.assertIn("ml_i2c_should_retry(", body)
-        self.assertIn("i2c_txrx(", body)
+        self.assertIn("i2c_txrx(", body)                                      # 重試在 i2c_txrx 裡（偏差 21）
 
 
 class PowerKey(unittest.TestCase):

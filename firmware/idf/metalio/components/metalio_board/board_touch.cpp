@@ -66,13 +66,7 @@ void IRAM_ATTR touch_isr(void *) {
 bool read_point(bool *contact, int *x, int *y) {
   uint8_t reg = kRegData;
   uint8_t b[5] = {0};
-  esp_err_t e = ESP_FAIL;
-  for (unsigned attempt = 1;; ++attempt) {   // 逾時重試一次（偏差 21）：flash 寫入期間的單次逾時不當成一次漏讀
-    e = i2c_txrx(g_dev, &reg, 1, b, sizeof(b), kReadTimeoutMs);
-    if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
-      break;
-    }
-  }
+  const esp_err_t e = i2c_txrx(g_dev, &reg, 1, b, sizeof(b), kReadTimeoutMs);   // 單次逾時的重試在 i2c_txrx 裡（偏差 21）：flash 寫入期間不會變成一次漏讀
   if (e != ESP_OK) {
     if (e == ESP_ERR_TIMEOUT) {
       i2c_note(e);  // 逾時才算匯流排出問題（晶片自己睡著時回 NACK 不算）
@@ -273,13 +267,7 @@ int touch_enter_sleep() {
   }
   gpio_intr_disable(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT));
   const uint8_t cmd[2] = {kRegSleep, 0x03};
-  esp_err_t e = ESP_FAIL;
-  for (unsigned attempt = 1;; ++attempt) {
-    e = i2c_tx(g_dev, cmd, sizeof(cmd), kReadTimeoutMs);
-    if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
-      break;
-    }
-  }
+  const esp_err_t e = i2c_tx(g_dev, cmd, sizeof(cmd), kReadTimeoutMs);
   g_asleep = true;   // 不管寫成功沒有：關機流程不再讀它
   ESP_LOGI(kTag, "touch sleep A5=03: %s", esp_err_to_name(e));
   return e == ESP_OK ? 0 : -1;

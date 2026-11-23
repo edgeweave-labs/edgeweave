@@ -7,6 +7,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "metalio_logic.h"
 #include "metalio_pins.h"
 
 namespace board {
@@ -108,22 +109,35 @@ bool gate_take(int timeout_ms) { return g_gate != nullptr && xSemaphoreTake(g_ga
 void gate_give() { xSemaphoreGive(g_gate); }
 }  // namespace
 
+// 逾時（ESP_ERR_TIMEOUT）重試一次再算失敗（SOURCE.md 偏差 21，規則在 ml_i2c_should_retry）：OTA 寫 flash 時 cache 關閉，I2C 的等待來不及醒來，
+// 真機看到電量計讀取逾時一次、下一次就好。每一次嘗試各自進出閘門（重試之間 light sleep 可以插進來）；NACK 與其他錯誤不重試。
+// 一筆交易最多 (1＋ML_I2C_RETRY_MAX)×timeout_ms 加等閘門的時間，都有上限。
 esp_err_t i2c_tx(i2c_master_dev_handle_t dev, const uint8_t *w, size_t wl, int timeout_ms) {
-  if (!gate_take(timeout_ms)) {
-    return ESP_ERR_TIMEOUT;
+  esp_err_t e = ESP_FAIL;
+  for (unsigned attempt = 1;; ++attempt) {
+    if (!gate_take(timeout_ms)) {
+      return ESP_ERR_TIMEOUT;
+    }
+    e = i2c_master_transmit(dev, w, wl, timeout_ms);
+    gate_give();
+    if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
+      return e;
+    }
   }
-  const esp_err_t e = i2c_master_transmit(dev, w, wl, timeout_ms);
-  gate_give();
-  return e;
 }
 
 esp_err_t i2c_txrx(i2c_master_dev_handle_t dev, const uint8_t *w, size_t wl, uint8_t *r, size_t rl, int timeout_ms) {
-  if (!gate_take(timeout_ms)) {
-    return ESP_ERR_TIMEOUT;
+  esp_err_t e = ESP_FAIL;
+  for (unsigned attempt = 1;; ++attempt) {
+    if (!gate_take(timeout_ms)) {
+      return ESP_ERR_TIMEOUT;
+    }
+    e = i2c_master_transmit_receive(dev, w, wl, r, rl, timeout_ms);
+    gate_give();
+    if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
+      return e;
+    }
   }
-  const esp_err_t e = i2c_master_transmit_receive(dev, w, wl, r, rl, timeout_ms);
-  gate_give();
-  return e;
 }
 
 esp_err_t i2c_probe_gated(i2c_master_bus_handle_t bus, uint8_t addr, int timeout_ms) {
