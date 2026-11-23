@@ -14,7 +14,9 @@ from pathlib import Path
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_env import FakeClock
-from tests.support_deploy import HOST, EPAPER, photos_for
+from tests.support_deploy import HOST, photos_for
+
+EPAPER = "sim-spectra6-800x480"           # the example photo app needs a screen that accepts images
 
 WEAVE = [sys.executable, str(ROOT / "bin" / "weave")]
 ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_STATE_DIR": "/nonexistent-must-not-be-used"}
@@ -219,7 +221,7 @@ class CliTests(unittest.TestCase):
                 night = "%02d:%02d-%02d:%02d" % (b // 60, b % 60, a // 60, a % 60)
                 code, j = await weave_json(*sched, "--slot", day + "=layout-demo,photo-example", "--slot", night + "=layout-demo", state=self.state)
                 self.assertEqual(code, 0, j)
-                self.assertEqual(sorted(j["deployed"]), ["photo-example", "layout-demo"])
+                self.assertEqual(sorted(j["deployed"]), ["layout-demo", "photo-example"])
                 self.assertEqual(j["schedule"]["keys"], {"prev": "key2", "next": "key1"})     # 板子宣告的 LEFT／RIGHT
                 self.assertEqual(j["schedule"]["page_sound"], {"setting": "auto", "active": True})   # E1002 有蜂鳴器：預設響
                 code, out, _ = await weave(*sched, state=self.state)

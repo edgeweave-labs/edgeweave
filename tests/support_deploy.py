@@ -31,6 +31,13 @@ C6 = "waveshare-esp32-c6-touch-lcd-1.83"
 MONO = "sim-mono-128x64"
 HOST = "host-services"
 
+def commit_ticker(env, name="wake-ticker"):
+    """Commit tests/apps/wake-ticker into the temporary repository of a ProdEnv: an app that serves sleeping and timer screens with a hint when nothing
+    changed (it borrows host.status; give the host node a fixed host_status so the content only changes when a test changes it)."""
+    src = ROOT / "tests" / "apps" / "wake-ticker"
+    return env.repo.commit(name, "wake-ticker", toml=(src / "app.toml").read_text(encoding="utf-8"), lua=(src / "main.lua").read_text(encoding="utf-8"))
+
+
 SHOW_TOML = 'id = "%s"\nsummary = "測試用的小專案"\n[needs.s]\nkind = "display.scene"\ncount = "all"\n'
 SHOW_LUA = '''local weave = require "weave"
 local screens = weave.need("s")

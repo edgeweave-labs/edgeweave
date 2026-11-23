@@ -37,7 +37,7 @@ class PhotoExampleTests(unittest.TestCase):
         meta = tomllib.loads((APP / "app.toml").read_text(encoding="utf-8"))
         self.assertIs(meta["example"], True)
         kinds = {n["kind"] for n in meta["needs"].values()}
-        self.assertEqual(kinds, {"display.scene", "photo.library"})
+        self.assertEqual(kinds, {"display.scene", "photo.library", "node.sleep"})
 
     def test_the_picture_arrives_converted_to_the_panel_palette_and_the_refresh_is_slow(self):
         async def go():
@@ -86,6 +86,25 @@ class PhotoExampleTests(unittest.TestCase):
                     self.assertTrue(r["ok"])
                 modes = [x["mode"] for x in node.display_provider().present_log]
                 self.assertEqual(modes[-2:], ["full", "skip"])                                    # identical frame: no refresh of the slow panel
+        run(go())
+
+    def test_a_sleeping_screen_is_driven_by_its_wake_and_answers_with_a_hint_when_it_is_not_time(self):
+        async def go():
+            async with Env(boards=[BOARD], app_dir=APP, deep={"screen0"}, photos=self.library(landscape(1600, 1200), blocks(1000, 800))) as env:
+                self.assertEqual(env.shows(), [])                                                  # asleep: nothing is drawn until it wakes
+                r = await env.cycle("screen0", "first_boot")
+                self.assertTrue(r["answered"], r)
+                self.assertEqual(len(env.shows()), 1)
+                self.assertEqual(r["sleep_seconds"], 3600)
+                await env.tick(600)
+                r = await env.cycle("screen0", "timer")                                            # woke early: not time for another picture
+                self.assertTrue(r["answered"], r)
+                self.assertEqual(len(env.shows()), 1)
+                self.assertTrue(0 < r["sleep_seconds"] <= 3000, r)                                 # the hint says how long is left
+                await env.tick(3600)
+                r = await env.cycle("screen0", "timer")
+                self.assertEqual(len(env.shows()), 2)                                              # time is up: the next picture
+                self.assertEqual(env.app_errors(), [])
         run(go())
 
     def test_no_photos_means_no_redraw_and_no_error(self):

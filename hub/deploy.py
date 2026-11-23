@@ -1067,7 +1067,7 @@ class Deployer:
                             "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
-               "schedules": self.sched.keys_for_app(app)}
+               "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}
         if rec.get("fault"):
             out["fault"] = rec["fault"]
         return _clean(out)

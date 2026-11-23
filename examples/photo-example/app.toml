@@ -11,3 +11,8 @@ count = "all"
 [needs.photos]                # the core's photo.library: a folder of pictures, random without repeats, converted for the screen
 kind  = "photo.library"
 count = "one"
+
+[needs.sleep]                 # optional: a screen that sleeps deeply is driven by its "woke" event instead of a timer
+kind     = "node.sleep"
+count    = "all"
+optional = true

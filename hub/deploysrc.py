@@ -70,6 +70,7 @@ def resolve(repo, app, version=None):
 
 
 def subject(repo, sha):
+    repo, _ = _rp(repo)
     try:
         return git(repo, "log", "-1", "--format=%s", sha).strip()
     except SourceError:
@@ -77,6 +78,7 @@ def subject(repo, sha):
 
 
 def commit_time(repo, sha):
+    repo, _ = _rp(repo)
     try:
         return int(git(repo, "log", "-1", "--format=%ct", sha).strip())
     except (SourceError, ValueError):

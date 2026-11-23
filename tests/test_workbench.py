@@ -603,7 +603,7 @@ class WeaveUiProcessTests(unittest.TestCase):
         async def go():
             env = HubEnv(self)
             await env.__aenter__()
-            ctl = HubControl(env.hub, ROOT / "apps")
+            ctl = HubControl(env.hub, ROOT / "examples")
             hubfile.write({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN, "pid": os.getpid()}, self.hubfile)
             node = SimNode(EPAPER, "preexisting", TOKEN)
             await node.connect("127.0.0.1", env.hub.port)
