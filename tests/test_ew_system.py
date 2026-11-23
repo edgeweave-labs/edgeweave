@@ -1,0 +1,310 @@
+"""裝置端系統層（firmware/ew_system，Metalio 第二波 T7）：在 build/fw/edgeweave-sys-host（node_core＋ew_system＋rt_core＋ew_font，
+和韌體同一份原始碼）上跑腳本情境。測試用的 app 在 tests/sysapps/（韌體要 Kconfig EW_SYS_TESTAPPS 才帶）。"""
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from contract import cbor
+from tests.support_sys import SysHost
+
+HOME_FIRST_TILE = (60, 235)     # 首頁第一個方塊（「關於本機」，order 最小）：沒有說明框時在 y 120..240、有說明框時往下移到 y 186 左右
+SCENE = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
+
+
+def logs_after(host, mark):
+    i = host.logs.index(mark) if mark in host.logs else 0
+    return host.logs[i:]
+
+
+class AppLifecycle(unittest.TestCase):
+    def test_boot_opens_home_and_lists_apps(self):
+        with SysHost() as h:
+            h.cmd("start")
+            inf = h.info()
+            self.assertEqual((inf["fg_kind"], inf["fg_id"]), (1, "home"))
+            self.assertEqual(inf["presents"], 1)
+            self.assertEqual(inf["failures"], 0)
+
+    def test_tap_on_tile_launches_the_app(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.touch(*HOME_FIRST_TILE)
+            self.assertEqual(h.info()["fg_id"], "about")
+
+    def test_home_key_returns_to_home(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            self.assertEqual(h.info()["fg_id"], "t_hello")
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "home")
+
+    def test_local_first_then_offline(self):
+        """本機有的能力綁本機；本機沒有的必要能力 → app 不啟動、首頁最上面一行說明；選用的 → nil。"""
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_needs")
+            inf = h.info()
+            self.assertEqual(inf["fg_id"], "home")
+            self.assertIn("『缺必要能力』停下來了", inf["notice"])
+            self.assertIn("ha.entity", inf["notice"])
+            self.assertFalse(h.log_has("不該跑到這裡"))
+            h.cmd("launch t_optional")
+            self.assertEqual(h.info()["fg_id"], "t_optional")
+            self.assertTrue(h.log_has("ha is nil"))
+
+    def test_call_after_hub_lost_returns_offline_shape(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("hub up")
+            h.cmd("launch t_remote")
+            self.assertTrue(h.log_has("remote ready online=true"))
+            h.key("right")                                    # 右鍵＝下一頁＝app 的 NEXT
+            self.assertTrue(h.log_has("read ok=true"))
+            h.cmd("hub down")
+            h.key("right")
+            self.assertTrue(h.log_has("read ok=false error=offline"), h.logs)
+            self.assertEqual(h.info()["fg_id"], "t_remote")       # 離線不當機、不停掉 app
+            h.cmd("hub up")                                       # 回來發 found，同一個 handle 繼續可用
+            h.key("right")
+            self.assertEqual(sum(1 for line in h.logs if "read ok=true" in line), 2)
+
+    def test_app_launched_while_hub_is_down_starts_offline(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_remote")
+            self.assertEqual(h.info()["fg_id"], "t_remote")
+            h.key("right")
+            self.assertTrue(h.log_has("read ok=false error=offline"), h.logs)
+
+    def test_unknown_method_returns_not_supported(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_unsupported")
+            self.assertTrue(h.log_has("snapshot ok=false not_supported"), h.logs)
+            self.assertTrue(h.log_has("rescue ok=false not_supported"), h.logs)      # app 沒辦法叫裝置進救援模式
+            self.assertEqual(h.info()["fg_id"], "t_unsupported")
+            self.assertEqual(h.info()["factory_calls"], 0)
+
+    def test_app_cannot_bind_home_or_power(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_keys")
+            line = [x for x in h.logs if "labels" in x][0]
+            self.assertTrue(line.endswith("labels NEXT,PREV,SIDE,VOL+,VOL-"), line)
+
+    def test_tick_timers_run(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_tick")
+            self.assertGreater(h.info()["wait_ms"], 0)
+            for _ in range(3):
+                h.step(1000)
+            self.assertEqual([x for x in h.logs if "tick " in x][-1], "app t_tick: tick 3")
+
+    def test_battery_subscription_gets_values(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_battery")
+            self.assertTrue(h.log_has("battery 55"), h.logs)
+
+
+class Limits(unittest.TestCase):
+    def test_home_key_aborts_busy_app_within_one_turn(self):
+        """app 卡在無窮迴圈、指令上限調到幾乎沒有上限：左鍵一下就停掉它回首頁（不算 app 的錯）。"""
+        with SysHost("--instr-limit", "4000000000") as h:
+            h.cmd("start")
+            h.cmd("launch t_loop")
+            t0 = time.time()
+            h.send("race_home 200")
+            h.send("key right click")
+            h.read_until("done")
+            h.read_until("done")
+            self.assertLess(time.time() - t0, 5.0)
+            inf = h.info()
+            self.assertEqual(inf["fg_id"], "home")
+            self.assertEqual(inf["notice"], "")
+            self.assertEqual(inf["failures"], 0)
+            h.touch(*HOME_FIRST_TILE)                            # 系統之後還活著
+            self.assertEqual(h.info()["fg_id"], "about")
+
+    def test_instr_limit_stops_app_and_shows_error_line(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_loop")
+            t0 = time.time()
+            h.key("right")
+            self.assertLess(time.time() - t0, 10.0)
+            inf = h.info()
+            self.assertEqual(inf["fg_id"], "home")
+            self.assertIn("『無窮迴圈』停下來了", inf["notice"])
+            self.assertIn("指令", inf["notice"])
+            self.assertEqual(inf["failures"], 1)
+            self.assertTrue(h.log_has("app t_loop stopped"))
+            h.touch(*HOME_FIRST_TILE)
+            self.assertEqual(h.info()["fg_id"], "about")
+
+    def test_pcall_cannot_swallow_the_instruction_limit(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_pcall")
+            t0 = time.time()
+            h.key("right")
+            self.assertLess(time.time() - t0, 20.0)
+            self.assertEqual(h.info()["fg_id"], "home")
+            self.assertIn("停下來了", h.info()["notice"])
+
+    def test_app_memory_bomb_returns_home_with_error_line(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_bomb")
+            h.key("right")
+            inf = h.info()
+            self.assertEqual(inf["fg_id"], "home")
+            self.assertIn("『記憶體炸彈』停下來了", inf["notice"])
+            self.assertIn("記憶體", inf["notice"])
+            h.touch(*HOME_FIRST_TILE)
+            self.assertEqual(h.info()["fg_id"], "about")
+
+    def test_home_key_clears_the_error_line(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_bomb")
+            h.key("right")
+            self.assertNotEqual(h.info()["notice"], "")
+            h.key("left")
+            self.assertEqual(h.info()["notice"], "")
+
+
+class Keys(unittest.TestCase):
+    def test_volume_keys_page_by_default(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_keys")
+            h.key("vol_up")
+            h.key("vol_down")
+            h.key("middle")
+            h.key("right")
+            events = [x for x in h.logs if " key " in x]
+            self.assertEqual([e.split("key ")[1] for e in events], ["NEXT click", "PREV click", "PREV click", "NEXT click"])
+
+    def test_left_key_never_reaches_the_app(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_keys")
+            for code in ("down", "long", "up"):
+                h.key("left", code)
+            self.assertFalse([x for x in h.logs if " key " in x])
+            self.assertEqual(h.info()["fg_id"], "t_keys")          # 長按是通知中心，不是回首頁
+
+    def test_right_long_auto_repeats_every_second_until_release(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_keys")
+            h.key("right", "down")
+            h.key("right", "long")
+            for _ in range(3):
+                h.step(1000)
+            seq = [e.split("key ")[1] for e in h.logs if " key " in e]
+            self.assertEqual(seq, ["NEXT down", "NEXT long", "NEXT click", "NEXT click", "NEXT click"])
+            h.key("right", "up")
+            h.step(2000)
+            seq = [e.split("key ")[1] for e in h.logs if " key " in e]
+            self.assertEqual(seq[-1], "NEXT up")
+            self.assertEqual(len(seq), 6)
+
+    def test_side_key_full_refresh_then_forwarded(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            before = h.info()
+            mark = len(h.events)
+            h.key("side")
+            inf = h.info()
+            self.assertEqual(inf["full_refreshes"], before["full_refreshes"] + 1)
+            self.assertEqual(inf["full"], before["full"] + 1)
+            names = [e["event"] + (":" + e["line"] if e["event"] == "log" else "") for e in h.events[mark:]]
+            self.assertLess(names.index("present"), names.index("log:app t_hello: side click"))
+
+    def test_wake_touch_is_swallowed(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("woke touch")
+            h.touch(100, 100)
+            self.assertFalse(h.log_has("touch tap"))
+            h.touch(100, 100)
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+    def test_wake_by_key_does_not_swallow_touch(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("woke key")
+            h.touch(100, 100)
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+
+class RemoteApp(unittest.TestCase):
+    def test_remote_scene_stashed_until_opened(self):
+        with SysHost() as h:
+            h.cmd("start")
+            sha0 = h.info()["fb_sha"]
+            ev = [e for e in h.cmd("remote_show " + cbor.dumps(SCENE).hex()) if e["event"] == "remote_show"][0]
+            self.assertEqual(ev["stashed"], 1)
+            inf = h.info()
+            self.assertEqual((inf["stash"], inf["fb_sha"]), (1, sha0))          # 照收、不畫
+            h.cmd("launch ~remote")
+            inf = h.info()
+            self.assertEqual((inf["fg_kind"], inf["fg_id"]), (2, "~remote"))
+            self.assertNotEqual(inf["fb_sha"], sha0)
+            ev = [e for e in h.cmd("remote_show " + cbor.dumps(SCENE).hex()) if e["event"] == "remote_show"][0]
+            self.assertEqual(ev["stashed"], 0)                                # 前景是遠端 app：直接畫
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "home")
+
+
+class Rescue(unittest.TestCase):
+    def test_rescue_combo_calls_boot_factory_once(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.key("vol_down", "down")
+            h.step(4000)
+            self.assertEqual(h.info()["factory_calls"], 0)
+            h.step(1100)
+            inf = h.info()
+            self.assertEqual((inf["factory_calls"], inf["restarts"], inf["rescues"]), (1, 1, 1))
+            h.step(6000)
+            self.assertEqual(h.info()["factory_calls"], 1)                     # 只做一次
+
+    def test_rescue_needs_five_seconds_of_holding(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.key("vol_down", "down")
+            h.step(3000)
+            h.key("vol_down", "up")
+            h.step(6000)
+            self.assertEqual(h.info()["factory_calls"], 0)
+
+    def test_rescue_window_is_the_first_five_seconds(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.step(6000)
+            h.key("vol_down", "down")
+            h.step(6000)
+            self.assertEqual(h.info()["factory_calls"], 0)
+
+    def test_failed_rescue_is_reported_not_fatal(self):
+        with SysHost("--factory", "fail") as h:
+            h.cmd("start")
+            h.key("vol_down", "down")
+            h.step(5100)
+            inf = h.info()
+            self.assertEqual((inf["factory_calls"], inf["restarts"]), (1, 0))
+            h.key("left")                                                       # 回得到首頁
+            self.assertEqual(h.info()["fg_id"], "home")
+
+
+if __name__ == "__main__":
+    unittest.main()

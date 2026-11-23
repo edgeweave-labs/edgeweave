@@ -1,0 +1,13 @@
+id = "t_keys"
+name = "按鍵紀錄"
+mark = "測"
+order = 516
+summary = "測試用：把每顆鍵收到的事件寫進 log"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.keys]
+kind  = "input.button"
+count = "all"

@@ -1,0 +1,16 @@
+id = "t_bomb"
+name = "記憶體炸彈"
+mark = "測"
+order = 512
+summary = "測試用：按下一頁就一直吃記憶體"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"

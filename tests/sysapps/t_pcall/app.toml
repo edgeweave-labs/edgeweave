@@ -1,0 +1,16 @@
+id = "t_pcall"
+name = "吞掉錯誤的迴圈"
+mark = "測"
+order = 511
+summary = "測試用：用 pcall 想吞掉上限的錯誤"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"

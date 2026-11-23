@@ -1,0 +1,348 @@
+#define _POSIX_C_SOURCE 200809L
+/*
+ * edgeweave-sys-host：裝置端系統層（firmware/ew_system）在 Linux 上的模擬。
+ * node_core（板子是 Metalio E-Ink 4，480×800）＋ew_system＋rt_core＋ew_font，都是裝置上同一份原始碼；
+ * 假平台：沒有連線、framebuffer 在記憶體、時鐘是假的（命令推進）、輸入由 stdin 的腳本注入。
+ * 每個命令印一行（或幾行）JSON，給 tests/test_ew_system.py 看。
+ *
+ *   start                       開首頁
+ *   launch <id>                 把某個 app 換成前景
+ *   key <left|middle|right|vol_up|vol_down|side> <down|up|click|long>
+ *   touch <tap|down|move|up> <x> <y>
+ *   step [ms]                   時鐘前進 ms 毫秒，然後把到期的事做完
+ *   hub up|down                 Hub 連線狀態
+ *   woke touch|key              light sleep 醒來
+ *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
+ *   sensor battery <百分比>
+ *   info                        狀態
+ *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
+ *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
+ *   quit
+ * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail
+ */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <string.h>
+
+#include "ew_system.h"
+#include "node_core.h"
+#include "node_sha256.h"
+
+#include BOARD_HEADER
+
+static node N;
+static uint8_t *FB;
+static uint32_t g_now = 1000u;
+static int presents, full_presents, partial_presents, restarts, factory_calls, hub_up;
+static int factory_mode = 1;      /* 1＝ok，0＝fail，-1＝沒有救援映像 */
+static double battery = 55.0;
+static ew_system *SYS;
+static ew_font F16, F28, F96;
+static const ew_font *text_ptrs[2];
+static ew_font_set text_set = {text_ptrs, 0};
+static int fonts_ok;
+
+static void jstr(const char *s)
+{
+    putchar('"');
+    for (; *s; ++s) {
+        if (*s == '"' || *s == '\\') { putchar('\\'); putchar(*s); }
+        else if ((unsigned char)*s < 0x20) { printf("\\u%04x", (unsigned char)*s); }
+        else { putchar(*s); }
+    }
+    putchar('"');
+}
+
+/* ---- node_core 的假平台 */
+static int p_connect(void *c) { (void)c; return -1; }
+static int p_send(void *c, const uint8_t *b, size_t n) { (void)c; (void)b; (void)n; return -1; }
+static int p_recv(void *c, uint8_t *b, size_t cap, int t) { (void)c; (void)b; (void)cap; (void)t; return -1; }
+static void p_close(void *c) { (void)c; }
+static uint32_t p_now(void *c) { (void)c; return g_now; }
+static int p_random(void *c, void *b, size_t n) { (void)c; memset(b, 0xa5, n); return 0; }
+static int p_present_ex(void *c, const uint8_t *fb, int w, int h, const node_present *info)
+{
+    (void)c; (void)fb; (void)w; (void)h;
+    ++presents;
+    if (info->partial) { ++partial_presents; } else { ++full_presents; }
+    printf("{\"event\":\"present\",\"partial\":%d,\"n\":%d}\n", info->partial, presents);
+    return 0;
+}
+static int p_get(void *c, const char *k, void *b, size_t cap) { (void)c; (void)k; (void)b; (void)cap; return -1; }
+static int p_put(void *c, const char *k, const void *b, size_t n) { (void)c; (void)k; (void)b; (void)n; return 0; }
+static int p_sensor(void *c, int which, double *v)
+{
+    (void)c;
+    if (which == NODE_SENSOR_BATTERY) { *v = battery; return 0; }
+    if (which == NODE_SENSOR_BATTERY_MV) { *v = 3900.0; return 0; }
+    return -1;
+}
+static int p_wake(void *c) { (void)c; return NODE_WAKE_FIRST_BOOT; }
+static void p_sleep(void *c, uint32_t s) { (void)c; (void)s; }
+static void p_log(void *c, const char *line)
+{
+    (void)c;
+    printf("{\"event\":\"nodelog\",\"line\":");
+    jstr(line);
+    printf("}\n");
+}
+static int p_factory(void *c) { (void)c; ++factory_calls; return factory_mode == 1 ? 0 : -1; }
+static void p_restart(void *c) { (void)c; ++restarts; printf("{\"event\":\"restart\"}\n"); }
+static void on_publish(void *c, const char *cap, const char *data, const uint8_t *cbor, size_t len) { (void)c; ew_system_on_publish(SYS, cap, data, cbor, len); }
+static int on_gate(void *c, int origin) { (void)c; return ew_system_scene_gate(SYS, origin); }
+static void on_stash(void *c, const uint8_t *cbor, size_t len) { (void)c; ew_system_scene_stash(SYS, cbor, len); }
+
+/* ---- ew_system 的假平台 */
+static uint32_t s_now(void *c) { (void)c; return g_now; }
+static void *s_alloc(void *c, void *ptr, size_t n)
+{
+    (void)c;
+    if (n == 0) { free(ptr); return NULL; }
+    return realloc(ptr, n);
+}
+static void s_log(void *c, const char *line)
+{
+    (void)c;
+    printf("{\"event\":\"log\",\"line\":");
+    jstr(line);
+    printf("}\n");
+}
+static const ew_font *s_font(void *c, int px)
+{
+    (void)c;
+    if (!fonts_ok) { return NULL; }
+    return px >= 64 ? &F96 : ew_font_pick(&text_set, px);
+}
+static void s_status(void *c, ew_status *st)
+{
+    (void)c;
+    st->wifi = 1;
+    st->battery = (int)battery;
+    st->boots = 7;
+    st->reset = "software";
+    st->heap_free_kb = 200;
+}
+
+/* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
+static const uint8_t R_SPEC[] = {0xa0};
+static int r_bind(void *c, const char *kind, const uint8_t *w, size_t wn, ew_remote_cap *out, int max)
+{
+    (void)c; (void)w; (void)wn;
+    if (strcmp(kind, "host.status") != 0 || max < 1) { return 0; }
+    out[0].rid = 1; out[0].node = "hub-fake"; out[0].id = "status"; out[0].kind = "host.status";
+    out[0].spec = R_SPEC; out[0].spec_len = sizeof(R_SPEC);
+    return 1;
+}
+static int r_call(void *c, int rid, const char *m, const uint8_t *a, size_t an, uint8_t *out, size_t cap, size_t *len)
+{
+    (void)c; (void)rid; (void)m; (void)a; (void)an; (void)cap;
+    if (!hub_up) { return EW_REMOTE_OFFLINE; }
+    out[0] = 0xa1; out[1] = 0x62; out[2] = 'o'; out[3] = 'k'; out[4] = 0xf5;   /* {"ok": true} */
+    *len = 5;
+    return EW_REMOTE_OK;
+}
+static int r_sub(void *c, int rid, const char *d) { (void)c; (void)rid; (void)d; return 0; }
+static ew_remote_source REMOTE = {NULL, r_bind, r_call, r_sub};
+
+static int load_file(const char *dir, const char *name, ew_font *f)
+{
+    char path[512];
+    FILE *fp;
+    long n;
+    uint8_t *buf;
+
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    fp = fopen(path, "rb");
+    if (fp == NULL) { return -1; }
+    fseek(fp, 0, SEEK_END);
+    n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    buf = (uint8_t *)malloc((size_t)n);
+    if (buf == NULL || fread(buf, 1, (size_t)n, fp) != (size_t)n) { fclose(fp); return -1; }
+    fclose(fp);
+    return ew_font_open(f, buf, (size_t)n);
+}
+
+static int g_race_ms;
+static void *race_thread(void *arg)
+{
+    (void)arg;
+    struct timespec ts = {g_race_ms / 1000, (long)(g_race_ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
+    ew_system_post_key(SYS, EW_PKEY_LEFT, EW_KEY_CLICK);
+    return NULL;
+}
+
+static int pkey_of(const char *s)
+{
+    if (!strcmp(s, "left")) { return EW_PKEY_LEFT; }
+    if (!strcmp(s, "middle")) { return EW_PKEY_MIDDLE; }
+    if (!strcmp(s, "right")) { return EW_PKEY_RIGHT; }
+    if (!strcmp(s, "vol_up")) { return EW_PKEY_VOL_UP; }
+    if (!strcmp(s, "vol_down")) { return EW_PKEY_VOL_DOWN; }
+    if (!strcmp(s, "side")) { return EW_PKEY_SIDE; }
+    return -1;
+}
+
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') { return c - '0'; }
+    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
+    return -1;
+}
+
+static void run_steps(void)
+{
+    int i;
+    for (i = 0; i < 100; ++i) {
+        ew_system_step(SYS);
+        if (ew_system_wait_ms(SYS) != 0) { break; }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    node_config cfg;
+    node_platform plat;
+    ew_sysplat sp;
+    size_t fb_bytes = node_fb_needed(&EDGEWEAVE_BOARD);
+    char *line = NULL;
+    size_t cap = 0;
+    const char *fonts = NULL;
+    int i;
+
+    memset(&sp, 0, sizeof(sp));
+    for (i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--fonts") && i + 1 < argc) { fonts = argv[++i]; }
+        else if (!strcmp(argv[i], "--instr-limit") && i + 1 < argc) { sp.instr_limit = strtoull(argv[++i], NULL, 10); }
+        else if (!strcmp(argv[i], "--heap-limit") && i + 1 < argc) { sp.heap_limit = (size_t)strtoull(argv[++i], NULL, 10); }
+        else if (!strcmp(argv[i], "--home") && i + 1 < argc) { sp.home_id = argv[++i]; }
+        else if (!strcmp(argv[i], "--factory") && i + 1 < argc) {
+            ++i;
+            factory_mode = !strcmp(argv[i], "ok") ? 1 : (!strcmp(argv[i], "fail") ? 0 : -1);
+        }
+    }
+    if (fonts != NULL && load_file(fonts, "t16.ewf", &F16) == 0 && load_file(fonts, "t28.ewf", &F28) == 0 &&
+        load_file(fonts, "t96.ewf", &F96) == 0) {
+        text_ptrs[0] = &F16;
+        text_ptrs[1] = &F28;
+        text_set.n = 2;
+        fonts_ok = 1;
+    }
+    node_config_defaults(&cfg);
+    cfg.board = &EDGEWEAVE_BOARD;
+    cfg.name = "sys-host";
+    cfg.token = "";
+    cfg.awake_forever = 1;
+    cfg.fw_version = "v0.0.0-test";
+    memset(&plat, 0, sizeof(plat));
+    plat.net_connect = p_connect; plat.net_send = p_send; plat.net_recv = p_recv; plat.net_close = p_close;
+    plat.now_ms = p_now; plat.random = p_random; plat.display_present_ex = p_present_ex;
+    plat.store_get = p_get; plat.store_put = p_put; plat.read_sensor = p_sensor; plat.wake_reason = p_wake;
+    plat.deep_sleep = p_sleep; plat.log = p_log;
+    plat.on_publish = on_publish; plat.scene_gate = on_gate; plat.scene_stash = on_stash;
+    if (factory_mode != -1) { plat.ota_boot_factory = p_factory; }
+    plat.restart = p_restart;
+    FB = (uint8_t *)calloc(1, fb_bytes);
+    if (FB == NULL || node_init(&N, &cfg, &plat, FB, fb_bytes) != 0) {
+        fprintf(stderr, "init failed\n");
+        return 4;
+    }
+    sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
+    sp.remote = &REMOTE;
+    SYS = ew_system_new(&sp, &N);
+    if (SYS == NULL) {
+        fprintf(stderr, "ew_system_new failed\n");
+        return 5;
+    }
+    printf("{\"event\":\"ready\",\"fonts\":%d}\n", fonts_ok);
+    fflush(stdout);
+    while (getline(&line, &cap, stdin) > 0) {
+        char a[64], b[64];
+        int x = 0, y = 0;
+
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strcmp(line, "quit")) {
+            break;
+        }
+        if (!strcmp(line, "start")) {
+            (void)ew_system_start(SYS);
+            run_steps();
+        } else if (sscanf(line, "launch %63s", a) == 1) {
+            ew_system_launch(SYS, a);
+            run_steps();
+        } else if (sscanf(line, "key %63s %63s", a, b) == 2) {
+            const int k = pkey_of(a);
+            const int code = !strcmp(b, "down") ? EW_KEY_DOWN : !strcmp(b, "up") ? EW_KEY_UP : !strcmp(b, "click") ? EW_KEY_CLICK : EW_KEY_LONG;
+            if (k >= 0) { ew_system_post_key(SYS, k, code); }
+            run_steps();
+        } else if (sscanf(line, "race_home %d", &x) == 1) {
+            pthread_t th;
+            g_race_ms = x;
+            if (pthread_create(&th, NULL, race_thread, NULL) == 0) { pthread_detach(th); }
+        } else if (sscanf(line, "touch %63s %d %d", a, &x, &y) == 3) {
+            const int kind = !strcmp(a, "tap") ? 1 : !strcmp(a, "down") ? 2 : !strcmp(a, "move") ? 3 : 4;
+            ew_system_post_touch(SYS, kind, x, y);
+            run_steps();
+        } else if (!strncmp(line, "step", 4)) {
+            const int ms = atoi(line + 4);
+            g_now += (uint32_t)(ms > 0 ? ms : 0);
+            run_steps();
+        } else if (sscanf(line, "hub %63s", a) == 1) {
+            hub_up = !strcmp(a, "up");
+            ew_system_hub_changed(SYS, hub_up);
+            run_steps();
+        } else if (sscanf(line, "woke %63s", a) == 1) {
+            ew_system_woke(SYS, !strcmp(a, "touch"));
+        } else if (sscanf(line, "sensor battery %d", &x) == 1) {
+            battery = x;
+        } else if (!strncmp(line, "remote_show ", 12)) {
+            static uint8_t scene[NODE_RPC_MAX];
+            const char *hex = line + 12;
+            size_t n = 0, hl = strlen(hex);
+            for (size_t q = 0; q + 1 < hl && n < sizeof(scene); q += 2) { scene[n++] = (uint8_t)(hexv(hex[q]) * 16 + hexv(hex[q + 1])); }
+            if (ew_system_scene_gate(SYS, NODE_ORIGIN_REMOTE) == NODE_GATE_STASH) {
+                ew_system_scene_stash(SYS, scene, n);
+                printf("{\"event\":\"remote_show\",\"stashed\":1}\n");
+            } else {
+                static uint8_t args[NODE_RPC_MAX + 16], out[4096];
+                size_t olen = 0;
+                args[0] = 0xa1; args[1] = 0x65; memcpy(args + 2, "scene", 5);
+                memcpy(args + 7, scene, n);
+                (void)node_local_call(&N, "screen", "show", args, 7 + n, out, sizeof(out), &olen);
+                printf("{\"event\":\"remote_show\",\"stashed\":0}\n");
+            }
+        } else if (!strcmp(line, "info")) {
+            ew_system_info inf;
+            rt_stats st;
+            uint8_t d[32];
+            char sha[65];
+            ew_system_info_get(SYS, &inf);
+            ew_system_rt_stats(SYS, &st);
+            node_sha256_oneshot(FB, (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height, d);
+            for (i = 0; i < 32; ++i) { snprintf(sha + 2 * i, 3, "%02x", d[i]); }
+            printf("{\"event\":\"info\",\"fg_kind\":%d,\"fg_id\":", inf.fg_kind);
+            jstr(inf.fg_id);
+            printf(",\"notice\":");
+            jstr(inf.notice);
+            printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
+                   "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
+                   "\"wait_ms\":%d}\n",
+                   inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
+                   partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS));
+        } else if (sscanf(line, "fb %63s", a) == 1) {
+            FILE *fp = fopen(a, "wb");
+            if (fp != NULL) {
+                fwrite(FB, 1, (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height, fp);
+                fclose(fp);
+            }
+            printf("{\"event\":\"fb\",\"path\":\"%s\"}\n", a);
+        }
+        printf("{\"event\":\"done\"}\n");
+        fflush(stdout);
+    }
+    free(line);
+    return 0;
+}

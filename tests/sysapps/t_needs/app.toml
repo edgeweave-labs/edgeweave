@@ -1,0 +1,13 @@
+id = "t_needs"
+name = "缺必要能力"
+mark = "測"
+order = 513
+summary = "測試用：需要這台裝置沒有的必要能力"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.ha]
+kind  = "ha.entity"
+count = "one"

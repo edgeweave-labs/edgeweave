@@ -1,0 +1,13 @@
+id = "t_battery"
+name = "電量訂閱"
+mark = "測"
+order = 519
+summary = "測試用：訂閱電量"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.bat]
+kind  = "sense.battery"
+count = "one"

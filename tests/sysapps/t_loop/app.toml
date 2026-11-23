@@ -1,0 +1,16 @@
+id = "t_loop"
+name = "無窮迴圈"
+mark = "測"
+order = 510
+summary = "測試用：按下一頁就卡在無窮迴圈"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"
