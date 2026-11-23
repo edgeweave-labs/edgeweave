@@ -1,0 +1,93 @@
+"""One set of words for every surface: the workbench (browser), the workbench server, and the `weave` command line.
+
+Catalogs are flat JSON files `i18n/<lang>/*.json` (key -> text, `{name}` placeholders); every file of a language is merged.
+English is the source language and the fallback: a key that a language does not have shows the English text, and a key
+that nobody has shows the key itself (so a missing translation is visible, never a crash). Which words mean what is
+fixed in docs/glossary.md; new words go there first.
+
+    from i18n import t, cli_lang
+    t("cli.deploy.done", cli_lang(), app="clock")
+
+Language choice:
+  browser   navigator.languages in the page (static/i18n.js); the page tells the server with `?lang=` or `X-Weave-Lang`
+  server    `?lang=`, then `X-Weave-Lang`, then Accept-Language, then English
+  CLI       EDGEWEAVE_LANG, then LC_ALL / LC_MESSAGES / LANG (zh_TW.UTF-8, zh-Hant... -> zh-TW), then English
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEFAULT = "en"
+LANGS = {"en": "English", "zh-TW": "繁體中文"}
+_cache = {}
+
+
+def normalize(tag):
+    """'zh_TW.UTF-8', 'zh-Hant-TW', 'zh', 'EN-us' -> a supported language code, or None."""
+    if not tag:
+        return None
+    base = re.split(r"[.@:]", str(tag).strip(), maxsplit=1)[0].replace("_", "-").lower()
+    if base in ("", "c", "posix"):
+        return None
+    if base.startswith("zh"):
+        return "zh-TW"                 # one Chinese catalog: Traditional; Simplified readers get it too until a zh-CN catalog exists
+    if base.startswith("en"):
+        return "en"
+    return None
+
+
+def pick(accept):
+    """Best supported language from an Accept-Language header or a list of tags (navigator.languages)."""
+    items = accept if isinstance(accept, (list, tuple)) else str(accept or "").split(",")
+    scored = []
+    for i, it in enumerate(items):
+        tag, _, q = str(it).partition(";q=")
+        try:
+            w = float(q) if q else 1.0
+        except ValueError:
+            w = 0.0
+        lang = normalize(tag)
+        if lang and w > 0:
+            scored.append((-w, i, lang))
+    return sorted(scored)[0][2] if scored else DEFAULT
+
+
+def cli_lang(env=None):
+    env = os.environ if env is None else env
+    for k in ("EDGEWEAVE_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+        lang = normalize(env.get(k))
+        if lang:
+            return lang
+        if env.get(k) not in (None, ""):
+            return DEFAULT                 # an explicit non-Chinese, non-English locale: English
+    return DEFAULT
+
+
+def catalog(lang):
+    """The merged catalog of one language (a dict); cached."""
+    if lang not in LANGS:
+        lang = DEFAULT
+    if lang not in _cache:
+        out = {}
+        for p in sorted((HERE / lang).glob("*.json")):
+            out.update(json.loads(p.read_text(encoding="utf-8")))
+        _cache[lang] = out
+    return _cache[lang]
+
+
+def reload():
+    _cache.clear()
+
+
+def t(key, lang=None, **params):
+    text = catalog(lang or DEFAULT).get(key)
+    if text is None:
+        text = catalog(DEFAULT).get(key, key)
+    if params:
+        try:
+            return text.format(**params)
+        except (KeyError, IndexError, ValueError):
+            return text
+    return text
