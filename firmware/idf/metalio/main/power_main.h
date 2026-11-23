@@ -1,6 +1,7 @@
 // 電源（T4）：把板子層（電源鍵、輸入活動、VBUS、light sleep、關機）和系統層的電源政策（firmware/ew_system/power_policy）接起來的迴圈。
 // 一個 task，每 250 ms 看一次：電源鍵事件（短按＝進待機／叫醒、按住 3 秒＝關機）、閒置多久、USB、OTA，然後照政策決定。
-// 待機畫面與動態關機畫面是之後的任務（T8、T10）：這一版待機只是「狀態」（畫面保留最後一頁），關機畫面是內建 ASCII 的 POWER OFF。
+// 待機畫面是 T8 的事（待機只是「狀態」，畫面保留最後一頁）。關機畫面（按鍵用途、時間、電量，無 QR）、待機之後的深睡與低電量關機是 T10：
+// 畫面在 firmware/ew_system/shutdown_screen.c，規則在 firmware/ew_system/power_policy.c，這裡只接硬體。
 #pragma once
 
 #include "sdkconfig.h"
