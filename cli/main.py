@@ -187,10 +187,10 @@ def cmd_config(a):
     try:
         if cmd == "set":
             path = plugins.set_setting(a.key, a.values)
-            rep.say(T("cli.config.written", path=path, key=a.key))
+            rep.say(T("cli.config.written", path=path, setting=a.key))
         elif cmd == "unset":
             had = plugins.unset_setting(a.key)
-            rep.say(T("cli.config.removed", path=plugins.config_path(), key=a.key) if had else T("cli.config.not_there", key=a.key, path=plugins.config_path()))
+            rep.say(T("cli.config.removed", path=plugins.config_path(), setting=a.key) if had else T("cli.config.not_there", setting=a.key, path=plugins.config_path()))
         rep.say(T("cli.config.file", path=plugins.config_path(), note="" if plugins.config_path().exists() else T("cli.config.file_missing")))
         rows = plugins.effective_settings()
     except plugins.PluginError as e:

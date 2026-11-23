@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from cli.lang import T
 from hub.client import Client
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,12 +33,12 @@ def remove(path=DEFAULT):
 def read(path=DEFAULT):
     p = Path(path)
     if not p.exists():
-        raise NoHub("沒有在跑的 Hub（找不到 %s）。先在另一個終端機執行 `bin/weave hub`，或對 pool 加 --demo。" % p)
+        raise NoHub(T("cli.hubfile.no_hub", path=p))
     info = json.loads(p.read_text())
     try:
         os.kill(info["pid"], 0)
     except (ProcessLookupError, PermissionError):
-        raise NoHub("%s 是舊的（行程 %s 已經不在）。重新執行 `bin/weave hub`。" % (p, info.get("pid"))) from None
+        raise NoHub(T("cli.hubfile.stale", path=p, pid=info.get("pid"))) from None
     return info
 
 

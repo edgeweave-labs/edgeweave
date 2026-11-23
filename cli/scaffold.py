@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import plugins
+from cli.lang import T
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -60,21 +61,20 @@ def _check_identity(base):
         r = _git(base, "var", var)
         if r.returncode != 0:
             why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else var
-            raise ValueError("git 不知道你是誰，沒辦法做第一個 commit。先設定：git config --global user.name \"你的名字\"、"
-                             "git config --global user.email \"你的信箱\"（%s）" % why)
+            raise ValueError(T("cli.scaffold.no_identity", why=why))
 
 
 def create(name, dry_run=False, base=None):
     """建立 <工作區>/<name>/ 並把它做成一個 git repo（範本＋.gitignore＋第一個 commit）。回傳 (目錄, 檔案清單)。
     名稱不合法或已存在時丟 ValueError。"""
     if not NAME_RE.match(name) or name in RESERVED:
-        raise ValueError("app 名稱要是小寫英文開頭、只含小寫英數與 - _（最多 32 字），而且不能是 %s：%r" % ("、".join(sorted(RESERVED)), name))
+        raise ValueError(T("cli.scaffold.bad_name", reserved=T("cli.list_sep").join(sorted(RESERVED)), name=name))
     try:
         d, files = plan(name, base)
     except plugins.PluginError as e:
         raise ValueError(str(e)) from None
     if d.exists():
-        raise ValueError("%s 已經存在，不覆蓋。換個名字，或自己先刪掉。" % d)
+        raise ValueError(T("cli.scaffold.exists", path=d))
     if not dry_run:
         root = Path(base) if base else plugins.workspace_dir()          # 第一次用：建立工作區資料夾
         root.mkdir(parents=True, exist_ok=True)
@@ -83,10 +83,10 @@ def create(name, dry_run=False, base=None):
         try:
             for fn, text in files.items():
                 (d / fn).write_text(text, encoding="utf-8")
-            for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "新增 app：%s（範本）" % name]):
+            for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", T("cli.scaffold.commit_msg", name=name)]):
                 r = _git(d, *cmd)
                 if r.returncode != 0:
-                    raise ValueError("git %s 失敗：%s" % (cmd[0], r.stderr.strip()[:300]))
+                    raise ValueError(T("cli.scaffold.git_failed", cmd=cmd[0], err=r.stderr.strip()[:300]))
         except (ValueError, OSError):
             shutil.rmtree(d, ignore_errors=True)               # 不留下做到一半的 app
             raise

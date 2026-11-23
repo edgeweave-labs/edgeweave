@@ -9,24 +9,26 @@ import json
 import sys
 from pathlib import Path
 
+from cli.lang import T
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def add_parser(sub):
-    p = sub.add_parser("image", help="把照片轉成某個螢幕的 image 元素（縮放、裁切、用面板實拍色抖動）；輸出場景 JSON 與預覽 PNG")
-    p.add_argument("file", help="照片檔（jpg、png、webp、bmp、gif）")
+    p = sub.add_parser("image", help=T("cli.image.help"))
+    p.add_argument("file", help=T("cli.image.file"))
     src = p.add_mutually_exclusive_group()
-    src.add_argument("--node", metavar="節點", help="用執行中的 Hub 裡這個節點的螢幕規格（尺寸、色盤、實拍色）")
-    src.add_argument("--board", metavar="板子 id 或 .toml", help="用板子描述裡的螢幕規格（不用開 Hub）")
-    src.add_argument("--palette", metavar="白,黑,...", help="直接給色名（逗號分隔，順序就是索引），例如 white,black,red,yellow,green,blue")
-    p.add_argument("--panel-rgb", metavar="white=#f5f5f0,...", help="--palette 時的實拍色（沒給的色名用契約的理想色）")
-    p.add_argument("--cap", default=None, help="螢幕的能力 id（一個節點或板子有多個螢幕時用）")
-    p.add_argument("--size", metavar="寬x高", help="輸出尺寸（--node／--board 預設是螢幕的寬高；--palette 一定要給）")
-    p.add_argument("--fit", choices=("cover", "contain"), default="cover", help="cover＝填滿、裁掉多的邊（預設）；contain＝整張放進去，空白用白色")
+    src.add_argument("--node", metavar=T("cli.deploy.meta.device"), help=T("cli.image.node"))
+    src.add_argument("--board", metavar=T("cli.image.meta_board"), help=T("cli.image.board"))
+    src.add_argument("--palette", metavar=T("cli.image.meta_palette"), help=T("cli.image.palette"))
+    p.add_argument("--panel-rgb", metavar="white=#f5f5f0,...", help=T("cli.image.panel_rgb"))
+    p.add_argument("--cap", default=None, help=T("cli.image.cap"))
+    p.add_argument("--size", metavar=T("cli.image.meta_size"), help=T("cli.image.size"))
+    p.add_argument("--fit", choices=("cover", "contain"), default="cover", help=T("cli.image.fit"))
     p.add_argument("--dither", choices=("photo", "fs", "none"), default="photo",   # 要和 imageconv.DITHERS 一致（這裡不匯入，免得 --help 要載入 PIL）
-                   help="photo＝照片專用（拉開對比與飽和度、Atkinson 擴散、Lab 最近色；預設）；fs＝Floyd–Steinberg 抖動；none＝每個像素直接取最近色")
-    p.add_argument("-o", "--out", default=None, metavar="場景.json", help="場景 JSON 的存放位置（預設 out/image.json）")
-    p.add_argument("--preview", default=None, metavar="預覽.png", help="預覽 PNG 的存放位置（預設是 JSON 的名字加 .preview.png）")
+                   help=T("cli.image.dither"))
+    p.add_argument("-o", "--out", default=None, metavar=T("cli.image.meta_scene"), help=T("cli.image.out"))
+    p.add_argument("--preview", default=None, metavar=T("cli.icon.meta_out"), help=T("cli.image.preview"))
     return p
 
 
@@ -124,8 +126,8 @@ def run(a, die, Report):
     prev.parent.mkdir(parents=True, exist_ok=True)
     pim.save(prev)
     used = sorted({palette[v] for v in set(idx)})
-    rep.say("已轉成 %d×%d、%d bpp、%d bytes（%s、%s 抖動）；用到的顏色：%s" % (
-        el["w"], el["h"], el["bpp"], len(el["bits"]), "填滿裁邊" if a.fit == "cover" else "整張放進", {"photo": "照片專用（Atkinson＋Lab）", "fs": "Floyd–Steinberg", "none": "無"}[a.dither], "、".join(used)))
-    rep.say("場景 JSON：%s（可給 `weave mock` 驗證）；預覽 PNG：%s（用面板實拍色畫的）" % (out, prev))
+    rep.say(T("cli.image.done", w=el["w"], h=el["h"], bpp=el["bpp"], n=len(el["bits"]), fit=T("cli.image.fit_cover" if a.fit == "cover" else "cli.image.fit_contain"),
+              dither={"photo": T("cli.image.dither_photo"), "fs": "Floyd–Steinberg", "none": T("cli.image.dither_none")}[a.dither], colors=T("cli.list_sep").join(used)))
+    rep.say(T("cli.image.written", json=out, png=prev))
     rep.data.update(json=str(out), png=str(prev), w=el["w"], h=el["h"], bpp=el["bpp"], bytes=len(el["bits"]), colors=used)
     return rep.finish()

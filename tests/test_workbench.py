@@ -531,7 +531,7 @@ class WeaveUiProcessTests(unittest.TestCase):
         p = await asyncio.create_subprocess_exec(
             str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "ui", "--port", "0", *extra,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT,
-            env={**os.environ, "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
+            env={**os.environ, "EDGEWEAVE_LANG": "en", "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
         out = []
         url = None
         while url is None:
@@ -540,8 +540,8 @@ class WeaveUiProcessTests(unittest.TestCase):
                 raise AssertionError("weave ui 提早結束：%s" % "".join(out))
             t = raw.decode()
             out.append(t)
-            if t.startswith("工作台："):
-                url = t.split("：", 1)[1].strip()
+            if t.startswith("Workbench: "):
+                url = t.split(": ", 1)[1].strip()
         while not out[-1].startswith("Ctrl-C"):              # 警告行在網址之後、Ctrl-C 提示之前
             out.append((await asyncio.wait_for(p.stdout.readline(), 10)).decode())
         return p, url, out
@@ -591,11 +591,11 @@ class WeaveUiProcessTests(unittest.TestCase):
     def test_default_bind_is_loopback_and_non_loopback_warns(self):
         async def go():
             p, url, out = await self.start_ui("--empty", "--no-app", "--host", "0.0.0.0")
-            self.assertIn("沒有登入", "".join(out))
+            self.assertIn("there is no login", "".join(out))
             await self.stop_ui(p)
             p, url, out = await self.start_ui("--empty", "--no-app")
             self.assertTrue(url.startswith("http://127.0.0.1:"))
-            self.assertNotIn("沒有登入", "".join(out))
+            self.assertNotIn("there is no login", "".join(out))
             await self.stop_ui(p)
         asyncio.run(go())
 
@@ -610,7 +610,7 @@ class WeaveUiProcessTests(unittest.TestCase):
             env.clients.append(node.client)
             try:
                 p, url, out = await self.start_ui()
-                self.assertIn("已接上現有的 Hub", "".join(out))
+                self.assertIn("Attached to the Hub that is already running", "".join(out))
                 port = int(url.rstrip("/").rsplit(":", 1)[1])
                 st, s = await Http(port).gj("/api/state")
                 self.assertEqual(s["hub"]["mode"], "attached")

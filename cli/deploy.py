@@ -250,7 +250,7 @@ def lines_deployment(d, now):
 def lines_schedule(v):
     """一個螢幕排程的白話現況。"""
     now = v["now"]
-    out = [T("cli.sched.head", key=v["key"], time=now["time"], start=v["slots"][now["slot"]]["start"], end=v["slots"][now["slot"]]["end"])]
+    out = [T("cli.sched.head", screen=v["key"], time=now["time"], start=v["slots"][now["slot"]]["start"], end=v["slots"][now["slot"]]["end"])]
     for sl in v["slots"]:
         out.append("  %s-%s  %s%s" % (sl["start"], sl["end"], T("cli.sched.frozen_name") if sl.get("freeze") else " → ".join(sl["pages"]),
                                      T("cli.sched.now_mark") if sl["current"] else ""))

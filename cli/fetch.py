@@ -14,6 +14,8 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from cli.lang import T
+
 MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 3
 TIMEOUT = 15
@@ -200,9 +202,9 @@ def download(url, resolve=None):
 
 
 def add_parser(sub):
-    p = sub.add_parser("fetch", help="把網路上的圖片（svg/png/jpg/webp，≤2MB）抓進 <app>/assets/，並在 SOURCES.md 記來源")
-    p.add_argument("url", help="http/https 圖片網址")
-    p.add_argument("-o", "--out", required=True, metavar="<app>/assets/檔名", help="存放位置")
+    p = sub.add_parser("fetch", help=T("cli.fetch.help"))
+    p.add_argument("url", help=T("cli.fetch.url"))
+    p.add_argument("-o", "--out", required=True, metavar=T("cli.fetch.meta_out"), help=T("cli.fetch.out"))
     return p
 
 
@@ -213,7 +215,7 @@ def run(a):
         data = download(a.url)
         path = save_image(data, a.out, a.url)
     except FetchError as e:
-        print("抓取失敗：%s" % e, file=sys.stderr)
+        print(T("cli.fetch.failed", err=e), file=sys.stderr)
         return 1
-    print("已存 %s（%d 位元組），來源 %s" % (path, len(data), a.url))
+    print(T("cli.fetch.saved", path=path, n=len(data), url=a.url))
     return 0

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import plugins
 from cli import hubfile
+from cli.lang import T
 from cli.report import Report, die
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,25 +25,25 @@ WORK = Path(os.environ.get("EW_VIBE_ROOT") or plugins.workspace_dir())       # �
 
 
 def add_parser(sub, common):
-    p = sub.add_parser("vibe", help="給工作台裡的 vibe agent 用：check（驗證）、designs（交設計稿）、choice、needs、title")
+    p = sub.add_parser("vibe", help=T("cli.vibe.h00"))
     vs = p.add_subparsers(dest="vibe_cmd", required=True)
     vs.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(vs, *a, parents=[common], **k)
-    c = vs.add_parser("check", help="重跑小專案、從每個螢幕讀回畫面、判斷成不成功（結束碼 0＝通過）")
-    c.add_argument("--app", default=None, help="小專案名稱（工作台裡預設用環境變數 WEAVE_VIBE_APP）")
-    c.add_argument("--no-restart", action="store_true", help="不重新啟動，只看現在的狀態")
+    c = vs.add_parser("check", help=T("cli.vibe.h01"))
+    c.add_argument("--app", default=None, help=T("cli.vibe.h02"))
+    c.add_argument("--no-restart", action="store_true", help=T("cli.vibe.h03"))
     c.add_argument("--timeout", type=float, default=10.0)
-    d = vs.add_parser("designs", help="交出設計稿，等使用者選：--option 標題 說明 圖檔（多張圖用逗號隔開）")
-    d.add_argument("--option", nargs=3, action="append", required=True, metavar=("標題", "說明", "圖檔"))
-    d.add_argument("--question", default="選一個設計，或直接說想怎麼改")
-    ch = vs.add_parser("choice", help="給使用者可以直接點的選項")
+    d = vs.add_parser("designs", help=T("cli.vibe.h04"))
+    d.add_argument("--option", nargs=3, action="append", required=True, metavar=(T("cli.vibe.h05"), T("cli.vibe.h06"), T("cli.vibe.h07")))
+    d.add_argument("--question", default="選一個設計，或直接說想怎麼改")      # a stored default shown in the chat (not help text): left as is
+    ch = vs.add_parser("choice", help=T("cli.vibe.h09"))
     ch.add_argument("question")
-    ch.add_argument("--option", action="append", required=True, metavar="選項")
-    n = vs.add_parser("needs", help="平台還不支援這個需求（寫成待辦）")
-    n.add_argument("what", help="平台要先支援什麼，一句話")
-    n.add_argument("--why", default="", help="為什麼現在做不到")
-    s = vs.add_parser("status", help="看這個小專案的處理狀態（第幾輪、排隊、上一輪結果；和工作台看到的是同一份）")
-    s.add_argument("--app", default=None, help="小專案名稱（工作台裡預設用環境變數 WEAVE_VIBE_APP）")
-    t = vs.add_parser("title", help="這個小專案的顯示名稱")
+    ch.add_argument("--option", action="append", required=True, metavar=T("cli.vibe.h10"))
+    n = vs.add_parser("needs", help=T("cli.vibe.h11"))
+    n.add_argument("what", help=T("cli.vibe.h12"))
+    n.add_argument("--why", default="", help=T("cli.vibe.h13"))
+    s = vs.add_parser("status", help=T("cli.vibe.h14"))
+    s.add_argument("--app", default=None, help=T("cli.vibe.h02"))
+    t = vs.add_parser("title", help=T("cli.vibe.h16"))
     t.add_argument("name")
     return p
 
