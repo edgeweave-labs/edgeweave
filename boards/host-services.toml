@@ -1,0 +1,32 @@
+# A service node on the machine that runs the Hub: not a physical board, but it declares its capabilities like one,
+# so it lives next to the boards. A starting point for your own service node (a plugin ships its own, see docs/plugins.md).
+id   = "host-services"
+name = "Host service node"
+chip = "host"
+flash_mb = 0
+psram_mb = 0
+source = "Host machine (this project, sim/): raster.text renders with Pillow and a system CJK font (the capability is not declared when no font is found); host.actions reads the host config ~/.config/edgeweave/host-actions.toml (EDGEWEAVE_HOST_ACTIONS_CONFIG overrides; sim/hostactions.py), no config means no actions; host.status reads /proc and /sys/class/hwmon (sim/hoststatus.py); photo.library reads the photo folder ~/Pictures/edgeweave-frame/ (EDGEWEAVE_PHOTOS_DIR overrides; sim/photos.py) and answers no_photos when it is empty; ha.entity and ha.control talk to Home Assistant (sim/ha.py; credentials ~/.config/edgeweave/ha.env, settings ~/.config/edgeweave/ha.toml)"
+
+[[capability]]
+id   = "text"
+kind = "raster.text"
+
+[[capability]]
+id   = "actions"
+kind = "host.actions"    # sim/hostactions.py: action catalogue defined by a config file, fixed argv without a shell, cached state; example in config/host-actions.example.toml
+
+[[capability]]
+id   = "hoststatus"
+kind = "host.status"     # sim/hoststatus.py: reads /proc and hwmon, omits what it cannot read; the Hub uptime comes from `systemctl --user show`
+
+[[capability]]
+id   = "photos"
+kind = "photo.library"   # sim/photos.py: photos in a folder, random without repeats, converted to image elements for the screen's size, palette and measured colours (rules in cli/imageconv.py)
+
+[[capability]]
+id   = "ha"
+kind = "ha.entity"       # read-only (get / subscribe, permission read). sim/ha.py (REST / WebSocket) and sim/haexport.py (node readings and key presses to HA): settings ~/.config/edgeweave/ha.toml (example config/ha.example.toml), credentials ~/.config/edgeweave/ha.env; without credentials get / subscribe answer not_configured
+
+[[capability]]
+id   = "hactl"
+kind = "ha.control"      # call (permission control): only entities on the [call] allow list of ha.toml; separate from ha.entity so a dashboard can still read when control is blocked

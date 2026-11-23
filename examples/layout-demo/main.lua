@@ -27,7 +27,7 @@ DATA.photo_sidebar = function(spec)
     lines = { "室內　26.4°C", "濕度　58%" } })
 end
 
--- 半照片＋資訊（E1002 白天相框／晚上 dashboard 共用）：資料形狀同 home-panel（卡片）和 status board（hero_list）
+-- 半照片＋資訊（E1002 白天相框／晚上 dashboard 共用）：資料形狀同儀表板類 app 的卡片（cards）和 hero_list
 local HOME_CARDS = {
   { title = "室溫", value = "26.4", unit = "°C", level = "ok", word = "舒適" },
   { title = "濕度", value = "78", unit = "%", level = "warn", word = "偏高" },
@@ -57,7 +57,7 @@ end
 
 DATA.photo_hero = function(spec)
   return weave.layout.photo_hero(spec, { render = render, image = photo_for(spec, "hero"),
-    title = "host 現況",
+    title = "主機現況",
     hero = { title = "今天待辦", value = "3", unit = "件", level = "warn", lines = { "完成 2 件　延後 0 件" } },
     rows = {
       { label = "進行中", state = "2 件", level = "ok" },
@@ -103,10 +103,10 @@ DATA.photo_list2_lowbat = function(spec)       -- 電量低於 20% 才多出一�
     date = "11月23日", weekday = "星期一", rows = rows })
 end
 
--- host 摘要（慢刷版）：只放需要行動的計數與累積計數；
+-- 主機摘要（慢刷版）：只放需要行動的計數與累積計數
 DATA.photo_hero2 = function(spec)
   return weave.layout.photo_hero(spec, { render = render, image = photo_for(spec, "hero"),
-    title = "host 現況",
+    title = "主機現況",
     hero = { title = "今天待辦", value = "3", unit = "件", level = "warn" },
     rows = {
       { label = "今天完成", state = "12 件", level = "ok" },
@@ -139,7 +139,7 @@ DATA.card_grid = function(spec)
     { title = "空氣品質", value = "12", unit = "μg/m³", level = "ok" },
     { title = "燈", value = "3", unit = "盞亮著", level = "ok" },
     { title = "電量", value = "18", unit = "%", level = "bad", word = "偏低" },
-    { title = "host 負載", value = "41", unit = "%", level = "ok" },
+    { title = "主機負載", value = "41", unit = "%", level = "ok" },
   } })
 end
 
@@ -150,7 +150,7 @@ DATA.hero_list = function(spec)
     rows = {
       { label = "客廳燈", state = "開著", level = "ok" }, { label = "冷氣", state = "26°C 運轉", level = "ok" },
       { label = "空氣清淨機", state = "自動", level = "ok" }, { label = "洗衣機", state = "關閉" },
-      { label = "備份進度", state = "7／12", level = "warn" }, { label = "大門", state = "未上鎖", level = "bad" },
+      { label = "排程進度", state = "7／12", level = "warn" }, { label = "大門", state = "未上鎖", level = "bad" },
     } })
 end
 
