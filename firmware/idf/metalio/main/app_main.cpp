@@ -41,6 +41,7 @@
 #include "edgeweave_config.h" /* Wi-Fi、Hub 位址、節點名稱與金鑰：bin/weave device build 產生，不在 repo 裡 */
 #include "ew_compat.h"
 #include "fbstore.h"
+#include "rt_selftest.h" /* 裝置端 Lua runtime 的開機自我測試（EW_RT_SELFTEST） */
 
 extern "C" {
 #include "node_core.h"
@@ -441,6 +442,7 @@ extern "C" void app_main(void) {
 #if CONFIG_METALIO_BOOT_TESTCARD
   draw_testcard();
 #endif
+  rt_selftest_run();  // 裝置端 Lua runtime 自我測試：只記 log，不影響開機
 #if CONFIG_EW_M0_BENCH
   {
     m0_bench_env env = {g_fb, &g_board.scene, nullptr, m0_present};

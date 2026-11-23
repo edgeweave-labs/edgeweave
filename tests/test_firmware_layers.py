@@ -332,3 +332,25 @@ class OtaSafety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RuntimeSplit(unittest.TestCase):
+    """weave_rt 拆成可攜核心＋平台（SPEC-METALIO §4、wave2 T1）。"""
+
+    def test_runtime_core_has_no_platform_code(self):
+        c = code(ROOT / "runtime" / "rt_core.c") + code(ROOT / "runtime" / "rt_core.h")
+        for pat in (r"#\s*include\s*<(?:stdio|poll|unistd|time)\.h>", r"#\s*include\s*<sys/", r"\besp_\w+", r"\bfreertos\b",
+                    r"\bFreeRTOS\b", r"\brealpath\b", r"\bfopen\b", r"\bheap_caps_\w+", r"\bmolt\b"):
+            self.assertIsNone(re.search(pat, c), "runtime/rt_core.{c,h} 不能出現 %s" % pat)
+
+    def test_board_layer_does_not_know_lua(self):
+        bad = []
+        for b in BOARDS:
+            for p in sources(IDF / b / "components"):
+                for m in re.finditer(r"\b(?:lua_\w+|luaL_\w+|rt_\w+|ew_runtime\w*)\b", code(p)):
+                    bad.append("%s: %s" % (p.relative_to(ROOT), m.group(0)))
+        self.assertEqual(bad, [], "板子層不認識 Lua 與 runtime")
+
+    def test_node_core_does_not_know_lua(self):
+        for p in sources(ROOT / "firmware" / "node_core"):
+            self.assertIsNone(re.search(r"\b(?:lua_\w+|luaL_\w+|rt_new|rt_deliver|ew_runtime\w*)\b", code(p)), p.name)
