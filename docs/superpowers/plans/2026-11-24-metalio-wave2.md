@@ -59,7 +59,7 @@
 - **每一版都要能以韌體 OTA 交付。每個任務都要留下一個能 OTA、能用的韌體，中途不能壞。**
 
 **沿用第一波**
-- 所有說明、註解、commit 訊息用繁體中文；commit 身分 `edgeweave-labs <319481507+edgeweave-labs@users.noreply.github.com>`，不加 Claude 署名，不 push，不合併進 main（主控者驗收後合併）。
+- 所有說明、註解、commit 訊息用繁體中文；commit 身分用 repo 設定（noreply 信箱），不加 Claude 署名，不 push，不合併進 main（主控者驗收後合併）。
 - 寫手不跑 `weave device flash`、`esptool`、`weave device ota publish`，不開序列埠。做到 `make test` 全過＋`bin/weave device build metalio --test-values` 建得起來就停，回報主控者（映像大小、內部 RAM 預估、還沒在真機驗的事）。
 - 測試用 `/usr/bin/python3 -m unittest`，沒有 pytest；暫存放 `/var/tmp` 並自己清掉。驗收指令不要寫 `python -I`。
 - 板子事實只來自 [CZ]（`CloudZao/Metalio-E-INK4@d12f481`）與 [DEV]；引用 [CZ] 時寫檔名與行號。不從第三方 fork 推論。
@@ -374,7 +374,7 @@
 - `ui.widget`（契約新種類）：方法 `publish(size, scene)`（size：`small`＝半寬、`wide`＝整排；scene 是以小工具左上角為原點的場景片段，系統驗證並限制在格子裡）、`clear()`、`list()`（回 `[{app, size, at, scene}]`，首頁用）。App 在 `app.toml` 宣告 `[widget] sizes = ["small"]`，`needs` 裡照常宣告 `kind = "ui.widget"`；沒有新的 weave API。App 沒在跑時首頁照樣畫最後一張並標時間（SPEC §11-10）；遠端 app 的快照在 Hub 斷線時標灰。
 - 首頁（Main）：狀態列（時間、鈴鐺數、電量）、日期、小工具兩欄（小格兩欄、整排一欄）、最下面「全部 App ›」；右鍵（或音量＋）到「全部 App」；長按空白處進編輯首頁。只重刷有變的格子（node_core 的局部刷新決策本來就只刷改變的外框）。
 - 全部 App（AppList）：內建、SD（M3 之前沒有）、遠端三種標記；點開＝`sys.apps.launch`；長按一個 App → 它的設定頁（T9 之前顯示「還沒有設定」）。
-- 待機頁（Standby）：大數字時鐘（96 px）、日期、下一個行程與待辦（**骨架**：沒有 PIM 提供者時那兩格不出現）、host 狀態（沒有提供者時不出現）、電量、「點一下畫面回到使用狀態」；不另做版面，沿用首頁小工具的快照（字放大）。
+- 待機頁（Standby）：大數字時鐘（96 px）、日期、下一個行程與待辦（**骨架**：沒有 PIM 提供者時那兩格不出現）、主機狀態（沒有提供者時不出現）、電量、「點一下畫面回到使用狀態」；不另做版面，沿用首頁小工具的快照（字放大）。
 - **骨架**（介面完整、內容最少）：
   - 通知中心（`sys.notify` 的 `list`、`count`；`post` 只給系統用，這一波只有系統自己發「有新版」一種；
   - 編輯首頁（只做上移、下移、拿掉、恢復預設；「還可以加的」清單列出宣告了 `[widget]` 但沒放上首頁的 app）。
@@ -405,17 +405,17 @@
 
 **Interfaces:**
 - 系統設定（每項只有幾個大選項，SPEC §11-5、設計稿 Settings）：
-  - 網路：顯示 Wi-Fi／4G／借網路狀態（**唯讀骨架**；新網路密碼由 host 或手機傳過來那條路屬於之後）。
+  - 網路：顯示 Wi-Fi／4G／借網路狀態（**唯讀骨架**；新網路密碼由主機或手機傳過來那條路屬於之後）。
   - 按鍵：音量鍵＝翻頁／調音量；側上鍵＝重新整理／打開通知（「按住說話」不列，麥克風還沒做）。
   - 顯示：殘影清除 少／平衡／多（對應 `partial_max` 8／4／2）。
   - 省電：待機時間 1／3／10 分鐘（「自動」那一檔是功耗自動優化那一波）。
   - 通知：「要我決定的」震動／不震（**骨架**：存值，來源之後接）。
   - App：列出 App（內建／遠端）、點進去＝App 設定頁；「換回上一版」「移除」是 M3 的事，這一波不出現。
-  - 系統與更新：版本、slot、是否待確認、Hub 連線、最近 24 小時重開機次數（節點自己的 boot 計數）；「更新由 host 推送」說明文字。
+  - 系統與更新：版本、slot、是否待確認、Hub 連線、最近 24 小時重開機次數（節點自己的 boot 計數）；「更新由 Hub 推送」說明文字。
 - App 設定頁（AppSettings）：系統依 `app.toml` 的宣告畫，值經 `weave.settings` 讀（`init` 帶入），改了發 `settings` 事件；最下面列出權限（連網路、發通知、控制其他裝置，**唯讀**，四類「自動／先問我」由 Hub 管）。兩個入口（App 標題列齒輪、設定 › App）到同一頁。「放在首頁：不放／小格／整排」也在這頁（寫進 T8 的首頁排列）。
 - **主控者決定**：
   - 系統設定與 App 設定的值都存 NVS（M3 之後 App 設定跟著 App 存 SD／sys）——一行理由：值很小；NVS 有斷電保護。
-  - 舊的 `key = value` 設定保留原意、不顯示在設定頁——一行理由：現有 app（status board 等）一行不改照跑。
+  - 舊的 `key = value` 設定保留原意、不顯示在設定頁——一行理由：現有 app（既有的狀態看板 app 等）一行不改照跑。
 
 - [ ] **Step 1: 寫失敗的測試**：`test_decl_parse_kinds_and_defaults`；`test_plain_settings_still_load`（現有 `apps/*/app.toml` 全部照舊載入、值不變）；`test_weave_set_validates_choice_and_range`；`test_settings_page_drawn_from_declaration`（PNG 回歸）；`test_changing_setting_sends_event_to_running_app`；`test_volume_key_setting_changes_routing`；`test_standby_minutes_setting_reaches_power_policy`；`test_afterimage_setting_maps_to_partial_max`；`test_permissions_are_read_only`。
 - [ ] **Step 2–6**：確認失敗 → 實作 → 確認通過 → mock PNG（Settings、SetKeys、SetNetwork、SetApps、AppSettings）→ `make test`、建置。
