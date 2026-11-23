@@ -54,7 +54,7 @@ build/gen/weave_contract.h: contract/capabilities.toml contract/gen.py contract/
 # ---- app 執行器：Lua 5.4（vendored）＋ weave 模組
 LUA_SRCS = $(wildcard deps/lua/src/*.c)
 LUA_OBJS = $(patsubst deps/lua/src/%.c,build/lua/%.o,$(LUA_SRCS))
-RT_LUA = runtime/lua/weave.lua runtime/lua/layout.lua runtime/lua/layout_panels.lua runtime/lua/layout_photo_half.lua
+RT_LUA = runtime/lua/weave.lua runtime/lua/layout.lua runtime/lua/layout_panels.lua runtime/lua/layout_photo_half.lua runtime/lua/forecast.lua
 
 build/lua/%.o: deps/lua/src/%.c
 	@mkdir -p build/lua
