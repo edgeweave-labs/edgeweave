@@ -8,7 +8,7 @@ from pathlib import Path
 from contract import cbor
 from tests.support_sys import SysHost
 
-HOME_FIRST_TILE = (60, 235)     # 首頁第一個方塊（「關於本機」，order 最小）：沒有說明框時在 y 120..240、有說明框時往下移到 y 186 左右
+TILE0 = (89, 160)               # 全部 App 的第一個方塊（「通知」，order 最小）；首頁按右鍵進全部 App（T8：首頁是小工具，App 清單在下一頁）
 SCENE = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
 
 
@@ -29,8 +29,9 @@ class AppLifecycle(unittest.TestCase):
     def test_tap_on_tile_launches_the_app(self):
         with SysHost() as h:
             h.cmd("start")
-            h.touch(*HOME_FIRST_TILE)
-            self.assertEqual(h.info()["fg_id"], "about")
+            h.key("right")
+            h.touch(*TILE0)
+            self.assertEqual(h.info()["fg_id"], "notify")
 
     def test_home_key_returns_to_home(self):
         with SysHost() as h:
@@ -143,8 +144,9 @@ class Limits(unittest.TestCase):
             self.assertEqual(inf["fg_id"], "home")
             self.assertEqual(inf["notice"], "")
             self.assertEqual(inf["failures"], 0)
-            h.touch(*HOME_FIRST_TILE)                            # 系統之後還活著
-            self.assertEqual(h.info()["fg_id"], "about")
+            h.key("right")
+            h.touch(*TILE0)                            # 系統之後還活著
+            self.assertEqual(h.info()["fg_id"], "notify")
 
     def test_instr_limit_stops_app_and_shows_error_line(self):
         with SysHost() as h:
@@ -159,8 +161,9 @@ class Limits(unittest.TestCase):
             self.assertIn("指令", inf["notice"])
             self.assertEqual(inf["failures"], 1)
             self.assertTrue(h.log_has("app t_loop stopped"))
-            h.touch(*HOME_FIRST_TILE)
-            self.assertEqual(h.info()["fg_id"], "about")
+            h.key("right")
+            h.touch(*TILE0)
+            self.assertEqual(h.info()["fg_id"], "notify")
 
     def test_pcall_cannot_swallow_the_instruction_limit(self):
         with SysHost() as h:
@@ -181,8 +184,9 @@ class Limits(unittest.TestCase):
             self.assertEqual(inf["fg_id"], "home")
             self.assertIn("『記憶體炸彈』停下來了", inf["notice"])
             self.assertIn("記憶體", inf["notice"])
-            h.touch(*HOME_FIRST_TILE)
-            self.assertEqual(h.info()["fg_id"], "about")
+            h.key("right")
+            h.touch(*TILE0)
+            self.assertEqual(h.info()["fg_id"], "notify")
 
     def test_home_key_clears_the_error_line(self):
         with SysHost() as h:
@@ -213,7 +217,7 @@ class Keys(unittest.TestCase):
             for code in ("down", "long", "up"):
                 h.key("left", code)
             self.assertFalse([x for x in h.logs if " key " in x])
-            self.assertEqual(h.info()["fg_id"], "t_keys")          # 長按是通知中心，不是回首頁
+            self.assertEqual(h.info()["fg_id"], "notify")          # 長按是通知中心（T8），不是回首頁；app 看不到這顆鍵
 
     def test_right_long_auto_repeats_every_second_until_release(self):
         with SysHost() as h:

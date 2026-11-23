@@ -23,7 +23,7 @@ from tests.support import ROOT, build
 from tests.support_async import HubEnv, asynctest
 from tests.support_sys import SysHost
 
-REFS = ROOT / "docs" / "metalio-ui" / "v0.2.5"
+REFS = ROOT / "docs" / "metalio-ui" / "v0.2.6"
 PALETTE = ["white", "black"]
 SYSAPPS = ROOT / "firmware" / "sysapps"
 
@@ -45,32 +45,51 @@ def same_as_ref(case, im, name):
 
 
 class Screens(unittest.TestCase):
-    def test_home_matches_reference(self):
-        with SysHost(shots=True) as h:
-            h.cmd("start")
-            same_as_ref(self, shot(h, "home"), "home")
+    """首頁、全部 App、待機頁、通知、編輯首頁的畫面回歸在 tests/test_sys_home.py（docs/metalio-ui/v0.2.6/）；這裡留關於本機。"""
 
     def test_about_matches_reference(self):
         with SysHost(shots=True) as h:
             h.cmd("start")
-            h.touch(60, 150)
+            h.cmd("launch about")
             self.assertEqual(h.info()["fg_id"], "about")
             same_as_ref(self, shot(h, "about"), "about")
 
-    def test_home_has_only_the_system_apps(self):
+    def test_about_rows_do_not_touch_the_dividers(self):
+        """28 px 的值和下面那條線之間要留空（舊版 70 點的列高會壓到線）：每條線上方 8 點內不能有黑點（線本身除外）。"""
         with SysHost(shots=True) as h:
             h.cmd("start")
-            h.touch(60, 150)
-            self.assertEqual(h.info()["fg_id"], "about")          # 清單第一個是關於本機；沒有任何測試 app
+            h.cmd("launch about")
+            im = shot(h, "about").convert("L")
+            W, H = im.size
+            px = im.load()
+            lines = [y for y in range(60, H) if sum(1 for x in range(20, 460) if px[x, y] < 128) > 400]
+            lines = [y for i, y in enumerate(lines) if i == 0 or y - lines[i - 1] > 3]
+            self.assertGreaterEqual(len(lines), 8)
+            for y in lines[1:]:
+                gap = [sum(1 for x in range(20, 460) if px[x, yy] < 128) for yy in range(y - 8, y)]
+                self.assertEqual(sum(gap), 0, "第 %d 列的字壓到分隔線" % y)
+
+    def test_home_lists_only_the_system_apps_in_the_app_list(self):
+        with SysHost(shots=True) as h:
+            h.cmd("start")
+            h.key("right")
+            self.assertEqual(h.info()["fg_id"], "applist")
+            h.touch(89, 160)
+            self.assertEqual(h.info()["fg_id"], "notify")          # 第一個是通知（order 80）；沒有任何測試 app
             h.key("left")
-            h.touch(240, 150)                                      # 第二格沒有東西：點了不會開任何 app
-            self.assertEqual(h.info()["fg_id"], "home")
+            h.key("right")
+            h.touch(239, 160)                                      # 第二個：關於本機
+            self.assertEqual(h.info()["fg_id"], "about")
+            h.key("left")
+            h.key("right")
+            h.touch(389, 160)                                      # 第三格沒有東西：點了不會開任何 app
+            self.assertEqual(h.info()["fg_id"], "applist")
 
     def test_about_works_offline_and_says_so(self):
         """Hub 沒連上時關於本機照常顯示（連線那一欄寫離線）；連上之後下一次重畫換成已連上。"""
         with SysHost(shots=True) as h:
             h.cmd("start")
-            h.touch(60, 150)
+            h.cmd("launch about")
             offline = h.info()["fb_sha"]
             h.cmd("hub up")
             h.step(31000)                                          # 每 30 秒重畫一次
@@ -105,6 +124,8 @@ class SameAppOnTheHub(unittest.TestCase):
                  {"id": "apps", "kind": "sys.apps", "data": {}, "methods": ["list", "launch", "stop"], "spec": {}},
                  {"id": "status", "kind": "sys.status", "data": {}, "methods": ["get"], "spec": {}},
                  {"id": "clock", "kind": "sys.clock", "data": {}, "methods": ["now"], "spec": {}},
+                 {"id": "widget", "kind": "ui.widget", "data": {}, "methods": ["publish", "clear", "list", "get", "place", "reset"], "spec": {}},
+                 {"id": "notify", "kind": "sys.notify", "data": {}, "methods": ["list", "count", "mark_read", "post"], "spec": {}},
                  {"id": "fw", "kind": "sys.firmware", "data": {"progress": 0x120}, "methods": ["status"], "spec": {}}]
         client = await env.client("fakedev", decls)
 
@@ -124,6 +145,12 @@ class SameAppOnTheHub(unittest.TestCase):
                         "reset": "software", "uptime_s": 3700, "heap_free_kb": 200}
             if req["cap"] == "clock":
                 return {"epoch": 1795500300, "tz_offset_min": 480, "y": 2026, "mo": 11, "d": 24, "h": 14, "mi": 5, "s": 0, "wday": 2, "source": "rtc"}
+            if req["cap"] == "widget":
+                if req["method"] == "list":
+                    return {"widgets": [], "has_layout": False}
+                return {"ok": True}
+            if req["cap"] == "notify":
+                return {"unread": 0, "items": []}
             if req["cap"] == "fw":
                 return {"version": "v9", "slot": "ota_0", "pending": False, "image": "x", "rejected": False}
             return {"ok": False, "error": "unexpected"}
@@ -165,7 +192,7 @@ class SameAppOnTheHub(unittest.TestCase):
             await self.wait_scene(calls)
         finally:
             await host.stop()
-        self.assertIn(("apps", "list"), calls)
+        self.assertIn(("widget", "list"), calls)
         self.assertEqual(env.trace.find("app_error"), [])
 
     def test_sysapps_only_require_weave_and_their_own_modules(self):

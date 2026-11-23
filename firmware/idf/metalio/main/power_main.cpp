@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "metalio_logic.h"
 #include "power_policy.h"
+#include "system_main.h"   // 進／出待機頁、待機頁的時鐘（T8）
 #include "sdkconfig.h"
 #include "weave_contract.h"
 
@@ -149,8 +150,15 @@ void do_light_sleep(uint32_t timer_s) {
     return;
   }
   ESP_LOGI(kTag, "woke by %s", wake_name(by));
+  if (by == 0) {
+    system_timer_wake();   // 計時器醒來：待機頁重畫時鐘（每 10 分鐘一次）
+  }
   if (by != 0) {
     S.in_standby = false;   // 人叫醒的：離開待機（輸入活動已經由板子層記下）
+    // 待機頁：系統層自己看到那一下觸控或按鍵就離開並吃掉它；這裡等 300 ms 才補一次「離開」，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
+    // 先等是為了順序：太早叫會比那一下接觸先到，接觸就漏給 app。系統層已經離開時這一次什麼都不做。
+    vTaskDelay(pdMS_TO_TICKS(300));
+    system_standby(0);
     ESP_LOGI(kTag, "standby exit (woken by %s)", wake_name(by));
   }
 }
@@ -169,6 +177,7 @@ void power_task(void *) {
       } else if (code == ML_KEY_EV_CLICK) {
         if (S.power_down_in_standby) {
           S.power_down_in_standby = false;   // 待機中按下的那一次：只是叫醒（下面的「有新輸入就離開待機」處理掉），不算「進待機」
+          system_standby(0);                 // 電源鍵不經系統層的輸入路徑（只給電源政策），待機頁要靠這裡叫它回到原來那一頁
         } else {
           click = true;
         }
@@ -207,6 +216,7 @@ void power_task(void *) {
     if (d.action == EW_POWER_ENTER_STANDBY) {
       S.in_standby = true;
       S.standby_enter_ms = now;
+      system_standby(1);   // 畫面換成待機頁（時鐘、日期、小工具快照）
       ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
 #if CONFIG_METALIO_LIGHT_SLEEP

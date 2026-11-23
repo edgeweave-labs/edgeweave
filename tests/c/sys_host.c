@@ -436,9 +436,8 @@ int main(int argc, char **argv)
             const char *hex;
             int rc;
             if (sscanf(line + 4, "%63s", method) == 1 && (hex = strchr(line + 4, ' ')) != NULL) {
-                hex = strchr(hex + 1, ' ');
-                hl = hex != NULL ? strlen(hex + 1) : 0;
-                for (size_t q = 0; hex != NULL && q + 1 < hl && n < sizeof(args); q += 2) { args[n++] = (uint8_t)(hexv(hex[1 + q]) * 16 + hexv(hex[2 + q])); }
+                hl = strlen(hex + 1);
+                for (size_t q = 0; q + 1 < hl && n < sizeof(args); q += 2) { args[n++] = (uint8_t)(hexv(hex[1 + q]) * 16 + hexv(hex[2 + q])); }
                 rc = ew_system_ext_call(SYS, "ui.widget", method, args, n, res, sizeof(res), &rn);
                 printf("{\"event\":\"ext\",\"rc\":%d,\"result\":\"", rc);
                 for (size_t q = 0; rc == 0 && q < rn; ++q) { printf("%02x", res[q]); }

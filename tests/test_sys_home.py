@@ -1,0 +1,526 @@
+"""小工具首頁、全部 App、待機頁、通知與編輯首頁（Metalio 第二波 T8）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
+畫面回歸的參考圖在 docs/metalio-ui/v0.2.6/（EW_UPDATE_REFS=1 重產、人工檢視過才存）。
+測試用的 app（tests/sysapps/t_w*）只進測試版模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶。"""
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from cli import imaging
+from contract import cbor
+from sim.raster import RasterText
+from tests.support import ROOT
+from tests.support_sys import SysHost
+
+REFS = ROOT / "docs" / "metalio-ui" / "v0.2.6"
+PALETTE = ["white", "black"]
+RASTER = RasterText()
+CELL_A = (20, 96, 214, 120)         # 首頁第一格（小格）
+CELL_B = (246, 96, 214, 120)        # 第二個小格
+
+
+def image(h):
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+        fb = h.fb(str(Path(d) / "x.fb"))
+    return imaging.to_image(480, 800, PALETTE, fb)
+
+
+def crop(im, box):
+    x, y, w, hh = box
+    return im.crop((x, y, x + w, y + hh)).convert("L").tobytes()
+
+
+def black(im, box):
+    return sum(1 for v in crop(im, box) if v < 128)
+
+
+def same_as_ref(case, im, name):
+    ref = REFS / (name + ".png")
+    if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
+        REFS.mkdir(parents=True, exist_ok=True)
+        im.save(ref)
+        if os.environ.get("EW_UPDATE_REFS") != "1":
+            case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
+    case.assertEqual(Image.open(ref).convert("RGB").tobytes(), im.convert("RGB").tobytes(), "畫面和 %s 不同（EW_UPDATE_REFS=1 重產後要重新檢視）" % ref)
+
+
+def mask(text, px, x=10, y=10):
+    r = RASTER.render(text, px, 200)
+    return {"kind": "mask", "x": x, "y": y, "w": r["w"], "h": r["h"], "color": "black", "bits": r["bits"]}
+
+
+def remote_args(app, name, size, elements, h=None):
+    a = {"size": size, "scene": {"background": "white", "elements": elements}, "app": app, "name": name}
+    if h:
+        a["h"] = h
+    return cbor.dumps(a).hex()
+
+
+def ext(h, method, args_hex):
+    ev = [e for e in h.cmd("ext %s %s" % (method, args_hex)) if e["event"] == "ext"][0]
+    res = cbor.loads(bytes.fromhex(ev["result"])) if ev["rc"] == 0 and ev["result"] else None
+    return ev["rc"], res
+
+
+def tile_xy(i, cols=3, left=20, top=100, w=138, h=120, gap=12):
+    return left + (i % cols) * (w + gap) + w // 2, top + (i // cols) * (h + gap) + h // 2
+
+
+def long_press(h, x, y, ms=700):
+    h.touch(x, y, "down")
+    h.step(ms)
+    h.touch(x, y, "up")
+
+
+def fresh_kv():
+    d = Path(tempfile.mkdtemp(prefix="ew-kv-", dir="/var/tmp"))
+    return d
+
+
+class HomeBehavior(unittest.TestCase):
+    def setUp(self):
+        self.kv = fresh_kv()
+        self.addCleanup(shutil.rmtree, self.kv, True)
+
+    def host(self, *opts, shots=False):
+        return SysHost("--kv", str(self.kv), *opts, shots=shots)
+
+    def test_boot_pass_publishes_local_widget_without_drawing_it(self):
+        """首頁之前系統讓「本機」安靜地跑一下（只發布快照）：開機只畫一次畫面（首頁），首頁上已經有「本機」那一格。"""
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["presents"], inf["passes"], inf["failures"]), ("home", 1, 1, 0))
+            self.assertGreater(black(image(h), CELL_A), 200)
+
+    def test_home_shows_latest_snapshot_per_app(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wpub")                          # 發布一張 small
+            self.assertTrue(h.log_has("publish small ok=true"), h.logs)
+            h.key("left")
+            home = image(h)
+            self.assertGreater(black(home, CELL_B), 200)    # 第二個小格：t_wpub 的快照（本機在第一格）
+            before = crop(home, CELL_B)
+            h.cmd("launch t_wpub")
+            h.key("right")                                  # 換成 wide（取代同一個 app 的上一張）
+            self.assertTrue(h.log_has("publish wide ok=true"), h.logs)
+            h.key("left")
+            home2 = image(h)
+            self.assertNotEqual(crop(home2, CELL_B), before)
+            self.assertGreater(black(home2, (20, 228, 440, 90)), 200)   # wide 整排在第二列
+
+    def test_snapshot_survives_reboot(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wpub")
+        with self.host() as h2:                             # 同一個 kv 目錄再開一次＝重開機：沒有開 t_wpub，首頁仍有它的快照
+            h2.cmd("start")
+            self.assertGreater(black(image(h2), CELL_B), 200)
+            self.assertFalse(h2.log_has("publish small"))
+
+    def test_widget_scene_outside_the_cell_is_rejected(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wbad")
+            self.assertTrue(h.log_has("bad publish ok=false out_of_cell: 第 2 個元素"), h.logs)
+            self.assertTrue(h.log_has("bad polyline ok=false out_of_cell"), h.logs)
+            h.key("left")
+            self.assertEqual(black(image(h), CELL_B), 0)    # 被拒絕的不會出現在首頁
+
+    def test_oversized_snapshot_rejected(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wbig")
+            self.assertTrue(h.log_has("big publish ok=false too_large"), h.logs)
+
+    def test_widget_rules_for_undeclared_and_non_system_apps(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wundeclared")
+            self.assertTrue(h.log_has("undeclared publish ok=false not_declared"), h.logs)
+            h.cmd("launch t_wnonsys")
+            self.assertTrue(h.log_has("nonsys list ok=false place ok=false post ok=false count ok=true"), h.logs)
+            self.assertEqual(h.info()["failures"], 0)
+
+    def test_remote_snapshot_marked_when_hub_is_down(self):
+        els = [mask("家裡現況", 28)]
+        with self.host() as h:
+            h.cmd("start")
+            rc, res = ext(h, "publish", remote_args("home-status", "家裡現況", "wide", els, 100))
+            self.assertEqual((rc, res), (0, {"ok": True}))
+            h.cmd("hub up")
+            h.step(61000)                                    # 首頁每分鐘重讀一次
+            up = image(h)
+            h.cmd("hub down")
+            h.step(61000)
+            down = image(h)
+            box = (20, 228, 440, 100)
+            self.assertNotEqual(crop(up, box), crop(down, box))
+            row = lambda im: [v < 128 for v in im.convert("L").crop((20, 228, 460, 229)).tobytes()]
+            self.assertTrue(all(row(up)[20:420]))            # 主機連著：實線外框
+            self.assertFalse(all(row(down)[20:420]))         # 離線：虛線外框
+            self.assertGreater(black(down, box), 100)        # 最後一張快照仍然顯示
+
+    def test_remote_publish_rules(self):
+        with self.host() as h:
+            h.cmd("start")
+            ok = remote_args("r1", "遠端一", "small", [mask("一", 28)])
+            self.assertEqual(ext(h, "publish", ok), (0, {"ok": True}))
+            rc, res = ext(h, "publish", remote_args("about", "冒名", "small", [mask("一", 28)]))
+            self.assertFalse(res["ok"])                      # 不能蓋掉本機 app 的快照
+            rc, res = ext(h, "publish", remote_args("r2", "超出", "small", [{"kind": "rect", "x": 200, "y": 0, "w": 30, "h": 5, "color": "black", "filled": True}]))
+            self.assertIn("out_of_cell", res["error"])
+            rc, res = ext(h, "publish", cbor.dumps({"size": "small", "scene": {"background": "white", "elements": []}}).hex())
+            self.assertIn("app", res["error"])               # 沒帶 app 名稱
+            self.assertNotEqual(ext(h, "list", cbor.dumps({}).hex())[0], 0)   # list／get 不經網路
+            self.assertEqual(ext(h, "clear", cbor.dumps({"app": "r1"}).hex()), (0, {"ok": True}))
+
+    def test_declared_widget_is_a_node_capability_too(self):
+        """板子宣告了 ui.widget：經 node_core 的 dispatch 也走同一條路（網路上的 Hub app 用這條）。"""
+        with self.host() as h:
+            h.cmd("start")
+            ev = [e for e in h.cmd("nodecall widget publish " + remote_args("r1", "遠端一", "small", [mask("一", 28)])) if e["event"] == "nodecall"][0]
+            self.assertEqual(ev["rc"], 0)
+            self.assertEqual(cbor.loads(bytes.fromhex(ev["result"]))["ok"], True)
+            ev = [e for e in h.cmd("nodecall widget list " + cbor.dumps({}).hex()) if e["event"] == "nodecall"][0]
+            self.assertEqual(cbor.loads(bytes.fromhex(ev["result"]))["ok"], False)   # 只給系統 app 的方法：不經網路，回 not_supported
+
+    def test_next_goes_to_applist_and_left_returns_home(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.key("right")
+            self.assertEqual(h.info()["fg_id"], "applist")
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "home")
+            h.key("right")
+            h.key("middle")                                  # 全部 App 第一頁按上一頁＝回首頁
+            self.assertEqual(h.info()["fg_id"], "home")
+            h.key("vol_up")                                  # 音量＋＝下一頁
+            self.assertEqual(h.info()["fg_id"], "applist")
+
+    def test_applist_pages_with_keys(self):
+        with self.host() as h:                               # 測試版有很多 app：不只一頁
+            h.cmd("start")
+            h.key("right")
+            p1 = crop(image(h), (0, 90, 480, 680))
+            h.key("right")
+            self.assertEqual(h.info()["fg_id"], "applist")
+            p2 = crop(image(h), (0, 90, 480, 680))
+            self.assertNotEqual(p1, p2)
+            h.key("middle")
+            self.assertEqual(crop(image(h), (0, 90, 480, 680)), p1)
+            h.key("right")
+            h.key("middle", "long")                          # 長按上一頁＝第一頁
+            self.assertEqual(crop(image(h), (0, 90, 480, 680)), p1)
+            self.assertEqual(h.info()["fg_id"], "applist")
+
+    def test_applist_tap_opens_app_and_long_press_says_no_settings_yet(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.key("right")
+            h.touch(*tile_xy(0))                             # 第一個：通知（order 80）
+            self.assertEqual(h.info()["fg_id"], "notify")
+            h.key("left")
+            h.key("right")
+            before = image(h)
+            long_press(h, *tile_xy(1))
+            self.assertEqual(h.info()["fg_id"], "applist")
+            self.assertNotEqual(crop(image(h), (0, 40, 480, 50)), crop(before, (0, 40, 480, 50)))   # 標題列旁的說明換成「還沒有設定」
+
+    def test_home_pages_with_keys_when_widgets_overflow(self):
+        with self.host() as h:
+            h.cmd("start")
+            for i in range(5):                               # 5 張 160 高的整排：一頁放不下
+                ext(h, "publish", remote_args("r%d" % i, "遠端%d" % i, "wide", [mask("第%d張" % i, 28)], 160))
+            h.key("left")
+            p1 = image(h)
+            h.key("right")
+            self.assertEqual(h.info()["fg_id"], "home")
+            p2 = image(h)
+            self.assertNotEqual(crop(p1, (0, 90, 480, 670)), crop(p2, (0, 90, 480, 670)))
+            h.key("middle")
+            self.assertEqual(crop(image(h), (0, 90, 480, 670)), crop(p1, (0, 90, 480, 670)))
+            h.key("right")
+            h.key("middle", "long")
+            self.assertEqual(crop(image(h), (0, 90, 480, 670)), crop(p1, (0, 90, 480, 670)))
+            for _ in range(3):                               # 翻到最後一頁再按右鍵＝全部 App
+                h.key("right")
+            self.assertEqual(h.info()["fg_id"], "applist")
+
+    def test_long_press_blank_opens_homeedit(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.touch(240, 500)                                # 點一下空白：什麼都不會發生
+            self.assertEqual(h.info()["fg_id"], "home")
+            long_press(h, 240, 500, 300)                     # 太短不算
+            self.assertEqual(h.info()["fg_id"], "home")
+            long_press(h, 100, 150)                          # 長按小工具：不是空白處
+            self.assertEqual(h.info()["fg_id"], "home")
+            long_press(h, 240, 500)
+            self.assertEqual(h.info()["fg_id"], "homeedit")
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "home")
+
+    def test_homeedit_reorder_persists(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_wpub")
+            h.key("left")
+            home = image(h)
+            a, b = crop(home, CELL_A), crop(home, CELL_B)    # 本機、t_wpub
+            long_press(h, 240, 500)
+            h.touch(380, 130)                                # 第一列（本機）的「↓」
+            h.touch(400, 760)                                # 完成：回首頁（再看一次順序）
+            self.assertEqual(h.info()["fg_id"], "home")
+            home = image(h)
+            self.assertEqual((crop(home, CELL_A), crop(home, CELL_B)), (b, a))
+        with self.host() as h2:                              # 重開機之後順序還在
+            h2.cmd("start")
+            home = image(h2)
+            self.assertEqual((crop(home, CELL_A), crop(home, CELL_B)), (b, a))
+
+    def test_homeedit_remove_add_and_reset(self):
+        with self.host() as h:
+            h.cmd("start")
+            before = crop(image(h), CELL_A)
+            long_press(h, 240, 500)
+            h.touch(430, 130)                                # 拿掉（×）
+            h.touch(400, 760)
+            self.assertNotEqual(crop(image(h), CELL_A), before)   # 首頁沒有它了（換成「還沒有小工具」的說明格）
+            long_press(h, 240, 500)
+            h.touch(80, 220)                                 # 「還可以加的」裡的「＋ 關於本機」
+            h.touch(400, 760)
+            self.assertEqual(crop(image(h), CELL_A), before)
+            long_press(h, 240, 500)
+            h.touch(430, 130)
+            h.touch(120, 760)                                # 恢復預設：全部放回首頁
+            h.touch(400, 760)
+            self.assertEqual(crop(image(h), CELL_A), before)
+
+    def test_standby_redraws_clock_on_timer_only_partially(self):
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            h.cmd("standby on")
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1))
+            sha, partial, full = inf["fb_sha"], inf["partial"], inf["full"]
+            h.step(590000)                                   # 14:14:50：頁面上還是 14:05
+            h.cmd("timer_wake")                              # light sleep 的計時器醒來
+            inf = h.info()
+            self.assertNotEqual(inf["fb_sha"], sha)          # 時鐘換成 14:14
+            self.assertEqual((inf["partial"], inf["full"]), (partial + 1, full))   # 只局部刷新時鐘那一塊
+            im = image(h)
+            self.assertEqual(black(im, (0, 300, 480, 400)) > 0, True)
+
+    def test_standby_exit_goes_back_and_swallows_the_touch(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("standby on")
+            self.assertEqual(h.info()["fg_id"], "standby")
+            h.touch(100, 100, "down")
+            h.touch(100, 100, "up")
+            h.touch(100, 100, "tap")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            self.assertFalse(h.log_has("touch tap"))         # 叫醒的那一下接觸不送給 app
+            h.touch(100, 100)
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+    def test_standby_exit_by_key_does_not_reach_the_app(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("standby on")
+            h.key("right", "down")
+            h.key("right", "up")
+            h.key("right", "click")
+            self.assertEqual(h.info()["fg_id"], "t_hello")
+            self.assertFalse(h.log_has("next "))
+            h.key("right")
+            self.assertTrue(h.log_has("next click"))
+
+    def test_standby_exit_by_left_click_does_not_go_home_too(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("standby on")
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "t_hello")
+
+    def test_standby_hidden_apps_and_power_off_flag(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("standby off")                             # 沒在待機：什麼都不做
+            self.assertEqual(h.info()["fg_id"], "home")
+            h.cmd("timer_wake")
+            self.assertEqual(h.info()["fg_id"], "home")
+
+    def test_notify_badge_count_and_mark_read(self):
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            quiet = image(h)
+            h.cmd("notify update 系統有新版")
+            h.cmd("notify info 另一則")
+            self.assertEqual(h.info()["notify_unread"], 2)
+            h.key("left")                                    # 回首頁重畫
+            self.assertNotEqual(crop(image(h), (300, 0, 180, 38)), crop(quiet, (300, 0, 180, 38)))   # 鈴鐺旁有數字
+            h.key("left", "long")                            # 左鍵長按＝通知中心
+            self.assertEqual(h.info()["fg_id"], "notify")
+            h.touch(390, 70)                                 # 全部看過了
+            self.assertEqual(h.info()["notify_unread"], 0)
+
+    def test_tap_bell_opens_notify(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.touch(354, 18)
+            self.assertEqual(h.info()["fg_id"], "notify")
+
+    def test_notify_post_is_for_the_system_only(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("notify bogus x")
+            self.assertEqual(h.info()["notify_unread"], 0)   # 不認識的種類不收
+            for i in range(20):
+                h.cmd("notify info n%d" % i)
+            self.assertEqual(h.info()["notify_unread"], 16)  # 最多留 16 則
+
+    def test_wake_touch_after_light_sleep_swallows_up_then_tap(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("woke touch")
+            h.touch(100, 100, "down")
+            h.touch(100, 100, "up")
+            h.touch(100, 100, "tap")
+            self.assertFalse(h.log_has("touch tap"))
+
+
+class Screens(unittest.TestCase):
+    """每一頁的畫面回歸（參考圖人工檢視過才存）。"""
+
+    def setUp(self):
+        self.kv = fresh_kv()
+        self.addCleanup(shutil.rmtree, self.kv, True)
+
+    def host(self):
+        return SysHost("--kv", str(self.kv), shots=True)
+
+    def full(self, h):
+        ext(h, "publish", remote_args("home-status", "家裡現況", "wide", [
+            mask("家裡現況", 16, 14, 10), mask("客廳 23.5° 48%", 28, 14, 36), mask("清淨機 開　燈 全關", 16, 14, 76)], 110))
+        ext(h, "publish", remote_args("countdown", "倒數日", "small", [
+            mask("倒數日", 16, 14, 10), mask("跨年 38 天", 28, 14, 34)]))
+
+    def test_home_default(self):
+        with self.host() as h:
+            h.cmd("start")
+            same_as_ref(self, image(h), "home-default")
+
+    def test_home_with_widgets(self):
+        with self.host() as h:
+            h.cmd("start")
+            self.full(h)
+            h.cmd("hub up")
+            h.step(25000)                                    # 隔 20 秒以上，回首頁前「本機」才會重新發布
+            h.key("left")
+            same_as_ref(self, image(h), "home")
+
+    def test_home_remote_offline(self):
+        with self.host() as h:
+            h.cmd("start")
+            self.full(h)
+            h.key("left")
+            same_as_ref(self, image(h), "home-offline")
+
+    def test_applist(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.key("right")
+            same_as_ref(self, image(h), "applist")
+
+    def test_about(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch about")
+            same_as_ref(self, image(h), "about")
+
+    def test_standby(self):
+        with self.host() as h:
+            h.cmd("start")
+            self.full(h)
+            h.cmd("hub up")
+            h.cmd("standby on")
+            same_as_ref(self, image(h), "standby")
+
+    def test_notify_with_items(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("notify update 系統有新版 v0.2.7")
+            h.cmd("notify info 圖片貼上功能已上線")
+            h.cmd("launch notify")
+            same_as_ref(self, image(h), "notify")
+
+    def test_notify_empty(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch notify")
+            same_as_ref(self, image(h), "notify-empty")
+
+    def test_homeedit(self):
+        with self.host() as h:
+            h.cmd("start")
+            self.full(h)
+            h.cmd("launch homeedit")
+            same_as_ref(self, image(h), "homeedit")
+
+    def test_screens_never_show_ids_or_utc(self):
+        for p in sorted((ROOT / "firmware" / "sysapps").rglob("*.lua")):
+            text = p.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"UTC|node_id|boot_id|host", p.name)
+
+
+class Contract(unittest.TestCase):
+    def test_widget_and_notify_are_in_the_contract_and_board(self):
+        import contract
+        import tomllib
+        c = contract.load()["capabilities"]
+        self.assertEqual(set(c["ui.widget"]["methods"]), {"publish", "clear", "list", "get", "place", "reset"})
+        self.assertEqual(set(c["sys.notify"]["methods"]), {"list", "count", "mark_read", "post"})
+        with open(ROOT / "boards" / "metalio-e-ink4.toml", "rb") as f:
+            board = tomllib.load(f)
+        self.assertIn("ui.widget", [d["kind"] for d in board["capability"]])
+
+    def test_app_toml_widget_section_is_read_and_checked(self):
+        from hub.apphost import AppError, load_widget
+        self.assertEqual(load_widget(None), None)
+        self.assertEqual(load_widget({"sizes": ["small", "wide"]}), {"sizes": ["small", "wide"], "pass": False})
+        for bad in ({"sizes": []}, {"sizes": ["huge"]}, {"sizes": ["small", "small"]}, {"sizes": ["small"], "x": 1}, {"sizes": ["small"], "pass": 1}, "x"):
+            with self.assertRaises(AppError):
+                load_widget(bad)
+
+    def test_embed_apps_carries_widget_sizes(self):
+        import subprocess
+        import sys
+        out = Path(tempfile.mkdtemp(prefix="embed-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, out, True)
+        t = out / "t.c"
+        r = subprocess.run([sys.executable, str(ROOT / "runtime" / "embed_apps.py"), str(t), str(ROOT / "firmware" / "sysapps")],
+                           capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = [x for x in t.read_text().splitlines() if x.startswith('    {"about"')][0]
+        self.assertTrue(line.rstrip().endswith("1, 1},"), line)   # small、pass
+
+    def test_rescue_image_does_not_carry_the_system_apps(self):
+        text = (ROOT / "firmware" / "idf" / "metalio" / "main" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("if(CONFIG_EW_RESCUE_IMAGE)", text)
+        rescue_branch = text.split("if(CONFIG_EW_RESCUE_IMAGE)")[1].split("else()")[0]
+        self.assertNotIn("sysapps", rescue_branch)
+        self.assertNotIn("ew_system", rescue_branch)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -93,7 +93,8 @@ local function draw_once()
           ui:draw_text(LEFT + 20, y + 6, it.title, 16, { max_width = ui.W - 2 * LEFT - 20 })
           local detail = it.detail ~= "" and it.detail or ""
           local when = stamp(it.at, tz)
-          local line = (when ~= "" and (when .. " · ") or "") .. detail
+          local line = when
+          if detail ~= "" then line = (when ~= "" and (when .. " · ") or "") .. detail end
           if line ~= "" then ui:draw_text(LEFT + 20, y + 32, line, 16, { max_width = ui.W - 2 * LEFT - 20 }) end
           ui:rect(LEFT, y + ROW_H - 4, ui.W - 2 * LEFT, 1, { filled = true })
         end

@@ -20,6 +20,10 @@ int system_start(node *n, const node_platform *plat);
 int system_poll_remote_key(int *board_key, int *code);
 int system_poll_remote_touch(int *kind, int *x, int *y);
 
+// 電源迴圈（T4 的 power_main）通知系統層：進／出待機（待機頁）、light sleep 的計時器醒來（待機頁重畫時鐘）。
+void system_standby(int on);
+void system_timer_wake(void);
+
 // 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
 void system_hub_changed(int connected);
 

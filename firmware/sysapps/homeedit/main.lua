@@ -26,9 +26,8 @@ local function draw_once()
   local r = widget:list()
   local shown, spare = {}, {}
   for _, w in ipairs(r.ok and r.widgets or {}) do
-    if w.has or w.shown then
-      if w.shown then shown[#shown + 1] = w else spare[#spare + 1] = w end
-    end
+    if w.shown and w.has then shown[#shown + 1] = w          -- 首頁上現在有的
+    elseif not w.shown then spare[#spare + 1] = w end        -- 拿掉的（宣告了 [widget] 但沒放在首頁上）；還沒發布過快照的不列
   end
   pager:set_total(#shown)
   regions = {}
