@@ -27,34 +27,64 @@ import sys
 import time
 from pathlib import Path
 
+from cli.lang import T
+
 ROOT = Path(__file__).resolve().parent.parent
 SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
-STATE_LABEL = {"running": "線上運作", "applying": "啟動中（等第一張畫面）", "waiting_wake": "等它醒來換上", "faulted": "故障（已停掉）",
-               "stopped": "已停止", "offline": "離線", "sleeping": "睡眠中"}
-LINK_LABEL = {"online": "在線", "sleeping": "睡眠中", "overdue": "超過預期時間還沒醒", "lost": "失聯", "offline": "離線"}
+ALIASES = {"devices": "nodes", "device-kind": "node-kind"}      # the old names keep working; help and output use the glossary words
+SUBCOMMANDS |= set(ALIASES)
+
+
+def state_label(state, wake_at=None):
+    """State code of an installed app on one device -> words of the glossary (waiting_wake: 'Updates when the device wakes (about 07:00)')."""
+    if state == "waiting_wake":
+        return T("cli.deploy.state.waiting_wake_at", time=_hhmm(wake_at)) if wake_at else T("cli.deploy.state.waiting_wake")
+    return T("cli.deploy.state." + state) if state in ("running", "applying", "faulted", "stopped", "offline", "sleeping") else state
+
+
+def link_label(link):
+    return T("cli.deploy.link." + link) if link in ("online", "sleeping", "overdue", "lost", "offline") else link
+
+
+def cap_label(c):
+    """Capability label from the kind (so it follows the language); a plugin's own kind keeps the label the Hub sent."""
+    v = T("cli.cap." + c["kind"]) if c.get("kind") else None
+    return c.get("label") or c.get("kind") if v is None or v == "cli.cap." + c["kind"] else v
+
+
+def cap_label(c):
+    """Capability label from the kind (so it follows the language); a plugin's own kind keeps the label the Hub sent."""
+    v = T("cli.cap." + c["kind"]) if c.get("kind") else None
+    return c.get("label") or c.get("kind") if v is None or v == "cli.cap." + c["kind"] else v
+
+
+def kind_label(n):
+    """Device kind code (sim / fw-host / device / unknown) -> glossary words; a kind this CLI does not know shows the Hub's label."""
+    k = n.get("kind")
+    return T("cli.deploy.kind." + k) if k in ("sim", "fw-host", "device", "unknown") else n.get("kind_label", k)
 
 
 def add_parser(sub):
-    p = sub.add_parser("deploy", help="小專案上線到正式場：上線、check、status、rollback、stop、retry、nodes、versions、set、node-kind、schedule")
-    p.add_argument("words", nargs="*", help="<app>，或 check／status／rollback／stop／retry／nodes／versions／set／node-kind／schedule 加參數")
-    p.add_argument("--to", action="append", default=None, metavar="節點", help="要上線的裝置（可重複；完整清單）")
-    p.add_argument("--version", default=None, metavar="commit", help="版本（git commit；預設是最近動過 apps/<app>/ 的那個）")
-    p.add_argument("--replace", action="store_true", help="允許取代正在用同一個能力的別的小專案")
-    p.add_argument("--confirm", action="append", default=None, metavar="權限", help="同意新增的權限類別（read／control／capture／network，可重複或逗號分隔）")
-    p.add_argument("--set", action="append", default=None, metavar="鍵=值", help="順便覆寫設定值（可重複）")
-    p.add_argument("--reset", action="append", default=None, metavar="鍵", help="set：恢復某個設定的預設值")
-    p.add_argument("--recheck", action="store_true", help="強制重跑模擬檢查（預設同一版同規格用上次的結果）")
-    p.add_argument("--no-sim", action="store_true", help="check：不跑模擬檢查")
-    p.add_argument("--wait", type=float, default=None, metavar="秒", help="最多等幾秒讓在線的裝置畫出第一張畫面並讀回（預設 15；0＝不等）")
-    p.add_argument("--readback", action="store_true", help="status：即時讀回在線螢幕的畫面")
-    p.add_argument("--slot", action="append", default=None, metavar="HH:MM-HH:MM=頁面,頁面", help="schedule：一個時段和它的頁面（可重複；本地時間、終點不含、可跨午夜、合起來要蓋滿 24 小時）；頁面寫 freeze＝凍結時段（不刷新）")
-    p.add_argument("--prev-key", default=None, metavar="鍵", help="schedule：上一頁的鍵（input.button 的能力 id；預設是板子宣告的 LEFT）")
-    p.add_argument("--next-key", default=None, metavar="鍵", help="schedule：下一頁的鍵（預設是板子宣告的 RIGHT）")
-    p.add_argument("--page-sound", choices=("on", "off"), default=None, help="schedule：按鍵換頁時先響一聲（上一頁低、下一頁高）；沒給＝節點有 audio.tone 就響")
-    p.add_argument("--clear", action="store_true", help="schedule：清除排程，回到單一 app")
-    p.add_argument("--keep", default=None, metavar="app", help="schedule --clear：留下哪個 app（預設是現在螢幕上那一頁）")
-    p.add_argument("--limit", type=int, default=None, help="versions：列幾個")
-    p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄")
+    p = sub.add_parser("deploy", help=T("cli.deploy.help"))
+    p.add_argument("words", nargs="*", help=T("cli.deploy.help.words"))
+    p.add_argument("--to", action="append", default=None, metavar=T("cli.deploy.meta.device"), help=T("cli.deploy.help.to"))
+    p.add_argument("--version", default=None, metavar="commit", help=T("cli.deploy.help.version"))
+    p.add_argument("--replace", action="store_true", help=T("cli.deploy.help.replace"))
+    p.add_argument("--confirm", action="append", default=None, metavar=T("cli.deploy.meta.permission"), help=T("cli.deploy.help.confirm"))
+    p.add_argument("--set", action="append", default=None, metavar=T("cli.deploy.meta.key_value"), help=T("cli.deploy.help.set"))
+    p.add_argument("--reset", action="append", default=None, metavar=T("cli.deploy.meta.key"), help=T("cli.deploy.help.reset"))
+    p.add_argument("--recheck", action="store_true", help=T("cli.deploy.help.recheck"))
+    p.add_argument("--no-sim", action="store_true", help=T("cli.deploy.help.no_sim"))
+    p.add_argument("--wait", type=float, default=None, metavar=T("cli.deploy.meta.seconds"), help=T("cli.deploy.help.wait"))
+    p.add_argument("--readback", action="store_true", help=T("cli.deploy.help.readback"))
+    p.add_argument("--slot", action="append", default=None, metavar=T("cli.deploy.meta.slot"), help=T("cli.deploy.help.slot"))
+    p.add_argument("--prev-key", default=None, metavar=T("cli.deploy.meta.key"), help=T("cli.deploy.help.prev_key"))
+    p.add_argument("--next-key", default=None, metavar=T("cli.deploy.meta.key"), help=T("cli.deploy.help.next_key"))
+    p.add_argument("--page-sound", choices=("on", "off"), default=None, help=T("cli.deploy.help.page_sound"))
+    p.add_argument("--clear", action="store_true", help=T("cli.deploy.help.clear"))
+    p.add_argument("--keep", default=None, metavar="app", help=T("cli.deploy.help.keep"))
+    p.add_argument("--limit", type=int, default=None, help=T("cli.deploy.help.limit"))
+    p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.deploy.help.state_dir"))
 
 
 # ================================================================ 正式場 Hub（weave hub --production）
@@ -126,11 +156,11 @@ async def _serve(a):
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        print("正式場 Hub 在 127.0.0.1:%d 執行（狀態目錄 %s，trace %s）。Ctrl-C 結束。" % (hub.port, state.path, tpath), flush=True)
+        print(T("cli.deploy.serving", port=hub.port, state=state.path, trace=tpath), flush=True)
         if hub.lan_port:
-            print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)
+            print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
         n = len(deployer.data["deployments"])
-        print("狀態裡有 %d 個上線的小專案，會在對應的裝置連上之後自動接回。管理：bin/weave deploy status" % n, flush=True)
+        print(T("cli.deploy.serving_apps", n=n), flush=True)
         await stop.wait()
     finally:
         if deployer is not None:
@@ -160,7 +190,7 @@ async def rpc(a, method, args, timeout=180.0):
             return await c.rpc(c.hub_id, "deploy", method, args, timeout=timeout)
         except RpcError as e:
             if "no_such_capability" in str(e) or "no_such_method" in str(e):
-                raise RuntimeError("連到的 Hub 不是正式場（沒有上線介面）。正式場用 `bin/weave hub --production` 啟動。") from None
+                raise RuntimeError(T("cli.deploy.not_live")) from None
             raise
     finally:
         await c.close()
@@ -174,119 +204,119 @@ def _ago(now, t):
     if not t:
         return "—"
     s = max(0, int(now - t))
-    return "剛剛" if s < 5 else "%d 秒前" % s if s < 90 else "%d 分鐘前" % (s // 60) if s < 5400 else "%d 小時前" % (s // 3600)
+    return T("cli.time.just_now") if s < 5 else T("cli.time.s_ago", n=s) if s < 90 else T("cli.time.m_ago", n=s // 60) if s < 5400 else T("cli.time.h_ago", n=s // 3600)
 
 
 def _in(sec):
     if sec is None:
-        return "時間還不知道"
-    return "約 %d 秒後" % sec if sec < 90 else "約 %d 分鐘後" % ((sec + 30) // 60) if sec < 5400 else "約 %.1f 小時後" % (sec / 3600)
+        return T("cli.time.unknown")
+    return T("cli.time.s_in", n=sec) if sec < 90 else T("cli.time.m_in", n=(sec + 30) // 60) if sec < 5400 else T("cli.time.h_in", n=sec / 3600)
 
 
 def lines_deployment(d, now):
-    out = ["● %s　版本 %s（%s）　%s" % (d["app"], d["short"], d["subject"] or "無說明", STATE_LABEL.get(d["state"], d["state"])),
+    out = [T("cli.deploy.line.head", app=d["app"], short=d["short"], subject=d["subject"] or T("cli.deploy.no_subject"), state=state_label(d["state"])),
            "  " + d["headline"]]
     for t in d["targets"]:
-        what = "%s（%s）" % (t["node"], t["kind_label"])
-        st = STATE_LABEL.get(t["state"], t["state"])
+        what = "%s (%s)" % (t["node"], kind_label(t))
+        st = state_label(t["state"], t.get("next_wake_at"))
         extra = ""
         if t["state"] == "waiting_wake" or (t["asleep"] and t["state"] == "running"):
-            extra = "　睡眠中，下次醒來 %s" % ("%s（%s）" % (_hhmm(t["next_wake_at"]), _in(t["wake_in_seconds"])) if t["next_wake_at"] else "時間還不知道")
+            extra = T("cli.deploy.line.asleep", when="%s (%s)" % (_hhmm(t["next_wake_at"]), _in(t["wake_in_seconds"])) if t["next_wake_at"] else T("cli.time.unknown"))
             if t["link"] in ("overdue", "lost"):
-                extra += "　【%s】" % LINK_LABEL[t["link"]]
-        out.append("  - %s：%s　最後更新 %s%s" % (what, st, _ago(now, t["last_update"]), extra))
+                extra += "  [%s]" % link_label(t["link"])
+        out.append(T("cli.deploy.line.target", what=what, state=st, ago=_ago(now, t["last_update"]), extra=extra))
         ev = t.get("evidence")
         if ev and ev.get("sha256"):
-            out.append("      讀回的畫面（%s）：node_id %s、boot_id %s、像素 sha256 %s…%s　%s" % (
-                _ago(now, ev.get("at")), ev["node_id"], ev["boot_id"], ev["sha256"][:16],
-                "" if ev.get("sha256_verified") else "（雜湊不符！）",
-                "" if ev.get("real_device") else "【不是真機結果】"))
-            out.append("      圖：%s" % ev["png"])
+            out.append(T("cli.deploy.line.evidence", ago=_ago(now, ev.get("at")), nid=ev["node_id"], boot=ev["boot_id"], sha=ev["sha256"][:16],
+                         bad="" if ev.get("sha256_verified") else T("cli.deploy.hash_bad"),
+                         real="" if ev.get("real_device") else T("cli.deploy.not_physical")))
+            out.append(T("cli.deploy.line.image", png=ev["png"]))
         elif ev:
-            out.append("      畫面讀不到：%s" % ev.get("reason"))
+            out.append(T("cli.deploy.line.no_readback", reason=ev.get("reason")))
     if d.get("fault"):
-        out.append("  故障：%s（%s）" % (d["fault"]["reason"], _hhmm(d["fault"]["at"])))
+        out.append(T("cli.deploy.line.fault", reason=d["fault"]["reason"], at=_hhmm(d["fault"]["at"])))
         for e in d["fault"].get("errors", [])[-3:]:
             out.append("    · " + e)
     labels = d["permissions"]["labels"]
-    out.append("  權限：%s" % ("、".join(labels[p] for p in d["permissions"]["uses"]) or "無"))
+    out.append(T("cli.deploy.line.perms", list=T("cli.list_sep").join(labels[p] for p in d["permissions"]["uses"]) or T("cli.none")))
     ov = d["settings"]["overrides"]
     if ov:
-        out.append("  設定覆寫：" + "、".join("%s＝%s" % kv for kv in sorted(ov.items())))
+        out.append(T("cli.deploy.line.overrides", list=T("cli.list_sep").join("%s=%s" % kv for kv in sorted(ov.items()))))
     if d.get("previous"):
-        out.append("  上一版：%s（weave deploy rollback %s）" % (d["previous"], d["app"]))
+        out.append(T("cli.deploy.line.previous", short=d["previous"], app=d["app"]))
     return out
 
 
 def lines_schedule(v):
     """一個螢幕排程的白話現況。"""
     now = v["now"]
-    out = ["● %s　現在 %s　時段 %s-%s" % (v["key"], now["time"], v["slots"][now["slot"]]["start"], v["slots"][now["slot"]]["end"])]
+    out = [T("cli.sched.head", screen=v["key"], time=now["time"], start=v["slots"][now["slot"]]["start"], end=v["slots"][now["slot"]]["end"])]
     for sl in v["slots"]:
-        out.append("  %s-%s　%s%s" % (sl["start"], sl["end"], "凍結（不刷新）" if sl.get("freeze") else " → ".join(sl["pages"]),
-                                     "　← 現在" if sl["current"] else ""))
+        out.append("  %s-%s  %s%s" % (sl["start"], sl["end"], T("cli.sched.frozen_name") if sl.get("freeze") else " → ".join(sl["pages"]),
+                                     T("cli.sched.now_mark") if sl["current"] else ""))
     page = now["page"]
     frozen = bool(v["slots"][now["slot"]].get("freeze"))
     if frozen:
-        out.append("  這個時段凍結：沒有任何 app 能畫，螢幕停在最後一張；會睡的節點睡到時段結束")
+        out.append(T("cli.sched.frozen_note"))
     else:
-        out.append("  這個時段現在顯示：%s%s" % (page or "（頁面都沒在線上）",
-                                          "（第 %d 頁／共 %d 頁）" % (now["index"] + 1, now["pages"]) if now["pages"] > 1 else ""))
+        out.append(T("cli.sched.showing", page=page or T("cli.sched.no_live_pages"),
+                     pos=T("cli.sched.pos", i=now["index"] + 1, n=now["pages"]) if now["pages"] > 1 else ""))
     if v["on_screen"] and v["on_screen"] != page and not frozen:
-        out.append("  螢幕上現在畫的是 %s 的畫面（等它醒來或下一次更新換成 %s）" % (v["on_screen"], page or "—"))
+        out.append(T("cli.sched.on_screen", shown=v["on_screen"], page=page or "—"))
     if now["keys_lent"]:
-        out.append("  換頁提示音：%s" % ("響（上一頁低、下一頁高）" if v["page_sound"]["active"] else "不響"))
-        out.append("  換頁鍵：%s 上一頁、%s 下一頁（平台借走，不會送給頁面 app）" % (v["keys"]["prev"], v["keys"]["next"]))
+        out.append(T("cli.sched.sound", state=T("cli.sched.sound_on") if v["page_sound"]["active"] else T("cli.sched.sound_off")))
+        out.append(T("cli.sched.keys", prev=v["keys"]["prev"], next=v["keys"]["next"]))
     elif not frozen:
-        out.append("  這個時段只有一頁：不借鍵")
+        out.append(T("cli.sched.one_page"))
     if v["to_boundary_seconds"] is not None:
-        out.append("  離下一個時段交界 %s；會睡的節點下次醒來時間不會超過交界" % _in(v["to_boundary_seconds"]))
+        out.append(T("cli.sched.boundary", when=_in(v["to_boundary_seconds"])))
     off = [p["app"] for p in v["pages"] if not p["live"]]
     if off:
-        out.append("  沒在線上的頁面：%s（換頁會跳過）" % "、".join(off))
+        out.append(T("cli.sched.off", list=T("cli.list_sep").join(off)))
     return out
 
 
 def lines_check(c):
     out = [c["message"]]
     if c.get("version"):
-        out.append("  版本：%s（%s）" % (c["short"], c["subject"] or "無說明"))
+        out.append(T("cli.check.version", short=c["short"], subject=c["subject"] or T("cli.deploy.no_subject")))
     for n in c["nodes"]:
-        mark = "可以" if n["fits"] else "不行"
-        why = "" if n["fits"] else "：" + "；".join(n["reasons"])
-        use = "　現在由 %s 使用" % "、".join(n["used_by"]) if n["used_by"] else ""
-        state = "在線" if n["online"] else ("睡眠中" if n["sleepy"] else "離線")
-        out.append("  - %s（%s，%s）%s%s%s" % (n["name"], n["kind_label"], state, mark, why, use))
+        mark = T("cli.check.fits") if n["fits"] else T("cli.check.no_fit")
+        why = "" if n["fits"] else ": " + "; ".join(n["reasons"])
+        use = T("cli.check.used_by", list=T("cli.list_sep").join(n["used_by"])) if n["used_by"] else ""
+        state = link_label("online") if n["online"] else (link_label("sleeping") if n["sleepy"] else link_label("offline"))
+        out.append(T("cli.check.dev_line", name=n["name"], kind=kind_label(n), state=state, mark=mark, why=why, use=use))
     for r in c["reasons"]:
-        out.append("  擋住的原因：" + r)
+        out.append(T("cli.check.blocked") + r)
     for x in c["conflicts"]:
-        out.append("  佔用：" + x["text"])
+        out.append(T("cli.check.claims") + x["text"])
     p = c["permissions"]
     if p:
-        out.append("  會用到的權限：%s%s" % ("、".join(p["labels"][x] for x in p["uses"]) or "無",
-                                       "　新增：" + "、".join(p["labels"][x] for x in p["new"]) if p["new"] else ""))
+        out.append(T("cli.check.perms", list=T("cli.list_sep").join(p["labels"][x] for x in p["uses"]) or T("cli.none"),
+                     new=T("cli.check.perms_new", list=T("cli.list_sep").join(p["labels"][x] for x in p["new"])) if p["new"] else ""))
     sc = c["sim_check"]
     if sc.get("state") in ("ran", "cached"):
-        out.append("  模擬檢查（%s）：%s；畫出 %d 張，板子 %s，%.1f 秒%s" % (
-            "上次的結果" if sc["state"] == "cached" else "剛跑的", "通過" if sc["ok"] else "沒通過", sc.get("pictures", 0),
-            "、".join(sc.get("boards", [])), sc.get("seconds", 0), "" if sc["ok"] else "　→ " + "；".join(sc.get("reasons", []) + sc.get("errors", []) + sc.get("rejected", []))))
-        out.append("    （這是模擬節點的結果，不是真機的結果）")
+        out.append(T("cli.check.sim", when=T("cli.check.sim_cached") if sc["state"] == "cached" else T("cli.check.sim_ran"),
+                     result=T("cli.check.sim_pass") if sc["ok"] else T("cli.check.sim_fail"), n=sc.get("pictures", 0),
+                     boards=T("cli.list_sep").join(sc.get("boards", [])), sec=sc.get("seconds", 0),
+                     why="" if sc["ok"] else "  -> " + "; ".join(sc.get("reasons", []) + sc.get("errors", []) + sc.get("rejected", []))))
+        out.append(T("cli.check.sim_note"))
     elif sc.get("state") == "skipped":
-        out.append("  模擬檢查：略過（%s）" % sc.get("why"))
+        out.append(T("cli.check.sim_skipped", why=sc.get("why")))
     for w in c["warnings"]:
-        out.append("  注意：" + w)
+        out.append(T("cli.check.warning") + w)
     return out
 
 
 def lines_nodes(nodes, now):
     out = []
     for n in nodes:
-        st = "在線" if n["online"] else LINK_LABEL.get(n["link"], n["link"])
-        wake = "" if not n["sleepy"] else "　會深睡%s" % ("，預計 %s 醒來" % _hhmm(n["next_wake_at"]) if n["next_wake_at"] and not n["online"] else "")
-        out.append("- %s　%s　%s　板子 %s%s" % (n["name"], n["kind_label"], st, n["board"] or "—", wake))
+        st = link_label("online") if n["online"] else link_label(n["link"])
+        wake = "" if not n["sleepy"] else T("cli.devices.deep_sleep", at=T("cli.devices.wake_at", time=_hhmm(n["next_wake_at"])) if n["next_wake_at"] and not n["online"] else "")
+        out.append(T("cli.devices.line", name=n["name"], kind=kind_label(n), state=st, board=n["board"] or "—", wake=wake))
         for c in n["caps"]:
-            out.append("    %s（%s）%s" % (c["label"], c["id"], "　現在由 %s 使用" % c["used_by"] if c["used_by"] else ""))
-    return out or ["正式場還沒有任何裝置連上來過。"]
+            out.append(T("cli.devices.cap", label=cap_label(c), id=c["id"], used=T("cli.devices.cap_used", app=c["used_by"]) if c["used_by"] else ""))
+    return out or [T("cli.devices.none")]
 
 
 def run(a, die, Report):
@@ -295,7 +325,9 @@ def run(a, die, Report):
     if sub is None and words:
         sub, words = "up", ["up"] + words
     if sub is None:
-        return die("要做什麼？例如：weave deploy <app> --to <節點>、weave deploy status、weave deploy nodes", a.json, 2)
+        return die(T("cli.deploy.what_now"), a.json, 2)
+    sub = ALIASES.get(sub, sub)
+    sub = ALIASES.get(sub, sub)
     rest = words[1:]
     rep = Report("deploy-" + sub, a.json)
     try:
@@ -305,7 +337,7 @@ def run(a, die, Report):
     except Exception as e:  # noqa: BLE001
         from cli import hubfile
         if isinstance(e, hubfile.NoHub):
-            return die("沒有在跑的正式場 Hub：%s。先啟動：bin/weave hub --production" % e, a.json, 1)
+            return die(T("cli.deploy.no_hub", err=e), a.json, 1)
         if isinstance(e, ValueError):
             return die(str(e), a.json, 2)
         return die("%s: %s" % (type(e).__name__, e), a.json, 1)
@@ -314,7 +346,7 @@ def run(a, die, Report):
 
 def _need(rest, what):
     if not rest:
-        raise ValueError("缺少%s。" % what)
+        raise ValueError(T("cli.deploy.missing", what=what))
     return rest[0]
 
 
@@ -322,7 +354,7 @@ def _kv(items):
     out = {}
     for it in items or []:
         if "=" not in it:
-            raise ValueError("設定要寫成 鍵=值，不是 %r" % it)
+            raise ValueError(T("cli.deploy.bad_kv", item=it))
         k, v = it.split("=", 1)
         try:
             out[k] = json.loads(v)
@@ -340,7 +372,7 @@ def _confirm(a):
 
 async def _schedule(a, rest, rep):
     from hub import schedule as S
-    target = _need(rest, "螢幕（<節點>/<能力>，例如 e1002-1/screen）")
+    target = _need(rest, T("cli.deploy.need.screen"))
     node, _, cap = target.partition("/")
     cap = cap or "screen"
     if a.clear:
@@ -349,7 +381,7 @@ async def _schedule(a, rest, rep):
     if not a.slot:
         r = await rpc(a, "schedule_get", {"node": node, "cap": cap})
         if not r["schedules"]:
-            rep.say("%s/%s 沒有排程（單一 app）。設定：weave deploy schedule %s/%s --slot 07:00-22:00=app1,app2 --slot 22:00-07:00=app3" % (node, cap, node, cap))
+            rep.say(T("cli.deploy.no_schedule", node=node, cap=cap))
         for v in r["schedules"]:
             for l in lines_schedule(v):
                 rep.say(l)
@@ -373,9 +405,9 @@ async def _schedule(a, rest, rep):
             if x != r["message"] and not r["message"].endswith(x):
                 rep.say("  " + x)
         if r.get("code") == "conflict":
-            rep.say("  要換掉的話加 --replace。")
+            rep.say(T("cli.deploy.add_replace"))
         if r.get("code") == "needs_confirm":
-            rep.say("  同意的話加 --confirm %s。" % ",".join(r["needs_confirm"]))
+            rep.say(T("cli.deploy.add_confirm", list=",".join(r["needs_confirm"])))
     if r.get("schedule"):
         for l in lines_schedule(r["schedule"]):
             rep.say(l)
@@ -389,7 +421,7 @@ async def _dispatch(a, sub, rest, rep):
     if sub == "schedule":
         return await _schedule(a, rest, rep)
     if sub in ("up", "check"):
-        app = _need(rest, "小專案名稱")
+        app = _need(rest, T("cli.deploy.need.app"))
         args = {"app": app}
         if a.version:
             args["version"] = a.version
@@ -416,7 +448,7 @@ async def _dispatch(a, sub, rest, rep):
             args["wait"] = a.wait
         return _show_reply(rep, await rpc(a, "deploy", args), now)
     if sub == "rollback":
-        args = {"app": _need(rest, "小專案名稱")}
+        args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if a.version:
             args["to"] = a.version
         if a.replace:
@@ -425,19 +457,19 @@ async def _dispatch(a, sub, rest, rep):
             args["wait"] = a.wait
         return _show_reply(rep, await rpc(a, "rollback", args), now)
     if sub in ("stop", "retry"):
-        args = {"app": _need(rest, "小專案名稱")}
+        args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if sub == "retry" and a.wait is not None:
             args["wait"] = a.wait
         return _show_reply(rep, await rpc(a, sub, args), now)
     if sub == "set":
-        app = _need(rest, "小專案名稱")
+        app = _need(rest, T("cli.deploy.need.app"))
         args = {"app": app, "values": _kv(rest[1:]) if rest[1:] else {}, "reset": a.reset or []}
         if not args["values"] and not args["reset"]:
-            raise ValueError("要覆寫什麼？例如：weave deploy set ai-quota interval_minutes=30")
+            raise ValueError(T("cli.deploy.what_set"))
         return _show_reply(rep, await rpc(a, "set_settings", args), now)
     if sub == "node-kind":
         if len(rest) < 2:
-            raise ValueError("用法：weave deploy node-kind <節點> <fw-host|device|unknown>")
+            raise ValueError(T("cli.deploy.usage_kind"))
         return _show_reply(rep, await rpc(a, "register_node", {"node": rest[0], "kind": rest[1]}), now)
     if sub == "status":
         args = {}
@@ -447,15 +479,15 @@ async def _dispatch(a, sub, rest, rep):
             args["readback"] = True
         r = await rpc(a, "status", args)
         if not r["deployments"] and not r.get("available"):
-            rep.say("正式場上沒有任何上線的小專案，工作區裡也沒有小專案。上線：bin/weave deploy <app> --to <節點>")
+            rep.say(T("cli.deploy.status_empty"))
         for d in r["deployments"]:
             for l in lines_deployment(d, r["now"]):
                 rep.say(l)
         for v in r.get("available") or []:
             if v.get("version"):
-                rep.say("● %s　未安裝（最新可上線版本 %s）　%s" % (v["id"], v["version"], v.get("summary") or ""))
+                rep.say(T("cli.deploy.available", id=v["id"], version=v["version"], summary=v.get("summary") or ""))
             else:
-                rep.say("○ %s　未安裝（還沒 commit，不能上線）　%s" % (v["id"], v.get("summary") or ""))
+                rep.say(T("cli.deploy.available_nocommit", id=v["id"], summary=v.get("summary") or ""))
         rep.data.update(r)
         return rep.finish()
     if sub == "nodes":
@@ -465,18 +497,18 @@ async def _dispatch(a, sub, rest, rep):
         rep.data.update(r)
         return rep.finish()
     if sub == "versions":
-        args = {"app": _need(rest, "小專案名稱")}
+        args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if a.limit:
             args["limit"] = a.limit
         r = await rpc(a, "versions", args)
-        rep.say(r["message"] + ("；工作目錄有還沒 commit 的改動（不會上線）" if r.get("dirty") else ""))
+        rep.say(r["message"] + (T("cli.deploy.dirty") if r.get("dirty") else ""))
         for v in r["versions"]:
-            tag = "　← 線上" if v.get("online") else "　（上線過）" if v.get("deployed_before") else ""
+            tag = T("cli.deploy.tag_live") if v.get("online") else T("cli.deploy.tag_before") if v.get("deployed_before") else ""
             rep.say("  %s　%s　%s%s" % (v["short"], time.strftime("%m-%d %H:%M", time.localtime(v["at"])), v["subject"], tag))
         rep.ok = r["ok"]
         rep.data.update(r)
         return rep.finish()
-    raise ValueError("不認得的子指令：%s" % sub)
+    raise ValueError(T("cli.deploy.unknown_sub", sub=sub))
 
 
 def _show_reply(rep, r, now):
@@ -486,9 +518,9 @@ def _show_reply(rep, r, now):
             if x != r["message"] and not r["message"].endswith(x):
                 rep.say("  " + x)
         if r.get("code") == "conflict":
-            rep.say("  要換掉的話加 --replace。")
+            rep.say(T("cli.deploy.add_replace"))
         if r.get("code") == "needs_confirm":
-            rep.say("  同意的話加 --confirm %s。" % ",".join(r["needs_confirm"]))
+            rep.say(T("cli.deploy.add_confirm", list=",".join(r["needs_confirm"])))
         if r.get("check"):
             for l in lines_check(r["check"])[1:]:
                 rep.say(l)

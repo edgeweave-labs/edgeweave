@@ -1104,86 +1104,85 @@ def format_firmware_identity(r):
 # ---------------------------------------------------------------- CLI
 
 def add_parser(sub):
-    p = sub.add_parser("device", help="節點韌體：build、doctor、ports，以及（B 段）backup／flash／restore")
+    from cli.lang import T
+    p = sub.add_parser("device", help=T("cli.device.h00"))
     ds = p.add_subparsers(dest="dev_cmd", required=True)
 
     def mk(name, help_):
         q = ds.add_parser(name, help=help_)
         q.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
         return q
-    q = mk("build", "建置韌體（ESP-IDF）")
-    q.add_argument("board", help="板子（%s）" % board_names())
-    q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
+    q = mk("build", T("cli.device.h01"))
+    q.add_argument("board", help=T("cli.device.h02", boards=board_names()))
+    q.add_argument("--test-values", action="store_true", help=T("cli.device.h03"))
     q.add_argument("--env", default=None, help=env_help())
-    q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
+    q.add_argument("--fw-version", default=None, help=T("cli.device.h04"))
     q.add_argument("--sdk-opt", action="append", default=[], metavar="CONFIG_X=y",
-                   help="額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_M0_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts")
+                   help=T("cli.device.h05"))
     q.add_argument("--rescue", action="store_true",
-                   help="建 factory 救援映像（CONFIG_EW_RESCUE_IMAGE=y；建置目錄 idf-<板子>-rescue；預設版號 v0.0.0-rescue；大小要放得進 factory）")
-    q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
-    q.add_argument("board", help="板子（%s）" % board_names())
-    q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
-    q.add_argument("--wait", type=int, default=90, help="等序列埠與上線最多幾秒")
-    q.add_argument("--hold", type=int, default=120, help="喚醒後請節點多醒著幾秒（0＝不 hold）")
-    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
-    q = mk("ota", "韌體 OTA 公告與狀態（B）")
+                   help=T("cli.device.h06"))
+    q = mk("wake", T("cli.device.h07"))
+    q.add_argument("board", help=T("cli.device.h02", boards=board_names()))
+    q.add_argument("--port", default=None, help=T("cli.device.h09"))
+    q.add_argument("--wait", type=int, default=90, help=T("cli.device.h10"))
+    q.add_argument("--hold", type=int, default=120, help=T("cli.device.h11"))
+    q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q = mk("ota", T("cli.device.h13"))
     os_ = q.add_subparsers(dest="ota_cmd", required=True)
-    qq = os_.add_parser("publish", help="公告一個映像為最新版（Hub 在節點下次醒來時推送）")
+    qq = os_.add_parser("publish", help=T("cli.device.h14"))
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
-    qq.add_argument("--board", default="epd154g", help="映像是哪種板子的（%s）：Hub 只推給同一種板子的節點，映像的專案名也要相符" % board_names())
-    qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
-    qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
+    qq.add_argument("--board", default="epd154g", help=T("cli.device.h15", boards=board_names()))
+    qq.add_argument("--image", default=None, help=T("cli.device.h16"))
+    qq.add_argument("--version", default=None, help=T("cli.device.h17"))
     qq.add_argument("--drill", action="store_true",
-                    help="演練公告（docs/metalio-ota-drill.md）：才能公告 tools/ota_drill.py 做的壞映像與帶 --sdk-opt 的建置；版號必須是 drill-…；"
-                         "Hub 對每個節點同一個演練版號只推一次。救援映像不能公告")
+                    help=T("cli.device.h18"))
     qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
-                    help="從 GitHub release 抓映像公告（版號只認 release tag，不做 hub 託管）")
-    qq.add_argument("--tag", default=None, help="指定 release tag（預設 latest）")
-    qq.add_argument("--asset-suffix", default=".bin", help="映像檔名尾綴（預設 .bin）")
-    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
-    qq = os_.add_parser("status", help="看公告版與各節點 OTA 進度")
+                    help=T("cli.device.h19"))
+    qq.add_argument("--tag", default=None, help=T("cli.device.h20"))
+    qq.add_argument("--asset-suffix", default=".bin", help=T("cli.device.h21"))
+    qq.add_argument("--state-dir", default=None, help=T("cli.device.h22"))
+    qq = os_.add_parser("status", help=T("cli.device.h23"))
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
-    qq.add_argument("--state-dir", default=None, help="正式場狀態目錄")
-    q = mk("log", "經 Hub 讀節點的遠端 log（sys.log：裝置上的環形緩衝，重開機和深睡後還留著上一次開機的尾巴，斷電才丟；不碰序列埠；節點要醒著）")
-    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
-    q.add_argument("--follow", "-f", action="store_true", help="一直讀下去（Ctrl-C 結束）；節點睡著就等它醒")
-    q.add_argument("--lines", "-n", type=int, default=LOG_MAX_LINES, help="先印最後幾行（預設與上限都是 %d）" % LOG_MAX_LINES)
-    q.add_argument("--all", action="store_true", help="從緩衝裡最舊的一行讀起（讀到沒有更新的為止）")
-    q.add_argument("--interval", type=float, default=1.5, help="--follow 時多久問一次（秒）")
-    q.add_argument("--wait", type=float, default=0, metavar="秒",
-                   help="節點不在能力池就等它下一次出現（最多這麼多秒；深睡節點一輪一輪連線）。一出現先用 node.sleep.hold 留住再讀，"
-                        "--follow 期間持續 hold，結束時放開；沒有 node.sleep 的節點只等它出現。不碰序列埠")
-    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
-    q = mk("timeline", "讀 Hub 的 trace 檔，把一個節點的來去排成時間線：醒來原因、開機原因、電池、在線多久、空窗（只讀檔，不連 Hub）")
+    qq.add_argument("--state-dir", default=None, help=T("cli.device.h22"))
+    q = mk("log", T("cli.device.h25"))
+    q.add_argument("node", help=T("cli.device.h26"))
+    q.add_argument("--follow", "-f", action="store_true", help=T("cli.device.h27"))
+    q.add_argument("--lines", "-n", type=int, default=LOG_MAX_LINES, help=T("cli.device.h28", n=LOG_MAX_LINES))
+    q.add_argument("--all", action="store_true", help=T("cli.device.h29"))
+    q.add_argument("--interval", type=float, default=1.5, help=T("cli.device.h30"))
+    q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"),
+                   help=T("cli.device.h32"))
+    q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q = mk("timeline", T("cli.device.h34"))
     from cli import timeline as _timeline
     _timeline.add_arguments(q)
-    q = mk("health", "穩定度：這段時間重開機幾次、為什麼、最近一次異常前的 log、已連續開機多久（讀 Hub 的 trace 與異常記錄，不連 Hub、不碰節點）")
+    q = mk("health", T("cli.device.h35"))
     from cli import health as _health
     _health.add_arguments(q)
-    q = mk("fw", "經 Hub 問節點現在跑的韌體（sys.firmware.status）：槽、版號、映像版本、待確認、有沒有被回滾（不碰序列埠）")
-    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
-    q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再問")
-    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
-    q = mk("rescue", "經 Hub 叫節點回 factory 救援映像（sys.firmware.rescue；節點先回覆再切換並重開機；不碰序列埠）")
-    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
-    q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再叫")
-    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
-    mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
-    mk("ports", "列出序列埠（不開啟）")
-    for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
-                    ("restore", "用備份還原")):
+    q = mk("fw", T("cli.device.h36"))
+    q.add_argument("node", help=T("cli.device.h26"))
+    q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"), help=T("cli.device.h39"))
+    q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q = mk("rescue", T("cli.device.h41"))
+    q.add_argument("node", help=T("cli.device.h26"))
+    q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"), help=T("cli.device.h44"))
+    q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    mk("doctor", T("cli.device.h46"))
+    mk("ports", T("cli.device.h47"))
+    for name, h in (("backup", T("cli.device.h48")), ("flash", T("cli.device.h49")),
+                    ("restore", T("cli.device.h50"))):
         q = mk(name, h)
-        q.add_argument("board", help="板子（%s）" % board_names())
-        q.add_argument("--port", default=None, help="序列埠（可省略：自動等板子醒來出現再挑）")
-        q.add_argument("--wait", type=int, default=1800, help="等板子醒來出現序列埠最多幾秒（深睡約 15–30 分鐘醒一次；0＝不等）")
-        q.add_argument("--execute", action="store_true", help="真的執行；不加只印計畫")
+        q.add_argument("board", help=T("cli.device.h02", boards=board_names()))
+        q.add_argument("--port", default=None, help=T("cli.device.h52"))
+        q.add_argument("--wait", type=int, default=1800, help=T("cli.device.h53"))
+        q.add_argument("--execute", action="store_true", help=T("cli.device.h54"))
         if name == "flash":
             q.add_argument("--rescue", action="store_true",
-                           help="把救援映像（build --rescue）寫進 factory 並清 otadata（唯一一次不經 OTA 的 factory 寫入；之後 factory 永不再寫）")
+                           help=T("cli.device.h55"))
         if name != "backup":
-            q.add_argument("--backup", required=True, help="已驗證的備份檔（旁邊要有 .json）")
+            q.add_argument("--backup", required=True, help=T("cli.device.h56"))
         else:
-            q.add_argument("--out", default=str(ROOT / "out" / "backups"), help="備份存放的目錄")
+            q.add_argument("--out", default=str(ROOT / "out" / "backups"), help=T("cli.device.h57"))
     return p
 
 

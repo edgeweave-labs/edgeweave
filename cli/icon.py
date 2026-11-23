@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image
 
+from cli.lang import T
+
 N = 16
 SS = 8                    # SVG 超取樣倍率
 BIG = N * SS
@@ -357,9 +359,9 @@ def convert(path):
 
 
 def add_parser(sub):
-    p = sub.add_parser("icon", help="把 assets 裡的圖（svg/png/jpg/webp）縮成 16x16 1-bit，印出 `名稱 = \"<64 hex>\",`")
-    p.add_argument("image", help="圖檔（apps/<app>/assets/ 裡的檔）")
-    p.add_argument("-o", "--out", default=None, metavar="預覽.png", help="另存放大的原圖對點陣預覽")
+    p = sub.add_parser("icon", help=T("cli.icon.help"))
+    p.add_argument("image", help=T("cli.icon.image"))
+    p.add_argument("-o", "--out", default=None, metavar=T("cli.icon.meta_out"), help=T("cli.icon.out"))
     return p
 
 
@@ -369,10 +371,10 @@ def run(a):
         if a.out:
             preview(grid, orig, a.out)
     except IconError as e:
-        print("轉圖示失敗：%s" % e, file=sys.stderr)
+        print(T("cli.icon.failed", err=e), file=sys.stderr)
         return 1
     except OSError as e:
-        print("轉圖示失敗：%s" % e, file=sys.stderr)
+        print(T("cli.icon.failed", err=e), file=sys.stderr)
         return 1
     name = os.path.splitext(os.path.basename(a.image))[0]
     print('%s = "%s",' % (name, to_hex(grid)))

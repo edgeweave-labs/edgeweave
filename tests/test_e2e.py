@@ -245,14 +245,15 @@ class ScaffoldTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def sh(self, *args, timeout=60, **kw):
-        return subprocess.run(WEAVE + list(args), capture_output=True, text=True, timeout=timeout, cwd=ROOT, **kw)
+    def sh(self, *args, timeout=60, env=None, **kw):
+        env = {**(os.environ if env is None else env), "EDGEWEAVE_LANG": "en"}          # the command line speaks the language of the environment: pin English
+        return subprocess.run(WEAVE + list(args), capture_output=True, text=True, timeout=timeout, cwd=ROOT, env=env, **kw)
 
     def test_demo_json_and_short_default_output(self):
         r = self.sh("demo")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertLess(len(r.stdout.splitlines()), 12)                         # 預設只印摘要
-        log = re.search(r"完整輸出：(\S+)", r.stdout).group(1)
+        log = re.search(r"Full output: (\S+)", r.stdout).group(1)
         self.assertTrue((ROOT / log).exists())
         self.assertGreater(len((ROOT / log).read_text().splitlines()), 3)
         r = self.sh("demo", "--json")
@@ -266,7 +267,7 @@ class CliTests(unittest.TestCase):
         data = json.loads(r.stdout)
         self.assertTrue(data["ok"], data)
         names = {c["name"] for c in data["checks"]}
-        self.assertTrue({"Python", "Pillow", "gcc", "中文字型", "Lua 原始碼"} <= names)
+        self.assertTrue({"Python", "Pillow", "gcc", "Chinese font", "Lua source"} <= names)
 
     def test_mock_accept_and_reject(self):
         with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
@@ -306,7 +307,7 @@ class CliTests(unittest.TestCase):
             self.assertFalse((ROOT / "apps").exists())
             r = self.sh("app", "new", "hello", env=env)
             self.assertEqual(r.returncode, 2)
-            self.assertIn("不覆蓋", r.stderr)
+            self.assertIn("is not overwritten", r.stderr)
 
     def test_app_test_cli_runs_the_apps_own_tests_with_the_platform_import_path(self):
         with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
@@ -339,7 +340,7 @@ class CliTests(unittest.TestCase):
     def test_usage_errors(self):
         r = self.sh("shot", "nobody", "--hub-file", "/var/tmp/definitely-not-here.json")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("沒有在跑的 Hub", r.stderr)
+        self.assertIn("No Hub is running", r.stderr)
 
     def test_hub_sim_pool_press_set_shot_as_separate_processes(self):
         build("build/libweave_scene.so")
