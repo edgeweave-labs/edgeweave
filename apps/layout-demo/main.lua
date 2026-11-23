@@ -67,6 +67,71 @@ DATA.photo_hero = function(spec)
     } })
 end
 
+-- 第二輪（慢刷原則）：E1002 最快 30 分鐘才更新一次、刷一次 20 秒，所以只放幾小時到一天內都成立的東西：
+-- 日期、今天／明天預報（weather.get_forecasts daily：condition、temperature＝高溫、templow、precipitation 毫米；沒有降雨機率）、低電量。
+-- 不放時間、現在的溫度、燈、主機溫度與負載。範例值是編的。
+local TODAY_CARD = { title = "今天", value = "26/19", unit = "°C", level = "ok", word = "多雲" }
+local TOMORROW_CARD = { title = "明天", value = "20/16", unit = "°C", level = "ok", word = "雨" }
+local RAIN_CARD = { title = "明天降雨", value = "4.1", unit = "mm", level = "warn", word = "記得帶傘" }
+local DATE_CARD = { title = "11月", value = "23", unit = "日", level = "ok", word = "星期一" }
+
+DATA.photo_cards_left2 = function(spec)
+  return weave.layout.photo_cards(spec, { render = render, edge = "left", cards = { TODAY_CARD, TOMORROW_CARD, RAIN_CARD, DATE_CARD },
+    image = photo_for(spec, "cards_left") })
+end
+
+DATA.photo_cards_top2 = function(spec)
+  return weave.layout.photo_cards(spec, { render = render, edge = "top", cards = { TODAY_CARD, TOMORROW_CARD, RAIN_CARD, DATE_CARD },
+    image = photo_for(spec, "cards_top") })
+end
+
+local FORECAST_ROWS = {
+  { label = "今天", value = "26°/19°", level = "ok", word = "多雲" },
+  { label = "明天", value = "20°/16°", level = "ok", word = "雨 4.1 mm" },
+  { label = "週三", value = "19°/16°", level = "ok", word = "陰" },
+  { label = "週四", value = "22°/17°", level = "ok", word = "多雲" },
+}
+
+DATA.photo_list2 = function(spec)
+  return weave.layout.photo_list(spec, { render = render, image = photo_for(spec, "list"),
+    date = "11月23日", weekday = "星期一", rows = FORECAST_ROWS })
+end
+
+DATA.photo_list2_lowbat = function(spec)       -- 電量低於 20% 才多出一列
+  local rows = { FORECAST_ROWS[1], FORECAST_ROWS[2], FORECAST_ROWS[3], { label = "電量", value = "15%", level = "bad", word = "請充電" } }
+  return weave.layout.photo_list(spec, { render = render, image = photo_for(spec, "list"),
+    date = "11月23日", weekday = "星期一", rows = rows })
+end
+
+-- host 摘要（慢刷版）：只放需要行動的計數與累積計數；
+DATA.photo_hero2 = function(spec)
+  return weave.layout.photo_hero(spec, { render = render, image = photo_for(spec, "hero"),
+    title = "host 現況",
+    hero = { title = "今天待辦", value = "3", unit = "件", level = "warn" },
+    rows = {
+      { label = "今天完成", state = "12 件", level = "ok" },
+      { label = "本週完成", state = "58 件", level = "ok" },
+      { label = "今天失敗", state = "0 件", level = "ok" },
+    } })
+end
+
+-- 白天整頁照片＋資訊小浮窗
+local function overlay(corner, extra)
+  return function(spec)
+    local o = { render = render, corner = corner, image = photo_for(spec, "full"),
+                date = "11月23日", weekday = "星期一", cond = "多雲", high = "26°", low = "19°" }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return weave.layout.photo_overlay(spec, o)
+  end
+end
+local RAINY = { cond = "雨", high = "20°", low = "16°", rain = "降雨 4 mm" }
+DATA.photo_overlay_br = overlay("br")
+DATA.photo_overlay_tl = overlay("tl")
+DATA.photo_overlay_bottom = overlay("bottom")
+DATA.photo_overlay_br_lowbat = overlay("br", { alert = "電量 15%" })
+DATA.photo_overlay_tl_rain = overlay("tl", RAINY)
+DATA.photo_overlay_bottom_rain_lowbat = overlay("bottom", { cond = "雨", high = "20°", low = "16°", rain = "降雨 4 mm", alert = "電量 15%" })
+
 DATA.card_grid = function(spec)
   return weave.layout.card_grid(spec, { render = render, cards = {
     { title = "室溫", value = "26.4", unit = "°C", level = "ok" },

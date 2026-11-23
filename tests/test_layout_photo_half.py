@@ -1,4 +1,4 @@
-"""weave.layout 的半照片版面（runtime/lua/layout_photo_half.lua）：photo_cards（左／上）、photo_list、photo_hero。
+"""weave.layout 的半照片版面（runtime/lua/layout_photo_half.lua）：photo_cards（左／上）、photo_list、photo_hero、photo_overlay（整頁照片＋小浮窗）。
 每個版面在大螢幕、小螢幕、有／沒有 raster.text 時排出的場景都要通過 C 的 validate；另外驗：照片區大小、分界線、
 顏色克制（只有黑白加一個強調色，而且只在資料有 warn／bad 時才出現）、字高不低於 20 px、元素不夠時丟項目不丟合法性、小螢幕退回 photo_full。
 raster.text 用 Lua 端的假 render 代替（CJK 一字一個字高寬、ASCII 0.6 倍），不依賴系統字型。"""
@@ -76,7 +76,16 @@ local CASES = {
     return L.photo_hero(spec, o)
   end,
 }
-local ORDER = { "photo_cards_left", "photo_cards_top", "photo_list", "photo_hero" }
+local function overlay(corner)
+  return function(spec, o)
+    o.image, o.corner = image_for(spec, "full"), corner
+    o.date, o.weekday, o.cond, o.high, o.low, o.rain = "11月23日", "星期一", "雨", "20°", "16°", "降雨 4 mm"
+    if ALERT then o.alert = "電量 15%" end
+    return L.photo_overlay(spec, o)
+  end
+end
+CASES.photo_overlay_br, CASES.photo_overlay_tl, CASES.photo_overlay_bottom = overlay("br"), overlay("tl"), overlay("bottom")
+local ORDER = { "photo_cards_left", "photo_cards_top", "photo_list", "photo_hero", "photo_overlay_br", "photo_overlay_tl", "photo_overlay_bottom" }
 '''
 
 
@@ -105,7 +114,7 @@ class HalfCase(RuntimeCase):
           end''' % ("true" if image else "false", "true" if alert else "false", FAKE_RENDER, CASES, "fake_render" if render else "nil")
         r = self.rt(script, init={"needs": needs})
         out, last = {}, None
-        for _ in range(len(specs) * 4):
+        for _ in range(len(specs) * 7):
             while True:
                 m = r.recv(5)
                 if m["op"] == "log":
@@ -130,14 +139,15 @@ class Valid(HalfCase):
     def test_valid_on_every_screen_with_and_without_raster_text(self):
         for render in (True, False):
             got = self.run_half(self.SPECS, render=render)
-            self.assertEqual(len(got), len(self.SPECS) * 4)
+            self.assertEqual(len(got), len(self.SPECS) * 7)
             for (i, name), (scene, _, _) in got.items():
                 self.valid(self.SPECS[i], scene, "%s render=%s" % (name, render))
 
     def test_big_screen_shows_everything_from_the_samples(self):
         got = self.run_half([BIG])
         shown = {name: info["shown"] for (_, name), (_, info, _) in got.items()}
-        self.assertEqual(shown, {"photo_cards_left": 4, "photo_cards_top": 4, "photo_list": 4, "photo_hero": 4})
+        self.assertEqual(shown, {"photo_cards_left": 4, "photo_cards_top": 4, "photo_list": 4, "photo_hero": 4,
+                                 "photo_overlay_br": 1, "photo_overlay_tl": 1, "photo_overlay_bottom": 1})
 
     def test_small_screens_fall_back_to_a_full_frame_photo(self):
         got = self.run_half([EPAPER, C6, MONO])
@@ -148,7 +158,7 @@ class Valid(HalfCase):
     def test_element_budget_drops_items_not_validity(self):
         tight = dict(BIG, max_elements=14)
         got = self.run_half([tight, BIG])
-        for name in ("photo_cards_left", "photo_cards_top", "photo_list", "photo_hero"):
+        for name in ("photo_cards_left", "photo_cards_top", "photo_list", "photo_hero", "photo_overlay_br"):
             self.valid(tight, got[(0, name)][0], name)
             self.assertLessEqual(got[(0, name)][1]["shown"], got[(1, name)][1]["shown"], name)
         self.assertLess(got[(0, "photo_cards_left")][1]["shown"], 4)
@@ -196,11 +206,50 @@ class Geometry(HalfCase):
             self.assertNotIn("image", [e["kind"] for e in scene["elements"]])
 
 
+class Overlay(HalfCase):
+    BOXES = {"photo_overlay_br": (554, 344, 230, 120), "photo_overlay_tl": (16, 16, 260, 140), "photo_overlay_bottom": (0, 424, 800, 56)}
+
+    def test_box_is_an_exact_solid_rectangle_over_a_full_page_photo(self):
+        got = self.run_half([BIG])
+        for name, (x, y, w, h) in self.BOXES.items():
+            scene = got[(0, name)][0]
+            els = scene["elements"]
+            self.assertEqual(els[0]["kind"], "image", name)
+            self.assertEqual((els[0]["x"], els[0]["y"], els[0]["w"], els[0]["h"]), (0, 0, 800, 480), name)
+            outer, inner = els[1], els[2]
+            self.assertEqual((outer["x"], outer["y"], outer["w"], outer["h"], outer["color"], outer["filled"]), (x, y, w, h, "black", True), name)
+            self.assertEqual((inner["color"], inner["filled"]), ("white", True), name)       # 白底實心，照片的點透不進來
+            for e in els[1:]:       # 浮窗之外沒有任何東西（只動這一塊就能局部刷新）
+                self.assertGreaterEqual(e["x"], x, name)
+                self.assertGreaterEqual(e["y"], y, name)
+                self.assertLessEqual(e["x"] + e["w"], x + w, (name, e))
+                self.assertLessEqual(e["y"] + e["h"], y + h, (name, e))
+
+    def test_info_reports_the_same_box(self):
+        extra = '''
+          for _, s in ipairs(weave.need("s")) do
+            for _, c in ipairs({ "br", "tl", "bottom" }) do
+              local _, info = weave.layout.photo_overlay(s.spec, { corner = c, date = "00" })
+              weave.log(string.format("BOX|%d|%d|%d|%d", info.box.x, info.box.y, info.box.w, info.box.h))
+            end
+          end'''
+        needs = {"s": {"count": "all", "optional": False,
+                       "caps": [cap(1, "display.scene", methods={"show": ["scene"]}, spec=BIG)]}}
+        r = self.rt('local weave = require "weave"\n' + extra, init={"needs": needs})
+        self.assertEqual(r.logs(3), ["BOX|%d|%d|%d|%d" % b for b in self.BOXES.values()])
+
+    def test_nothing_that_goes_stale_is_drawn(self):
+        # 慢刷原則：版面函式不認得時鐘、現在的溫度、燈；呼叫端沒給的欄位就不會有任何文字
+        got = self.run_half([BIG], alert=False)
+        scene = got[(0, "photo_overlay_br")][0]
+        self.assertEqual(sum(1 for e in scene["elements"] if e["kind"] == "mask" and e["color"] == "red"), 0)
+
+
 class Restraint(HalfCase):
     def test_only_black_white_and_one_accent_and_the_accent_only_for_alerts(self):
         calm = self.run_half([BIG], alert=False)
         alert = self.run_half([BIG], alert=True)
-        for name in ("photo_cards_left", "photo_cards_top", "photo_list", "photo_hero"):
+        for name in ("photo_cards_left", "photo_cards_top", "photo_list", "photo_hero", "photo_overlay_br", "photo_overlay_tl", "photo_overlay_bottom"):
             colors = lambda got: {e["color"] for e in got[(0, name)][0]["elements"] if e.get("color")}   # noqa: E731
             self.assertEqual(colors(calm) - {"black", "white"}, set(), name)             # 沒有異常：完全黑白
             self.assertEqual(colors(alert) - {"black", "white"}, {"red"}, name)          # 有異常：只多一個紅
