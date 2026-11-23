@@ -105,7 +105,7 @@ class LayoutOnTheHost(unittest.TestCase):
             r = subprocess.run([sys.executable, str(TOOL)] + args, capture_output=True, text=True)
             assert r.returncode == 0, r.stderr
         harness = cls.tmp / "harness.c"
-        harness.write_text(r\'\'\'
+        harness.write_text(r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,6 +145,7 @@ static void dump(const char *tag, unsigned skip) {
 }
 
 int main(int argc, char **argv) {
+    if (argc != 2) return 2;
     FILE *fp = fopen(argv[1], "rb");
     size_t n;
     uint8_t *buf;
@@ -163,7 +164,7 @@ int main(int argc, char **argv) {
     dump("p2", 6);
     return 0;
 }
-\'\'\')
+''')
         exe = cls.tmp / "harness"
         build_dir = ROOT / "build" / "gen"
         if not (build_dir / "weave_contract.h").exists():
