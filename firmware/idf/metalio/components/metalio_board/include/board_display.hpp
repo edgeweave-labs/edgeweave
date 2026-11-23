@@ -15,7 +15,13 @@ struct Present {
   // 面板內容不可信（第一次、重新初始化之後、上一次失敗）時一律當一般整頁，不用快速。
   bool fast = false;
   bool standby = false;
+  // 局部時，rect 是「這一張和上一次同一個 owner 送來的那一張」的差異外框。板子只在「上一次成功的 present 也是同一個 owner（而且 owner != 0）」時才相信 rect、只送視窗；
+  // 否則（owner＝0、換了 owner、第一次、失敗之後）rect 不可信，局部就整面板寫入（影子才是面板上畫面的真相，整面板寫入會把所有不一樣的像素都修正）。
+  // 節點核心的 present 是 kOwnerNode（它拿存檔的舊畫面比）；直接畫面的呼叫端（測試圖、救援畫面、關機畫面）不填，永遠是 0。
+  int owner = 0;
 };
+constexpr int kOwnerNode = 1;
+constexpr int kOwnerBench = 2;
 
 // 最近一次 display_present 的分項時間（毫秒）：旋轉（含打包）、送出（SPI、載 LUT、命令；不含最後等 BUSY）、等 BUSY（面板真正在刷新）。M0 排版試驗用。
 struct PresentStats {

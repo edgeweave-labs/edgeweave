@@ -17,6 +17,7 @@ ssd1677_t *g_epd = nullptr;
 bool g_started = false;      // 面板硬體重置＋初始化成功過（失敗後重來）
 bool g_panel_known = false;  // 面板上有一個完整畫過的畫面（局刷要靠 0x26 還是上一幀）
 bool g_last_failed = false;
+int g_shadow_owner = 0;      // 上一次成功的 present 是誰送的（Present.owner）：影子（面板上的畫面）是那個人的畫面；0＝不保證（局部只信 owner 相同而且不是 0 的外框）
 uint8_t g_map[16];
 bool g_map_ready = false;
 PresentStats g_stats;
@@ -33,6 +34,7 @@ void fail_panel(const char *why, esp_err_t e) {
   g_last_failed = true;
   g_started = false;  // 下一次從硬體重置重來
   g_panel_known = false;
+  g_shadow_owner = 0;
 }
 
 void arm_settle();
@@ -75,6 +77,7 @@ bool start_panel() {
     ESP_LOGI(kTag, "SSD1677 ready %dx%d", ML_PANEL_W, ML_PANEL_H);
   }
   g_panel_known = false;  // 重新初始化之後面板上是什麼不確定
+  g_shadow_owner = 0;
   return g_started;
 }
 
@@ -157,6 +160,7 @@ int display_present_gray(const uint8_t *lsb, const uint8_t *msb) {
     g_stats.mode = ML_RM_GRAY;
     g_stats.rect_w = ML_PANEL_W;
     g_stats.rect_h = ML_PANEL_H;
+    g_shadow_owner = 0;  // 面板上有灰階疊在黑白底上，呼叫端的「上一張」不再等於影子
     if (e == ESP_OK) {
       rc = 0;
     } else {
@@ -216,7 +220,8 @@ static int present_locked(const uint8_t *fb, int w, int h, const char *const *pa
   // 局部：核心給的外框換成面板視窗，只轉換、只送那一塊（外框外面的畫面和影子一樣，核心用同一份舊畫面比出來的）；沒有外框或外框蓋滿整面板就整面板
   ml_rect win = {0, 0, ML_PANEL_W, ML_PANEL_H};
   bool windowed = false;
-  if (mode == ML_RM_PARTIAL && p != nullptr && ml_region_from_scene(p->x, p->y, p->w, p->h, &win) == 0 && !ml_region_is_whole(&win)) {
+  const bool rect_trusted = p != nullptr && p->owner != 0 && p->owner == g_shadow_owner;
+  if (mode == ML_RM_PARTIAL && rect_trusted && ml_region_from_scene(p->x, p->y, p->w, p->h, &win) == 0 && !ml_region_is_whole(&win)) {
     windowed = true;
   } else {
     win = {0, 0, ML_PANEL_W, ML_PANEL_H};
@@ -255,6 +260,7 @@ static int present_locked(const uint8_t *fb, int w, int h, const char *const *pa
   }
   g_last_failed = false;
   g_panel_known = true;
+  g_shadow_owner = p != nullptr ? p->owner : 0;
   if (ssd1677_analog_on(g_epd)) {
     arm_settle();
   }

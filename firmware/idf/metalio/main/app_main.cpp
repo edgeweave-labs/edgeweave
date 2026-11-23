@@ -62,6 +62,9 @@ extern "C" {
 #include "rescue_main.h" /* factory 救援映像：只宣告 screen／sleep／fw／log，畫面是「救援模式」；見 rescue_main.h */
 }
 #endif
+#if CONFIG_EW_EPD_BENCH && !CONFIG_EW_RESCUE_IMAGE
+#include "epd_bench.h" /* 電子紙刷新量測（docs/metalio-epd-bench.md）：只在 Kconfig EW_EPD_BENCH 打開時編進來 */
+#endif
 #if CONFIG_EW_M0_BENCH
 extern "C" {
 #include "m0_bench.h" /* 排版試驗（SPEC-METALIO §11-2）：只在 Kconfig EW_M0_BENCH 打開時編進來 */
@@ -296,6 +299,8 @@ int p_present_ex(void *, const uint8_t *fb, int w, int h, const node_present *in
   p.w = info->rect.w;
   p.h = info->rect.h;
   p.partial_n = info->partial_n;
+  p.owner = board::kOwnerNode;  // 核心的局部外框是拿它存檔的上一張比出來的：只有上一次也是核心送的才信（見 Present.owner）
+  p.fast = info->fast != 0;  // 核心判斷這次整頁是清殘影（板子 toml 的 clean_fast）：用快速整頁
   return board::display_present(fb, w, h, g_board.scene.palette, g_board.scene.palette_count, &p);
 }
 
@@ -538,6 +543,12 @@ extern "C" void app_main(void) {
   draw_testcard();
 #endif
   rt_selftest_run();  // 裝置端 Lua runtime 自我測試：只記 log，不影響開機
+#if CONFIG_EW_EPD_BENCH && !CONFIG_EW_RESCUE_IMAGE
+  {
+    epd_bench_env env = {g_fb, g_board.scene.palette, g_board.scene.palette_count};
+    epd_bench_run(&env);
+  }
+#endif
 #if CONFIG_EW_M0_BENCH
   {
     m0_bench_env env = {g_fb, &g_board.scene, nullptr, m0_present};
