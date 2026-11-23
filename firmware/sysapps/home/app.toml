@@ -3,7 +3,7 @@ name = "首頁"
 mark = "首"
 order = 0
 hidden = true
-summary = "系統首頁：列出裝置上所有可以開的 App（這一版是簡單的 App 清單，小工具首頁在之後的版本）。"
+summary = "系統首頁：今天要看的小工具（各個 App 發布的最後一張快照），按右鍵到「全部 App」。"
 tags = ["system"]
 
 [needs.screen]
@@ -17,6 +17,15 @@ count = "one"
 [needs.apps]
 kind  = "sys.apps"
 count = "one"
+
+[needs.widget]
+kind  = "ui.widget"
+count = "one"
+
+[needs.notify]
+kind     = "sys.notify"
+count    = "one"
+optional = true
 
 [needs.status]
 kind     = "sys.status"

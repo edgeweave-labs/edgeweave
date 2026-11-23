@@ -100,9 +100,26 @@ void scene_stash(void *, const uint8_t *cbor, size_t len) {
   }
 }
 
+// Hub 上的 app 經節點發布首頁小工具（ui.widget）：node_core 的 ext_call 交給系統層
+int ext_call(void *, const char *kind, const char *method, const uint8_t *args, size_t args_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+  return g_sys != nullptr ? ew_system_ext_call(g_sys, kind, method, args, args_len, out, out_cap, out_len) : -1;
+}
+
 }  // namespace
 
 extern "C" {
+
+void system_standby(int on) {
+  if (g_sys != nullptr) {
+    ew_system_standby(g_sys, on);
+  }
+}
+
+void system_timer_wake(void) {
+  if (g_sys != nullptr) {
+    ew_system_timer_wake(g_sys);
+  }
+}
 
 int system_poll_remote_key(int *board_key, int *code) {
   int role = 0;
@@ -121,6 +138,7 @@ void system_attach(node_platform *plat) {
   plat->on_publish = on_publish;
   plat->scene_gate = scene_gate;
   plat->scene_stash = scene_stash;
+  plat->ext_call = ext_call;
 }
 
 int system_start(node *n, const node_platform *plat) {

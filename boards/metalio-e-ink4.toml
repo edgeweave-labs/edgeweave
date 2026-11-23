@@ -166,3 +166,7 @@ kind = "sys.log"
 [[capability]]
 id   = "clock"
 kind = "sys.clock"        # PCF8563（0x51）＋SNTP；開機用 RTC，斷網也有時間（firmware/idf/metalio/main/clock_main.cpp）
+
+[[capability]]
+id   = "widget"
+kind = "ui.widget"        # 首頁的小工具（快照模式）：裝置上的 app 與 Hub 上的 app 用同一條路發布；由系統層提供（node_core 的 ext_call hook，firmware/ew_system/prov_widget.c）

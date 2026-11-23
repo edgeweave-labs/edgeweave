@@ -1,0 +1,29 @@
+id = "standby"
+name = "待機"
+mark = "待"
+order = 3
+hidden = true
+summary = "待機頁：大數字時鐘、日期、電量，下面沿用首頁小工具的快照（沒有資料的不放）。系統在閒置或按電源鍵時開它，碰一下回到原來那一頁。"
+tags = ["system"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"
+
+[needs.widget]
+kind  = "ui.widget"
+count = "one"
+
+[needs.status]
+kind     = "sys.status"
+count    = "one"
+optional = true
+
+[needs.clock]
+kind     = "sys.clock"
+count    = "one"
+optional = true

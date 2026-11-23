@@ -1,4 +1,5 @@
 -- 關於本機：版本、開機分區、Wi-Fi 與主機連線、電量、開機次數。全部白話中文，不顯示代號。
+-- 同時發布首頁的「本機」小格（ui.widget）：電量與連線。系統在回首頁之前讓這個 app 安靜地跑一下（weave.settings.pass），只發布、不畫整頁。
 local weave = require "weave"
 local sysui = require "sysui"
 
@@ -6,6 +7,7 @@ local ui = sysui.new(weave.need("screen"), weave.need("text"))
 local status = weave.need("status")
 local fw = weave.need("fw")
 local clock = weave.need("clock")
+local widget = weave.need("widget")
 
 local SLOT = { factory = "救援映像", ota_0 = "一般（A）", ota_1 = "一般（B）" }
 local RESET = {
@@ -23,7 +25,7 @@ end
 local function rows()
   local s = status:get()
   if not s.ok then return { { "狀態", "讀不到：" .. tostring(s.error) } } end
-  local out = { { "名稱", s.name }, { "版本", s.version } }
+  local out = { { "版本", s.version } }        -- 節點名稱是主機那邊用來認這台裝置的代號，不顯示
   if fw then
     local f = fw:status()
     if f.ok then
@@ -43,21 +45,44 @@ local function rows()
   return out
 end
 
+-- 首頁的「本機」小格（214×120，以格子左上角為原點）：電量大字、下面兩行連線狀態
+local function publish_widget()
+  local s = status:get()
+  if not s.ok then return end
+  ui.els = {}
+  ui:draw_text(14, 10, "本機", 16)
+  ui:draw_text(14, 32, s.battery >= 0 and (s.battery .. "%") or "－", 28)
+  ui:draw_text(14, 72, s.hub and "主機已連上" or "主機離線", 16)
+  ui:draw_text(14, 94, s.wifi and "Wi-Fi 已連線" or "沒有 Wi-Fi", 16)
+  local r = widget:publish("small", { background = "white", elements = ui:take() })
+  if not r.ok then weave.log("小工具發布失敗：" .. tostring(r.error)) end
+end
+
+local ROW_H = 80          -- 每一列的高度：名稱（16 px）、值（28 px）、下面一條線，值和線之間留 14 點以上（舊版 70 點時 28 px 的字壓到線）
+
 local function draw_once()
   local s = status:get()
+  ui.els = {}
   ui:status_bar(sysui.clock_text(clock), (s.ok and s.hub) and "主機已連上" or "主機離線")
-  ui:draw_text(20, 54, "關於本機", 28)
-  local y = 112
-  ui:rect(20, y - 6, ui.W - 40, 2, { filled = true })
+  ui:draw_text(20, 46, "關於本機", 28)
+  local y = 96
+  ui:rect(20, y, ui.W - 40, 2, { filled = true })
   for _, r in ipairs(rows()) do
-    ui:draw_text(24, y + 6, r[1], 16)
+    ui:draw_text(24, y + 8, r[1], 16)
     ui:draw_text(24, y + 28, r[2], 28, { max_width = ui.W - 48 })
-    y = y + 70
-    ui:rect(20, y - 6, ui.W - 40, 1, { filled = true })
+    y = y + ROW_H
+    ui:rect(20, y, ui.W - 40, 1, { filled = true })
   end
   ui:flush()
 end
 
 local function draw() ui:redraw(draw_once) end
-draw()
-weave.every(30, draw)       -- 數字會變（電量、連線、開了多久）：每 30 秒重畫；內容沒變時節點不會刷新面板
+
+if weave.settings.pass == "1" then
+  publish_widget()                  -- 只更新快照，不畫畫面（系統接著請它結束）
+else
+  publish_widget()
+  ui.els = {}
+  draw()
+  weave.every(30, function() publish_widget() draw() end)   -- 數字會變（電量、連線、開了多久）：每 30 秒重畫；內容沒變時節點不會刷新面板
+end

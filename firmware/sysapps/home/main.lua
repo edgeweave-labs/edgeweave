@@ -1,85 +1,120 @@
--- 首頁（這一版：App 清單）：3 欄的方塊，點一下開啟；下一頁／上一頁鍵翻頁。左鍵（回首頁）由系統攔截，app 看不到。
+-- 首頁（小工具）：狀態列（時間、鈴鐺數、電量）、日期、小工具兩欄（小格兩欄、整排一欄），最下面「全部 App ›」。
+-- 小工具是各個 App 發布的最後一張快照（ui.widget）：App 沒在跑也照樣顯示，超過 30 分鐘沒更新就標出時間。沒有資料的小工具（行事曆、待辦、主機）
+-- 不畫格子、也不放假資料。按鍵：右＝下一頁（最後一頁再按就到「全部 App」）、中＝上一頁（長按＝第一頁）；左鍵（回首頁）由系統攔截。
+-- 長按空白處進「編輯首頁」；點小工具開它的 App；點狀態列的鈴鐺開通知。
 local weave = require "weave"
 local sysui = require "sysui"
+local L = weave.layout
 
 local ui = sysui.new(weave.need("screen"), weave.need("text"))
-local apps_cap = weave.need("apps")
+local apps = weave.need("apps")
+local widget = weave.need("widget")
+local notify = weave.need("notify")
 local status = weave.need("status")
 local clock = weave.need("clock")
 local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
 
-local COLS, TILE_H, GAP, TOP = 3, 120, 12, 120
-local MARGIN = 21
-local TILE_W = (ui.W - 2 * MARGIN - (COLS - 1) * GAP) // COLS
-local ROWS = (ui.H - TOP - 50 + GAP) // (TILE_H + GAP)
-local PER_PAGE = COLS * ROWS
+local LEFT, TOP, BOTTOM, ELEM_BUDGET = 20, 96, 760, 100
+local LONG_S = 0.6
 
-local list = {}
-local page = 1
-local tiles = {}        -- 這一頁每個方塊的位置，點擊判定用
+local pager = L.pager({ total = 1, per_page = 1 })
+local pages = {}
+local regions = {}
 
-local function pages() return math.max(1, (#list + PER_PAGE - 1) // PER_PAGE) end
-
-local function net_text()
-  if not status then return "" end
-  local s = status:get()
-  if not s.ok then return "" end
-  local conn = s.hub and "主機已連上" or "主機離線"
-  if s.battery and s.battery >= 0 then return conn .. "　" .. s.battery .. "%" end
-  return conn
+local function launch(id)
+  local res = apps:launch(id)
+  if not res.ok then weave.log("開不了 " .. tostring(id) .. "：" .. tostring(res.error)) end
 end
 
 local function draw_once()
-  tiles = {}
-  ui:status_bar(sysui.clock_text(clock), net_text())
-  local y0 = TOP
-  local nh = ui:notice(weave.settings.notice)
-  ui:draw_text(20, 46 + nh, "全部 App", 28)
-  ui:draw_text(0, 56 + nh, "點一下開啟", 16, { right = ui.W - 20 })
-  y0 = TOP + nh
-  local first = (page - 1) * PER_PAGE
-  for i = 1, PER_PAGE do
-    local app = list[first + i]
-    if not app then break end
-    local col, row = (i - 1) % COLS, (i - 1) // COLS
-    local x, y = MARGIN + col * (TILE_W + GAP), y0 + row * (TILE_H + GAP)
-    if y + TILE_H > ui.H - 40 then break end
-    ui:rect(x, y, TILE_W, TILE_H, { radius = 8 })
-    ui:rect(x + (TILE_W - 48) // 2, y + 12, 48, 48, { filled = true, radius = 8 })
-    local mm = ui:mask(app.mark, 28)
-    ui:draw_text(x + TILE_W // 2, y + 12 + (48 - (mm and mm.h or 28)) // 2, app.mark, 28, { center = true, color = "white" })
-    ui:draw_text(x + TILE_W // 2, y + 80, app.name, 16, { center = true, max_width = TILE_W - 8 })
-    if app.tag ~= "" then ui:draw_text(x + TILE_W - 6, y + 6, app.tag, 16, { right = x + TILE_W - 6 }) end
-    tiles[#tiles + 1] = { x = x, y = y, w = TILE_W, h = TILE_H, id = app.id }
+  local entries = sysui.load_widgets(widget)
+  pages = sysui.pack_cells(entries, LEFT, TOP, BOTTOM, ELEM_BUDGET)
+  pager:set_total(math.max(1, #pages))
+
+  local st = status and status:get() or {}
+  local unread = nil
+  if notify then
+    local r = notify:count()
+    unread = r.ok and r.unread or 0
   end
-  ui:draw_text(0, ui.H - 34, page .. " / " .. pages(), 16, { right = ui.W - 20 })
+  local c = clock and clock:now() or nil
+  local now = (c and c.ok and c.source ~= "none") and c.epoch or nil
+  local tz = c and c.tz_offset_min or 0
+
+  regions = {}
+  ui.els = {}
+  local bell = ui:day_bar({ clock = clock, unread = unread, wifi = st.ok and st.wifi or nil,
+                            battery = st.ok and st.battery or nil })
+  if bell then regions[#regions + 1] = { x = bell.x, y = bell.y, w = bell.w, h = bell.h, id = "bell", z = 5 } end
+  local date = sysui.date_text(clock)
+  if date then ui:draw_text(LEFT, 48, date, 28) end
+
+  local page = pages[pager.page]
+  if page == nil then
+    -- 沒有任何小工具：說明格
+    ui:rect(LEFT, TOP, ui.W - 2 * LEFT, 120, { radius = 8 })
+    ui:draw_text(LEFT + 16, TOP + 16, "還沒有小工具", 28)
+    ui:draw_text(LEFT + 16, TOP + 60, "App 發布小工具之後會出現在這裡。", 16, { max_width = ui.W - 2 * LEFT - 32 })
+  else
+    for _, cell in ipairs(page.cells) do
+      local e = cell.entry
+      ui:draw_cell(cell, { remote_off = e.remote and not st.hub, stamp = sysui.stamp_text(e, now, tz, st.hub) })
+      regions[#regions + 1] = { x = cell.x, y = cell.y, w = cell.w, h = cell.h, id = "w:" .. e.app, z = 1 }
+    end
+  end
+
+  -- 最下面一排：對著三顆蓋板鍵印一行小字（左鍵永遠回首頁，不用印）
+  local fy = ui.H - 30
+  if pager:pages() > 1 then ui:draw_text(80, fy, pager.page .. " / " .. pager:pages(), 16, { center = true }) end
+  if pager.page > 1 then ui:draw_text(240, fy, "‹ 上一頁", 16, { center = true }) end
+  local last = pager.page >= pager:pages()
+  ui:draw_text(400, fy, last and "全部 App ›" or "下一頁 ›", 16, { center = true })
+  regions[#regions + 1] = { x = 320, y = ui.H - 40, w = 160, h = 40, id = "next", z = 2 }
   ui:flush()
 end
 
 local function draw() ui:redraw(draw_once) end
 
-local function turn(delta)
-  local p = math.max(1, math.min(pages(), page + delta))
-  if p ~= page then page = p draw() end
+local function go_next()
+  local changed, edge = pager:key("next", "click")
+  if changed then draw() elseif edge == "last" then launch("applist") end
 end
 
-local r = apps_cap:list()
-if r.ok then list = r.apps end
 draw()
-weave.every(60, draw)     -- 狀態列的時間：每分鐘重畫（畫面沒變時節點不刷新）
+-- 快照每分鐘重讀一次（時間、電量、各 App 的新快照）。在第一頁時順便重開首頁，讓系統先把「本機」之類只在這裡更新的快照更新一輪
+-- （換頁看到一半時不打斷）；系統隔 20 秒內不會重跑第二輪，畫面沒變時節點不會刷新面板。
+weave.every(60, function()
+  if pager.page == 1 and #pages <= 1 then launch("home") else draw() end
+end)
 
-if nextk then nextk:on("event", function(e) if e == "click" then turn(1) end end) end
-if prevk then prevk:on("event", function(e) if e == "click" then turn(-1) end end) end
+if nextk then nextk:on("event", function(e)
+  if e == "click" then go_next() elseif e == "long" then pager:key("next", "long") end
+end) end
+if prevk then prevk:on("event", function(e)
+  local changed = pager:key("prev", e)
+  if changed then draw() end
+end) end
+
+local down
 if touch then
   touch:on("event", function(t)
-    if t.kind ~= "tap" then return end
-    for _, tile in ipairs(tiles) do
-      if t.x >= tile.x and t.x < tile.x + tile.w and t.y >= tile.y and t.y < tile.y + tile.h then
-        local res = apps_cap:launch(tile.id)
-        if not res.ok then weave.log("開不了 " .. tile.id .. "：" .. tostring(res.error)) end
-        return
+    if t.kind == "down" then
+      down = { x = t.x, y = t.y, at = weave.now(), moved = false }
+    elseif t.kind == "move" then
+      if down and (math.abs(t.x - down.x) > 24 or math.abs(t.y - down.y) > 24) then down.moved = true end
+    elseif t.kind == "up" then
+      local d = down
+      down = nil
+      if d and not d.moved and weave.now() - d.at >= LONG_S and L.hit(regions, d.x, d.y) == nil then
+        launch("homeedit")                              -- 長按空白處：編輯首頁
       end
+    elseif t.kind == "tap" then
+      local r = L.hit(regions, t.x, t.y)
+      if not r then return end
+      if r.id == "bell" then launch("notify")
+      elseif r.id == "next" then go_next()
+      elseif r.id:sub(1, 2) == "w:" then launch(r.id:sub(3)) end
     end
   end)
 end

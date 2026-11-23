@@ -14,11 +14,17 @@
  *   woke touch|key              light sleep 醒來
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
+ *   standby on|off              電源政策進／出待機（ew_system_standby）
+ *   timer_wake                  light sleep 的計時器醒來（待機頁重畫時鐘）
+ *   notify <kind> <標題>        系統發一則通知（ew_system_notify_post）
+ *   ext <方法> <args 的十六進位 CBOR>   Hub 上的 app 經節點呼叫 ui.widget（直接呼叫 ew_system_ext_call）
+ *   nodecall <能力 id> <方法> <args 的十六進位 CBOR>   經 node_core 的 dispatch（node_local_call）呼叫板子宣告的能力，印回覆的 result
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
  *   quit
- * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail
+ * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
+ *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -43,6 +49,8 @@ static ew_font F16, F28, F96;
 static const ew_font *text_ptrs[2];
 static ew_font_set text_set = {text_ptrs, 0};
 static int fonts_ok;
+static const char *kv_dir;
+static int64_t epoch0 = 1795500300;    /* 2026-11-24 14:05:00 UTC+8 */
 
 static void jstr(const char *s)
 {
@@ -117,11 +125,16 @@ static void p_log(void *c, const char *line)
     jstr(line);
     printf("}\n");
 }
+static int64_t cur_epoch(void) { return epoch0 + (int64_t)(g_now - 1000u) / 1000; }
 static int p_clock(void *c, node_clock *out)
 {
+    time_t t = (time_t)(cur_epoch() + 480 * 60);
+    struct tm tmv;
     (void)c;
-    out->epoch = 1795500300;       /* 2026-11-24 14:05:00 UTC+8 */
-    out->tz_offset_min = 480; out->y = 2026; out->mo = 11; out->d = 24; out->h = 14; out->mi = 5; out->s = 0; out->wday = 2;
+    gmtime_r(&t, &tmv);
+    out->epoch = cur_epoch();
+    out->tz_offset_min = 480; out->y = tmv.tm_year + 1900; out->mo = tmv.tm_mon + 1; out->d = tmv.tm_mday;
+    out->h = tmv.tm_hour; out->mi = tmv.tm_min; out->s = tmv.tm_sec; out->wday = tmv.tm_wday;
     out->source = "rtc";
     return 0;
 }
@@ -130,6 +143,11 @@ static void p_restart(void *c) { (void)c; ++restarts; printf("{\"event\":\"resta
 static void on_publish(void *c, const char *cap, const char *data, const uint8_t *cbor, size_t len) { (void)c; ew_system_on_publish(SYS, cap, data, cbor, len); }
 static int on_gate(void *c, int origin) { (void)c; return ew_system_scene_gate(SYS, origin); }
 static void on_stash(void *c, const uint8_t *cbor, size_t len) { (void)c; ew_system_scene_stash(SYS, cbor, len); }
+static int on_ext(void *c, const char *kind, const char *method, const uint8_t *a, size_t an, uint8_t *out, size_t cap, size_t *len)
+{
+    (void)c;
+    return ew_system_ext_call(SYS, kind, method, a, an, out, cap, len);
+}
 
 /* ---- ew_system 的假平台 */
 static uint32_t s_now(void *c) { (void)c; return g_now; }
@@ -161,6 +179,51 @@ static void s_status(void *c, ew_status *st)
     st->reset = "software";
     st->heap_free_kb = 200;
 }
+
+static void kv_path(const char *key, char *out, size_t cap)
+{
+    size_t i, n = 0;
+    n += (size_t)snprintf(out, cap, "%s/", kv_dir);
+    for (i = 0; key[i] != '\0' && n + 2 < cap; ++i) { out[n++] = (key[i] == '/') ? '_' : key[i]; }
+    out[n] = '\0';
+}
+static int s_kv_get(void *c, const char *key, uint8_t *buf, size_t cap, size_t *len)
+{
+    char path[600];
+    FILE *fp;
+    size_t n;
+    (void)c;
+    if (kv_dir == NULL) { return -1; }
+    kv_path(key, path, sizeof(path));
+    fp = fopen(path, "rb");
+    if (fp == NULL) { return -1; }
+    n = fread(buf, 1, cap, fp);
+    fclose(fp);
+    *len = n;
+    return 0;
+}
+static int s_kv_put(void *c, const char *key, const uint8_t *buf, size_t len)
+{
+    char path[600];
+    FILE *fp;
+    (void)c;
+    if (kv_dir == NULL) { return -1; }
+    kv_path(key, path, sizeof(path));
+    fp = fopen(path, "wb");
+    if (fp == NULL) { return -1; }
+    fwrite(buf, 1, len, fp);
+    fclose(fp);
+    return 0;
+}
+static int s_kv_del(void *c, const char *key)
+{
+    char path[600];
+    (void)c;
+    if (kv_dir == NULL) { return -1; }
+    kv_path(key, path, sizeof(path));
+    return remove(path);
+}
+static int s_epoch(void *c, int64_t *e) { (void)c; *e = cur_epoch(); return 0; }
 
 /* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
 static const uint8_t R_SPEC[] = {0xa0};
@@ -256,6 +319,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--instr-limit") && i + 1 < argc) { sp.instr_limit = strtoull(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--heap-limit") && i + 1 < argc) { sp.heap_limit = (size_t)strtoull(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--home") && i + 1 < argc) { sp.home_id = argv[++i]; }
+        else if (!strcmp(argv[i], "--kv") && i + 1 < argc) { kv_dir = argv[++i]; }
+        else if (!strcmp(argv[i], "--epoch") && i + 1 < argc) { epoch0 = (int64_t)strtoll(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--factory") && i + 1 < argc) {
             ++i;
             factory_mode = !strcmp(argv[i], "ok") ? 1 : (!strcmp(argv[i], "fail") ? 0 : -1);
@@ -283,6 +348,7 @@ int main(int argc, char **argv)
     if (factory_mode != -1) { plat.ota_boot_factory = p_factory; }
     plat.restart = p_restart;
     plat.clock_now = p_clock;
+    plat.ext_call = on_ext;
     FB = (uint8_t *)calloc(1, fb_bytes);
     if (FB == NULL || node_init(&N, &cfg, &plat, FB, fb_bytes) != 0) {
         fprintf(stderr, "init failed\n");
@@ -290,6 +356,7 @@ int main(int argc, char **argv)
     }
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
     sp.remote = &REMOTE;
+    sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
     SYS = ew_system_new(&sp, &N);
     if (SYS == NULL) {
         fprintf(stderr, "ew_system_new failed\n");
@@ -352,6 +419,50 @@ int main(int argc, char **argv)
                 (void)node_local_call(&N, "screen", "show", args, 7 + n, out, sizeof(out), &olen);
                 printf("{\"event\":\"remote_show\",\"stashed\":0}\n");
             }
+        } else if (sscanf(line, "standby %63s", a) == 1) {
+            ew_system_standby(SYS, !strcmp(a, "on"));
+            run_steps();
+        } else if (!strcmp(line, "timer_wake")) {
+            ew_system_timer_wake(SYS);
+            run_steps();
+        } else if (!strncmp(line, "notify ", 7)) {
+            char kind[32], title[96];
+            if (sscanf(line + 7, "%31s %95[^\n]", kind, title) == 2) { ew_system_notify_post(SYS, kind, title, ""); }
+            run_steps();
+        } else if (!strncmp(line, "ext ", 4)) {
+            char method[64];
+            static uint8_t args[NODE_RPC_MAX], res[512];
+            size_t n = 0, rn = 0, hl;
+            const char *hex;
+            int rc;
+            if (sscanf(line + 4, "%63s", method) == 1 && (hex = strchr(line + 4, ' ')) != NULL) {
+                hl = strlen(hex + 1);
+                for (size_t q = 0; q + 1 < hl && n < sizeof(args); q += 2) { args[n++] = (uint8_t)(hexv(hex[1 + q]) * 16 + hexv(hex[2 + q])); }
+                rc = ew_system_ext_call(SYS, "ui.widget", method, args, n, res, sizeof(res), &rn);
+                printf("{\"event\":\"ext\",\"rc\":%d,\"result\":\"", rc);
+                for (size_t q = 0; rc == 0 && q < rn; ++q) { printf("%02x", res[q]); }
+                printf("\"}\n");
+            }
+            run_steps();
+        } else if (!strncmp(line, "nodecall ", 9)) {
+            char capid[64], method[64];
+            static uint8_t args[NODE_RPC_MAX], res[2048];
+            size_t n = 0, rn = 0;
+            const char *p = line + 9;
+            int rc = -9;
+            if (sscanf(p, "%63s %63s", capid, method) == 2) {
+                const char *hex = strchr(p, ' ');
+                hex = hex != NULL ? strchr(hex + 1, ' ') : NULL;
+                if (hex != NULL) {
+                    const size_t hl = strlen(hex + 1);
+                    for (size_t q = 0; q + 1 < hl && n < sizeof(args); q += 2) { args[n++] = (uint8_t)(hexv(hex[1 + q]) * 16 + hexv(hex[2 + q])); }
+                }
+                rc = node_local_call(&N, capid, method, args, n, res, sizeof(res), &rn);
+            }
+            printf("{\"event\":\"nodecall\",\"rc\":%d,\"result\":\"", rc);
+            for (size_t q = 0; rc == 0 && q < rn; ++q) { printf("%02x", res[q]); }
+            printf("\"}\n");
+            run_steps();
         } else if (!strcmp(line, "info")) {
             ew_system_info inf;
             rt_stats st;
@@ -367,9 +478,10 @@ int main(int argc, char **argv)
             jstr(inf.notice);
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
-                   "\"wait_ms\":%d}\n",
+                   "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u}\n",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
-                   partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS));
+                   partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
+                   inf.standby, inf.notify_unread, inf.widget_passes);
         } else if (sscanf(line, "fb %63s", a) == 1) {
             FILE *fp = fopen(a, "wb");
             if (fp != NULL) {

@@ -2,8 +2,13 @@ id = "about"
 name = "關於本機"
 mark = "機"
 order = 90
-summary = "關於本機：版本、開機分區、連線、電量、開機次數（資料都來自這台裝置自己）。"
+summary = "關於本機：版本、開機分區、連線、電量、開機次數（資料都來自這台裝置自己）。也在首頁放一張「本機」小格小工具。"
 tags = ["system"]
+
+# 首頁的「本機」小格：電量與連線。系統在回首頁之前會讓它安靜地跑一下（pass），所以不用打開它，首頁的這一格也會更新。
+[widget]
+sizes = ["small"]
+pass  = true
 
 [needs.screen]
 kind  = "display.scene"
@@ -15,6 +20,10 @@ count = "one"
 
 [needs.status]
 kind  = "sys.status"
+count = "one"
+
+[needs.widget]
+kind  = "ui.widget"
 count = "one"
 
 [needs.fw]

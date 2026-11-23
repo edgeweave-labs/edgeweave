@@ -1,0 +1,12 @@
+id = "t_wbig"
+name = "太大的快照"
+mark = "大"
+order = 522
+summary = "測試用：發布的快照超過 16 KB。"
+
+[widget]
+sizes = ["wide"]
+
+[needs.widget]
+kind  = "ui.widget"
+count = "one"
