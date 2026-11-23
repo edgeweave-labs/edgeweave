@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test
 
 gen:
 	$(PY) contract/gen.py
@@ -90,6 +90,12 @@ build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# node_core 本機入口（node_local_call／node_local_sample）的 C 測試驅動：假平台、沒有連線（tests/test_node_local.py）
+build/fw/node-local-test: tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
+	  tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 E1002_BOARD = seeed-reterminal-e1002
 E1002_DIR = firmware/idf/e1002/components/e1002_board

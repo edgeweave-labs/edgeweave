@@ -1,5 +1,5 @@
 # EW_M0_BENCH（試驗，預設關）：多編 m0_bench.c 與用 tools/m0_font_subset.py 產生的字型 C 檔（預設 /var/tmp/m0_font.c，不進 git；EW_M0_FONT_C 環境變數可改路徑）。
-set(MAIN_SRCS "app_main.cpp")
+set(MAIN_SRCS "app_main.cpp" "core_lock.c")
 if(CONFIG_EW_M0_BENCH)
     set(M0_FONT_C "/var/tmp/m0_font.c")
     if(DEFINED ENV{EW_M0_FONT_C})

@@ -204,6 +204,21 @@ class NodeCoreDoesNotKnowMolt(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (ROOT / "firmware" / "node_core").glob("*log*")), [])    # 環形緩衝不在 node_core
 
 
+class NodeCoreLocalEntryStaysPortable(unittest.TestCase):
+    """node_core 的本機入口（node_local_call 等，T2）只認 platform hook；不認識系統層、字型、Lua runtime，也沒有 RTOS 或 ESP-IDF 的鎖。"""
+
+    def test_node_core_does_not_know_the_system_layer_or_the_rtos(self):
+        for p in sources(ROOT / "firmware" / "node_core"):
+            c = code(p)
+            self.assertIsNone(re.search(r"ew_system|ew_font|ew_runtime|\blua_|\brt_[a-z]|freertos|xSemaphore|pthread", c, re.I), p.name)
+
+    def test_the_lock_is_a_platform_hook_and_is_never_recursive_in_node_core(self):
+        c = code(ROOT / "firmware" / "node_core" / "node_core.c")
+        self.assertIn("n->plat.lock(n->plat.ctx)", c)
+        self.assertIn("n->plat.unlock(n->plat.ctx)", c)
+        self.assertEqual(c.count("n->plat.net_recv("), 1)                      # 收訊只有 pump 一處，而 pump 的呼叫端都不持鎖（tests/test_node_local.py 在執行期驗）
+
+
 BORROWLINK = ROOT / "deps" / "borrowlink"
 # 外部函式庫不准認識 edgeweave：專案名、node_core、weave、Hub、Molt（BorrowLink 也不認識 Molt）、能力名稱、OTA／log 語意。
 LIB_FORBIDDEN = r"edgeweave|node_core|\bweave|\bhub\b|sys\.(?:log|firmware)|display\.scene|node\.sleep|input\.(?:button|touch)|sense\.|\bcapabilit"
@@ -293,7 +308,8 @@ class OtaSafety(unittest.TestCase):
     def test_node_core_confirms_only_after_the_hub_accepted_the_manifest(self):
         c = code(ROOT / "firmware" / "node_core" / "node_core.c")
         cyc = c[c.index("static int node_cycle_once"):]
-        i_ok = cyc.index("publish_wait(n, WEAVE_TOPIC_MANIFEST")
+        i_ok = cyc.index("publish_finish(n, 5000)")           # manifest 在鎖內送出（publish_begin）、鎖外等 ACK（publish_finish）：被接受才往下走
+        self.assertLess(cyc.index("publish_begin(n, WEAVE_TOPIC_MANIFEST"), i_ok)
         i_fail = cyc.index("manifest was not accepted")
         i_valid = cyc.index("n->plat.ota_mark_valid(")
         self.assertLess(i_ok, i_valid)
