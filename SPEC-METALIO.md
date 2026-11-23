@@ -1,0 +1,202 @@
+# SPEC-METALIO：Metalio E-Ink 4 換成 EdgeWeave 自己的系統（裝置上跑 app）
+
+日期：2026-11-23　狀態：設計稿，等 owner 核可
+
+## 0. 為什麼做
+
+owner 2026-11-23：
+- 「這台定位我打算當作 PDA 一樣」——看**行程、待辦、記事，還有 host 狀態**。目前不帶出門，但可以考慮。
+- 「原本那套雲端台灣根本用不了」→ 不用原廠系統。
+- 「直接整套系統架構重改吧，官方的太肥了，應該可以是乾淨的系統＋SD 卡支援 app」。
+- 「基本上是 B，請把底打好，一樣要支援 borrow net、molt 等等」。
+- 「可以考慮跟手機助理整合，應該是一套閉環」；「iPhone 先能同步行事曆就好」。
+
+B＝精簡底層韌體＋把 EdgeWeave 的 Lua 執行器移植到裝置上，app 放在 SD 卡。這是 DESIGN.md 4.4「同一份 Lua 之後可以放到有餘裕的裝置上跑」、P7「app 放到裝置上跑」的第一次落地；這台（8MB PSRAM＋SD）是第一塊撐得起的板子。
+
+**這份 spec 只管「底」**：板子、韌體、裝置端 runtime、SD app、Molt、BorrowLink（含借網路）、4G。行程／待辦／記事的資料閉環（以 host 為唯一來源、手機助理與 PDA 都是它的端）是下一份 spec（SPEC-PIM），這份只確保底層撐得住它（見 §6）。
+
+## 1. 目標、不做、失敗的樣子
+
+目標
+1. 原廠韌體整個換掉；開機到可操作的主畫面，不連雲端、不依賴任何大陸服務。
+2. 裝置上跑 Lua app：app 是 `app.toml`＋`main.lua`，**和 Hub 上的 app 同一種寫法、同一份 weave API**；`weave.need()` 先找本機能力，找不到才經 BorrowLink 借 Hub 的。
+3. app 從 SD 卡載入；也能由 Hub 推送安裝到 SD（同一個發布單位，DESIGN 4.5 的 app 發布契約）。
+4. 斷線照常可用：已裝的 app、上次同步的資料、中文顯示都不需要 host。
+5. 底層照 DESIGN 4.6 分層：Molt 管 OTA／遠端 log／救援；BorrowLink 管連線，**包含借網路（HTTP profile）與 BLE 承載**；node_core 管能力與 RPC；板子層只管硬體。
+6. 網路三條路：Wi-Fi（主）、4G（卡槽的台灣 SIM）、借網路（BorrowLink HTTP profile，向手機或 host 借）。
+
+不做（這份）
+- 不做原廠的百問 AI、閱讀器、雲端傳輸、USB 鏡頭、藍牙音訊模式、麥克風／喇叭（硬體保留，驅動之後要用再加）。
+- 不用 LVGL（ADR-0003）、不在裝置上呼叫 LLM（ADR-0014）、不自己發明語言或 VM（Lua 5.4，vendored）。
+- 4G 連 Hub 的對外入口（ESP32 跑不了 Tailscale）這次不做，見 §9。
+- 不做手機助理那一側（SPEC-PIM 與 DESIGN P4 的事）。
+
+失敗的樣子（就算功能都「能跑」也算失敗）
+- 底層又長回原廠那樣：單體大程式、上層功能寫死在韌體裡。**新功能要能只靠裝一個 app 做到，不用改韌體。**
+- 裝置端 app 和 Hub 端 app 寫法分岔（有「只能在裝置上用」的 API）。
+- 一個 app 寫壞就讓整台當掉、要重刷韌體。
+- 為這塊板子在 node_core／Molt／BorrowLink 裡寫特例。
+- OTA 或救援沒在真機演練過就宣稱完成。
+
+## 2. 已查證的硬體事實
+
+**出處代號**
+- **[CZ]**：官方開源韌體 `github.com/CloudZao/Metalio-E-INK4` @ `d12f481f4a42420634bb56a928f3959a977367d4`（2026-10-13，v2.0.63，MIT），`main/boards/metalio-e-ink-4/config.h`、`README.md` §7、`partitions/v1/16m.csv`、`main/boards/common/board/uart_eth_modem.cc`。
+- **[DEV]**：owner 這台的實機紀錄（2026-11-23）：開機 log `~/Projects/maintainer/out/metalio-e-ink4/factory-boot.log`、4G 切換 log `cell-switch.log`、esptool 讀晶片資訊。
+- **對照組**：原廠 flash 整份備份 `~/Projects/maintainer/out/metalio-e-ink4/factory-flash-16MB.bin`（verify_flash 比對過，含 sha256；**內有 owner 的 Wi-Fi 密碼，不進 repo、不外傳**）。原廠是 v2.0.65（IDF v5.5.5），比公開 repo 新；行為以實機為準，[CZ] 原始碼當參考。還原：`write_flash 0` 該檔。
+
+**晶片 [DEV]**：ESP32-S3 (QFN56) rev v0.2，PSRAM 8MB（Octal），flash 16MB，MAC 前綴 `10:20:ba`，USB 是內建 USB-Serial/JTAG（`303a:1001`，/dev/ttyACM0）。原廠跑起來時內部 RAM 只剩約 53KB——新系統把大東西（framebuffer、Lua heap、字型快取）一律放 PSRAM。
+
+| 功能 [CZ] | GPIO | 備註 |
+|---|---|---|
+| EPD SPI3：MOSI／SCLK／CS／DC／RST／BUSY | 8／14／45／13／18／9 | SSD1677，800×480，10 MHz；有 4 灰階 LUT（`epd_lut_4gray.h`）與局部刷新 |
+| I2C：SDA／SCL | 41／42 | TCA9555 0x20、CST816S 0x15、PCF8563 0x51、BQ27220 0x55、CX25601N 0x6B、SC7A20H 0x19 |
+| 觸控 INT | 1 | CST816S，原生直向 480×800；RST 在 TCA9555 P1.1（低有效） |
+| IO 擴充 INT | 2 | ACCEL_INT 在 TCA9555 P1.4 |
+| SDMMC 1-bit：CLK／CMD／D0／DAT3 | 38／40／39／46 | DAT3 必須保持高（46 只能輸入＋上拉） |
+| BOOT／POWER 鍵 | 0／3 | POWER 接電源 IC；短按／長按 3 秒硬關機由電源 IC 處理 |
+| 震動馬達 | 44 | 高有效，35ms 短震 |
+| 4G（NT26）UART TX／RX／MRDY／SRDY | 12／11／21／5 | 見下 |
+| 藍牙音訊 UART2 TX／RX | 48／47 | 這次不用 |
+| I2S 麥克風 WS／DIN、喇叭 BCLK／DOUT | 43／17、6／7 | 這次不用 |
+| USB D-／D+ | 19／20 | 經 FSUSB42UMX；TCA9555 P0.0 高＝燒錄／除錯、低＝鏡頭 |
+
+TCA9555 [CZ]：P0.0 USB_MUX_SEL、P0.1 PA_SWITCH、P0.4 PA、P0.5 SCREEN_SOCKET_PWR、P0.6 MAIN_PWR、P0.7 音量−（低有效）、P1.0 音量＋、P1.1 TOUCH_RST、P1.3 PWR_KEY_PULSE（軟體關機脈衝）、P1.4 ACCEL_INT。原廠開機輸出 `out=0x0a73`［DEV］。
+
+面板虛擬鍵 [CZ]：觸控座標 Y=900（面板外），HOME x=80、NEXT x=240、PREV x=400。
+
+**開機必做 [CZ][DEV]**：TCA9555 拉 MAIN_PWR、SCREEN_SOCKET_PWR、**USB_MUX_SEL=高**（否則下次燒不了錄）、TOUCH_RST 低→高、PWR_KEY 維持高、PA 關。
+
+**4G [DEV]**：模組回報 `XJ_EC718PM_Modem_AI801_V0101.001.b05`（利爾達 NT26，移芯 EC718PM）。內建一張大陸流量卡（ICCID 898608…、IMSI 46013…），在台灣**註冊被拒**。機身有實體卡槽；切槽指令 `AT+ECSIMCFG="SimSlot",X` [CZ]（哪個槽號是實體槽，真機確認）。頻段以中國版 NT26 推測為 B1/3/5/8＋TDD 34/38/39/40/41（未在本機查證，用 `AT+ECBAND?` 或同類指令讀回後寫進 toml）。
+
+**電源 [CZ][DEV]**：單顆鋰電＋BQ27220 電量計（原廠 SOC 是電壓線性估算）、CX25601N 充電 500mA；實測滿電 4.36V。
+
+**已知的坑**：關機狀態插 USB 會 `error -71` 列舉失敗，開機後要重插；啟用 SD 當 USB 隨身碟時燒錄口消失（互斥）。
+
+## 3. 做法比較（owner 已選 B）
+
+| | 做法 | 取捨 |
+|---|---|---|
+| A | 薄節點，app 全在 Hub 跑，SD 只當快取 | 最省事；但不是「SD 卡裝 app」，host 一斷就不能用 |
+| **B（選定）** | 精簡底層＋裝置端 Lua runtime，app 在 SD | 和 Hub 同一套 app 寫法；離線可用；EdgeWeave 第一次有裝置端 runtime，之後別的板子也能用 |
+| C | SD 上放 C 原生可載入模組 | 最快；但沒有沙箱（一個 app 壞整台掛）、agent 難寫、和 Lua 生態分岔 |
+
+## 4. 架構
+
+```
+ SD:/apps/<名稱>/app.toml＋main.lua      flash:sys 分區：內建 app（主畫面、設定）＋備用字型
+            │ 載入                                 │
+ ┌──────────▼─────────────────────────────────────▼──────────────────────┐
+ │ 裝置端 weave-rt（Lua 5.4 沙箱，heap 在 PSRAM）                          │
+ │   weave.need() → 本機能力表 ─────┐  找不到 → 經 BorrowLink 向 Hub 借     │
+ ├──────────────────────────────────┼─────────────────────────────────────┤
+ │ node_core（不變的可攜核心）：宣告、RPC、display.scene、睡眠、認證         │
+ │ 本機能力提供者：display.scene、input.touch、input.button、sense.battery、 │
+ │   haptic、raster.text（本機字型）、net.http、net.status（新）＋weave.store │
+ ├────────────────────────────────────────────────────────────────────────┤
+ │ ew_compat → Molt（OTA、救援、遠端 log、reset reason）                     │
+ │ BorrowLink：TCP stream binding（有）、BLE GATT＋HTTP profile（補做）       │
+ │ 網路：Wi-Fi／4G（esp_netif）／借網路（BorrowLink HTTP）                   │
+ ├────────────────────────────────────────────────────────────────────────┤
+ │ 板子層 firmware/idf/metalio：腳位、分區、SSD1677、CST816S、TCA9555、       │
+ │   BQ27220、CX25601N、PCF8563、NT26、SDMMC、震動                           │
+ └────────────────────────────────────────────────────────────────────────┘
+```
+
+### 4.1 關鍵決定
+
+1. **一份 runtime，兩個平台**。`runtime/weave_rt.c` 拆成「可攜核心」（Lua 沙箱、weave 模組、CBOR、事件迴圈介面）與「平台層」（Linux：stdin/stdout 行式訊息；ESP-IDF：直接呼叫 node_core 的本機能力表＋BorrowLink）。`runtime/lua/*.lua`（weave、layout、layout_panels）兩邊用同一份檔案，嵌進韌體。Hub 上跑的 app 和裝置上跑的 app 用同一組測試驗。**不准**為裝置另寫一份 weave.lua。
+2. **能力解析：綁定只有 Hub 一個主人，本機優先是綁定規則的一部分**。
+   - 連得到 Hub 時：裝置把 app 的 `needs` 交給 Hub 綁定（同 DESIGN 4.2 的規則），規則多一條「app 跑在哪個節點，就優先綁那個節點自己的提供者」。`count = "all"` 的意思兩邊相同（池子裡所有符合的）；要只用自己的螢幕，app 照現行做法在 needs 裡限定（例如綁定目標節點），不新增只有裝置才有的寫法。
+   - 連不到 Hub 時：用上次的綁定結果裡**屬於本機的那部分**；本機沒有的能力回「離線」狀態（不是 crash），由 app 決定顯示什麼。Hub 回來後重新綁定，app 收到重新連上的事件。
+   - 本機呼叫和遠端呼叫的回傳形狀完全一樣。
+   - **本機螢幕歸前景 app 獨占**。Hub 上跑的 app 若綁到這台的 `display.scene`，它在主畫面上顯示成一個「遠端 app」項目，被點開成為前景時，它送來的場景才上螢幕；不是前景時，它的 show 照收照回成功但不畫（存最後一張，點開時直接顯示）。
+3. **app 的身分**：裝置上的 app 向 Hub 綁定或呼叫時帶 `app id`、`version`、`contract_version`。Hub 記錄「哪個 app 的哪個版本裝在哪台」。從 SD 直接拷進去的 app，第一次連上 Hub 時登記，照 DESIGN 4.5 的權限規則（依 needs 推導、四類各自「自動／先問我」）走一樣的詢問；權限檢查以 app 為單位，不是以節點為單位。同一個 app 可以同時在 Hub 和裝置上各跑一份，是兩個安裝，各自綁定；Hub 推送安裝到裝置時不會自動停掉 Hub 上那份（要停由 owner 或安裝指令明說）。
+4. **一次一個前景 app**（PDA 的用法）。主畫面（內建 app）列出已安裝的 app；HOME 虛擬鍵永遠回主畫面（由系統攔截，app 拿不到）。背景 app 第一版不做，但 runtime 介面不擋（見 §9）。
+5. **沙箱與失敗隔離**：每個 app 一個 Lua state，heap 上限（PSRAM，預設 2MB，可在 app.toml 宣告、上限由系統設定）、每輪事件 CPU 時間上限（指令計數 hook）、沙箱同 Hub 版（不開 io/os/package/debug，require 只能讀自己的目錄）。超限或錯誤 → 停掉該 app、回主畫面、顯示錯誤一行、寫進遠端 log；系統不重開機。
+6. **中文離線顯示**：裝置本機提供 `raster.text`（同一個契約，不新增方法），字型檔放 SD `/system/fonts/`，flash `sys` 分區放一份精簡備用字型（常用字），SD 不在也能顯示主畫面。Hub 版 `raster.text` 照舊；綁定時本機優先。字型與授權由 builder 挑（要可再散布，如 Noto Sans CJK／思源黑體的點陣化版本），寫進 `LICENSE-font`。這修正 ADR-0013「中文一定由 host 點陣化」：改成「由 `raster.text` 能力點陣化，提供者可以是 host 或裝置」，DESIGN.md 同步改。
+7. **app 的資料與設定：沿用既有的 `weave.store`、`weave.settings`，不新增能力**（一件事一個主人）。裝置端 runtime 提供同一份 API、同樣的上限（目前每 app 256KB JSON），存在 `SD:/appdata/<app名稱>/`（SD 不在時存 `sys` 分區）。app 在哪裡跑，它的 store 就存在哪裡，不雙向同步。`weave.settings` 在裝置上由兩個來源寫入：Hub 的 `weave set`（經 BorrowLink 推給裝置）與裝置的設定頁；status board 用的 `weave.settings` 因此一行不改就能跑。
+8. **app 安裝**：兩條路，結果都是 `SD:/apps/<名稱>/`。(a) 插卡前在電腦上複製；(b) Hub 推送：Hub 經 BorrowLink 傳整個發布單位（沿用 DESIGN 4.5 的發布契約與版號），裝置寫到暫存目錄、驗 sha256、整個換上（舊版留一份 `.prev`，可退回）。app 安裝**不是**韌體 OTA，不碰任何 app 分區。
+9. **顯示刷新策略**沿用現有通用的 partial／full 決策（node_core 的 refresh 決策、`partial_max`、`partial_clean` 板子選項），SSD1677 支援局部刷新；初值由 builder 依實機殘影決定，寫進 toml。觸控互動要的是「點了馬上有反應」，翻頁用局部刷新、每 N 次全刷一次。
+
+### 4.2 電源
+
+這台是互動型的，不是 E1002 那種信箱模式：
+- 使用中：CPU 照負載調頻，Wi-Fi 省電模式。
+- 閒置 N 分鐘（預設 3）：畫面保留最後一頁（或待機頁），ESP32 進 light sleep，觸控、POWER、音量鍵可喚醒，喚醒後**不重開機、app 狀態還在**。
+- 再閒置 M 分鐘（預設 30）：深睡；喚醒＝重開機，回主畫面（app 自己用 weave.store 存狀態）。
+- 插 USB 時不深睡。
+- 這些數字放系統設定（粗粒度三檔即可），不放在 app。
+
+### 4.3 網路與借網路
+
+- **Wi-Fi**：主要。設定方式由 builder 選最簡單可靠的（例如：Hub 經 USB 寫入、或主畫面設定頁輸入；不做原廠那套 AP 配網），寫進 board-bringup 筆記。
+- **4G**：EC718PM 走 PPP 或模組的 UART 乙太網路模式成為一個 esp_netif；**優先用實體卡槽**，卡槽沒卡才試內建卡（內建卡在台灣會被拒，不可以一直重試耗電：被拒後退避，最長每小時一次）。Wi-Fi 在就不開 4G（省電）。4G 驅動的通用部分（AT 通道、PPP、註冊狀態機）若換專案也能用 → 依 4.6 判斷規則評估是否進 Molt，**放錯層由 `tests/test_firmware_layers.py` 抓**。
+- **eSIM 檢查**（唯讀）：韌體提供一個除錯指令，對內建卡發 `AT+CSIM` 選 ISD-R（`A0000005591010FFFFFFFF8900000100`），回報它是不是可寫入的 eUICC 和 EID。只讀，不寫任何東西。結果回報給 owner 決定。
+- **借網路（borrow net）**：照 BorrowLink PROTOCOL.md §16 的順序在**上游 repo**補完 step 4（ESP-IDF BLE GATT adapter、bonding、discovery beacon）與 step 5（HTTP profile），附 golden vector 與 host 測試；edgeweave 只更新子模組指標。裝置端 `net.http` 能力的提供者依序選：自己的網路（Wi-Fi／4G）→ BorrowLink HTTP profile（向連著的 Host 借）。app 只用 `net.http`，不知道走哪條。
+  - **代為上網的一端是 Hub**（`link/` 的 Python 實作，一件事一個主人，不另做一個 Linux Host 程式）。它代送的請求套用 `network` 權限類別（以 app 為單位，見 3a），並有每次請求的大小上限與逾時。
+  - **驗收要真的走 BLE**：Wi-Fi 和 4G 都關掉時唯一的路是 BLE（裝置 GATT ↔ host 的 BlueZ ↔ `link/`）。TCP stream binding 上的 HTTP profile 只用在 host 測試與互通測試。BLE 的連線參數與耗電照 BorrowLink §15.2 實測後寫回上游。
+  - 手機當 Host 是 DESIGN P4／手機助理的事，不在這份。
+
+### 4.4 Molt 與救援
+
+- 分區（16MB，builder 依實際大小調，原則不變）：`nvs`、`otadata`、`phy_init`、**`factory`（救援映像）**、`ota_0`、`ota_1`、`sys`（內建 app＋備用字型，FAT 或 littlefs）、`coredump`。Molt 要求兩個 OTA 槽或一槽＋factory；這裡兩者都有。
+- **救援映像**是同一份原始碼的精簡建置（只有 Wi-Fi＋BorrowLink＋Molt 收 OTA＋畫面顯示「救援模式」），開機開不起來時回到它，Hub 可以推新韌體進去。
+- 遠端 log、reset reason、boot 次數照 Molt 現有做法（RTC 記憶體環形緩衝）。
+- **必須在真機演練**：正常 OTA（v0.1.0→v0.1.1）、壞映像被拒、新韌體開不起來時自動回滾、從 factory 救回。DESIGN 現況寫著「Molt 救援演練尚未在真機觸發過」——這台要把它補上，結果寫回 DESIGN.md。
+
+### 4.5 原廠程式碼怎麼用
+
+[CZ] 是 MIT，可以直接沿用**驅動層級**的程式（SSD1677 初始化／LUT／局部刷新、CST816S、TCA9555、BQ27220、CX25601N、PCF8563、EC718PM AT 指令、SDMMC 設定）。沿用的檔案保留原作者版權聲明，在 `firmware/idf/metalio/SOURCE.md` 列出每個檔案的來源路徑與 commit。**不沿用**原廠的 Application、LVGL、畫面、雲端、PowerPolicy 上層邏輯——那是它肥的地方。
+
+## 5. 分塊（各自 worktree／branch，`make test` 全過才算完成）
+
+| 塊 | 內容 | 碰真機 | 依賴 |
+|---|---|---|---|
+| M1 板子與底層 | `boards/metalio-e-ink4.toml`、`weave device` 認得 `metalio`、IDF 專案 `firmware/idf/metalio`、驅動、分區、開機序列、本機能力（display、touch、button、battery、haptic）、電源三段 | 會 | — |
+| M2 裝置端 runtime | weave_rt 拆可攜核心／平台層、ESP-IDF 元件、本機優先解析、沙箱上限、前景 app 切換、主畫面與設定（內建 app） | 會（M1 之後） | M1 介面 |
+| M3 app 安裝與資料 | 裝置端 `weave.store`／`weave.settings`、SD app 載入、app 身分登記與權限、Hub 推送安裝與退回 | 會 | M2 |
+| M4 中文離線 | 裝置端 `raster.text`、SD 字型＋sys 備用字型、ADR-0013 修正 | 會 | M1 |
+| M5 網路 | 4G netif、卡槽優先與退避、eSIM 唯讀檢查、`net.status` | 會 | M1 |
+| M6 借網路 | BorrowLink 上游：GATT adapter＋HTTP profile；edgeweave：`net.http` 提供者順序、Linux Host 互通 | 會 | M1（上游部分不用） |
+| M7 Molt 演練 | factory 救援映像、四種 OTA 情境真機演練、DESIGN.md 更新 | 會 | M1 |
+
+順序建議：M1 → (M2、M4、M5、M7 平行) → M3 → M6。M6 的上游部分（純 C、host 測試）可以一開始就平行做。
+
+**真機規矩（同 SPEC-E1002 A6）**：寫手寫完、`make test` 全過、`bin/weave device build metalio` 建得起來就停，回報給主控者；燒錄、OTA、讀序列埠由主控者執行。
+
+## 6. 給 SPEC-PIM 預留的（這份不做，但不能擋）
+
+- 行程（Google 行事曆）、待辦、記事由 host 提供成能力（例如 `pim.*`，在 SPEC-PIM 定義），PDA app 和手機助理都是它的端。
+- 這份要保證：app 能用 `weave.store` 存離線快取；能力斷線時 app 拿到離線狀態而不是當掉；Hub 回來後 app 收得到「重新連上」事件可以補同步。
+
+## 7. 驗收（全部要真機證據：節點 id、boot id、讀回的 framebuffer）
+
+1. 開機到主畫面 ≤ 數秒（builder 量實際值寫進回報），主畫面讀回的 framebuffer 正確。
+2. 把 `apps/status board` **一行不改**複製到 SD，在裝置上跑起來，畫面與 Hub 上跑的版本一致（同一份場景 sha256，或說明差在哪裡）。
+3. 拔掉 Wi-Fi 後：主畫面、已裝 app、上次快取的資料、中文都照常顯示。
+4. 寫一個故意無窮迴圈／爆記憶體的 app：被停掉、回主畫面、系統沒重開。
+5. Hub 推送安裝一個 app 的新版、再退回上一版。
+6. 4G：插台灣 SIM 註冊成功並能 `net.http` 打一個公開網址；只有內建卡時被拒並正確退避（看 log 間隔）。
+7. 借網路：關掉 Wi-Fi 與 4G，`net.http` 經 host 上的 BorrowLink Host 成功。
+8. Molt：§4.4 四種情境全過。
+9. 電源：閒置→light sleep→觸控喚醒後 app 狀態還在；深睡→喚醒回主畫面；量一小時待機耗電（電量計讀數）寫進回報。
+
+## 8. 交給 builder 決定的（寫進回報即可）
+
+分區實際大小、sys 分區檔案系統種類、字型選擇與字級、Wi-Fi 設定方式、局部刷新初值、Lua heap 與 CPU 上限的數字、4G 走 PPP 還是 UART 乙太網路模式、主畫面版面（先 `weave mock` 給 owner 看再寫）。
+
+## 9. 還沒定、之後再說的
+
+- **4G 時怎麼連回 Hub**：ESP32 跑不了 Tailscale；要嘛開一個對外入口（安全性要 owner 決定），要嘛只在家用。owner 目前不帶出門，先不做。
+- 背景 app（例如待辦提醒震動）：runtime 介面不擋，等 SPEC-PIM 有需求再開。
+- 這台當 BorrowLink Host、把自己的 4G 借給其他節點：協定上可行，這次不做。
+- SD 當 USB 隨身碟（方便從電腦拷 app）：和燒錄口互斥，之後看需要。
+
+## 10. 設計時的判斷（主控者的決定，owner 可改）
+
+builder check（2026-11-23）提出的四個問題，依現有原則由主控者決定，已寫進上面各節：
+1. 綁定只有 Hub 一個主人，「app 在哪個節點跑就優先綁該節點」是綁定規則；`count="all"` 兩邊同義；本機螢幕歸前景 app 獨占，Hub 上的 app 在主畫面顯示成「遠端 app」（§4.1-2）。
+2. 裝置上的 app 帶 app id／版本／契約版本；權限以 app 為單位；SD 拷入的 app 第一次連上時登記並走同一套權限詢問（§4.1-3）。
+3. 借網路由 Hub `link/` 代送、套用 network 權限；驗收真的走 BLE（§4.3）。
+4. 不新增 `storage.app`，沿用 `weave.store`／`weave.settings`（§4.1-7）。
