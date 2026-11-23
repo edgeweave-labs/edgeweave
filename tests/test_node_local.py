@@ -20,7 +20,7 @@ from hub import ids
 from hub.client import Client
 from hub.hub import Hub
 from tests.support import ROOT, build
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 
 LOCAL_TEST = "build/fw/node-local-test"
