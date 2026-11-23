@@ -22,6 +22,8 @@
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
+ *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
+ *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
  * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
  *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
@@ -33,6 +35,7 @@
 #include <string.h>
 
 #include "ew_system.h"
+#include "shutdown_screen.h"
 #include "node_core.h"
 #include "node_sha256.h"
 
@@ -302,6 +305,85 @@ static void run_steps(void)
     }
 }
 
+static void cmd_shutdown(const char *line)
+{
+    char kind[32] = "", rest[512] = "", out[256] = "";
+    ew_shutdown_info in;
+    ew_shutdown_canvas cv;
+    ew_shutdown_stats st;
+    size_t work_cap = EW_SHUTDOWN_WORK_BYTES;
+    uint8_t *fb, *work;
+    int rc, mon = 0, day = 0, hour = 0, min = 0, i;
+    char *tok, *save = NULL;
+
+    memset(&in, 0, sizeof(in));
+    in.battery_pct = -1;
+    ew_system_keymap_get(SYS, &in.keymap);
+    if (sscanf(line, "shutdown %31s %511[^\n]", kind, rest) < 1) { kind[0] = '\0'; }
+    in.reason = !strcmp(kind, "low") ? EW_SHUTDOWN_LOW_BATTERY : EW_SHUTDOWN_USER;
+    for (tok = strtok_r(rest, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (sscanf(tok, "time=%d,%d,%d,%d", &mon, &day, &hour, &min) == 4) {
+            in.has_time = 1; in.mon = mon; in.day = day; in.hour = hour; in.min = min;
+        } else if (!strncmp(tok, "title=", 6)) {
+            static char title_buf[64];
+            snprintf(title_buf, sizeof(title_buf), "%s", tok + 6);
+            in.title = title_buf;
+        } else if (!strncmp(tok, "battery=", 8)) {
+            in.battery_pct = atoi(tok + 8);
+        } else if (!strncmp(tok, "keymap=", 7)) {
+            if (!strcmp(tok + 7, "vol_own")) { ew_keymap_vol_own(&in.keymap); }
+        } else if (!strncmp(tok, "work=", 5)) {
+            work_cap = (size_t)strtoull(tok + 5, NULL, 10);
+        } else if (!strncmp(tok, "out=", 4)) {
+            snprintf(out, sizeof(out), "%s", tok + 4);
+        } else if (!strncmp(tok, "todos=", 6)) {
+            static char todo_buf[256];
+            char *t2, *sv2 = NULL;
+            snprintf(todo_buf, sizeof(todo_buf), "%s", tok + 6);
+            for (t2 = strtok_r(todo_buf, ";", &sv2); t2 != NULL && in.todo_n < 8; t2 = strtok_r(NULL, ";", &sv2)) {
+                if (in.todo_n < EW_SHUTDOWN_MAX_TODOS) { in.todos[in.todo_n] = t2; }
+                ++in.todo_n;                       /* 超過三件也照實給：由畫面自己只印三件 */
+            }
+            if (in.todo_n > EW_SHUTDOWN_MAX_TODOS) { in.todo_n = EW_SHUTDOWN_MAX_TODOS; }
+        }
+    }
+    fb = (uint8_t *)calloc(1, (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height);
+    work = (uint8_t *)malloc(work_cap > 0 ? work_cap : 1);
+    memset(&cv, 0, sizeof(cv));
+    cv.spec = &EDGEWEAVE_BOARD.scene;
+    cv.f16 = fonts_ok ? &F16 : NULL;
+    cv.f28 = fonts_ok ? &F28 : NULL;
+    cv.work = work;
+    cv.work_cap = work_cap;
+    cv.pixels = fb;
+    cv.pixels_size = (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height;
+    rc = !strcmp(kind, "low_notice") ? ew_lowbatt_render(&cv, in.battery_pct, &st) : ew_shutdown_render(&cv, &in, &st);
+    if (rc == 0 && out[0] != '\0') {
+        FILE *fp = fopen(out, "wb");
+        if (fp != NULL) { fwrite(fb, 1, cv.pixels_size, fp); fclose(fp); }
+    }
+    printf("{\"event\":\"shutdown\",\"rc\":%d,\"weave\":%d,\"elements\":%u,\"missing\":%u,\"max_mask_w\":%u,\"max_mask_h\":%u,\"images\":0,\"work_used\":%u,\"wrote\":%d,\"labels\":[",
+           rc, st.weave_code, st.elements, st.missing, st.max_mask_w, st.max_mask_h, st.work_used, rc == 0 && out[0] != '\0');
+    for (i = 0; i < EW_SHUTDOWN_KEYS; ++i) {
+        if (i > 0) { putchar(','); }
+        jstr(ew_shutdown_key_label(&in.keymap, i));
+    }
+    printf("],\"texts\":[");
+    {
+        char *tx, *sv = NULL, joined[1024];
+        int first = 1;
+        snprintf(joined, sizeof(joined), "%s", st.texts);
+        for (tx = strtok_r(joined, "\n", &sv); tx != NULL; tx = strtok_r(NULL, "\n", &sv)) {
+            if (!first) { putchar(','); }
+            first = 0;
+            jstr(tx);
+        }
+    }
+    printf("]}\n");
+    free(fb);
+    free(work);
+}
+
 int main(int argc, char **argv)
 {
     node_config cfg;
@@ -463,6 +545,8 @@ int main(int argc, char **argv)
             for (size_t q = 0; rc == 0 && q < rn; ++q) { printf("%02x", res[q]); }
             printf("\"}\n");
             run_steps();
+        } else if (!strncmp(line, "shutdown ", 9)) {
+            cmd_shutdown(line);
         } else if (!strcmp(line, "info")) {
             ew_system_info inf;
             rt_stats st;

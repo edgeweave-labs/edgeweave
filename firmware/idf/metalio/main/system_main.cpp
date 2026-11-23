@@ -157,6 +157,14 @@ int system_start(node *n, const node_platform *plat) {
   return 0;
 }
 
+void system_keymap(ew_keymap *out) {
+  if (g_sys != nullptr) {
+    ew_system_keymap_get(g_sys, out);
+  } else {
+    ew_keymap_default(out);
+  }
+}
+
 void system_hub_changed(int connected) {
   if (g_sys != nullptr) {
     ew_system_hub_changed(g_sys, connected);
