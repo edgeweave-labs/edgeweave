@@ -13,7 +13,8 @@ bin/weave deploy …                                                       # 見
 ```
 
 - 狀態目錄：`--state-dir`，或環境變數 `EDGEWEAVE_STATE_DIR`，預設 `~/.local/state/edgeweave/`。一個狀態目錄同時只能有一個正式場（`hub.lock`）。
-- `--repo`：從哪個 git repo 取出版本，預設是這個 repo。之後正式場跑固定版本的副本時，指向那份副本。
+- app 的來源（沒給 `--repo` 時）：工作區（`edgeweave.toml` 的 `workspace`；它所在的 git repo）、各外掛的 `apps/`（外掛自己的 git repo）、這個 repo 的 `examples/`。同名 app 取排前面的；清單與 `deploy status` 都標出每個 app 來自哪裡。版本＝它所在 repo 的 commit。
+- `--repo`：舊用法，只從指定的 git repo 的 `apps/` 取出版本（單元測試與單一 repo 的部署用）；給了它就不看工作區與外掛。
 - 只聽 `127.0.0.1`（port 自動分配，寫在 `<state>/hub.json`，0600）；區網監聽沿用 `--listen-lan`（HMAC 認證，見 `docs/auth.md`），預設關。
 - 正式場不跑開發目錄裡的 app，也沒有「存檔就重跑」。
 
@@ -23,7 +24,7 @@ bin/weave deploy …                                                       # 見
 <state>/state.json          唯一的狀態檔（原子寫入）：deployments、nodes
 <state>/hub.lock            單一實例鎖
 <state>/hub.json            這次執行的連線資訊（port、token、pid；結束時刪除）
-<state>/versions/<app>/<sha>/   上線的版本：從 git commit 取出的 apps/<app>/（shots、design、fixtures 不取）
+<state>/versions/<app>/<sha>/   上線的版本：從 git commit 取出的 <app 資料夾>/<app>/（工作區與外掛是 apps/、範例是 examples/）（shots、design、fixtures 不取）
 <state>/evidence/<app>/     從節點讀回的畫面 PNG（<短 sha>-<節點>.png）
 <state>/checks/<key>.json   模擬檢查的結果（同一版、同規格、同設定不重跑）
 <state>/logs/trace-*.jsonl  這次執行的 trace（保留最近 7 份）
