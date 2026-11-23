@@ -42,7 +42,7 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 
 **3. 寫**
 - `app.toml`：**`id` 一定要等於資料夾名稱（不要改）**；`summary` 寫一句白話（使用者看得到）；`tags`；需要的能力用 `[needs.<名字>]`（螢幕用 `count = "all"`）。
-  要中文就加選用的 `raster.text`；要日期時間就加選用的 `usage.ai`（見下面「日期與時間」）。
+  要中文就加選用的 `raster.text`；要日期時間就加選用的 `host.status`（見下面「日期與時間」）。
 - `main.lua`：照下面「寫法規則」和 `examples/comfort/main.lua`、`examples/photo-example/main.lua` 的寫法（平台 repo 裡的範例，唯讀）。**排版用 `weave.layout`，數字、文字、顏色放進它回傳的場景之前先確認螢幕放得下**。
 - layout 函式回傳的是普通的 Lua 表格（`{background=…, elements={…}}`），可以自己改：換某個元素的 `color`（只能用該螢幕 `spec.palette` 有的名字，先檢查）、加一個元素（例如多一行 `text`）。
   `big_number` 的 `value` 如果是數字會被格式化成一位小數（12 變 "12.0"）；要整數就傳字串（`tostring(math.floor(n))`）。想多一行小字可以用 `footer`，或自己加一個 `text` 元素。
@@ -64,12 +64,12 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 然後結束這一輪；這時不要改任何檔案去「假裝做到」。
 
 ### 日期與時間
-沙箱沒有 `os.time`，`weave.now()` 只是單調時鐘（算「過了多久」），沒有日期。**今天幾月幾日**的唯一來源是 `usage.ai` 能力的 `snapshot()`：
+沙箱沒有 `os.time`，`weave.now()` 只是單調時鐘（算「過了多久」），沒有日期。**今天幾月幾日**的唯一來源是 `host.status` 能力的 `read()`：
 回傳的 `now`（epoch 秒）和 `utc_offset_minutes`。app.toml 加：
 
 ```toml
 [needs.clock]
-kind     = "usage.ai"
+kind     = "host.status"
 count    = "one"
 ```
 
@@ -86,8 +86,8 @@ local function days_from_civil(y, m, d)           -- 西元 y-m-d 距 1970-01-01
   return era * 146097 + doe - 719468
 end
 local function today()                            -- 回傳「今天」距 1970-01-01 的天數（本地時區）；讀不到回 nil
-  local r = clock:snapshot()
-  if not r.ok then weave.log("讀不到日期：", r.error) return nil end
+  local r = clock:read()
+  if not r.now then weave.log("讀不到日期") return nil end
   return (r.now + r.utc_offset_minutes * 60) // 86400
 end
 -- 離 2027-01-01 還有幾天：days_from_civil(2027, 1, 1) - today()
@@ -95,7 +95,7 @@ end
 
 目標日期放在 `app.toml` 的 `[settings]`（例如 `target_date = "2027-01-01"`，main.lua 用 `weave.settings.target_date` 讀），不要寫死在程式裡。
 日期會變，所以用 `weave.every(60, fn)` 定時重算，**內容沒變就不要 `show`**（電子紙每次刷新都耗電）。
-工作台的模擬場的 `usage.ai` 用的是固定的假資料，但 `now` 是真的現在。
+工作台的模擬場的 `host.status` 用的是固定的假數字，但 `now` 是真的現在。
 
 ### 寫法規則（最常見的坑）
 - 螢幕數量、尺寸、色盤不要寫死：從 `weave.need("screen")` 拿到的每個物件的 `.spec` 讀；電子紙只有白黑紅黃，C6 有更多顏色，同一份 app 兩種都要能畫。

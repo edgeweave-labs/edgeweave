@@ -136,8 +136,8 @@ class FwNode:
 class FwEnv(Env):
     """Env，但 screen0 是 C 節點。deep 內的名稱用 --deep（由醒了驅動）。"""
 
-    def __init__(self, fixture, c_screens=("screen0",), fw_opts=None, **kw):
-        super().__init__(fixture, **kw)
+    def __init__(self, c_screens=("screen0",), fw_opts=None, **kw):
+        super().__init__(**kw)
         self.c_screens = set(c_screens)
         self.fw_opts = fw_opts or {}
 

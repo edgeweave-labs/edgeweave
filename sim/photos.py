@@ -136,16 +136,17 @@ class _NoWeb:
         raise photoweb.WebPhotoError("沙箱不連網")
 
 
-def sandbox_library(count=5):
+def sandbox_library(count=4):
     """模擬場、上線前的模擬檢查、示範用：幾張程式畫出來的測試圖（漸層、色塊、圓），不是真實照片、不讀主機的照片資料夾、不連網。"""
+    from PIL import ImageChops, ImageDraw
     folder = Path(tempfile.mkdtemp(prefix="edgeweave-sandbox-photos-"))
+    ramp = Image.linear_gradient("L").resize((800, 480))              # 由上到下的漸層（很快，不逐點算）
+    side = ramp.transpose(Image.Transpose.ROTATE_90).resize((800, 480))
     for i in range(count):
-        im = Image.new("RGB", (800, 480))
-        px = im.load()
-        for y in range(480):
-            for x in range(800):
-                px[x, y] = ((x * 255 // 799 + i * 40) % 256, (y * 255 // 479) % 256, ((x + y) * 255 // 1279 + i * 60) % 256)
-        from PIL import ImageDraw
+        r = ImageChops.offset(side, i * 160, 0)
+        g = ramp if i % 2 == 0 else ImageChops.invert(ramp)
+        b = ImageChops.add(ImageChops.invert(side), ImageChops.offset(ramp, 0, i * 60))
+        im = Image.merge("RGB", (r, g, b))
         d = ImageDraw.Draw(im)
         d.ellipse((100 + i * 90, 80, 300 + i * 90, 280), fill=(230, 40 + i * 30, 40))
         d.rectangle((420, 260 + i * 15, 740, 440), outline=(250, 250, 250), width=6)

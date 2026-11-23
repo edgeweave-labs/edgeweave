@@ -530,7 +530,8 @@ class WeaveUiProcessTests(unittest.TestCase):
     async def start_ui(self, *extra):
         p = await asyncio.create_subprocess_exec(
             str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "ui", "--port", "0", *extra,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT,
+            env={**os.environ, "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
         out = []
         url = None
         while url is None:

@@ -153,8 +153,8 @@ class DemoTests(unittest.TestCase):
             self.assertNotEqual(self.res["screens"][name]["boot_id"], r2["screens"][name]["boot_id"])
 
     def test_app_source_names_no_board_and_no_screen_size(self):
-        src = (ROOT / "apps" / "comfort" / "main.lua").read_text(encoding="utf-8") + \
-              (ROOT / "apps" / "comfort" / "app.toml").read_text(encoding="utf-8")
+        src = (ROOT / "examples" / "comfort" / "main.lua").read_text(encoding="utf-8") + \
+              (ROOT / "examples" / "comfort" / "app.toml").read_text(encoding="utf-8")
         for b in (ROOT / "boards").glob("*.toml"):
             board_id = re.search(r'^id\s*=\s*"([^"]+)"', b.read_text(), re.M).group(1)
             self.assertNotIn(board_id, src)
@@ -290,11 +290,19 @@ class CliTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_app_new_cli(self):
-        with tempfile.TemporaryDirectory(dir="/var/tmp"):
-            r = self.sh("app", "new", "zz-dry", "--dry-run", "--json")
+        """Apps are created in the workspace (a folder named apps, a git repository around it), never in the platform repository."""
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            env = {**os.environ, "EDGEWEAVE_WORKSPACE": str(Path(d) / "ws" / "apps")}
+            r = self.sh("app", "new", "zz-dry", "--dry-run", "--json", env=env)
             self.assertEqual(r.returncode, 0)
-            self.assertFalse((ROOT / "apps" / "zz-dry").exists())
-            r = self.sh("app", "new", "comfort")
+            self.assertFalse((Path(d) / "ws").exists())                     # a dry run writes nothing
+            self.assertFalse((ROOT / "apps").exists())
+            r = self.sh("app", "new", "hello", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((Path(d) / "ws" / "apps" / "hello" / "main.lua").is_file())
+            self.assertTrue((Path(d) / "ws" / ".git").exists())
+            self.assertFalse((ROOT / "apps").exists())
+            r = self.sh("app", "new", "hello", env=env)
             self.assertEqual(r.returncode, 2)
             self.assertIn("不覆蓋", r.stderr)
 
@@ -318,7 +326,7 @@ class CliTests(unittest.TestCase):
                 procs.append(p)
                 return p
             try:
-                hub = spawn("app", "run", "apps/comfort", "--trace", tr)
+                hub = spawn("app", "run", "examples/comfort", "--trace", tr)
                 end = time.time() + 10
                 while not Path(hf).exists() and time.time() < end:
                     time.sleep(0.05)

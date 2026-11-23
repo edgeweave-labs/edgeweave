@@ -20,6 +20,7 @@ from sim.node import SimNode
 from tests.support import ROOT
 
 APP_DIR = ROOT / "examples" / "comfort"
+TICKER = ROOT / "tests" / "apps" / "wake-ticker"          # test app for the sleep cycle (hint when unchanged, stretch the interval)
 EPAPER = "waveshare-esp32-s3-epaper-1.54g"
 C6 = "waveshare-esp32-c6-touch-lcd-1.83"
 TOKEN = "env-test"

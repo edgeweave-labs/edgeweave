@@ -62,6 +62,7 @@ def parser():
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
     p.add_argument("--name", help="節點名稱（預設用板子 id）")
+    p.add_argument("--sandbox", action="store_true", help="全部用假資料回答（動作目錄、主機狀態、HA、照片、外掛的資料來源），不碰主機：給驗收、示範用")
     p.add_argument("--fixture", action="append", default=[], metavar="種類=檔案", help="外掛的能力用假資料回答（例如 vendor.thing=fixtures/x.json）：該提供者要有 source_from_fixture；不呼叫真的來源")
 
     p = sub.add_parser("app", help="app 相關：run、new")
@@ -329,7 +330,7 @@ def cmd_sim(a):
             if cls is None or not hasattr(cls, "source_from_fixture"):
                 raise SystemExit("--fixture %s：沒有這個能力，或它的提供者不吃假資料檔" % item)
             sources[kind] = cls.source_from_fixture(path)
-        n = SimNode(a.board, a.name, info["token"], sources=sources)
+        n = SimNode(a.board, a.name, info["token"], sources=sources, sandbox=a.sandbox)
         await n.connect(info["host"], info["port"])
         print("節點 %s 已連上 Hub（node_id 0x%016x，boot_id %s），提供：%s。Ctrl-C 結束。" % (
             n.name, n.client.node_id, n.client.boot_id, "、".join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)

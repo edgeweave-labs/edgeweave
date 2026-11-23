@@ -188,8 +188,8 @@ def known(board, name, online=True):
 
 class PlanTests(unittest.TestCase):
     def setUp(self):
-        self.comfort = load_app(ROOT / "apps" / "comfort")
-        self.aiq = load_app(ROOT / "apps" / "photo-example")
+        self.comfort = load_app(ROOT / "examples" / "comfort")
+        self.photo_example = load_app(ROOT / "examples" / "photo-example")
 
     def test_count_all_binds_only_the_chosen_devices_but_count_one_may_borrow(self):
         caps = known(EPAPER, "e1") + known(C6, "c1") + known(MONO, "m1")
@@ -213,14 +213,14 @@ class PlanTests(unittest.TestCase):
         caps = known(EPAPER, "e1")
         got = P.claims(P.plan(self.comfort, ["e1"], caps))
         self.assertEqual({(n, c) for n, c, _ in got}, {("e1", "screen")})                 # 溫度計、按鈕是讀數據，不獨佔
-        got = P.claims(P.plan(self.aiq, ["e1"], caps + known("host-services", "host")))
-        self.assertEqual({(n, c) for n, c, _ in got}, {("e1", "screen"), ("e1", "sleep")})
+        got = P.claims(P.plan(self.photo_example, ["e1"], caps + known("host-services", "host")))
+        self.assertEqual({(n, c) for n, c, _ in got}, {("e1", "screen")})
 
     def test_node_fit_says_why_a_device_does_not_fit(self):
         caps = known(EPAPER, "e1") + known("host-services", "host") + known(MONO, "m1")
-        ok, why = P.node_fit(self.aiq, "e1", caps)
+        ok, why = P.node_fit(self.photo_example, "e1", caps)
         self.assertTrue(ok, why)
-        ok, why = P.node_fit(self.aiq, "host", caps)
+        ok, why = P.node_fit(self.photo_example, "host", caps)
         self.assertFalse(ok)
         self.assertEqual(why, ["這台沒有螢幕"])
         ok, why = P.node_fit(self.comfort, "ghost", caps)
@@ -240,15 +240,15 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((ok, why), (False, ["這台沒有這個小專案用得到的能力"]))
 
     def test_missing_required_capability_is_reported_for_the_whole_pool(self):
-        caps = known(EPAPER, "e1")                       # 沒有 host：沒人提供 usage.ai
-        miss = P.missing_needs(P.plan(self.aiq, ["e1"], caps))
-        self.assertEqual([m["kind"] for m in miss], ["usage.ai"])
-        self.assertIn("AI 用量", miss[0]["reason"])
-        self.assertEqual(P.missing_needs(P.plan(self.aiq, ["e1"], caps + known("host-services", "host"))), [])
+        caps = known(EPAPER, "e1")                       # 沒有 host：沒人提供 photo.library
+        miss = P.missing_needs(P.plan(self.photo_example, ["e1"], caps))
+        self.assertEqual([m["kind"] for m in miss], ["photo.library"])
+        self.assertIn("photo.library", miss[0]["reason"])
+        self.assertEqual(P.missing_needs(P.plan(self.photo_example, ["e1"], caps + known("host-services", "host"))), [])
 
     def test_permission_categories_come_from_the_contract(self):
         self.assertEqual(P.perms_used(self.comfort), ["read", "control"])
-        self.assertEqual(P.perms_used(self.aiq), ["read", "control"])
+        self.assertEqual(P.perms_used(self.photo_example), ["read", "control"])
         self.assertEqual(P.perm_labels()["capture"], "麥克風與相機")
 
 

@@ -94,14 +94,14 @@ class VenueTests(unittest.TestCase):
 class ServiceCardTests(unittest.TestCase):
     def test_offline_service_explains_the_effect_in_plain_words(self):
         got = js("IA.serviceInfo(D.n)", n=service_node(online=False))
-        self.assertEqual(got["provides"], "中文點陣化、AI 用量")
+        self.assertEqual(got["provides"], "中文點陣化、照片資料夾")
         self.assertEqual(got["status"], "離線中：用到它的 app 會暫時缺這個能力")
         self.assertNotIn("沒辦法操作", json.dumps(got, ensure_ascii=False))
 
     def test_online_service_just_says_what_it_offers(self):
         got = js("IA.serviceInfo(D.n)", n=service_node(online=True))
         self.assertEqual(got["status"], "在線")
-        self.assertEqual(got["provides"], "中文點陣化、AI 用量")
+        self.assertEqual(got["provides"], "中文點陣化、照片資料夾")
 
     def test_service_without_caps(self):
         self.assertEqual(js("IA.serviceInfo(D.n).provides", n=node("empty", "sim", [])), "沒有能力")

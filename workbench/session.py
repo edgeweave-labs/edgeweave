@@ -67,8 +67,13 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             from vibe import web as vibe_web
             from vibe.engine import Engine
             import plugins
-            engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
-            vibe_web.mount(srv, engine)
+            try:
+                engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
+            except (OSError, plugins.PluginError) as e:      # no usable workspace: the workbench still runs, only "say one sentence" is off
+                say("工作區用不了，不掛上「說一句話做出功能」：%s" % e)
+                engine = None
+            if engine is not None:
+                vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host
         url = "http://%s:%d/" % (shown, srv.port)
