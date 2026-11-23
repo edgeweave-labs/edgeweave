@@ -1,0 +1,14 @@
+id = "t_wnonsys"
+name = "非系統 app"
+mark = "非"
+order = 524
+system = false
+summary = "測試用：不是系統 app，不能用只給系統的方法。"
+
+[needs.widget]
+kind  = "ui.widget"
+count = "one"
+
+[needs.notify]
+kind  = "sys.notify"
+count = "one"

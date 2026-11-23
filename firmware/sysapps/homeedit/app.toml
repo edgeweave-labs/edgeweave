@@ -1,0 +1,42 @@
+id = "homeedit"
+name = "編輯首頁"
+mark = "編"
+order = 4
+hidden = true
+summary = "編輯首頁（骨架）：小工具上移、下移、拿掉、恢復預設；下面列出還可以加的。長按首頁空白處進來。"
+tags = ["system"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"
+
+[needs.apps]
+kind  = "sys.apps"
+count = "one"
+
+[needs.widget]
+kind  = "ui.widget"
+count = "one"
+
+[needs.touch]
+kind     = "input.touch"
+count    = "one"
+optional = true
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"
+
+[needs.prev]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.prev.where]
+label = "PREV"

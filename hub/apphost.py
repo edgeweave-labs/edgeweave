@@ -69,7 +69,29 @@ def load_app(app_dir):
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
     return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings,
-            "example": raw.get("example") is True, "version": version.strip() if version else None}
+            "example": raw.get("example") is True, "version": version.strip() if version else None,
+            "widget": load_widget(raw.get("widget"))}
+
+
+WIDGET_SIZES = ("small", "wide")
+
+
+def load_widget(w):
+    """app.toml 的 [widget]：sizes＝這個 app 會發哪幾種大小的小工具快照（small 半寬、wide 整排）；pass＝（系統 app 用）允許系統在首頁
+    之前讓它安靜地跑一下、只發布快照不畫整頁。沒寫＝沒有小工具（None）。只是讀進來，不影響 app 怎麼跑。"""
+    if w is None:
+        return None
+    if not isinstance(w, dict):
+        raise AppError("app.toml 的 [widget] 要是一個表")
+    extra = set(w) - {"sizes", "pass"}
+    if extra:
+        raise AppError("[widget] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+    sizes = w.get("sizes", [])
+    if not isinstance(sizes, list) or not sizes or not all(isinstance(x, str) and x in WIDGET_SIZES for x in sizes) or len(set(sizes)) != len(sizes):
+        raise AppError("[widget] 的 sizes 要是 small、wide 組成的清單（不重複、至少一個）")
+    if not isinstance(w.get("pass", False), bool):
+        raise AppError("[widget] 的 pass 要是 true 或 false")
+    return {"sizes": list(sizes), "pass": w.get("pass", False)}
 
 
 class AppEndpoint(Endpoint):
