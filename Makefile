@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
 
 gen:
 	$(PY) contract/gen.py
@@ -119,6 +119,12 @@ build/fw/edgeweave-node-host-e1002-default-limits: firmware/host/host_node.c $(F
 build/libe1002_logic.so: $(E1002_DIR)/e1002_logic.c $(E1002_DIR)/e1002_logic.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -I$(E1002_DIR) $< -o $@
+
+# Metalio E-Ink 4 板子層的純函式（旋轉、觸控分類、電量、SSD1677 序列表、按鍵與觸控事件）：沒有 ESP-IDF，編成 .so 給 tests/test_metalio_board.py
+METALIO_DIR = firmware/idf/metalio/components/metalio_board
+build/libmetalio_logic.so: $(METALIO_DIR)/metalio_logic.c $(METALIO_DIR)/metalio_logic.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -I$(METALIO_DIR) $< -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
 firmware: all

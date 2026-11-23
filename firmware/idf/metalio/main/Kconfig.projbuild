@@ -1,0 +1,20 @@
+menu "EdgeWeave Metalio E-Ink 4"
+
+    config METALIO_BOOT_TESTCARD
+        bool "Draw the orientation test card right after boot"
+        default y
+        help
+            Before the node connects, draw one full-screen test card: four L-shaped corner marks with arms of different lengths
+            (top-left longest, with a filled square), the labels TL/TR/BL/BR, TOP, and EdgeWeave in the middle.
+            It shows at a glance whether the panel works and whether the portrait 480x800 image is neither mirrored nor rotated.
+            Turn it off with `idf.py menuconfig` or CONFIG_METALIO_BOOT_TESTCARD=n in sdkconfig.defaults.
+
+    config METALIO_CHARGE_ICHG_MA
+        int "Battery charge current (mA)"
+        default 1000
+        range 500 1000
+        help
+            Fast-charge current written to the CX25601N. The factory firmware stores 500 or 1000 in NVS (charge/ichg_ma) and defaults to 1000;
+            we use the same default. Use 500 or 1000 only (the factory firmware refuses other values).
+
+endmenu

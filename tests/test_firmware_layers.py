@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IDF = ROOT / "firmware" / "idf"
 COMPAT = IDF / "common" / "ew_compat"
 MOLT = ROOT / "deps" / "molt"
-BOARDS = ("epd154g", "lcd349", "e1002")
+BOARDS = ("epd154g", "lcd349", "e1002", "metalio")
 
 
 def strip_comments(text):

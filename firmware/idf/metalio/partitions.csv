@@ -1,0 +1,20 @@
+# EdgeWeave 節點韌體的分區表（16MB flash，Metalio E-Ink 4，ESP32-S3；2026-11-23 esptool 唯讀讀到 flash 16MB）。
+# 前三個和其他板子同一個位置：nvs、phy_init 不動，otadata 在 0x10000；factory 在 0x20000（有線燒錄放這裡；
+#   otadata 空白或壞掉時，ROM bootloader 會自己開 factory，不需要任何程式碼就救得回來）。
+# 三個 app 槽（factory 3MB、ota_0／ota_1 各 3.5MB）：之後的裝置端 runtime 與中文字型會讓映像變大；OTA 寫的是非執行中的槽（Molt），factory 永不寫。
+# fbstore 是 EdgeWeave 加的：面板內容（framebuffer）在斷電重開後留不住，每次 show 之後把畫面（480×800×1bpp＝48,000 bytes）存在這裡，
+#   開機還原，讓 `weave shot` 讀回的永遠是面板上實際的畫面。5 個輪流寫的槽（平均磨損），每槽 0x18000（98,304 bytes ≥ 48,000＋標頭），
+#   共 0x78000；之後改 2bpp 灰階（96,000 bytes）仍放得下。槽的大小由分區大小 ÷ 5 決定（ew_fbstore）。
+# sys 給之後的內建 app 與備用字型（FAT）；這一波只建分區、不掛載。
+# 這份檔案會進 git：不放 Wi-Fi 名稱、密碼、金鑰（它們只在 `bin/weave device build` 產生的 edgeweave_config.h，
+# 那個檔案在 build 目錄裡、不進 repo）。
+# Name,    Type, SubType,  Offset,   Size,
+nvs,       data, nvs,      0x9000,   0x6000,
+phy_init,  data, phy,      0xf000,   0x1000,
+otadata,   data, ota,      0x10000,  0x2000,
+factory,   app,  factory,  0x20000,  0x300000,
+ota_0,     app,  ota_0,    0x320000, 0x380000,
+ota_1,     app,  ota_1,    0x6A0000, 0x380000,
+fbstore,   data, 0x40,     0xA20000, 0x78000,
+sys,       data, fat,      0xA98000, 0x548000,
+coredump,  data, coredump, 0xFF0000, 0x10000,
