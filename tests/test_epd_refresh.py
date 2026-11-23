@@ -204,15 +204,16 @@ class Rig:
 
 class SimRig(Rig):
     async def open(self):
-        self.node = SimNode(self.board(), "e1002", TOKEN, deep=True)
+        extra = {"clock": self.clock} if self.clock is not None else {}
+        self.node = SimNode(self.board(), "e1002", TOKEN, deep=True, **extra)
         self.first = True
 
-    def __init__(self, partial_max=CAP, partial_clean=False, **kw):
+    def __init__(self, partial_max=CAP, partial_clean=False, spec=None, clock=None, **kw):
         super().__init__(**kw)
-        self.partial_max, self.partial_clean = partial_max, partial_clean
+        self.partial_max, self.partial_clean, self.spec, self.clock = partial_max, partial_clean, dict(spec or {}), clock
 
     def board(self):
-        return e1002_partial_board(self.partial_max, self.partial_clean) if self.partial_max else E1002      # None／0＝板子 toml 原樣（現在是 partial_max＝1、partial_clean＝true）
+        return e1002_partial_board(self.partial_max, self.partial_clean, **self.spec) if self.partial_max else E1002      # None／0＝板子 toml 原樣（現在是 partial_max＝1、partial_clean＝true）
 
     async def close(self):
         await self.node.close()
@@ -232,11 +233,15 @@ class SimRig(Rig):
 
 
 class CRig(Rig):
-    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), partial_max=CAP, partial_clean=False, **kw):
+    SPEC_FLAGS = {"partial_area_pct": "--partial-area-pct", "partial_budget_pct": "--partial-budget-pct", "full_after_s": "--full-after-s", "clean_fast": "--clean-fast"}
+
+    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), partial_max=CAP, partial_clean=False, spec=None, **kw):
         super().__init__(**kw)
         self.binary, self.state_dir, self.extra = binary, state_dir, list(extra)
         if partial_max is not None:                      # None＝照板子 toml 宣告的（現在是 partial_max＝1、partial_clean＝true）
             self.extra += ["--partial-max", str(partial_max), "--partial-clean", "1" if partial_clean else "0"]
+        for k, v in sorted((spec or {}).items()):
+            self.extra += [self.SPEC_FLAGS[k], str(int(v))]
 
     async def open(self):
         self.node = FwNode("e1002", self.port, binary=str(build(self.binary)), deep=True, wait_ms=3000, linger_ms=100, state_dir=self.state_dir,
@@ -649,6 +654,165 @@ class OfflineMarker(unittest.TestCase):
             async with CRig(hub_port=free_port()) as rig:
                 self.assertEqual(await self.scenario(rig), self.WANT)
         run(go())
+
+
+class CleaningRules(unittest.TestCase):
+    """殘影清除的旋鈕（單次面積上限、累積面積、定時整頁、清殘影用快速整頁）：決策是 C 的純函式 node_refresh_decide，全是 0 時和以前完全一樣。"""
+
+    def d(self, req="auto", base=True, changed=(100, 100, 20, 20), pmax=4, n=0, clean=False, **kw):
+        return R.decide(req, base, changed, W, H, pmax, n, clean, **kw)
+
+    def test_with_no_knob_set_the_rules_are_exactly_the_old_ones(self):
+        for changed in ((10, 20, 30, 40), (0, 0, W, H // 2), (0, 0, W, H // 2 + 1), (0, 0, W, H), NONE):
+            for n in (0, 3, CAP):
+                for clean in (False, True):
+                    old = self.d(changed=changed, n=n, clean=clean)
+                    new = self.d(changed=changed, n=n, clean=clean, partial_area_pct=0, partial_budget_pct=0, area_acc=10 ** 9, full_after_s=0, since_full_s=10 ** 6, clean_fast=False)
+                    self.assertEqual(old, new)
+                    self.assertFalse(old["fast"])
+
+    def test_the_area_limit_is_a_percentage_of_the_page(self):
+        self.assertEqual(self.d(changed=(0, 0, W, H), partial_area_pct=100)["why"], "partial")             # 100＝不限：整頁大的改變也走局部（SSD1677 的局刷時間和面積無關）
+        self.assertEqual(self.d(changed=(0, 0, W, H * 8 // 10), partial_area_pct=100)["mode"], "partial")
+        self.assertEqual(self.d(changed=(0, 0, W, H // 4 + 1), partial_area_pct=25)["why"], "over_half")   # 名字沿用：超過上限
+        self.assertEqual(self.d(changed=(0, 0, W, H // 4), partial_area_pct=25)["why"], "partial")         # 剛好等於：不算超過
+        self.assertEqual(self.d(changed=(0, 0, W, H // 2 + 1), partial_area_pct=0)["why"], "over_half")    # 0＝預設 50
+
+    def test_the_accumulated_area_budget_washes_before_the_next_partial(self):
+        screen = W * H
+        under = self.d(partial_budget_pct=100, area_acc=screen - 1)
+        self.assertEqual((under["mode"], under["why"]), ("partial", "partial"))
+        p = self.d(partial_budget_pct=100, area_acc=screen, n=1)
+        self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"]), ("full", FULL, 0, "budget"))
+        self.assertEqual(self.d(partial_budget_pct=250, area_acc=screen * 2)["why"], "partial")
+        self.assertEqual(self.d(partial_budget_pct=250, area_acc=screen * 5 // 2)["why"], "budget")
+        self.assertEqual(self.d(partial_budget_pct=0, area_acc=screen * 99)["why"], "partial")             # 0＝不用
+
+    def test_a_page_that_is_too_old_is_washed_with_a_normal_full_refresh(self):
+        p = self.d(full_after_s=1800, since_full_s=1800, clean_fast=True)
+        self.assertEqual((p["mode"], p["partial_n"], p["why"], p["fast"]), ("full", 0, "aged", False))      # 定時洗是一般整頁，不用快速
+        self.assertEqual(self.d(full_after_s=1800, since_full_s=1799)["why"], "partial")
+        self.assertEqual(self.d(full_after_s=0, since_full_s=10 ** 6)["why"], "partial")
+        self.assertEqual(self.d(full_after_s=1800, since_full_s=9999, changed=NONE)["mode"], "skip")        # 沒東西要畫就不刷（定時洗只在「要刷新的時候」）
+        self.assertEqual(self.d("partial", full_after_s=1, since_full_s=99)["why"], "forced_partial")       # 實驗用的強制局部照舊不看這些
+
+    def test_only_the_cleaning_washes_are_fast_and_only_when_the_board_asks_for_it(self):
+        screen = W * H
+        cases = {                                                    # 原因 → (呼叫參數, 該不該快速)
+            "cap": (dict(n=CAP), True),
+            "budget": (dict(partial_budget_pct=100, area_acc=screen), True),
+            "clean": (dict(changed=NONE, n=1, clean=True), True),
+            "aged": (dict(full_after_s=1, since_full_s=5), False),
+            "over_half": (dict(changed=(0, 0, W, H)), False),
+            "forced_full": (dict(req="full"), False),
+            "no_baseline": (dict(base=False), False),
+            "no_partial": (dict(pmax=0), False),
+        }
+        for why, (kw, fast) in cases.items():
+            with self.subTest(why=why):
+                on = self.d(clean_fast=True, **kw)
+                off = self.d(clean_fast=False, **kw)
+                self.assertEqual((on["mode"], on["why"], on["fast"]), ("full", why, fast))
+                self.assertEqual((off["mode"], off["why"], off["fast"]), ("full", why, False))
+        self.assertFalse(self.d(clean_fast=True)["fast"])             # 局部沒有快速這回事
+        self.assertFalse(self.d(clean_fast=True, changed=NONE)["fast"])
+
+    def test_precedence_is_area_then_age_then_count_then_budget(self):
+        screen = W * H
+        all_on = dict(n=CAP, partial_budget_pct=1, area_acc=screen, full_after_s=1, since_full_s=9, clean_fast=True)
+        self.assertEqual(self.d(changed=(0, 0, W, H), **all_on)["why"], "over_half")
+        self.assertEqual(self.d(**all_on)["why"], "aged")
+        all_on.update(full_after_s=0)
+        self.assertEqual(self.d(**all_on)["why"], "cap")
+        all_on.update(n=0)
+        self.assertEqual(self.d(**all_on)["why"], "budget")
+
+
+BUDGET = {"partial_budget_pct": 1}                  # 1％的 800×480＝3840 像素：scene_k 的每個方塊 30×30＝900 像素，累積到第 5 次（4500）就到了
+BUDGET_STEPS = [
+    (scene_k(1), ("full", FULL, 0)),
+    (scene_k(2), ("partial", rect_k(1), 1)),
+    (scene_k(3), ("partial", rect_k(2), 2)),
+    (scene_k(4), ("partial", rect_k(3), 3)),
+    (scene_k(5), ("partial", rect_k(4), 4)),
+    (scene_k(6), ("partial", rect_k(5), 5)),        # 累積 4500 ≥ 3840
+    (scene_k(7), ("full", FULL, 0)),                # 到了：這次整頁、累積歸零
+    (scene_k(8), ("partial", rect_k(7), 1)),
+]
+
+
+class CleaningSequence(unittest.TestCase):
+    """模擬節點和 C 節點對同一串 show 做出同樣的清殘影決定（累積面積、單次面積上限、快速整頁記進 log）。"""
+
+    def test_the_area_budget_washes_in_both_nodes_and_the_wash_is_fast_when_the_board_says_so(self):
+        spec = dict(BUDGET, clean_fast=True)
+
+        async def go():
+            async with SimRig(partial_max=9, spec=spec) as a:
+                got_s = [brief(await a.cycle(s)) for s, _ in BUDGET_STEPS]
+                plans = [(r["mode"], r["why"], r["fast"]) for r in a.node.display_provider().present_log]
+            async with CRig(partial_max=9, spec=spec) as c:
+                got_c = [brief(await c.cycle(s)) for s, _ in BUDGET_STEPS]
+                tail = await c.log_lines()
+            return got_s, got_c, plans, tail
+        got_s, got_c, plans, tail = run(go())
+        want = [w for _, w in BUDGET_STEPS]
+        self.assertEqual(got_s, want)
+        self.assertEqual(got_c, want)
+        self.assertIn(("full", "budget", True), plans)
+        self.assertEqual(plans.count(("full", "budget", True)), 1)
+        self.assertTrue(any("why=budget" in t and t.endswith(" fast") for t in tail), tail)                 # C 節點的 log：整頁、原因 budget、fast
+
+    def test_without_clean_fast_the_same_wash_is_a_normal_full_refresh(self):
+        async def go():
+            async with CRig(partial_max=9, spec=BUDGET) as c:
+                for s, _ in BUDGET_STEPS:
+                    await c.cycle(s)
+                return await c.log_lines()
+        tail = run(go())
+        self.assertTrue(any("why=budget" in t and not t.endswith(" fast") for t in tail), tail)
+
+    def test_a_big_change_stays_partial_when_the_area_limit_is_off(self):
+        steps = [BIG, scene_k(1)]
+
+        async def go():
+            async with SimRig(partial_max=9, spec={"partial_area_pct": 100}) as a:
+                got_s = [brief(await a.cycle(s)) for s in steps]
+            async with CRig(partial_max=9, spec={"partial_area_pct": 100}) as c:
+                got_c = [brief(await c.cycle(s)) for s in steps]
+            return got_s, got_c
+        got_s, got_c = run(go())
+        want = [("full", FULL, 0), ("partial", FULL, 1)]            # BIG → scene_k(1)：幾乎整頁都變了，預設會整頁，這裡不限面積所以局部
+        self.assertEqual(got_s, want)
+        self.assertEqual(got_c, want)
+
+    def test_a_page_older_than_full_after_s_is_washed_by_the_next_change_in_the_simulated_node(self):
+        now = [1000.0]
+        steps = [(scene_k(1), ("full", FULL, 0)), (scene_k(2), ("partial", rect_k(1), 1)), (scene_k(3), ("full", FULL, 0)), (scene_k(4), ("partial", rect_k(3), 1))]
+
+        async def go():
+            async with SimRig(partial_max=9, spec={"full_after_s": 1800}, clock=lambda: now[0]) as a:
+                out = [brief(await a.cycle(steps[0][0])), brief(await a.cycle(steps[1][0]))]
+                now[0] += 1800
+                out.append(brief(await a.cycle(steps[2][0])))                  # 距離上一次整頁已經 1800 秒：下一次變動整頁
+                out.append(brief(await a.cycle(steps[3][0])))                  # 洗過之後重新計時
+                why = [r["why"] for r in a.node.display_provider().present_log]
+            return out, why
+        out, why = run(go())
+        self.assertEqual(out, [w for _, w in steps])
+        self.assertEqual(why, ["no_baseline", "partial", "aged", "partial"])
+
+    def test_the_c_node_washes_a_page_older_than_full_after_s(self):
+        async def go():
+            async with CRig(partial_max=9, spec={"full_after_s": 1}) as c:
+                out = [brief(await c.cycle(scene_k(1))), brief(await c.cycle(scene_k(2)))]
+                await asyncio.sleep(1.2)                                       # 真的過 1 秒（C 節點用平台的單調時間）
+                out.append(brief(await c.cycle(scene_k(3))))
+                tail = await c.log_lines()
+            return out, tail
+        out, tail = run(go())
+        self.assertEqual(out, [("full", FULL, 0), ("partial", rect_k(1), 1), ("full", FULL, 0)])
+        self.assertTrue(any("why=aged" in t and not t.endswith(" fast") for t in tail), tail)
 
 
 if __name__ == "__main__":
