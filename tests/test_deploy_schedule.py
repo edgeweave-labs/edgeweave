@@ -8,10 +8,12 @@ Hub 重啟後頁碼還在、單頁單時段跟舊行為一樣。
 import asyncio
 import json
 import unittest
+from pathlib import Path
 
 from tests.support import build
 from tests.support_deploy import HOST, TOKEN, FakeWall, ProdEnv  # noqa: F401
 
+ROOT = Path(__file__).resolve().parent.parent
 BOARD = "seeed-reterminal-e1002"          # key0＝GREEN、key1＝RIGHT、key2＝LEFT；能力 id 是 screen／sleep
 DAY, NIGHT = "07:00-22:00", "22:00-07:00"
 
@@ -489,6 +491,209 @@ class SleepyScreenTests(Base):
                 env.wall.advance(14 * 3600 - 10)                                   # 21:59:50，節點計時器早了 10 秒醒來
                 await env.cycle("e1", "timer", wait=6.0)
                 self.assertEqual(shows(env)[-1][:2], ("app:pn", "PN"))
+        run(go())
+
+
+class FreezeSlotTests(Base):
+    """凍結時段（--slot 01:00-07:00=freeze）：沒有任何 app 能 show；會睡的節點直接睡到時段結束。"""
+
+    FREEZE = [{"start": "07:00", "end": "22:00", "pages": ["pa"]}, {"start": "22:00", "end": "01:00", "pages": ["pn"]},
+              {"start": "01:00", "end": "07:00", "pages": [], "freeze": True}]
+
+    async def sleepy(self, env, wake=1800):
+        self.pages(env, wake=wake, pa="woke:PA", pn="woke:PN")
+        await env.add_node("e1", BOARD, deep=True)
+        await env.cycle("e1", "first_boot", wait=0.3)
+        r = await self.set_schedule(env, self.FREEZE)
+        self.assertTrue(r["ok"], r)
+        return r
+
+    def test_nobody_can_show_and_the_sleepy_node_sleeps_until_the_slot_ends(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env)                                             # 兩頁都想 30 分鐘後再來
+                env.wall.advance(18 * 3600)                                        # 02:00：凍結中
+                n = len(shows(env))
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(len(shows(env)), n, shows(env)[n:])               # 沒有任何畫面送到節點
+                self.assertEqual(w["sleep_seconds"], 5 * 3600)                     # 睡到 07:00，不是 app 想要的 1800
+                self.assertTrue(env.events("schedule_held"))
+                self.assertEqual(env.events("app_error"), [])
+                for app in ("pa", "pn"):                                           # 被擋下不算故障
+                    st = await env.status(app)
+                    self.assertEqual(st["state"], "running", (app, st["headline"]))
+        run(go())
+
+    def test_the_wake_before_the_freeze_starts_is_clamped_to_it_and_one_just_before_it_counts_as_frozen(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, wake=7200)
+                env.wall.advance(16 * 3600 + 30 * 60)                              # 08:00 → 00:30：離凍結還有 30 分鐘
+                w = await env.cycle("e1", "timer", wait=6.0)                       # 還在 22:00-01:00 的 pn 時段
+                self.assertEqual(shows(env)[-1][:2], ("app:pn", "PN"))
+                self.assertEqual(w["sleep_seconds"], 1800)                         # 7200 被夾在凍結開始
+                env.wall.advance(30 * 60 - 10)                                     # 00:59:50：節點計時器早了 10 秒
+                n = len(shows(env))
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(len(shows(env)), n)                               # 算進凍結時段：不畫
+                self.assertEqual(w["sleep_seconds"], 6 * 3600 + 10)                # 到 07:00 真正的剩餘時間
+        run(go())
+
+    def test_waking_at_seven_draws_again_and_an_early_wake_counts_as_the_new_slot(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env)
+                env.wall.advance(23 * 3600 - 10)                                   # 08:00 → 06:59:50（07:00 前 10 秒）
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))             # 早醒的算新時段
+                env.wall.advance(1800)
+                await env.cycle("e1", "timer", wait=6.0)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+        run(go())
+
+    def test_a_screen_without_sleep_is_frozen_too_but_gets_no_sleep_hint(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pn="PN")
+                await env.add_node("p1", "sim-mono-128x64")                        # 沒有 node.sleep 的螢幕
+                r = await self.set_schedule(env, self.FREEZE, node="p1")
+                self.assertTrue(r["ok"], r)
+                env.wall.advance(18 * 3600)                                        # 02:00
+                await env.tick(0)
+                n, mark = len(shows(env, "p1")), env.hub.trace.events[-1]["n"] + 1
+                await env.tick(120)                                                # 兩頁的計時器各畫了好幾次
+                self.assertEqual(len(shows(env, "p1")), n, shows(env, "p1")[n:])
+                self.assertTrue([e for e in env.events("schedule_held") if e["n"] >= mark])
+                hints = [e for e in env.events("rpc_request", method="hint", target="p1", status="forwarded") if e["n"] >= mark]
+                self.assertEqual(hints, [])                                        # 不會睡的節點：不替它設睡眠
+        run(go())
+
+    def test_the_schedule_view_says_which_slot_is_frozen_and_all_frozen_is_refused(self):
+        async def go():
+            async with env_of() as env:
+                r = await self.sleepy(env)
+                self.assertEqual([x["freeze"] for x in r["schedule"]["slots"]], [True, False, False])
+                again = await env.call("schedule_get", node="e1", cap="screen")
+                self.assertEqual(again["schedules"][0]["slots"][0]["pages"], [])
+                bad = await env.call("schedule_set", node="e1", cap="screen",
+                                     slots=[{"start": "00:00", "end": "24:00", "pages": [], "freeze": True}])
+                self.assertFalse(bad["ok"])
+                self.assertEqual(bad["code"], "bad_schedule")
+        run(go())
+
+    def test_the_hub_restart_keeps_the_frozen_slot(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env)
+                await env.restart()
+                again = await env.call("schedule_get", node="e1", cap="screen")
+                self.assertEqual([x["freeze"] for x in again["schedules"][0]["slots"]], [True, False, False])
+        run(go())
+
+
+class PageSoundTests(Base):
+    """換頁提示音：按鍵換頁時先對同一個節點的 audio.tone（E1002 是 buzzer）響一聲，再送新頁的 show。"""
+
+    @staticmethod
+    def tones(env, node="e1"):
+        return [e for e in env.events("rpc_request", method="play", target=node, status="forwarded")]
+
+    @staticmethod
+    def redraws(env, node="e1"):
+        return [e for e in env.events("rpc_request", method="show", target=node, status="forwarded") if e["caller"] == "hub-deploy"]
+
+    async def day(self, env, **kw):
+        self.pages(env, pa="PA", pb="PB", pn="PN")
+        await env.add_node("e1", BOARD)
+        r = await self.set_schedule(env, self.slots(["pa", "pb"]), **kw)
+        self.assertTrue(r["ok"], r)
+        await env.tick(0)
+        return r
+
+    def test_a_page_turn_beeps_first_then_redraws_low_for_previous_high_for_next(self):
+        async def go():
+            async with env_of() as env:
+                await self.day(env)                                                # 沒設定＝節點有 audio.tone 就響
+                e1 = env.nodes["e1"]
+                await e1.inject("key1", "click")                                   # RIGHT＝下一頁
+                await env.settle()
+                t1, r1 = self.tones(env), self.redraws(env)
+                self.assertEqual([e["args"] for e in t1], [{"hz": 1800, "ms": 70}])
+                self.assertEqual(t1[0]["caller"], "hub-deploy")
+                self.assertLess(t1[0]["n"], r1[-1]["n"])                           # 先響，再送新頁的 show
+                await e1.inject("key2", "click")                                   # LEFT＝上一頁：音比較低
+                await env.settle()
+                t2, r2 = self.tones(env), self.redraws(env)
+                self.assertEqual([e["args"]["hz"] for e in t2], [1800, 1000])
+                self.assertLess(t2[1]["n"], r2[-1]["n"])
+                self.assertTrue(all(30 <= e["args"]["ms"] <= 100 for e in t2))
+                self.assertEqual(len(t2), 2)                                       # 一次按鍵只響一聲（down／up／click 事件只有 click 算）
+        run(go())
+
+    def test_off_means_silent_and_the_setting_shows_in_the_view(self):
+        async def go():
+            async with env_of() as env:
+                r = await self.day(env, page_sound=False)
+                self.assertEqual(r["schedule"]["page_sound"], {"setting": "off", "active": False})
+                await env.nodes["e1"].inject("key1", "click")
+                await env.settle()
+                self.assertEqual(self.tones(env), [])
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})   # 換頁照常
+                self.assertTrue(self.redraws(env))
+        run(go())
+
+    def test_on_is_the_default_when_the_node_has_a_buzzer(self):
+        async def go():
+            async with env_of() as env:
+                r = await self.day(env)
+                self.assertEqual(r["schedule"]["page_sound"], {"setting": "auto", "active": True})
+                r = await self.set_schedule(env, self.slots(["pa", "pb"]), page_sound=True)
+                self.assertEqual(r["schedule"]["page_sound"], {"setting": "on", "active": True})
+        run(go())
+
+    def test_a_node_without_audio_tone_just_skips_the_sound(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN")
+                text = (ROOT / "boards" / ("%s.toml" % BOARD)).read_text(encoding="utf-8")
+                self.assertIn('[[capability]]\nid   = "buzzer"\nkind = "audio.tone"\n\n', text)
+                quiet = Path(env.tmp) / "e1002-quiet.toml"                         # 同一塊板子，拿掉蜂鳴器
+                quiet.write_text(text.replace('[[capability]]\nid   = "buzzer"\nkind = "audio.tone"\n\n', ""), encoding="utf-8")
+                await env.add_node("e1", str(quiet))
+                r = await self.set_schedule(env, self.slots(["pa", "pb"]), page_sound=True)   # 明明設了 on，節點沒有就略過
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["schedule"]["page_sound"], {"setting": "on", "active": True})
+                await env.tick(0)
+                await env.nodes["e1"].inject("key1", "click")
+                await env.settle()
+                self.assertEqual(self.tones(env), [])
+                self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})   # 換頁照常、沒有任何錯誤
+                self.assertTrue(self.redraws(env))
+                self.assertEqual(env.events("schedule_error"), [])
+                self.assertEqual(env.events("app_error"), [])
+        run(go())
+
+    def test_a_single_page_slot_and_a_frozen_slot_never_beep(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN")
+                await env.add_node("e1", BOARD)
+                slots = [{"start": "07:00", "end": "22:00", "pages": ["pa"]}, {"start": "22:00", "end": "07:00", "pages": [], "freeze": True}]
+                r = await self.set_schedule(env, slots)
+                self.assertTrue(r["ok"], r)
+                await env.tick(0)
+                await env.nodes["e1"].inject("key1", "click")                      # 只有一頁：鍵沒被借走，不換頁、不響
+                await env.nodes["e1"].inject("key2", "click")
+                await env.settle()
+                self.assertEqual(self.tones(env), [])
+                env.wall.advance(16 * 3600)                                        # 00:00：凍結時段
+                env.deployer.sched.tick()
+                await env.settle()
+                await env.nodes["e1"].inject("key1", "click")
+                await env.nodes["e1"].inject("key2", "click")
+                await env.settle()
+                self.assertEqual(self.tones(env), [])
         run(go())
 
 

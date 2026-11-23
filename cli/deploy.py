@@ -11,8 +11,9 @@
   weave deploy versions <app>                        可上線的版本與最近上線過的版本
   weave deploy set <app> 鍵=值… [--reset 鍵]         覆寫設定值（不產生新版本）
   weave deploy node-kind <節點> <fw-host|device|unknown>   登記節點種類（模擬節點自動認出）
-  weave deploy schedule <節點>/<能力> [--slot HH:MM-HH:MM=頁面,頁面]… [--prev-key 鍵 --next-key 鍵] [--replace] [--confirm 權限]
+  weave deploy schedule <節點>/<能力> [--slot HH:MM-HH:MM=頁面,頁面]… [--prev-key 鍵 --next-key 鍵] [--page-sound on|off] [--replace] [--confirm 權限]
                                   螢幕排程：依時段換 app，兩頁以上的時段用兩顆鍵換頁（沒給 --slot＝看現況；--clear [--keep app]＝回到單一 app）
+                                  凍結時段：頁面寫 freeze（--slot 01:00-07:00=freeze）＝這段時間沒有任何 app 能畫，螢幕停在最後一張，會睡的節點睡到時段結束
 
 連線資訊在正式場的狀態目錄（<state>/hub.json，--state-dir 或環境變數 EDGEWEAVE_STATE_DIR；預設 ~/.local/state/edgeweave）。
 輸出預設是白話摘要，--json 給 agent；完整輸出在 out/logs/。
@@ -46,9 +47,10 @@ def add_parser(sub):
     p.add_argument("--no-sim", action="store_true", help="check：不跑模擬檢查")
     p.add_argument("--wait", type=float, default=None, metavar="秒", help="最多等幾秒讓在線的裝置畫出第一張畫面並讀回（預設 15；0＝不等）")
     p.add_argument("--readback", action="store_true", help="status：即時讀回在線螢幕的畫面")
-    p.add_argument("--slot", action="append", default=None, metavar="HH:MM-HH:MM=頁面,頁面", help="schedule：一個時段和它的頁面（可重複；本地時間、終點不含、可跨午夜、合起來要蓋滿 24 小時）")
+    p.add_argument("--slot", action="append", default=None, metavar="HH:MM-HH:MM=頁面,頁面", help="schedule：一個時段和它的頁面（可重複；本地時間、終點不含、可跨午夜、合起來要蓋滿 24 小時）；頁面寫 freeze＝凍結時段（不刷新）")
     p.add_argument("--prev-key", default=None, metavar="鍵", help="schedule：上一頁的鍵（input.button 的能力 id；預設是板子宣告的 LEFT）")
     p.add_argument("--next-key", default=None, metavar="鍵", help="schedule：下一頁的鍵（預設是板子宣告的 RIGHT）")
+    p.add_argument("--page-sound", choices=("on", "off"), default=None, help="schedule：按鍵換頁時先響一聲（上一頁低、下一頁高）；沒給＝節點有 audio.tone 就響")
     p.add_argument("--clear", action="store_true", help="schedule：清除排程，回到單一 app")
     p.add_argument("--keep", default=None, metavar="app", help="schedule --clear：留下哪個 app（預設是現在螢幕上那一頁）")
     p.add_argument("--limit", type=int, default=None, help="versions：列幾個")
@@ -210,15 +212,21 @@ def lines_schedule(v):
     now = v["now"]
     out = ["● %s　現在 %s　時段 %s-%s" % (v["key"], now["time"], v["slots"][now["slot"]]["start"], v["slots"][now["slot"]]["end"])]
     for sl in v["slots"]:
-        out.append("  %s-%s　%s%s" % (sl["start"], sl["end"], " → ".join(sl["pages"]), "　← 現在" if sl["current"] else ""))
+        out.append("  %s-%s　%s%s" % (sl["start"], sl["end"], "凍結（不刷新）" if sl.get("freeze") else " → ".join(sl["pages"]),
+                                     "　← 現在" if sl["current"] else ""))
     page = now["page"]
-    out.append("  這個時段現在顯示：%s%s" % (page or "（頁面都沒在線上）",
-                                      "（第 %d 頁／共 %d 頁）" % (now["index"] + 1, now["pages"]) if now["pages"] > 1 else ""))
-    if v["on_screen"] and v["on_screen"] != page:
+    frozen = bool(v["slots"][now["slot"]].get("freeze"))
+    if frozen:
+        out.append("  這個時段凍結：沒有任何 app 能畫，螢幕停在最後一張；會睡的節點睡到時段結束")
+    else:
+        out.append("  這個時段現在顯示：%s%s" % (page or "（頁面都沒在線上）",
+                                          "（第 %d 頁／共 %d 頁）" % (now["index"] + 1, now["pages"]) if now["pages"] > 1 else ""))
+    if v["on_screen"] and v["on_screen"] != page and not frozen:
         out.append("  螢幕上現在畫的是 %s 的畫面（等它醒來或下一次更新換成 %s）" % (v["on_screen"], page or "—"))
     if now["keys_lent"]:
+        out.append("  換頁提示音：%s" % ("響（上一頁低、下一頁高）" if v["page_sound"]["active"] else "不響"))
         out.append("  換頁鍵：%s 上一頁、%s 下一頁（平台借走，不會送給頁面 app）" % (v["keys"]["prev"], v["keys"]["next"]))
-    else:
+    elif not frozen:
         out.append("  這個時段只有一頁：不借鍵")
     if v["to_boundary_seconds"] is not None:
         out.append("  離下一個時段交界 %s；會睡的節點下次醒來時間不會超過交界" % _in(v["to_boundary_seconds"]))
@@ -341,6 +349,8 @@ async def _schedule(a, rest, rep):
         args["prev_key"] = a.prev_key
     if a.next_key:
         args["next_key"] = a.next_key
+    if a.page_sound:
+        args["page_sound"] = a.page_sound == "on"
     if a.replace:
         args["replace"] = True
     if a.confirm:

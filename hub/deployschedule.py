@@ -9,6 +9,11 @@
 - **換頁鍵**（deliver_filters）：平台訂閱節點的兩顆鍵（預設是板子宣告的第一組 LEFT／RIGHT），click 換頁；被借走的鍵不送給頁面 app，
   其他鍵只送給目前這頁的 app。一個時段只有一頁時不借鍵。
 - **next_wake_seconds** 夾在不超過下一個時段交界（只有一個時段＝沒有交界，不夾）。
+- **凍結時段**（slot 的 freeze＝true，沒有頁面）：沒有任何 app 可以 show（一律擋，同上的 held）；螢幕停在最後一張。會睡的節點醒來時，排程裡任何 app 的
+  show／hint 都被換成一個「睡到這個時段結束」的 hint（node.sleep.hint），所以節點直接睡到交界、不會每個間隔醒來空轉。不會睡的節點什麼都不用做。
+- **換頁提示音**：按鍵換頁（確定要換、而且真的換到另一頁）時，先對同一個節點的 audio.tone 送一個短音（上一頁低、下一頁高），再送新頁的 show，
+  所以刷新要 20 秒也能馬上聽到「按到了」。排程設定 page_sound（--page-sound on|off）；沒設＝節點有 audio.tone 就響。節點沒有 audio.tone 就略過、不報錯；
+  只有一頁的時段（不借鍵）與凍結時段按鍵不會換頁，也就不會響。
 - **頁碼**存在正式場狀態（schedules[<節點>/<能力>].page）：Hub 重啟後還在；換時段時回到第一頁。
 
 排程存在狀態目錄的 state.json（schedules），用 weave deploy schedule 改，不手改檔。
@@ -23,6 +28,8 @@ PREFIX = "排程 "                 # 佔用者的名字（claims／conflicts 的
 WAKE_GRACE = 30                  # 會深睡的節點比交界早醒這麼多秒，仍算新時段（它的計時器不準）
 WAKE_REPLAY_DELAY = 4.0          # 節點醒來後等 app 自己畫這麼久；還是沒畫目前這頁，平台把記住的最後一張重畫
 HOLD_ON_SWITCH = 40              # 會深睡的節點被按鍵換頁後，請它多醒這麼久讓新頁畫完
+# 換頁提示音（audio.tone.play 的 hz、ms；契約範圍 hz 20–20000、ms 1–2000）：上一頁低、下一頁高，短短一聲
+TONE_PREV_HZ, TONE_NEXT_HZ, TONE_MS = 1000, 1800, 70
 
 
 def key_of(node, cap):
@@ -35,11 +42,12 @@ def _text(v):
 
 class Scheduler:
     def __init__(self, deployer, tz_offset_minutes=None, wake_grace=WAKE_GRACE, wake_replay_delay=WAKE_REPLAY_DELAY,
-                 hold_on_switch=HOLD_ON_SWITCH):
+                 hold_on_switch=HOLD_ON_SWITCH, tone_prev_hz=TONE_PREV_HZ, tone_next_hz=TONE_NEXT_HZ, tone_ms=TONE_MS):
         self.d = deployer
         self.hub = deployer.hub
         self.tz = tz_offset_minutes
         self.wake_grace, self.wake_replay_delay, self.hold_on_switch = wake_grace, wake_replay_delay, hold_on_switch
+        self.tone_prev_hz, self.tone_next_hz, self.tone_ms = tone_prev_hz, tone_next_hz, tone_ms
         # 換頁重畫的 show 一律要整頁刷新（新頁和舊頁幾乎全不同）：契約的 show 有 refresh 參數（電子紙局部刷新那條線）才帶，沒有就什麼都不加
         show_args = deployer.c["capabilities"]["display.scene"]["methods"]["show"]["args"]
         self.page_change_args = {"refresh": "full"} if "refresh" in show_args else {}
@@ -147,6 +155,34 @@ class Scheduler:
         minute, sec = self._now(False)
         return S.seconds_to_boundary(self.slots(key), minute, sec)
 
+    def to_slot_end(self, key, sleepy=False):
+        """離目前時段結束還有幾秒（真的時間）。sleepy＝True 時「目前時段」照選頁的算法（交界前 wake_grace 秒內醒來算新時段），
+        所以交界前一點點醒來、落在凍結時段的節點，睡到的是凍結時段的結束，不是前一個時段的。"""
+        minute, sec = self._now(sleepy)
+        left = S.seconds_to_boundary(self.slots(key), minute, sec)
+        return None if left is None else left + (self.wake_grace if sleepy else 0)
+
+    def frozen(self, key):
+        """現在（選頁的算法）是不是凍結時段。"""
+        si, _, _ = self.current(key)
+        return bool(self.slots(key)[si].get("freeze"))
+
+    def _freeze_hint(self, key, node_rec):
+        """凍結時段裡，會睡的節點要睡到時段結束：回 (睡眠能力 id, 秒數)；node_rec 是 Hub 登記的節點。不會睡、算不出來回 None。"""
+        if not self._sleepy(node_rec.name):
+            return None
+        cap = next((c["id"] for c in node_rec.caps if c["kind"] == "node.sleep"), None)
+        left = self.to_slot_end(key, True)
+        return None if cap is None or left is None else (cap, max(1, min(int(left), 30 * 86400)))
+
+    def page_sound(self, key):
+        """這個排程換頁時要不要響：設定值（True／False）；沒設（None）＝這個節點有 audio.tone 就響。"""
+        rec = self.table[key]
+        want = rec.get("page_sound")
+        if want is not None:
+            return bool(want)
+        return any(c.node_name == rec["node"] and c.kind == "audio.tone" for c in self.d._known())       # 睡覺中的節點用上次宣告
+
     def lent(self, key):
         """目前這個時段有借鍵嗎（兩頁以上才借）。"""
         slots = self.slots(key)
@@ -175,6 +211,10 @@ class Scheduler:
             if app != caller:
                 self._note_held(caller, rec.name)
                 self.hub.trace.emit("schedule_held", app=caller, node=rec.name, method=method, schedule=key)
+                if self.slots(key)[si].get("freeze"):         # 凍結：不讓任何 app 畫，但會睡的節點要睡到時段結束
+                    nap = self._freeze_hint(key, rec)
+                    if nap is not None:
+                        return {"forward": (nap[0], "hint", {"next_wake_seconds": nap[1]})}
                 return {"reply": {"ok": True, "held": True}}
         out = dict(args)
         sec = out.get("next_wake_seconds")
@@ -269,6 +309,9 @@ class Scheduler:
         rec = self.table[key]
         si, idx, _ = self.current(key)
         pages = self.slots(key)[si]["pages"]
+        if not pages:
+            return None                              # 凍結時段沒有頁面可換
+        old = idx if idx < len(pages) else 0
         for _ in range(len(pages)):
             idx = S.step_page(idx, len(pages), delta)
             if self._live(pages[idx]):
@@ -276,7 +319,10 @@ class Scheduler:
         rec["page"] = {"slot": si, "index": idx}
         self.d.save()
         self.hub.trace.emit("schedule_turn", schedule=key, slot=si, page=pages[idx], why=why)
-        self.d._spawn(self._switch(key, why))
+        tone = None
+        if why.startswith("按鍵") and pages[idx] != pages[old] and self.page_sound(key):
+            tone = self.tone_next_hz if delta > 0 else self.tone_prev_hz
+        self.d._spawn(self._switch(key, why, tone))
         return pages[idx]
 
     # ================================================================ 換時段、重畫
@@ -299,7 +345,8 @@ class Scheduler:
                     if mark not in self.subscribed:
                         self.subscribed.add(mark)
                         self.hub.subscribe(self.d.caller, node_id, topic, 0, M.QUEUE_ONLINE_ONLY)
-            if self.owner.get(key) != self.current(key)[2] and key not in self._replay_timers:
+            cur = self.current(key)[2]
+            if cur is not None and self.owner.get(key) != cur and key not in self._replay_timers:
                 self._replay_timers[key] = asyncio.get_running_loop().call_later(
                     self.wake_replay_delay, lambda k=key: self._replay_due(k))
 
@@ -332,8 +379,9 @@ class Scheduler:
         self._timer = None
         self.tick()
 
-    async def _switch(self, key, why):
-        """把目前這頁最後一張畫面重畫到螢幕上（節點在線才畫；睡覺中的等它醒來，見 gate 與 on_directory）。"""
+    async def _switch(self, key, why, tone=None):
+        """把目前這頁最後一張畫面重畫到螢幕上（節點在線才畫；睡覺中的等它醒來，見 gate 與 on_directory）。
+        tone（Hz）：按鍵換頁的提示音，在送 show 之前先響（整頁刷新要十幾秒，先讓人知道按到了）；節點沒有 audio.tone 就略過，失敗也不影響換頁。"""
         rec = self.table.get(key)
         if rec is None:
             return
@@ -343,6 +391,8 @@ class Scheduler:
             return
         node, cap = rec["node"], rec["cap"]
         nid = self.d._online().get(node)
+        if tone is not None and nid is not None:
+            await self._beep(node, nid, tone)
         mem = self.last.get((app, node, cap))
         if nid is None or mem is None or (self.owner.get(key) == app and not why.startswith("按鍵")):
             return                                  # 螢幕上已經是這頁的畫面（按鍵換頁才一定重畫）
@@ -361,6 +411,15 @@ class Scheduler:
                     await self.d.caller.call(nid, nid_cap, "hold", {"seconds": self.hold_on_switch})
                 except RuntimeError:
                     pass
+
+    async def _beep(self, node, nid, hz):
+        cap = self.d._cap_id(node, "audio.tone")
+        if cap is None:
+            return                                  # 節點沒有蜂鳴器：略過
+        try:
+            await self.d.caller.call(nid, cap, "play", {"hz": hz, "ms": self.tone_ms})
+        except RuntimeError as e:
+            self.hub.trace.emit("schedule_error", node=node, msg="換頁提示音：%s" % e)
 
     # ================================================================ 認領（上線時的佔用判斷）
 
@@ -382,10 +441,11 @@ class Scheduler:
         si, idx, app = self.current(key)
         minute, _ = S.local_now(self.d.clock(), self.tz)
         out = {"key": key, "node": rec["node"], "cap": rec["cap"], "keys": dict(rec.get("keys") or {}),
-               "slots": [{"start": s["start"], "end": s["end"], "pages": list(s["pages"]), "current": i == si}
+               "slots": [{"start": s["start"], "end": s["end"], "pages": list(s["pages"]), "freeze": bool(s.get("freeze")), "current": i == si}
                          for i, s in enumerate(slots)],
                "now": {"time": S.fmt_clock(minute), "slot": si, "index": idx, "page": app, "pages": len(slots[si]["pages"]),
                        "keys_lent": self.lent(key)},
+               "page_sound": {"setting": {None: "auto", True: "on", False: "off"}[rec.get("page_sound")], "active": self.page_sound(key)},
                "on_screen": self.owner.get(key), "to_boundary_seconds": self.to_boundary(key),
                "pages": [{"app": p, "live": self._live(p)} for p in self.pages_of(key)]}
         return out
@@ -453,8 +513,11 @@ class Scheduler:
                            else "換頁鍵要是 %s 上兩顆不同的 input.button（有：%s）" % (node, "、".join(sorted(have)) or "沒有"))
                     return d._fail("bad_keys", why, [why])
             old = self.table.get(key)
+            sound = a.get("page_sound")
+            if sound is not None and not isinstance(sound, bool):
+                return d._fail("bad_schedule", "page_sound 要是 true 或 false", ["page_sound 要是 true 或 false"])
             new = {"node": node, "cap": cap, "slots": S.public(slots), "keys": keys, "page": {"slot": 0, "index": 0},
-                   "set_at": d.clock()}
+                   "set_at": d.clock(), **({"page_sound": sound} if sound is not None else {})}
             if old is not None:                      # 舊頁面在換完之前還佔著螢幕：先算在這個排程裡，才不會和新頁面互相衝突
                 new["leaving"] = [p for p in self._pages_of_rec(old) if p not in self._pages_of_rec(new)]
             self.table[key] = new

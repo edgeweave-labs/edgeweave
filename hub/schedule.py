@@ -3,10 +3,14 @@
 
 時段用本地時間的「時:分」：start 含、end 不含，可以跨午夜（22:00-07:00）。所有時段合起來要剛好蓋滿 24 小時：
 有縫、有重疊、有一分鐘沒人管，整份拒絕（不裁切、不夾限）。起點等於終點（07:00-07:00、00:00-24:00）＝整天。
+
+凍結時段（freeze）：時段可以不指定頁面（命令列 `01:00-07:00=freeze`，存成 {"freeze": true, "pages": []}）。這段時間沒有任何 app 可以 show，
+螢幕停在最後一張；會睡的節點的下次醒來時間直接夾到時段結束（hub/deployschedule.py）。排程裡至少要有一個有頁面的時段。
 """
 import time
 
 DAY = 1440
+FREEZE = "freeze"               # 命令列時段的頁面欄寫這個字＝凍結時段（所以它不能當 app 名稱）
 
 
 class ScheduleError(ValueError):
@@ -41,14 +45,19 @@ def slot_length(start, end):
 
 
 def parse_slot_spec(text):
-    """命令列的 '07:00-22:00=home-panel,status board' → {start, end, pages}。"""
+    """命令列的 '07:00-22:00=home-panel,status board' → {start, end, pages}；'01:00-07:00=freeze' → {start, end, pages: [], freeze: True}。"""
     if "=" not in text:
         raise ScheduleError("時段要寫成 HH:MM-HH:MM=頁面,頁面（例如 07:00-22:00=home-panel,status board），不是 %r" % text)
     rng, _, pages = text.partition("=")
     if rng.count("-") != 1:
         raise ScheduleError("時段的時間範圍要寫成 HH:MM-HH:MM，不是 %r" % rng)
     a, _, b = rng.partition("-")
-    return {"start": a.strip(), "end": b.strip(), "pages": [p.strip() for p in pages.split(",") if p.strip()]}
+    names = [p.strip() for p in pages.split(",") if p.strip()]
+    if FREEZE in names:
+        if names != [FREEZE]:
+            raise ScheduleError("「%s」是凍結時段的保留字，不能和頁面寫在一起，也不能當 app 名稱（%r）" % (FREEZE, text))
+        return {"start": a.strip(), "end": b.strip(), "pages": [], "freeze": True}
+    return {"start": a.strip(), "end": b.strip(), "pages": names}
 
 
 def normalize(slots):
@@ -71,6 +80,16 @@ def normalize(slots):
         if s == DAY:
             problems.append("%s的起點不能是 24:00" % tag)
             continue
+        if sl.get("freeze") is True:
+            if sl.get("pages"):
+                problems.append("%s（%s-%s）是凍結時段，不能再列頁面" % (tag, fmt_clock(s), fmt_clock(e)))
+                continue
+            out.append({"start": fmt_clock(s), "end": "24:00" if e == DAY else fmt_clock(e), "pages": [], "freeze": True,
+                        "s": s, "e": e % DAY, "length": slot_length(s, e)})
+            continue
+        if sl.get("freeze") not in (None, False):
+            problems.append("%s（%s-%s）的 freeze 要是 true 或不寫" % (tag, fmt_clock(s), fmt_clock(e)))
+            continue
         pages = sl.get("pages")
         if not isinstance(pages, (list, tuple)) or not pages or not all(isinstance(p, str) and p for p in pages):
             problems.append("%s（%s-%s）要列出至少一頁（app 名稱）" % (tag, fmt_clock(s), fmt_clock(e)))
@@ -78,7 +97,10 @@ def normalize(slots):
         if len(set(pages)) != len(pages):
             problems.append("%s（%s-%s）同一個頁面列了不只一次" % (tag, fmt_clock(s), fmt_clock(e)))
             continue
-        out.append({"start": fmt_clock(s), "end": "24:00" if e == DAY else fmt_clock(e), "pages": list(pages),
+        if FREEZE in pages:
+            problems.append("%s（%s-%s）：「%s」是凍結時段的保留字，不能當 app 名稱" % (tag, fmt_clock(s), fmt_clock(e), FREEZE))
+            continue
+        out.append({"start": fmt_clock(s), "end": "24:00" if e == DAY else fmt_clock(e), "pages": list(pages), "freeze": False,
                     "s": s, "e": e % DAY, "length": slot_length(s, e)})
     if problems:
         raise ScheduleError(problems)
@@ -92,6 +114,8 @@ def normalize(slots):
         problems.append("時段重疊：%s" % "、".join(over))
     if gap:
         problems.append("時段沒有蓋滿 24 小時，沒人管的時間：%s" % "、".join(gap))
+    if not problems and all(sl["freeze"] for sl in out):
+        problems.append("每個時段都是凍結：至少要有一個時段有頁面，不然螢幕永遠不會更新")
     if problems:
         raise ScheduleError(problems)
     out.sort(key=lambda sl: sl["s"])
@@ -116,8 +140,8 @@ def _ranges(minutes):
 
 
 def public(slots):
-    """存進狀態、回給客戶端的樣子（只留 start、end、pages）。"""
-    return [{"start": s["start"], "end": s["end"], "pages": list(s["pages"])} for s in slots]
+    """存進狀態、回給客戶端的樣子（只留 start、end、pages；凍結時段多一個 freeze＝true，一般時段不帶這個欄位，舊的狀態檔照舊讀得進來）。"""
+    return [{"start": s["start"], "end": s["end"], "pages": list(s["pages"]), **({"freeze": True} if s.get("freeze") else {})} for s in slots]
 
 
 def local_now(epoch, tz_offset_minutes=None):
@@ -160,5 +184,5 @@ def step_page(index, count, delta):
 
 def describe(slots, here=None):
     """白話的一行一個時段。here＝目前的時段編號（標「← 現在」）。"""
-    return ["%s-%s　%s%s" % (s["start"], s["end"], " → ".join(s["pages"]), "　← 現在" if i == here else "")
+    return ["%s-%s　%s%s" % (s["start"], s["end"], "凍結（不刷新）" if s.get("freeze") else " → ".join(s["pages"]), "　← 現在" if i == here else "")
             for i, s in enumerate(slots)]

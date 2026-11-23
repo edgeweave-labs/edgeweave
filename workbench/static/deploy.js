@@ -367,7 +367,7 @@ D.fillNode = function fillNode(el, n) {
   }
   for (const sc of d.schedules || []) {                         // 螢幕排程（只讀）：時段、頁面、現在是哪一頁
     kids.push(h('div', { class: 'dp-line' }, icon('info'),
-      h('span', {}, '排程 ' + sc.slots.map(x => x.start + '–' + x.end + ' ' + x.pages.join('→') + (x.current ? '（現在）' : '')).join('；'))));
+      h('span', {}, '排程 ' + sc.slots.map(x => x.start + '–' + x.end + ' ' + (x.freeze ? '凍結' : x.pages.join('→')) + (x.current ? '（現在）' : '')).join('；'))));
     const now = sc.now;
     kids.push(h('div', { class: 'dp-line muted' }, icon('info'),
       h('span', {}, '現在是第 ' + (now.index + 1) + ' 頁／共 ' + now.pages + ' 頁：' + (now.page || '沒有頁面在線上') +

@@ -145,6 +145,8 @@ bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在�
 - 會睡覺／電子紙這類省電螢幕：內容沒變就不要 `show`（每次刷新都耗電）；每個週期仍用 `node.sleep` 的 `hint(秒)` 或 `show(scene, 秒)` 的第二個參數告訴節點「下次什麼時候再來」。
 - app 自己的設定放 `app.toml` 的 `[settings]`（頂層可有 `interval_minutes`），main.lua 用 `weave.settings` 讀；`weave.now()` 是單調時鐘，日期時間要向提供者要。
 - 「一列一個項目」的畫面用 `weave.layout.bar_list`／`notice`，不要自己算座標；它會依螢幕選字級、挑顏色、列數太多時自動縮。
+- 天氣預報用 `ha.entity` 的唯讀方法 `forecast`（`ha:forecast("weather.xxx", "daily")`，回 `days`：每天 `datetime`、`condition`、`temperature`、`templow`、`precipitation`，加 `now`、`utc_offset_minutes`）；
+  整理成字串用 `weave.forecast`（`runtime/lua/forecast.lua`：今天是哪天、日期、星期、高低溫、雨量、狀況中文、低電量）。E1002 這類慢刷螢幕不放時鐘與現在的溫度，只放預報。
 - 大螢幕（800×480 一類）的整頁版面用 `weave.layout.photo_full`／`photo_sidebar`／`card_grid`／`hero_list`／`bar_panel`／`today`（用法與限制見 `runtime/lua/layout_panels.lua` 檔頭；每個都有 `*_capacity`）。
   文字由 app 給字串、版面自己決定字高：`local render = weave.layout.renderer(weave.need("text"))`，把 `render` 放進 opts；沒有 raster.text 就退回 ASCII。
   時間由 app 給字串，版面不讀時鐘；電子紙整頁刷新要 15–20 秒，不要每分鐘更新時間，建議整點更新或只給日期。照片先用 `weave.layout.photo_area` 取得大小再向 photo.library 要。
@@ -213,6 +215,8 @@ app 不用為排程改寫，但要知道這幾件事：
 - **不是目前這頁時，`show` 會回 `{ ok = true, held = true }`**：平台擋下來、不送到節點，也不是錯誤。照常算你的畫面、照常記「我畫過了」；切到你這頁時平台會把你最後一張 `show` 重畫一次。所以不要用 `held` 當失敗重試，也不要因此改變「內容沒變就不重畫」的判斷。
 - **換頁用的兩顆鍵由平台借走**（只有一個時段有兩頁以上時才借；預設板子宣告的 LEFT／RIGHT），你收不到它們的事件；其他鍵只有你是「目前這頁」時才送來。要用鍵的 app 靠標籤（`spec.label`）找鍵，不要寫死哪一顆。
 - **`next_wake_seconds` 可能被平台縮短**（不超過下一個時段交界），所以不要拿它回頭推算「我設的間隔」。會深睡的螢幕仍然由「醒了」驅動：醒來時回 `show` 或 `hint` 都可以，目前這頁的 `hint` 在螢幕上不是你的畫面時會被平台換成你最後一張 `show`。
+- **凍結時段**（`--slot 01:00-07:00=freeze`）：沒有任何 app 能 show（你的 show／hint 都回 `held`），會深睡的節點由平台直接讓它睡到時段結束；你不用處理。
+- **換頁提示音**：平台在按鍵換頁時先對節點的 audio.tone 響一聲（`--page-sound on|off`），app 不用、也不要自己為換頁發聲。
 - 目前只有「醒了」驅動的 app（home-panel、status board）能在會深睡的螢幕上畫；計時器驅動的 app（例如 photo-frame）在睡著的螢幕上 `show` 會直接得到 `offline`，這是排程之前就有的限制。
 
 ## 3. 真機驗證（P3 才有，現在沒有）

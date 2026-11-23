@@ -223,17 +223,67 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(code, 0, j)
                 self.assertEqual(sorted(j["deployed"]), ["ai-quota", "layout-demo"])
                 self.assertEqual(j["schedule"]["keys"], {"prev": "key2", "next": "key1"})     # 板子宣告的 LEFT／RIGHT
+                self.assertEqual(j["schedule"]["page_sound"], {"setting": "auto", "active": True})   # E1002 有蜂鳴器：預設響
                 code, out, _ = await weave(*sched, state=self.state)
                 self.assertEqual(code, 0)
-                for word in (day, night, "layout-demo → ai-quota", "← 現在", "第 1 頁／共 2 頁", "換頁鍵：key2 上一頁、key1 下一頁"):
+                for word in (day, night, "layout-demo → ai-quota", "← 現在", "第 1 頁／共 2 頁", "換頁鍵：key2 上一頁、key1 下一頁",
+                             "換頁提示音：響（上一頁低、下一頁高）"):
                     self.assertIn(word, out)
                 code, j = await weave_json("deploy", "status", "ai-quota", state=self.state)
                 self.assertEqual(j["deployments"][0]["schedules"], ["e1/screen"])
+                code, j = await weave_json(*sched, "--slot", day + "=layout-demo,ai-quota", "--slot", night + "=layout-demo", "--page-sound", "off", state=self.state)
+                self.assertEqual(j["schedule"]["page_sound"], {"setting": "off", "active": False})
+                code, out, _ = await weave(*sched, state=self.state)
+                self.assertIn("換頁提示音：不響", out)
                 code, out, _ = await weave(*sched, "--clear", "--keep", "layout-demo", state=self.state)
                 self.assertEqual(code, 0, out)
                 self.assertIn("回到只跑 layout-demo", out)
                 code, out, _ = await weave(*sched, state=self.state)
                 self.assertIn("沒有排程", out)
+            finally:
+                for n in nodes:
+                    try:
+                        await n.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                await prod.stop()
+        asyncio.run(asyncio.wait_for(go(), 240))
+
+    def test_a_frozen_slot_through_the_commands(self):
+        """weave deploy schedule --slot HH:MM-HH:MM=freeze：凍結時段能設定、看得到、存得住；全部凍結被拒。"""
+        async def go():
+            prod, nodes = Prod(self.state), []
+            try:
+                await prod.start()
+                clock = FakeClock()
+                host = SimNode(HOST, "host", prod.info["token"], clock=clock, usage=usage_for(clock))
+                await host.connect("127.0.0.1", prod.info["port"])
+                e1 = SimNode("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
+                await e1.connect("127.0.0.1", prod.info["port"])
+                nodes = [host, e1]
+                await asyncio.sleep(0.4)
+                sched = ["deploy", "schedule", "e1/screen"]
+                code, out, _ = await weave(*sched, "--slot", "00:00-24:00=freeze", state=self.state)       # 全部凍結：永遠不會更新，拒絕
+                self.assertEqual(code, 1)
+                self.assertIn("凍結", out)
+                code, out, err = await weave(*sched, "--slot", "01:00-07:00=freeze,layout-demo", state=self.state)   # freeze 不能和頁面混寫
+                self.assertEqual(code, 2)
+                self.assertIn("保留字", out + err)
+                t = time.localtime()                                  # 「現在」落在凍結時段正中間（前後各兩小時）
+                m = t.tm_hour * 60 + t.tm_min
+                a, b = (m - 120) % 1440, (m + 120) % 1440
+                frozen = "%02d:%02d-%02d:%02d" % (a // 60, a % 60, b // 60, b % 60)
+                rest = "%02d:%02d-%02d:%02d" % (b // 60, b % 60, a // 60, a % 60)
+                code, j = await weave_json(*sched, "--slot", frozen + "=freeze", "--slot", rest + "=layout-demo", state=self.state)
+                self.assertEqual(code, 0, j)
+                self.assertEqual(j["deployed"], ["layout-demo"])
+                self.assertEqual(sorted(s["freeze"] for s in j["schedule"]["slots"]), [False, True])
+                code, out, _ = await weave(*sched, state=self.state)
+                self.assertEqual(code, 0)
+                for word in (frozen + "　凍結（不刷新）", "← 現在", "這個時段凍結", rest + "　layout-demo"):
+                    self.assertIn(word, out)
+                code, out, _ = await weave(*sched, "--clear", state=self.state)
+                self.assertEqual(code, 0, out)
             finally:
                 for n in nodes:
                     try:

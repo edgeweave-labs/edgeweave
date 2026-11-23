@@ -123,5 +123,62 @@ class PagingTests(unittest.TestCase):
         self.assertFalse(out[0].endswith("← 現在"))
 
 
+HOME = [{"start": "07:00", "end": "18:00", "pages": ["photo-frame"]},
+        {"start": "18:00", "end": "01:00", "pages": ["home-panel", "status board"]},
+        {"start": "01:00", "end": "07:00", "pages": [], "freeze": True}]
+
+
+class FreezeSlotTests(unittest.TestCase):
+    """凍結時段：不指定頁面（命令列 =freeze），時段照樣要蓋滿 24 小時；交界、next_wake 的夾法和一般時段一樣。"""
+
+    def test_the_command_line_spells_a_frozen_slot_as_freeze(self):
+        self.assertEqual(S.parse_slot_spec("01:00-07:00=freeze"), {"start": "01:00", "end": "07:00", "pages": [], "freeze": True})
+        self.assertEqual(S.parse_slot_spec("07:00-18:00=photo-frame"), {"start": "07:00", "end": "18:00", "pages": ["photo-frame"]})
+
+    def test_freeze_is_a_reserved_word_not_an_app_name_and_cannot_mix_with_pages(self):
+        with self.assertRaises(S.ScheduleError):
+            S.parse_slot_spec("01:00-07:00=freeze,photo-frame")
+        with self.assertRaises(S.ScheduleError):
+            S.normalize([{"start": "00:00", "end": "24:00", "pages": ["freeze"]}])
+        with self.assertRaises(S.ScheduleError):
+            S.normalize([{"start": "01:00", "end": "07:00", "pages": ["a"], "freeze": True}, {"start": "07:00", "end": "01:00", "pages": ["b"]}])
+
+    def test_a_frozen_slot_counts_toward_covering_24_hours_like_any_other(self):
+        n = S.normalize(HOME)
+        self.assertEqual(sum(s["length"] for s in n), S.DAY)
+        self.assertEqual([bool(s["freeze"]) for s in n], [True, False, False])      # 依起點排序：01:00 凍結、07:00 相框、18:00 儀表板
+        with self.assertRaises(S.ScheduleError) as cm:                    # 凍結時段不能少掉：01:00-07:00 沒人管 → 整份拒絕
+            S.normalize(HOME[:2])
+        self.assertIn("01:00-07:00", "".join(cm.exception.reasons))
+        with self.assertRaises(S.ScheduleError) as cm:                    # 凍結和別的時段重疊也一樣
+            S.normalize([HOME[0], HOME[1], {"start": "00:00", "end": "07:00", "pages": [], "freeze": True}])
+        self.assertIn("00:00-01:00", "".join(cm.exception.reasons))
+
+    def test_a_schedule_where_everything_is_frozen_is_refused(self):
+        with self.assertRaises(S.ScheduleError) as cm:
+            S.normalize([{"start": "00:00", "end": "24:00", "pages": [], "freeze": True}])
+        self.assertIn("凍結", "".join(cm.exception.reasons))
+
+    def test_the_stored_form_marks_only_frozen_slots(self):
+        pub = S.public(S.normalize(HOME))
+        self.assertEqual(pub[0], {"start": "01:00", "end": "07:00", "pages": [], "freeze": True})
+        self.assertNotIn("freeze", pub[1])                             # 一般時段的存法不變：舊的狀態檔照舊讀得進來
+        self.assertEqual(S.normalize(pub), S.normalize(HOME))          # 存起來再讀回來是同一份
+
+    def test_the_boundary_before_a_frozen_slot_and_the_end_of_it(self):
+        n = S.normalize(HOME)
+        self.assertEqual(S.slot_index_at(n, 60), 0)
+        self.assertEqual(S.slot_index_at(n, 6 * 60 + 59), 0)
+        self.assertEqual(S.seconds_to_boundary(n, *at(0, 30)), 30 * 60)           # 00:30 離凍結開始 30 分鐘
+        self.assertEqual(S.seconds_to_boundary(n, *at(1, 0)), 6 * 3600)           # 凍結開始：離 07:00 整整 6 小時
+        self.assertEqual(S.seconds_to_boundary(n, *at(2, 0)), 5 * 3600)
+        self.assertEqual(S.clamp_wake(2 * 86400, S.seconds_to_boundary(n, *at(2, 0))), 5 * 3600)   # 睡到時段結束
+
+    def test_describe_says_frozen(self):
+        out = S.describe(S.normalize(HOME), 0)
+        self.assertIn("凍結", out[0])
+        self.assertTrue(out[0].endswith("← 現在"))
+
+
 if __name__ == "__main__":
     unittest.main()
