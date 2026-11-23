@@ -113,6 +113,10 @@ async def _serve(a):
         from hub.nodehealth import NodeHealth
         NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
         await deployer.start()
+        from hub.devices import Devices
+        devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
+        control.extensions["devices"] = devices
+        devices.expire()
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
                 "state_dir": str(state.path)}
         if hub.lan_port:

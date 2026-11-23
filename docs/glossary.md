@@ -23,7 +23,7 @@ workbench and the CLI.
 | **Physical device** | **實體裝置** | A real board. Opposite: *simulated device* / 模擬裝置. |
 | **Simulated device** | **模擬裝置** | A board that exists only as a program. |
 | **Device not added yet** | **還沒加入的裝置** | The Hub sees it, but nobody added it yet. Has an **Add** / 「加入」 button. |
-| **Add** | **加入** | Make a device one of *my devices* (the guided flow comes later). |
+| **Add** | **加入** | Make a device one of *my devices* (the guided setup comes later). |
 | **Rename** | **改名** | Changes the name shown to people; the device's own id never changes. |
 | **Remove** | **移除** | Takes a device out of *my devices* together with its connection history. It can be **restored** for 30 days. |
 | **Restore** | **復原** | Undo a removal. |
