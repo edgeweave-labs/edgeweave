@@ -428,6 +428,77 @@ class MetalioBoard(Tmp):
                     self.assertIn("watchdog_reset", title)
 
 
+class MetalioRescueFlash(Tmp):
+    """救援映像進 factory 的燒錄計畫（M7）：寫 factory 0x20000、清 otadata、驗證、最後一步 watchdog_reset。"""
+
+    def setUp(self):
+        super().setUp()
+        self.bd = self.dir / "rescue-build"
+        self.bd.mkdir()
+        self.app = self.bd / "edgeweave_metalio.bin"
+        self.app.write_bytes(b"\xe9" + b"\0" * 5000)
+        self.info = {"values": "real", "role": "rescue", "fw_version": "v0.0.0-rescue", "sdk_opts": ["CONFIG_EW_RESCUE_IMAGE=y"],
+                     "app_sha256": device.sha256_file(self.app)}
+        (self.bd / "build-info.json").write_text(json.dumps(self.info))
+        self.backup = self.dir / "m.bin"
+        self.backup.write_bytes(b"\0" * 100)
+        self.backup.with_suffix(".json").write_text(json.dumps({"verified": True, "sha256": device.sha256_file(self.backup), "size": 100}))
+        p = mock.patch.object(device, "build_dir", lambda key, rescue=False: self.bd if rescue else self.dir / "main-build")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def plan(self):
+        return device.flash_plan("metalio", "/dev/ttyACM0", self.backup, rescue=True)
+
+    def test_metalio_flash_rescue_plan(self):
+        steps, extra, problems = self.plan()
+        self.assertEqual(problems, [])
+        cmds = [c for _, c in steps if c]
+        write = next(c for c in cmds if "write_flash" in c)
+        self.assertEqual(write[write.index("write_flash") + 1:][-2:], ["0x20000", str(self.app)])          # factory ← 救援映像
+        self.assertNotIn("0x0", write[write.index("write_flash"):])                                      # 不碰 bootloader 與分區表
+        erase = next(c for c in cmds if "erase_region" in c)
+        self.assertEqual(erase[erase.index("erase_region") + 1:], ["0x10000", "0x2000"])                # 清 otadata
+        self.assertLess(cmds.index(write), cmds.index(erase))
+        verify = next(c for c in cmds if "verify_flash" in c)
+        self.assertEqual(verify[verify.index("verify_flash") + 1:], ["0x20000", str(self.app)])
+        last = steps[-1][1]
+        self.assertEqual(last[last.index("--after") + 1], "watchdog_reset")                              # 最後一步：這塊板子 hard_reset 會停在下載模式
+        for c in cmds[:-1]:
+            self.assertEqual(c[c.index("--after") + 1], "no_reset")
+        self.assertEqual(extra["image_role"], "rescue")
+
+    def test_the_plan_refuses_what_is_not_a_real_rescue_build_or_has_no_backup(self):
+        self.info["values"] = "test"
+        (self.bd / "build-info.json").write_text(json.dumps(self.info))
+        self.assertTrue(any("假值" in p for p in self.plan()[2]))
+        self.info.update(values="real", role="main")
+        (self.bd / "build-info.json").write_text(json.dumps(self.info))
+        self.assertTrue(any("救援映像" in p for p in self.plan()[2]))
+        self.info.update(role="rescue", app_sha256="0" * 64)
+        (self.bd / "build-info.json").write_text(json.dumps(self.info))
+        self.assertTrue(any("sha256" in p for p in self.plan()[2]))
+        self.backup.with_suffix(".json").unlink()
+        self.assertTrue(any("備份" in p for p in self.plan()[2]))
+
+    def test_a_board_without_a_rescue_image_has_no_rescue_plan(self):
+        with self.assertRaises(device.DeviceError):
+            device.flash_plan("epd154g", "/dev/ttyACM0", self.backup, rescue=True)
+
+    def test_the_cli_prints_the_plan_and_runs_nothing(self):
+        with mock.patch.object(device, "idf_run", side_effect=AssertionError("不該執行任何指令")), \
+                mock.patch("subprocess.run", side_effect=AssertionError("不該跑子行程")), mock.patch("builtins.print") as pr:
+            cli_main.main(["device", "flash", "metalio", "--rescue", "--port", "/dev/ttyACM0", "--backup", str(self.backup)])
+        out = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
+        self.assertIn("計畫（沒有執行；加 --execute 才會做）", out)
+        self.assertIn("erase_region", out)
+
+    def test_ordinary_flash_still_refuses_the_rescue_build_dir(self):
+        # 一般燒錄看 build/fw/idf-metalio（不是 -rescue）：救援映像不會被當成一般韌體燒進 OTA／factory 起點
+        steps, extra, problems = device.flash_plan("metalio", "/dev/ttyACM0", self.backup)
+        self.assertTrue(any("還沒有建置" in p for p in problems))
+
+
 class PortSymlink(unittest.TestCase):
     """--port 常給 /dev/serial/by-id/... 的符號連結，list_ports() 回的是真實路徑（/dev/ttyACM0）：要比對真實路徑。"""
 

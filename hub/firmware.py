@@ -124,6 +124,25 @@ class FirmwareManager:
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
 
+    def _drill_file(self, name):
+        return self.dir / ("ota-drill-%s.json" % name)
+
+    def _drill_attempted(self, name, version):
+        try:
+            return version in json.loads(self._drill_file(name).read_text()).get("versions", [])
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _drill_mark(self, name, version):
+        try:
+            seen = json.loads(self._drill_file(name).read_text()).get("versions", [])
+        except (OSError, ValueError, AttributeError):
+            seen = []
+        try:
+            self._drill_file(name).write_text(json.dumps({"versions": (seen + [version])[-50:]}))
+        except OSError:
+            pass
+
     def _status(self, name, **kw):
         d = {"node": name, "at": time.time()}
         d.update(kw)
@@ -160,9 +179,20 @@ class FirmwareManager:
         try:
             st = await self.caller.call(node_id, cap, "status", {})
             cur = st.get("version", "")
+            drill = latest.get("drill") is True
+            if drill:
+                # 演練公告（weave device ota publish --drill，版號 drill-…，解析不出來所以版號規則推不了）：和裝置跑的版號不同就推，
+                # 但每個節點同一個演練版號只推一次——壞映像開不起來退回舊版、重連時不能再推一次，否則演練變成無限回圈。
+                if cur == latest["version"]:
+                    self._status(name, state="up_to_date", version=cur)
+                    return
+                if self._drill_attempted(name, latest["version"]):
+                    self._status(name, state="drill_done", version=cur, to=latest["version"])
+                    return
+                self._drill_mark(name, latest["version"])
             # 版號判斷走轉換層 lib（和 Molt 同規則）：release 明確比較新才推。
             # 相等、裝置比較新、或任一邊無法解析（例如開發版 git-sha）都不推。
-            if not should_update(cur, latest["version"]):
+            elif not should_update(cur, latest["version"]):
                 self._status(name, state="up_to_date", version=cur)
                 return
             data = (self.dir / latest["file"]).read_bytes()

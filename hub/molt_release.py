@@ -111,9 +111,10 @@ def latest_name(board):
     return "latest-%s.json" % board
 
 
-def write_latest(fwdir, version, data, board):
+def write_latest(fwdir, version, data, board, drill=False):
     """寫 latest-<board>.json＋映像檔（和 `weave device ota publish` 同一格式）。
-    board 是板子 id（boards/*.toml 的 id）：Hub 只把這份推給宣告同一個 board 的節點。"""
+    board 是板子 id（boards/*.toml 的 id）：Hub 只把這份推給宣告同一個 board 的節點。
+    drill＝演練公告（`weave device ota publish --drill`）：公告檔多一個 drill:true，Hub 才會推它（見 hub/firmware.py）。"""
     fwdir = Path(fwdir)
     fwdir.mkdir(parents=True, exist_ok=True)
     dst = fwdir / ("%s-%s.bin" % (board, version))
@@ -121,6 +122,8 @@ def write_latest(fwdir, version, data, board):
     meta = {"board": board, "version": version, "file": dst.name, "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "published_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    if drill:
+        meta["drill"] = True
     (fwdir / latest_name(board)).write_text(json.dumps(meta, indent=1))
     return meta
 

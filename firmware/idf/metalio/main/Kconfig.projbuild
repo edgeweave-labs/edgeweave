@@ -35,4 +35,21 @@ menu "EdgeWeave Metalio E-Ink 4"
             and log the timings and the internal RAM / PSRAM left (tag "m0"). It needs the bitmap font C file made by tools/m0_font_subset.py
             (default /var/tmp/m0_font.c, or EW_M0_FONT_C). Never part of a release image; see docs/metalio-m0-bench.md.
 
+    config EW_RESCUE_IMAGE
+        bool "Build the factory rescue image (lean: Wi-Fi, node core, Molt OTA, a rescue screen)"
+        default n
+        help
+            The image that lives in the factory partition (limit 0x300000). It declares only screen, sleep, fw and log, shows a full-screen
+            "RESCUE" screen with its version, the node name and the IP, and keeps the same node name and key so the Hub recognises it and
+            pushes the announced firmware into an OTA slot. Never part of a normal image: use `weave device build metalio --rescue`
+            (it sets this and keeps the image in its own build directory). See docs/metalio-ota-drill.md.
+
+    config EW_DRILL_PANIC_AT_BOOT
+        bool "OTA drill: panic right at boot (never part of a release image)"
+        default n
+        help
+            For the "new firmware that cannot boot rolls back" drill (docs/metalio-ota-drill.md, scenario 3). The image panics before it is
+            ever confirmed, so the bootloader marks it bad and goes back to the previous slot. Only announceable with
+            `weave device ota publish --drill` and a version that starts with drill-.
+
 endmenu

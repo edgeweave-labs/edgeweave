@@ -1,6 +1,6 @@
 # EdgeWeave 設計
 
-日期：2026-11-15　狀態（2026-11-17 更新）：P1 最小閉環與 P2 的 BorrowLink session／Message／stream binding（Wi-Fi 範圍）已實作；P3 第一塊真板（S3 電子紙節點 `epaper-1`）已上線 ai-quota 並實測深睡循環；工作台的 vibe 迴圈與「裝到裝置」已實作並驗收（倒數計時器）。2026-11-16 加上：ai-quota 全部額度顯示（用光沉底打 X、快重置 `!`）、vibe 每句話的處理狀態（工作台頁＋`weave vibe status`）、`weave usage`（和 app 同一份 snapshot）。2026-11-17 加上：Molt OTA 接通（Hub-push 傳輸＋裝置端 `ota::Session` 寫入，真機驗證 v0.0.1→v0.1.1 切槽重開機＋mark_valid；版號只認 GitHub release，不做 hub 託管）、ai-quota 九宮格（真品牌圖示＋黃 bar）。未完成：Molt 救援演練（回滾路徑尚未在真機觸發過）、P4 第二塊板與 BLE、正式場常駐化收編、P6 接 esp32-bench、P7 聚合進階。階段定義見第 8 節。
+日期：2026-11-15　狀態（2026-11-17 更新）：P1 最小閉環與 P2 的 BorrowLink session／Message／stream binding（Wi-Fi 範圍）已實作；P3 第一塊真板（S3 電子紙節點 `epaper-1`）已上線 ai-quota 並實測深睡循環；工作台的 vibe 迴圈與「裝到裝置」已實作並驗收（倒數計時器）。2026-11-16 加上：ai-quota 全部額度顯示（用光沉底打 X、快重置 `!`）、vibe 每句話的處理狀態（工作台頁＋`weave vibe status`）、`weave usage`（和 app 同一份 snapshot）。2026-11-17 加上：Molt OTA 接通（Hub-push 傳輸＋裝置端 `ota::Session` 寫入，真機驗證 v0.0.1→v0.1.1 切槽重開機＋mark_valid；版號只認 GitHub release，不做 hub 託管）、ai-quota 九宮格（真品牌圖示＋黃 bar）。未完成：Molt 救援演練（演練工具與清單已備妥：`tools/ota_drill.py`、`--drill`、factory 救援映像、`weave device rescue`，清單與結果表在 docs/metalio-ota-drill.md；尚待上機，結果由主控者填入）、P4 第二塊板與 BLE、正式場常駐化收編、P6 接 esp32-bench、P7 聚合進階。階段定義見第 8 節。
 
 ## 1. 要做到什麼
 
