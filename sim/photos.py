@@ -2,7 +2,12 @@
 
 app 不碰檔案系統（沙箱沒有 io）；資料夾由 host 主機這一側設定：環境變數 EDGEWEAVE_PHOTOS_DIR，沒設就是
 ~/Pictures/edgeweave-frame/。轉圖的規則在 cli/imageconv.py（和 `weave image` 同一份）。
+
+來源（next 的 source 參數）：local（預設，上面的資料夾）或 web（網路來源，核心在 sim/photoweb_source.py，提供者在
+sim/photoweb.py，預設 Wikimedia Commons；query 是搜尋關鍵字，空字串＝精選風景）。web 斷網、API 錯誤或沒有可用的照片時
+退回本機資料夾，結果的 source 寫實際用的來源、note 寫原因。
 """
+import logging
 import os
 import random
 from pathlib import Path
@@ -10,9 +15,12 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from cli import imageconv
+from sim import photoweb, photoweb_source
 
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
 DEFAULT_DIR = "~/Pictures/edgeweave-frame"
+log = logging.getLogger("edgeweave.photos")
+SOURCES = ("local", "web")
 MAX_PIXELS = 100_000_000          # 比這個大的圖不開（解壓縮炸彈）
 
 
@@ -30,9 +38,11 @@ def list_photos(folder):
 
 
 class PhotoLibrary:
-    def __init__(self, folder=None, rng=None):
+    def __init__(self, folder=None, rng=None, web=None):
+        """web：photoweb_source.WebPhotoSource（測試放假的）；不給就在第一次用到 web 時依主機設定建立。"""
         self.folder = Path(folder) if folder is not None else photos_dir()
         self.rng = rng or random.Random()
+        self._web = web
         self.bag = []                  # 這一輪還沒出現過的檔名（洗過的）
         self.last = None
 
@@ -55,15 +65,42 @@ class PhotoLibrary:
         self.last = name
         return names[name], len(files)
 
-    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="fs"):
-        """回傳結果 dict（契約 photo.library.next 的 result）。壞掉的圖跳過、試下一張，全壞才回錯誤。"""
+    def web(self):
+        if self._web is None:
+            self._web = photoweb_source.from_environment()
+        return self._web
+
+    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="fs", source=None, query=None):
+        """回傳結果 dict（契約 photo.library.next 的 result）。壞掉的圖跳過、試下一張，全壞才回錯誤。
+        source＝web 時先試網路來源，失敗就退回本機（結果的 source、note 說明）。"""
         palette = list(palette)
+        source = source or "local"
         try:
             imageconv.bpp_for(len(palette))
             if fit not in imageconv.FITS or dither not in imageconv.DITHERS:
                 raise imageconv.ImageConvError("fit 只能是 cover、contain；dither 只能是 fs、none")
+            if source not in SOURCES:
+                raise imageconv.ImageConvError("source 只能是 %s" % "、".join(SOURCES))
         except imageconv.ImageConvError as e:
             return {"ok": False, "error": "bad_args: %s" % e}
+        note = None
+        if source == "web":
+            try:
+                r = self.web().next(width, height, palette, panel_rgb, fit, dither, query or "")
+                r.pop("score", None)
+                r["source"] = "web"
+                return r
+            except Exception as e:           # 任何原因（斷網、API 錯誤、沒有可用的照片、意外）都退回本機，相框不能因此空白
+                note = "web 來源失敗，退回本機：%s" % (e if isinstance(e, photoweb.WebPhotoError) else "%s: %s" % (type(e).__name__, e))
+                log.warning(note)
+        r = self._next_local(width, height, palette, panel_rgb, fit, dither)
+        if r.get("ok"):
+            r["source"] = "local"
+        if note:
+            r["note"] = note if r.get("ok") else "%s；本機也沒有照片：%s" % (note, r.get("error"))
+        return r
+
+    def _next_local(self, width, height, palette, panel_rgb, fit, dither):
         total = len(list_photos(self.folder))
         if total == 0:
             return {"ok": False, "error": "no_photos: 資料夾 %s 裡沒有圖檔（%s）" % (self.folder, "、".join(EXTENSIONS))}
