@@ -12,6 +12,7 @@
 
 ## Global Constraints
 
+- **硬體銜接要「接一次就不用再改」的穩定度**（owner 2026-11-23）：板子層以 [CZ] 原廠驅動為底**逐項照抄**——初始化序列、時序與延遲、LUT、I2C 速率、重置順序、TCA9555 初值（[DEV] 開機 log `out=0x0a73`）、電源上電順序、重試次數。任何和原廠不同的地方都寫進 `SOURCE.md`（原廠怎麼做、我們改成什麼、為什麼），沒有理由就不改。驅動要有：I2C 逾時與匯流排恢復、BUSY 等待上限（逾時記 log、不卡死）、讀不到晶片時不當機。板子層對上的介面（`metalio_logic.h`＋node_platform hook）這一波定案，之後上層怎麼改都不動它。
 - 所有說明、註解、commit 訊息用繁體中文；commit 身分 `edgeweave-labs <319481507+edgeweave-labs@users.noreply.github.com>`，不加 Claude 署名，不 push，不合併進 main（主控者驗收後合併）。
 - **不碰真機**：寫手不跑 `weave device flash`、`esptool`、不開序列埠。做到 `make test` 全過＋`bin/weave device build metalio --test-values` 建得起來就停，回報給主控者。
 - 測試用 `/usr/bin/python3 -m unittest`，沒有 pytest；暫存放 `/var/tmp` 並自己清掉。
@@ -116,7 +117,7 @@ coredump,  data, coredump, 0xFF0000, 0x10000,
 - [ ] **Step 10: Commit** `metalio：IDF 專案、板子層（SSD1677、CST816S、TCA9555、BQ27220）、分區表`
 - [ ] **Step 11: 停下來回報主控者**：建置產物路徑、預計燒錄指令（`bin/weave device flash metalio --plan` 的輸出）、哪些事實還沒在真機驗過（方向、中右鍵順序、局部刷新殘影、電量表）。
 
-**主控者真機驗收（不是寫手做）**：燒到 factory；看測試圖四角方向；`weave shot` 讀回 framebuffer；點四角與三顆面板鍵、按音量鍵與側上鍵，看 `input.*` 事件；讀 battery；推一次 OTA v0.1.0→v0.1.1 並確認 mark_valid。
+**主控者真機驗收（不是寫手做）**：先用原廠開機 log（`~/Projects/maintainer/out/metalio-e-ink4/factory-boot.log`）逐項比對我們的開機 log（TCA9555 初值、各晶片 ID、電壓）；再做：燒到 factory；看測試圖四角方向；`weave shot` 讀回 framebuffer；點四角與三顆面板鍵、按音量鍵與側上鍵，看 `input.*` 事件；讀 battery；推一次 OTA v0.1.0→v0.1.1 並確認 mark_valid；最後**連續跑 24 小時**（每 5 分鐘換一次畫面、局部與全刷交替），期間不得重開機、不得卡住，log 裡沒有 I2C／BUSY 逾時。
 
 ---
 
