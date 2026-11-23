@@ -1,7 +1,7 @@
 /* 關機畫面與低電量畫面：見 shutdown_screen.h。場景元素 → weave_render，全部暫存放呼叫者給的工作區，不配置 heap。
  *
  * 版面（直向 480×800，座標單位是像素）：
- *   上面：「owner PDA」字樣（設計稿 Shutdown 的左上角；不是原廠品牌）。
+ *   上面：裝置名稱的黑底標籤（設計稿 Shutdown 的左上角；名稱由呼叫者給，預設 "PDA"，不是原廠品牌）。
  *   左側：一張圓角卡片（已關機、關機時間、關機時電量）、一張待辦卡片（骨架：沒有待辦就沒有）、「按住電源鍵開機」。
  *   右側四顆標籤（由上而下：側上、音量＋、音量－、電源）與底部三顆（左、中、右）：黑色圓角標籤＋白色圖示，旁邊（標籤上方）印目前的用途。
  * 標籤的位置取自計畫給的參考座標（原廠 bg_shutdown.png 與設計稿；要對準實體鍵，真機核對，SOURCE.md「還沒在真機驗過」）。 */
@@ -459,7 +459,8 @@ int ew_shutdown_render(const ew_shutdown_canvas *cv, const ew_shutdown_info *in,
     const int lh16 = cv != NULL && cv->f16 != NULL ? (int)ew_font_line_height(cv->f16) : 0;
     const int lh28 = cv != NULL && cv->f28 != NULL ? (int)ew_font_line_height(cv->f28) : 0;
     char buf[40];
-    int rc, x, y, w, h, i, bw, pw;
+    int rc, x, y, w, h, i, pw;
+    const char *title;
     card k;
 
     rc = ctx_open(c, cv, st);
@@ -472,12 +473,15 @@ int ew_shutdown_render(const ew_shutdown_canvas *cv, const ew_shutdown_info *in,
     f16 = cv->f16;
     f28 = cv->f28;
 
-    /* 上面的字樣 */
-    bw = 0;
-    (void)text(c, f28, "owner", 28, 56, AL_LEFT, 200, BLACK, &bw);
-    pw = measure_w(f28, "PDA");
-    (void)rect(c, 28 + bw + 12, 56 + 2, pw + 24, lh28 + 4, BLACK, 8);
-    (void)text(c, f28, "PDA", 28 + bw + 12 + 12, 56 + 4, AL_LEFT, 200, WHITE, NULL);
+    /* 上面的裝置名稱：黑底圓角標籤（沒給或太寬就用預設的 "PDA"） */
+    title = in->title != NULL && in->title[0] != '\0' ? in->title : "PDA";
+    pw = measure_w(f28, title);
+    if (pw <= 0 || pw > 400) {
+        title = "PDA";
+        pw = measure_w(f28, title);
+    }
+    (void)rect(c, 28, 58, pw + 32, lh28 + 8, BLACK, 8);
+    (void)text(c, f28, title, 28 + 16, 58 + 4, AL_LEFT, 440, WHITE, NULL);
 
     /* 左側卡片：已關機、時間、電量 */
     x = 28;

@@ -20,7 +20,7 @@ from tests.support_sys import SysHost
 REFS = ROOT / "docs" / "metalio-ui" / "v0.2.8"
 PALETTE = ["white", "black"]
 SRC = ROOT / "firmware" / "ew_system" / "shutdown_screen.c"
-FORBIDDEN = ("Metalio", "metalio", "E-INK", "E-Ink", "CloudZao", "CLOUD ZAO", "小程序", "使用说明", "使用說明", "QR", "二維碼", "二维码", "掃碼")
+FORBIDDEN = ("owner", "Metalio", "metalio", "E-INK", "E-Ink", "CloudZao", "CLOUD ZAO", "小程序", "使用说明", "使用說明", "QR", "二維碼", "二维码", "掃碼")
 
 
 def strip_comments(text):
@@ -114,6 +114,19 @@ class ShutdownScreen(unittest.TestCase):
         for bad in FORBIDDEN:
             self.assertNotIn(bad, src, bad)
         self.assertNotIn("WEAVE_ELEM_IMAGE", src)
+        self.assertIsNone(re.search(r'"[^"]*owner[^"]*"', src))              # 平台不寫死個人稱呼
+
+    def test_the_title_is_given_by_the_caller_and_defaults_to_pda(self):
+        with SysHost() as h:
+            d, im_d = render(h, **FULL)
+            c, im_c = render(h, title="客廳閱讀器", **FULL)
+            long_, _ = render(h, title="這是一個非常非常非常長的裝置名稱所以放不下", **FULL)
+        self.assertIn("PDA", d["texts"])
+        self.assertIn("客廳閱讀器", c["texts"])
+        self.assertNotIn("PDA", c["texts"])
+        self.assertIn("PDA", long_["texts"])                                # 放不下就退回預設
+        self.assertNotEqual(im_d.tobytes(), im_c.tobytes())
+        self.assertEqual(c["missing"], 0)
 
     def test_the_screen_says_what_the_design_asks_for(self):
         with SysHost() as h:

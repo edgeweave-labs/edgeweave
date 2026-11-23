@@ -49,6 +49,7 @@ enum { EW_SHUTDOWN_USER = 0, EW_SHUTDOWN_LOW_BATTERY = 1 };   /* 為什麼關機
 
 typedef struct {
     int reason;                      /* EW_SHUTDOWN_USER／EW_SHUTDOWN_LOW_BATTERY */
+    const char *title;               /* 畫面上方的裝置名稱（黑底圓角標籤；NULL、空字串或太長＝"PDA"）。平台不寫死任何人的稱呼：由設定或節點名稱給 */
     ew_keymap keymap;                /* 目前的按鍵對照表（ew_system_keymap_get） */
     int has_time;                    /* 0＝沒有對時：不印時間 */
     int mon, day, hour, min;

@@ -22,7 +22,7 @@
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
- *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
+ *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
  *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
  * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
@@ -324,6 +324,10 @@ static void cmd_shutdown(const char *line)
     for (tok = strtok_r(rest, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
         if (sscanf(tok, "time=%d,%d,%d,%d", &mon, &day, &hour, &min) == 4) {
             in.has_time = 1; in.mon = mon; in.day = day; in.hour = hour; in.min = min;
+        } else if (!strncmp(tok, "title=", 6)) {
+            static char title_buf[64];
+            snprintf(title_buf, sizeof(title_buf), "%s", tok + 6);
+            in.title = title_buf;
         } else if (!strncmp(tok, "battery=", 8)) {
             in.battery_pct = atoi(tok + 8);
         } else if (!strncmp(tok, "keymap=", 7)) {

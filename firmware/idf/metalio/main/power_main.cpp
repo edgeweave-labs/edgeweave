@@ -111,6 +111,7 @@ void draw_screen(int kind, int reason, int battery_pct) {
   } else {
     ew_shutdown_info in = {};
     in.reason = reason;
+    in.title = CONFIG_METALIO_DEVICE_TITLE;   // 裝置名稱：設定值（預設 "PDA"），平台不寫死個人稱呼
     system_keymap(&in.keymap);   // 目前的按鍵對照表：改了用途，關機圖跟著變
     node_clock clk = {};
     if (clock_main_now(nullptr, &clk) == 0 && clk.source != nullptr && strcmp(clk.source, "none") != 0) {

@@ -456,6 +456,7 @@ class LowBatteryFirmware(unittest.TestCase):
         self.assertIn("ew_shutdown_render(&cv, &in, nullptr)", body)
         self.assertIn("ew_lowbatt_render(&cv, battery_pct, nullptr)", body)
         self.assertNotIn("POWER OFF", c)                                                  # 簡易畫面已換成動態的
+        self.assertIn("in.title = CONFIG_METALIO_DEVICE_TITLE;", body)                    # 名稱來自設定，不寫死
         self.assertIn("in.todo_n = 0;", body)                                             # 待辦：骨架
         self.assertIn("MALLOC_CAP_SPIRAM", body)                                          # 大東西放 PSRAM
         self.assertIn("heap_caps_free(work)", body)
@@ -464,6 +465,7 @@ class LowBatteryFirmware(unittest.TestCase):
         body = func_body(read(MAIN / "power_main.cpp"), "bool present_full(")
         self.assertIn("board::display_acquire(kShutdownLockMs)", body)
         self.assertNotIn("p.partial = true", body)
+        self.assertIn("p.standby = true;", body)                                          # T11 的 STANDBY 模式，關機畫面與低電量提示共用這一個函式、不另開路徑
         self.assertIn("board::display_release()", body)
 
     def test_a_missing_font_or_workspace_never_stops_the_power_off(self):
