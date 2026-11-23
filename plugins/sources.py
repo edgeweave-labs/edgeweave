@@ -88,6 +88,21 @@ def find_app(name):
     return None, None
 
 
+BUILTIN, MINE = "builtin", "mine"
+
+
+def board_sources():
+    """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (origin "builtin"),
+    each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once the folder exists).
+    When a model id exists in more than one folder the first one wins."""
+    out = [(ROOT / "boards", BUILTIN)]
+    out += [(p.boards_dir, "plugin:" + p.id) for p in plugins.discover().loaded if p.boards_dir.is_dir()]
+    mine = plugins.boards_dir()
+    if mine.is_dir():
+        out.append((mine, MINE))
+    return out
+
+
 def board_dirs():
-    """Folders with board descriptions: the core's first, then each plugin's."""
-    return [ROOT / "boards"] + [p.boards_dir for p in plugins.discover().loaded if p.boards_dir.is_dir()]
+    """Folders with board descriptions: the core's first, then each plugin's, then my models (boards_dir)."""
+    return [d for d, _ in board_sources()]
