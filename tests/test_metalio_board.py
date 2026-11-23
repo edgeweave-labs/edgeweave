@@ -648,7 +648,7 @@ class FirmwareSources(unittest.TestCase):
     def test_absent_peripherals_are_not_declared_and_do_not_stop_the_boot(self):
         t = code(BOARD / "board_touch.cpp")
         init = t[t.index("bool touch_init()"):t.index("bool touch_present()")]
-        self.assertEqual(init.count("return false;"), 5)             # 沒匯流排、probe 失敗、建 device 失敗、讀 ID 失敗、佇列失敗：都是 false，不當機
+        self.assertEqual(init.count("return false;"), 6)             # 沒匯流排、probe 失敗、建 device 失敗、讀 ID 失敗、佇列失敗、觸控 task 起不來：都是 false，不當機
         self.assertIn("g_present = true", init)
         self.assertLess(init.index("ID read failed"), init.index("g_present = true"))   # 讀不到 ID 就到不了「present」
         a = code(IDF / "main" / "app_main.cpp")

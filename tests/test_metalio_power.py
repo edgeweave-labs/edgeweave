@@ -245,8 +245,8 @@ class PowerPolicy(unittest.TestCase):
 
     def test_just_woken_stays_awake_for_the_grace_then_sleeps_again(self):
         self.assertEqual(policy(in_standby=1, since_wake_ms=0)[0], STAY)
-        self.assertEqual(policy(in_standby=1, since_wake_ms=19999)[0], STAY)
-        self.assertEqual(policy(in_standby=1, since_wake_ms=20000)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=1, since_wake_ms=44999)[0], STAY)
+        self.assertEqual(policy(in_standby=1, since_wake_ms=45000)[0], LIGHT_SLEEP)
 
     def test_the_policy_source_is_portable_and_pure(self):
         for name in ("power_policy.c", "power_policy.h"):
@@ -332,6 +332,389 @@ class HubClock(unittest.TestCase):
         self.assertEqual(list(r), CLOCK_FIELDS)
         self.assertEqual((r["epoch"], r["source"]), (1795460645, "host"))
         self.assertEqual(r["tz_offset_min"], time.localtime(1795460645).tm_gmtoff // 60)
+
+
+class DateTime(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_int) for n in ("year", "mon", "day", "wday", "hour", "min", "sec")]
+
+
+def pcf():
+    L = logic()
+    L.ml_pcf8563_decode.restype = ctypes.c_int
+    L.ml_pcf8563_decode.argtypes = [ctypes.c_char_p, ctypes.POINTER(DateTime)]
+    L.ml_pcf8563_encode.restype = ctypes.c_int
+    L.ml_pcf8563_encode.argtypes = [ctypes.POINTER(DateTime), ctypes.c_char_p]
+    return L
+
+
+class Pcf8563(unittest.TestCase):
+    """PCF8563 的 7 個時間暫存器（原廠 pcf8563.cc 的 GetTime／SetTime）。"""
+
+    def decode(self, raw):
+        dt = DateTime()
+        rc = pcf().ml_pcf8563_decode(bytes(raw), ctypes.byref(dt))
+        return rc, (dt.year, dt.mon, dt.day, dt.wday, dt.hour, dt.min, dt.sec)
+
+    def test_decode_a_real_register_dump(self):
+        # 2026-11-24（星期二）03:04:05
+        self.assertEqual(self.decode([0x05, 0x04, 0x03, 0x24, 0x02, 0x11, 0x26]), (0, (2026, 11, 24, 2, 3, 4, 5)))
+
+    def test_vl_bit_means_untrusted_but_still_decoded(self):
+        rc, f = self.decode([0x85, 0x04, 0x03, 0x24, 0x02, 0x11, 0x26])
+        self.assertEqual((rc, f), (1, (2026, 11, 24, 2, 3, 4, 5)))
+
+    def test_century_bit_and_unused_bits_are_masked_like_the_factory(self):
+        self.assertEqual(self.decode([0x05 | 0x00, 0x04 | 0x80, 0x03 | 0xC0, 0x24 | 0xC0, 0x02 | 0xF8, 0x11 | 0x80, 0x26])[0], 0)
+
+    def test_impossible_contents_are_not_a_time(self):
+        for raw in ([0x5A, 0, 0, 1, 0, 1, 0x26],          # BCD 不合法
+                    [0x60, 0, 0, 1, 0, 1, 0x26],          # 秒 60
+                    [0, 0x60, 0, 1, 0, 1, 0x26],          # 分 60
+                    [0, 0, 0x24, 1, 0, 1, 0x26],          # 時 24
+                    [0, 0, 0, 0x00, 0, 1, 0x26],          # 日 0
+                    [0, 0, 0, 0x32, 0, 1, 0x26],          # 日 32
+                    [0, 0, 0, 1, 7, 1, 0x26],             # 星期 7
+                    [0, 0, 0, 1, 0, 0x00, 0x26],          # 月 0
+                    [0, 0, 0, 1, 0, 0x13, 0x26],          # 月 13
+                    [0xFF] * 7):                          # 晶片沒回應時匯流排讀到全 1
+            self.assertEqual(self.decode(raw)[0], -1, raw)
+
+    def test_encode_roundtrips_and_clears_the_vl_bit(self):
+        L = pcf()
+        buf = ctypes.create_string_buffer(7)
+        dt = DateTime(2026, 11, 24, 2, 3, 4, 5)
+        self.assertEqual(L.ml_pcf8563_encode(ctypes.byref(dt), buf), 0)
+        self.assertEqual(buf.raw, bytes([0x05, 0x04, 0x03, 0x24, 0x02, 0x11, 0x26]))
+        self.assertEqual(buf.raw[0] & 0x80, 0)                                   # 寫秒暫存器的同時清掉 VL
+        for y in (2000, 2099):
+            dt = DateTime(y, 12, 31, 6, 23, 59, 59)
+            self.assertEqual(L.ml_pcf8563_encode(ctypes.byref(dt), buf), 0)
+            back, _ = DateTime(), None
+            self.assertEqual(L.ml_pcf8563_decode(buf.raw, ctypes.byref(back)), 0)
+            self.assertEqual((back.year, back.mon, back.day, back.hour, back.min, back.sec), (y, 12, 31, 23, 59, 59))
+
+    def test_encode_refuses_years_the_chip_cannot_hold_and_bad_fields(self):
+        L = pcf()
+        buf = ctypes.create_string_buffer(7)
+        for dt in (DateTime(1999, 1, 1, 0, 0, 0, 0), DateTime(2100, 1, 1, 0, 0, 0, 0), DateTime(2026, 13, 1, 0, 0, 0, 0),
+                   DateTime(2026, 1, 0, 0, 0, 0, 0), DateTime(2026, 1, 1, 0, 24, 0, 0), DateTime(2026, 1, 1, 0, 0, 60, 0)):
+            self.assertEqual(L.ml_pcf8563_encode(ctypes.byref(dt), buf), -1)
+
+    def test_driver_uses_the_bounded_gated_helpers_and_the_factory_registers(self):
+        c = code(BOARD / "board_rtc.cpp")
+        self.assertRegex(c, r"kRegSeconds = 0x02")
+        self.assertRegex(c, r"kRegCtrl1 = 0x00")
+        self.assertRegex(c, r"kTimeoutMs = 100")
+        self.assertNotIn("i2c_master_transmit", c)             # 一律走閘門版
+        self.assertIn("ml_pcf8563_decode(", c)
+        self.assertIn("ML_I2C_ADDR_PCF8563", c)
+
+
+def read(path):
+    return code(path)
+
+
+class PowerOffSequence(unittest.TestCase):
+    """[CZ] power_policy.cc:548-560、power_hw.cc:342-385；偏差 25。"""
+
+    def test_prepare_order_is_touch_sleep_then_pa_off_then_rails_held(self):
+        body = func_body(read(BOARD / "board_power.cpp"), "void power_off_prepare()")
+        i_touch, i_pa, i_main, i_sock = (body.index(s) for s in ("touch_enter_sleep()", "tca_set(ML_EXP_PA, false)", "tca_set(ML_EXP_MAIN_PWR, true)", "tca_set(ML_EXP_SCREEN_SOCKET_PWR, true)"))
+        self.assertLess(i_touch, i_pa)
+        self.assertLess(i_pa, i_main)
+        self.assertLess(i_main, i_sock)
+
+    def test_power_off_sequence_matches_factory(self):
+        text = read(BOARD / "board_power.cpp")
+        body = func_body(text, "[[noreturn]] void power_off_now()")
+        self.assertLess(body.index("power_off_prepare()"), body.index("tca_set(ML_EXP_PWR_KEY_PULSE, true)"))     # PA 關在脈衝之前
+        self.assertRegex(text, r"kPulseHalfMs = 100;")                                                           # 原廠 kPulseHalfMs
+        pulse = body[body.index("while ("):body.index("// 10 秒了")] if "// 10 秒了" in body else body
+        self.assertRegex(pulse, r"tca_set\(ML_EXP_PWR_KEY_PULSE, true\);\s*vTaskDelay\(pdMS_TO_TICKS\(kPulseHalfMs\)\);\s*tca_set\(ML_EXP_PWR_KEY_PULSE, false\);\s*vTaskDelay\(pdMS_TO_TICKS\(kPulseHalfMs\)\);")
+        self.assertRegex(text, r"kPulseGiveUpMs = 10 \* 1000;")                                                 # USB 退路：10 秒
+        self.assertRegex(body, r"while \(\(esp_timer_get_time\(\) - t0\) / 1000 < kPulseGiveUpMs\)")           # 迴圈有上界
+        after = body[body.index("kPulseGiveUpMs"):]
+        self.assertIn("tca_set(ML_EXP_PWR_KEY_PULSE, true)", after[after.index("}"):])                           # 放棄後脈衝回到空閒高
+        self.assertIn("esp_sleep_enable_ext1_wakeup_io(1ULL << ML_PIN_POWER, ESP_EXT1_WAKEUP_ANY_LOW)", body)    # 只留電源鍵低電位喚醒
+        self.assertIn("esp_deep_sleep_start()", body)
+
+    def test_nothing_in_the_firmware_ever_writes_usb_mux_sel_low(self):
+        # 任何電源路徑（關機、light sleep、深睡、低電量）都不准把 TCA9555 P0.0（USB_MUX_SEL）寫低
+        for p in list(BOARD.rglob("*.cpp")) + list(BOARD.rglob("*.c")) + list(MAIN.glob("*.c*")):
+            c = code(p)
+            for m in re.finditer(r"tca_set\(([^)]*)\)", c):
+                if "USB_MUX_SEL" in m.group(1):
+                    self.assertRegex(m.group(1), r",\s*true$", "%s: %s" % (p.name, m.group(0)))
+            self.assertNotRegex(c, r"tca_set\(\s*0x0*1\s*,\s*false", p.name)
+            self.assertNotRegex(c, r"tca_set\(\s*\(?1u?\s*<<\s*0\)?\s*,\s*false", p.name)
+
+    def test_shutdown_draws_before_pulses_and_freezes_the_panel(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void shutdown_now()")
+        order = [body.index(s) for s in ("power_off_prepare()", "draw_power_off(", "display_freeze()", "power_off_now()")]
+        self.assertEqual(order, sorted(order))
+        d = read(BOARD / "board_display.cpp")
+        self.assertIn("if (g_frozen)", func_body(d, "int display_present("))
+
+    def test_long_press_is_ignored_during_ota_and_takes_no_app_input(self):
+        c = read(MAIN / "power_main.cpp")
+        i = c.index("if (long_press)")
+        self.assertIn("if (ota)", c[i:i + 120])
+
+
+class LightSleep(unittest.TestCase):
+    def body(self):
+        return func_body(read(BOARD / "board_power.cpp"), "int light_sleep(")
+
+    def test_light_sleep_wake_sources(self):
+        text = read(BOARD / "board_power.cpp")
+        body = self.body()
+        self.assertRegex(text, r"kWakeBits\[\] = \{ML_WAKE_POWER, ML_WAKE_TOUCH, ML_WAKE_EXP, ML_WAKE_SIDE\}")
+        fn = func_body(text, "int wake_gpio_of(")
+        for bit, pin in (("ML_WAKE_POWER", "ML_PIN_POWER"), ("ML_WAKE_TOUCH", "ML_PIN_TOUCH_INT"), ("ML_WAKE_EXP", "ML_PIN_EXP_INT")):
+            self.assertRegex(fn, r"case %s: return %s;" % (bit, pin))
+        self.assertIn("return ML_PIN_BOOT", fn)
+        self.assertIn("gpio_wakeup_enable(g, GPIO_INTR_LOW_LEVEL)", body)                 # 低電位叫醒
+        self.assertNotIn("HIGH_LEVEL", body)
+        self.assertIn("esp_sleep_enable_gpio_wakeup()", body)
+        self.assertIn("esp_sleep_enable_timer_wakeup(", body)
+        pins = {"POWER": 3, "TOUCH_INT": 1, "EXP_INT": 2, "BOOT": 0}
+        h = (BOARD / "include" / "metalio_pins.h").read_text()
+        for name, n in pins.items():
+            self.assertRegex(h, r"#define ML_PIN_%s %d\b" % (name, n))
+
+    def test_epd_rst_hold_is_paired_around_the_sleep(self):
+        body = self.body()
+        en, dis = "gpio_hold_en(static_cast<gpio_num_t>(ML_PIN_EPD_RST))", "gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST))"
+        self.assertEqual(body.count(en), 1)
+        self.assertEqual(body.count(dis), 1)
+        self.assertLess(body.index(en), body.index("esp_light_sleep_start()"))
+        self.assertLess(body.index("esp_light_sleep_start()"), body.index(dis))
+
+    def test_everything_is_quiesced_before_and_released_after(self):
+        body = self.body()
+        start = body.index("esp_light_sleep_start()")
+        for s in ("display_acquire(", "tca_read_fresh(", "i2c_quiesce(", "charger_suspend_for_sleep()", "touch_before_sleep()"):
+            self.assertLess(body.index(s), start, s)
+        after = body[start:]
+        for s in ("charger_resume_after_sleep()", "i2c_resume()", "input_after_wake(", "display_release()"):
+            self.assertIn(s, after, s)
+        # 取了幾次、放了幾次要相等（含「電源鍵按著所以不睡」的提早離開路徑）
+        self.assertEqual(body.count("display_acquire("), 1)
+        self.assertGreaterEqual(body.count("display_release()"), body.count("display_acquire("))
+        self.assertGreaterEqual(body.count("i2c_resume()"), body.count("i2c_quiesce("))
+
+    def test_i2c_is_not_touched_between_quiesce_and_resume(self):
+        body = self.body()
+        mid = body[body.index("i2c_quiesce("):body.index("i2c_resume()", body.index("esp_light_sleep_start()"))]
+        for bad in ("tca_", "gauge_", "i2c_tx", "i2c_txrx", "battery_"):
+            self.assertNotIn(bad, mid.replace("i2c_quiesce(", ""), bad)
+
+    def test_the_sleep_does_not_turn_the_rails_off_or_touch_usb_mux(self):
+        body = self.body()
+        for bad in ("tca_set", "MAIN_PWR", "USB_MUX_SEL", "SCREEN_SOCKET_PWR", "touch_enter_sleep"):
+            self.assertNotIn(bad, body, bad)          # MAIN_PWR 不關、觸控晶片不睡（它是喚醒來源）：偏差 22
+
+    def test_waits_are_bounded(self):
+        for name in ("board_touch.cpp", "board_keys.cpp", "board_rtc.cpp", "board_display.cpp"):
+            self.assertNotIn("portMAX_DELAY", read(BOARD / name), name)
+        for name in ("power_main.cpp", "clock_main.cpp"):
+            self.assertNotIn("portMAX_DELAY", read(MAIN / name), name)
+        self.assertNotIn("portMAX_DELAY", self.body())
+        self.assertRegex(read(BOARD / "board_power.cpp"), r"kSleepTimerMaxS = 3600;")
+
+    def test_power_main_stops_wifi_and_drops_the_link_around_the_sleep(self):
+        c = read(MAIN / "power_main.cpp")
+        body = func_body(c, "void do_light_sleep(")
+        order = [body.index(s) for s in ("g_drop_link()", "wifi_pause()", "board::light_sleep(", "wifi_resume()")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("esp_wifi_stop()", c)
+        self.assertIn("esp_wifi_start()", c)
+        self.assertNotIn("esp_wifi_deinit", c)
+
+    def test_usb_never_sleeps_and_ota_blocks_it_in_the_loop(self):
+        c = read(MAIN / "power_main.cpp")
+        self.assertIn("in.on_usb = board::usb_present()", c)
+        self.assertIn("in.ota_active = ota ? 1 : 0", c)
+        self.assertIn("ew_compat_ota_active()", c)
+        self.assertIn("#if CONFIG_METALIO_LIGHT_SLEEP", c)
+
+
+class TouchInterrupt(unittest.TestCase):
+    def test_touch_uses_falling_edge_isr(self):
+        c = read(BOARD / "board_touch.cpp")
+        self.assertIn("GPIO_INTR_NEGEDGE", c)
+        self.assertRegex(c, r"gpio_isr_handler_add\(static_cast<gpio_num_t>\(ML_PIN_TOUCH_INT\), touch_isr")
+        self.assertIn("vTaskNotifyGiveFromISR", func_body(c, "void IRAM_ATTR touch_isr("))
+        self.assertIn("IRAM_ATTR", c)
+
+    def test_touch_task_waits_for_the_interrupt_and_only_polls_while_a_finger_is_down(self):
+        c = read(BOARD / "board_touch.cpp")
+        body = func_body(c, "void touch_task(")
+        self.assertRegex(c, r"kActivePeriodMs = 10;")                         # 手指在時：原廠 10 ms
+        self.assertRegex(c, r"kIdleWaitMs = 1000;")                           # 閒置：等中斷，保險讀 1 秒
+        self.assertIn("ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kIdleWaitMs))", body)
+        i = body.index("if (active)")
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(kActivePeriodMs))", body[i:i + 120])    # 10 ms 的延遲只在「手指在」的分支
+        self.assertNotRegex(body, r"vTaskDelay\(pdMS_TO_TICKS\(10\)\)")
+        keys = read(BOARD / "board_keys.cpp")
+        self.assertNotIn("touch_step", keys)                                  # 輸入任務不再每 10 ms 驅動觸控
+        self.assertNotIn("touch_step", (BOARD / "include" / "board_touch.hpp").read_text())
+
+    def test_the_wake_touch_is_swallowed_and_the_swallow_is_bounded(self):
+        c = read(BOARD / "board_touch.cpp")
+        self.assertRegex(c, r"kSwallowMaxMs = 3000;")
+        body = func_body(c, "void touch_after_wake(")
+        self.assertIn("GPIO_INTR_NEGEDGE", body)                              # gpio_wakeup_enable 把 INT 改成低電位，醒來要改回下降沿
+        self.assertIn("xTaskNotifyGive(g_task)", body)                        # 手指還壓著：INT 沒有新的邊緣，要主動讀一次
+        self.assertIn("gpio_intr_disable", func_body(c, "void touch_before_sleep("))
+
+    def test_a_single_i2c_timeout_while_flash_is_written_does_not_drop_the_touch(self):
+        c = read(BOARD / "board_touch.cpp")
+        body = func_body(c, "bool read_point(")
+        self.assertIn("ml_i2c_should_retry(", body)
+        self.assertIn("i2c_txrx(", body)
+
+
+class PowerKey(unittest.TestCase):
+    def test_power_key_ignores_press_held_at_boot(self):
+        c = read(BOARD / "board_keys.cpp")
+        body = func_body(c, "bool keys_init()")
+        self.assertIn("const bool held = power_key_down();", body)
+        self.assertIn("ml_pwrkey_init(&g_pwr, held)", body)
+        self.assertLess(body.index("gpio_config(&c)"), body.index("power_key_down()"))   # 先設好 GPIO 才讀
+
+    def test_power_key_never_reaches_node_core(self):
+        keys = read(BOARD / "board_keys.cpp")
+        step = func_body(keys, "void step_power(")
+        self.assertNotIn("key_push(", step)                                  # 電源鍵事件不進 node_core 用的佇列
+        self.assertIn("xQueueSend(g_sysq", step)
+        self.assertNotIn("ML_KEYIDX_POWER", keys)
+        h = (BOARD / "include" / "metalio_logic.h").read_text() if (BOARD / "include" / "metalio_logic.h").exists() else (BOARD / "metalio_logic.h").read_text()
+        self.assertNotRegex(h, r"ML_KEYIDX_POWER")                            # 按鍵索引表裡沒有電源鍵：p_key 沒有東西可回傳
+        a = read(MAIN / "app_main.cpp")
+        self.assertNotIn("sys_key_poll", a)
+        self.assertNotIn("KEY_POWER", a)
+        pk = func_body(a, "int p_key(")
+        self.assertIn("board::keys_poll(", pk)
+        decl = (ROOT / "boards" / "metalio-e-ink4.toml").read_text()
+        self.assertNotRegex(decl, r'id\s*=\s*"power"')
+
+    def test_power_key_edges_count_as_activity_and_the_wake_hook_is_consumed_by_the_input_task(self):
+        c = read(BOARD / "board_keys.cpp")
+        self.assertIn("g_last_act_ms.store(t", func_body(c, "void step_power("))
+        self.assertIn("g_pwr_wake.exchange(-1", func_body(c, "void step_power("))
+        self.assertIn("ml_pwrkey_wake(", func_body(c, "void step_power("))
+
+
+class Vbus(unittest.TestCase):
+    def test_vbus_reads_reg_0x1e(self):
+        c = read(BOARD / "charger.cpp")
+        self.assertRegex(c, r"REG_STATUS1 = 0x1E;")
+        self.assertRegex(func_body(c, "esp_err_t get_vbus_stat("), r"read_bits\(REG_STATUS1, 0x07, 0, stat\)")      # bits[2:0]（原廠 cx25601n.cc:735-741）
+        self.assertIn("get_vbus_stat(&v)", func_body(c, "bool charger_vbus_stat("))
+        p = read(BOARD / "board_power.cpp")
+        u = func_body(p, "bool usb_present()")
+        self.assertIn("last = stat != 0", u)                                  # ≠ 0 就是有輸入
+        self.assertIn("last = true", u)                                       # 從沒讀到過 → 當作有（不睡）
+
+    def test_every_runtime_i2c_transfer_goes_through_the_gate(self):
+        raw = re.compile(r"i2c_master_(?:transmit|transmit_receive|receive)\(")
+        for p in sorted(BOARD.glob("*.cpp")):
+            c = code(p)
+            n = len(raw.findall(c))
+            if p.name == "board_i2c.cpp":
+                self.assertEqual(n, 2, p.name)                                # 閘門版本身
+            elif p.name == "board_touch.cpp":
+                self.assertEqual(n, 1, p.name)                                # 只有開機讀 ID（不可能在睡）
+                self.assertIn("i2c_master_transmit_receive", func_body(c, "bool touch_init()"))
+            else:
+                self.assertEqual(n, 0, p.name)
+        g = code(BOARD / "board_i2c.cpp")
+        self.assertIn("kGateExtraMs = 100", g)
+        self.assertNotIn("portMAX_DELAY", g)
+
+
+class ClockMain(unittest.TestCase):
+    def test_time_zone_string_and_offset_agree_and_servers_are_the_two_public_ones(self):
+        c = read(MAIN / "clock_main.cpp")
+        self.assertRegex(c, r"kTzOffsetMin = 8 \* 60;")
+        self.assertRegex(c, r'kTzPosix = "CST-8";')                           # POSIX 的符號是反的：UTC+8＝CST-8
+        self.assertIn('ESP_SNTP_SERVER_LIST("time.google.com", "pool.ntp.org")', c)
+        self.assertIn("ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2,", c)
+        self.assertIn("CONFIG_LWIP_SNTP_MAX_SERVERS=2", (IDF / "sdkconfig.defaults").read_text())
+
+    def test_rtc_is_applied_only_when_trusted_and_sane_and_sntp_writes_it_back(self):
+        c = read(MAIN / "clock_main.cpp")
+        init = func_body(c, "void clock_main_init(void)")
+        self.assertIn("if (rc == 0)", init)                                    # VL＝1（rc＝1）不套用
+        self.assertIn("ts >= kSaneEpoch", init)
+        self.assertIn("settimeofday(", init)
+        self.assertIn("board::rtc_set(", c)
+        self.assertIn("g_synced.exchange(false", c)                           # 寫 RTC（I2C）在自己的 task，不在 lwIP 的回呼裡
+        cb = func_body(c, "void on_sync(")
+        self.assertNotIn("rtc_", cb)
+
+    def test_no_time_is_source_none_and_zero_numbers(self):
+        c = read(MAIN / "clock_main.cpp")
+        body = func_body(c, "int clock_main_now(")
+        self.assertIn("src == kNone || now < kSaneEpoch", body)
+        self.assertNotIn("i2c", body.lower())                                  # node_core 持鎖時呼叫：只讀系統時間
+
+    def test_app_main_only_gets_the_planned_hook_lines(self):
+        a = read(MAIN / "app_main.cpp")
+        self.assertIn("clock_main_init();", a)
+        self.assertIn("plat.clock_now = clock_main_now;", a)
+        self.assertIn("power_main_start(&g_board, drop_hub_link);", a)
+        i = a.index("void drop_hub_link()")
+        self.assertIn("shutdown(fd, SHUT_RDWR)", a[i:i + 200])
+
+    def test_power_main_follows_the_policy_header_and_kconfig(self):
+        c = read(MAIN / "power_main.cpp")
+        self.assertIn('#include "power_policy.h"', c)
+        self.assertIn("ew_power_next(&in)", c)
+        k = (MAIN / "Kconfig.projbuild").read_text()
+        self.assertRegex(k, r"config METALIO_STANDBY_MIN\s+int[^\n]*\n\s+default 3\n\s+range 1 120")
+        self.assertIn("config METALIO_LIGHT_SLEEP", k)
+        cm = (MAIN / "CMakeLists.txt").read_text()
+        self.assertIn("power_policy.c", cm)
+        self.assertIn("power_main.cpp", cm)
+        self.assertIn("clock_main.cpp", cm)
+
+
+class SourceMdDeviations(unittest.TestCase):
+    def rows(self):
+        t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")
+        return {int(m.group(1)): m.group(0) for m in re.finditer(r"(?m)^\| (\d+) \|.*$", t[:t.index("## 還沒在真機驗過")])}
+
+    def test_source_md_lists_new_deviations(self):
+        rows = self.rows()
+        want = {22: ("GPIO3", "GPIO1", "GPIO2", "GPIO0", "MAIN_PWR 不關", "觸控晶片不睡"),
+                23: ("中斷", "10 ms", "輪詢", "NEGEDGE"),
+                24: ("RTC", "SNTP", "VL", "CST-8"),
+                25: ("10 秒", "USB", "深睡", "PWR_KEY_PULSE", "100 ms"),
+                26: ("閘門",), 27: ("電源鍵", "click", "node_core"), 28: ("display_freeze",), 29: ("PM_ENABLE",),
+                30: ("esp_wifi_stop",), 31: ("USB 接著不進 light sleep", "10 分鐘"), 32: ("ML_WAKE_UNKNOWN",)}
+        for n, words in want.items():
+            self.assertIn(n, rows, n)
+            cells = [c.strip() for c in rows[n].strip().strip("|").split(" | ")]
+            self.assertGreaterEqual(len(cells), 5, n)                         # # 項目 原廠怎麼做 我們改成什麼 為什麼
+            self.assertTrue(all(len(c) > 8 for c in cells[2:5]), n)
+            for w in words:
+                self.assertIn(w, rows[n], (n, w))
+
+    def test_the_unconfirmed_hardware_facts_are_listed(self):
+        t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")
+        tail = t[t.index("## 還沒在真機驗過"):]
+        for n in range(15, 22):
+            self.assertRegex(tail, r"(?m)^%d\. " % n)
+        for w in ("MAIN_PWR", "INT", "VL", "ext1", "esp_timer", "VBUS_STAT"):
+            self.assertIn(w, tail, w)
+
+
+class CompatLayerStaysThin(unittest.TestCase):
+    def test_ota_active_is_a_one_line_mapping(self):
+        c = read(ROOT / "firmware" / "idf" / "common" / "ew_compat" / "ew_compat.cpp")
+        self.assertIn("bool ew_compat_ota_active() { return g_push.active(); }", c)
 
 
 if __name__ == "__main__":
