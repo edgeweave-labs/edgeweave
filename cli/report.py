@@ -4,6 +4,8 @@ import sys
 import time
 from pathlib import Path
 
+from cli.lang import T
+
 ROOT = Path(__file__).resolve().parent.parent
 LOG_DIR = ROOT / "out" / "logs"
 
@@ -43,7 +45,7 @@ class Report:
         else:
             for line in self.summary:
                 print(line)
-            print("完整輸出：" + rel)
+            print(T("cli.full_output") + rel)
         return 0 if self.ok else 1
 
 
@@ -66,5 +68,5 @@ def die(msg, as_json=False, code=2):
     if as_json:
         print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False))
     else:
-        print("錯誤：" + msg, file=sys.stderr)
+        print(T("cli.error_prefix") + msg, file=sys.stderr)
     return code

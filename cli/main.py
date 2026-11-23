@@ -16,6 +16,7 @@ import contract  # noqa: E402
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
 from cli import describe, doctor, hubfile, imaging, scaffold  # noqa: E402
+from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
 
 
@@ -28,105 +29,103 @@ def ensure_built(*targets):
 
 
 def parser():
-    ap = argparse.ArgumentParser(prog="weave", description="EdgeWeave 唯一的操作入口。預設只印摘要，完整輸出在 out/logs/；加 --json 給 agent。")
-    ap.add_argument("--json", action="store_true", help="輸出 JSON（給 agent）")
-    ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help="Hub 連線資訊檔（預設 out/hub.json）")
+    ap = argparse.ArgumentParser(prog="weave", description=T("cli.help.weave"))
+    ap.add_argument("--json", action="store_true", help=T("cli.help.json"))
+    ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help=T("cli.help.hub_file_default"))
     common = argparse.ArgumentParser(add_help=False)          # 讓 --json 放在子指令後面也行
-    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="輸出 JSON（給 agent）")
-    common.add_argument("--hub-file", default=argparse.SUPPRESS, help="Hub 連線資訊檔")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=T("cli.help.json"))
+    common.add_argument("--hub-file", default=argparse.SUPPRESS, help=T("cli.help.hub_file"))
     sub = ap.add_subparsers(dest="cmd", required=True)
     _orig = sub.add_parser
     sub.add_parser = lambda *a, **k: _orig(*a, parents=[common], **k)
 
-    p = sub.add_parser("demo", help="一個指令跑完整劇本：兩塊假板子＋主機服務＋示範 app，輸出 PNG 與 trace")
-    p.add_argument("--out", default="out", help="輸出目錄（預設 out）")
-    p.add_argument("--board", action="append", default=[], metavar="ID或路徑", help="多加一塊假板子（可重複）")
-    p.add_argument("--no-host", action="store_true", help="不啟動主機服務節點（驗證 raster.text 缺席時 app 的退路）")
-    p.add_argument("--app", default=None, metavar="目錄", help="跑別的 app（預設 examples/comfort）；不是 comfort 時只啟動、等畫完、讀回每個螢幕")
-    p.add_argument("--photos", default=None, metavar="資料夾", help="主機服務節點的照片資料夾（photo.library，相框用；預設用主機的 EDGEWEAVE_PHOTOS_DIR）")
+    p = sub.add_parser("demo", help=T("cli.help.demo"))
+    p.add_argument("--out", default="out", help=T("cli.help.demo.out"))
+    p.add_argument("--board", action="append", default=[], metavar=T("cli.meta.id_or_path"), help=T("cli.help.demo.board"))
+    p.add_argument("--no-host", action="store_true", help=T("cli.help.demo.no_host"))
+    p.add_argument("--app", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.demo.app"))
+    p.add_argument("--photos", default=None, metavar=T("cli.meta.folder"), help=T("cli.help.demo.photos"))
 
-    p = sub.add_parser("pool", help="印出能力池（連到執行中的 Hub；或加 --demo 先跑一次劇本）")
+    p = sub.add_parser("pool", help=T("cli.help.pool"))
     p.add_argument("--demo", action="store_true")
 
-    p = sub.add_parser("hub", help="前景執行 Hub（Ctrl-C 結束）；可用 --app 同時載入 app")
-    p.add_argument("--app", action="append", default=[], metavar="目錄")
+    p = sub.add_parser("hub", help=T("cli.help.hub"))
+    p.add_argument("--app", action="append", default=[], metavar=T("cli.meta.dir"))
     p.add_argument("--trace", default="out/trace.jsonl")
-    p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
-    p.add_argument("--listen-lan", metavar="位址:port", default=None,
-                   help="另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；不可以是 0.0.0.0；金鑰從 secrets 檔讀，見 docs/auth.md）")
-    p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/secrets.env；edgeweave.toml 的 secrets 可改）")
-    p.add_argument("--production", action="store_true", help="正式場：只跑「已上線」的版本（從 git commit 取出），狀態存在 --state-dir，重啟後接回；上線用 weave deploy（SPEC-DEPLOY）")
-    p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄（預設 ~/.local/state/edgeweave 或環境變數 EDGEWEAVE_STATE_DIR）")
-    p.add_argument("--workspace", default=None, metavar="目錄", help="正式場：app 的工作區（每個 app 是裡面自己的 git repo；預設用 edgeweave.toml 的 workspace，見 weave config）")
+    p.add_argument("--port", type=int, default=0, help=T("cli.help.port_auto"))
+    p.add_argument("--listen-lan", metavar=T("cli.meta.addr_port"), default=None, help=T("cli.help.hub.listen_lan"))
+    p.add_argument("--secrets", metavar=T("cli.meta.file"), default=None, help=T("cli.help.hub.secrets"))
+    p.add_argument("--production", action="store_true", help=T("cli.help.hub.production"))
+    p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.hub.state_dir"))
+    p.add_argument("--workspace", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.hub.workspace"))
 
-    p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
-    p.add_argument("board", help="板子 id 或 .toml 路徑")
-    p.add_argument("--name", help="節點名稱（預設用板子 id）")
-    p.add_argument("--sandbox", action="store_true", help="全部用假資料回答（動作目錄、主機狀態、HA、照片、外掛的資料來源），不碰主機：給驗收、示範用")
-    p.add_argument("--fixture", action="append", default=[], metavar="種類=檔案", help="外掛的能力用假資料回答（例如 vendor.thing=fixtures/x.json）：該提供者要有 source_from_fixture；不呼叫真的來源")
+    p = sub.add_parser("sim", help=T("cli.help.sim"))
+    p.add_argument("board", help=T("cli.help.sim.board"))
+    p.add_argument("--name", help=T("cli.help.sim.name"))
+    p.add_argument("--sandbox", action="store_true", help=T("cli.help.sim.sandbox"))
+    p.add_argument("--fixture", action="append", default=[], metavar=T("cli.meta.kind_file"), help=T("cli.help.sim.fixture"))
 
-    p = sub.add_parser("app", help="app 相關：run、new、test")
+    p = sub.add_parser("app", help=T("cli.help.app"))
     asub = p.add_subparsers(dest="app_cmd", required=True)
     asub.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(asub, *a, parents=[common], **k)
-    r = asub.add_parser("run", help="前景啟動 Hub 並載入這個 app（等於 weave hub --app DIR）")
+    r = asub.add_parser("run", help=T("cli.help.app.run"))
     r.add_argument("dir")
     r.add_argument("--trace", default="out/trace.jsonl")
-    n = asub.add_parser("new", help="從範本在工作區產生 <name>/，並做成它自己的 git repo（工作區見 weave config 的 workspace）")
+    n = asub.add_parser("new", help=T("cli.help.app.new"))
     n.add_argument("name")
     n.add_argument("--dry-run", action="store_true")
-    t = asub.add_parser("test", help="跑 app 自己 repo 裡 tests/ 的 unittest（平台設好匯入路徑與 EDGEWEAVE_ROOT）")
-    t.add_argument("app", help="app 名稱（工作區或範例）或 app 資料夾路徑")
-    t.add_argument("unittest_args", nargs=argparse.REMAINDER, help="其餘的參數交給 unittest（例如 -k 名稱、-v）")
+    t = asub.add_parser("test", help=T("cli.help.app.test"))
+    t.add_argument("app", help=T("cli.help.app.test.app"))
+    t.add_argument("unittest_args", nargs=argparse.REMAINDER, help=T("cli.help.app.test.rest"))
 
-    p = sub.add_parser("config", help="看目前生效的設定與來源；config set <key> <值…> 寫回 edgeweave.toml；config unset <key> 還原預設")
+    p = sub.add_parser("config", help=T("cli.help.config"))
     csub = p.add_subparsers(dest="config_cmd")
     csub.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(csub, *a, parents=[common], **k)
-    c = csub.add_parser("set", help="寫一個設定（plugins 可以給多個路徑）；檔案裡其他內容保留")
+    c = csub.add_parser("set", help=T("cli.help.config.set"))
     c.add_argument("key")
     c.add_argument("values", nargs="+")
-    c = csub.add_parser("unset", help="從設定檔拿掉一個設定，回到預設")
+    c = csub.add_parser("unset", help=T("cli.help.config.unset"))
     c.add_argument("key")
 
-    p = sub.add_parser("press", help="模擬按下節點上的按鈕")
-    p.add_argument("node")
-    p.add_argument("button", help="按鈕的能力 id 或標籤（例如 boot）")
+    p = sub.add_parser("press", help=T("cli.help.press"))
+    p.add_argument("node", metavar="device")
+    p.add_argument("button", help=T("cli.help.press.button"))
 
-    p = sub.add_parser("set", help="設定節點上某個能力的值（感測值、觸控事件）")
-    p.add_argument("node")
-    p.add_argument("cap", help="能力 id（例如 temp）")
-    p.add_argument("value", help="數字，或 JSON（觸控事件）")
+    p = sub.add_parser("set", help=T("cli.help.set"))
+    p.add_argument("node", metavar="device")
+    p.add_argument("cap", help=T("cli.help.set.cap"))
+    p.add_argument("value", help=T("cli.help.set.value"))
 
-    p = sub.add_parser("shot", help="讀回節點螢幕的 framebuffer，存成 PNG（附身分證據）")
-    p.add_argument("node")
+    p = sub.add_parser("shot", help=T("cli.help.shot"))
+    p.add_argument("node", metavar="device")
     p.add_argument("-o", "--output", default=None)
-    p.add_argument("--cap", default=None, help="螢幕的能力 id（一個節點有多個螢幕時用）")
+    p.add_argument("--cap", default=None, help=T("cli.help.shot.cap"))
 
-    p = sub.add_parser("mock", help="不跑 app、不開 Hub：用某塊板子的規格驗證並渲染一個場景檔（設計確認用）")
+    p = sub.add_parser("mock", help=T("cli.help.mock"))
     p.add_argument("board")
-    p.add_argument("scene", help="場景 JSON 檔；mask 的 bits 用 bits_hex 或 bits_b64 欄位")
+    p.add_argument("scene", help=T("cli.help.mock.scene"))
     p.add_argument("-o", "--output", required=True)
     p.add_argument("--cap", default=None)
 
-    p = sub.add_parser("ui", help="網頁工作台：看每台裝置的畫面、按它、看小專案和除錯。沒有 Hub 就自己起一個，有就接上去")
-    p.add_argument("--host", default="127.0.0.1", help="聽哪個位址（預設 127.0.0.1；沒有登入，不要放到公開網路）")
-    p.add_argument("--port", type=int, default=0, help="預設 0＝自動分配")
-    p.add_argument("--allow-host", action="append", default=[], metavar="名稱", help="除了 IP 位址之外，允許用這個名稱開（Host 標頭）")
-    p.add_argument("--app", action="append", default=None, metavar="名稱", help="自己起 Hub 時要啟動的小專案（預設 comfort；可重複）")
-    p.add_argument("--no-app", action="store_true", help="自己起 Hub 時不啟動任何小專案")
-    p.add_argument("--no-watch", action="store_true", help="不要預設開「存檔就重跑」")
-    p.add_argument("--no-seed", action="store_true", help="不要灌示範用的溫濕度")
-    p.add_argument("--empty", action="store_true", help="自己起 Hub 時不要預設的假板子")
-    p.add_argument("--no-vibe", action="store_true", help="不要掛上「說一句話做出功能」（vibe）")
+    p = sub.add_parser("ui", help=T("cli.help.ui"))
+    p.add_argument("--host", default="127.0.0.1", help=T("cli.help.ui.host"))
+    p.add_argument("--port", type=int, default=0, help=T("cli.help.port_auto"))
+    p.add_argument("--allow-host", action="append", default=[], metavar=T("cli.meta.name"), help=T("cli.help.ui.allow_host"))
+    p.add_argument("--app", action="append", default=None, metavar=T("cli.meta.name"), help=T("cli.help.ui.app"))
+    p.add_argument("--no-app", action="store_true", help=T("cli.help.ui.no_app"))
+    p.add_argument("--no-watch", action="store_true", help=T("cli.help.ui.no_watch"))
+    p.add_argument("--no-seed", action="store_true", help=T("cli.help.ui.no_seed"))
+    p.add_argument("--empty", action="store_true", help=T("cli.help.ui.empty"))
+    p.add_argument("--no-vibe", action="store_true", help=T("cli.help.ui.no_vibe"))
 
-    sub.add_parser("doctor", help="檢查環境（Python、Pillow、gcc、中文字型、Lua、.so）")
-    sub.add_parser("plugins", help="列出載入的外掛、被拒絕的外掛（和原因）、app 與板子的來源")
-    p = sub.add_parser("ble-bridge", help="Host 端的 BLE 橋：把 BorrowLink GATT 節點接到 Hub（只轉框，不跑 session）")
-    p.add_argument("device", help="裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）")
-    p.add_argument("--scan-seconds", type=int, default=30, help="等廣播出現最多幾秒")
-    p.add_argument("--forever", action="store_true", help="常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）")
-    p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help="Hub 的區網 HMAC 監聽（預設讀 hub 連線檔的 lan_host／lan_port）")
-    p.add_argument("--write-mode", choices=("request", "command"), default="request",
-                   help="Host→節點的寫入方式：request（預設，Write With Response，節點塞車時重送）；command（舊的 write-without-response，沒有流量控制）")
+    sub.add_parser("doctor", help=T("cli.help.doctor"))
+    sub.add_parser("plugins", help=T("cli.help.plugins"))
+    p = sub.add_parser("ble-bridge", help=T("cli.help.ble"))
+    p.add_argument("device", help=T("cli.help.ble.device"))
+    p.add_argument("--scan-seconds", type=int, default=30, help=T("cli.help.ble.scan"))
+    p.add_argument("--forever", action="store_true", help=T("cli.help.ble.forever"))
+    p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help=T("cli.help.ble.hub_addr"))
+    p.add_argument("--write-mode", choices=("request", "command"), default="request", help=T("cli.help.ble.write_mode"))
     from vibe import cli as vibe_cli
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
@@ -147,16 +146,16 @@ def parser():
 def cmd_doctor(a):
     rep = Report("doctor", a.json)
     items = doctor.checks()
-    label = {"ok": "[好]", "warn": "[注意]", "missing": "[缺]"}
+    label = {"ok": T("cli.doctor.ok"), "warn": T("cli.doctor.warn"), "missing": T("cli.doctor.missing")}
     for name, st, text, fix in items:
-        line = "%s %s：%s" % (label[st], name, text)
+        line = "%s %s: %s" % (label[st], name, text)
         if st != "ok" and fix:
             line += "  → " + fix
         rep.say(line)
         if st == "missing":
             rep.ok = False
     rep.data["checks"] = [{"name": n, "status": s, "detail": t, "fix": f} for n, s, t, f in items]
-    rep.say("環境正常" if rep.ok else "環境有缺項，先照 → 後面的說明處理（建置產物缺的話直接跑 make）")
+    rep.say(T("cli.doctor.all_good") if rep.ok else T("cli.doctor.has_gaps"))
     return rep.finish()
 
 
@@ -169,13 +168,14 @@ def cmd_plugins(a):
     except plugins.PluginError as e:
         return die(str(e), a.json, 1)
     for p in d.loaded:
-        rep.say("外掛 %s %s（%s）：能力 %s；板子 %s" % (p.id, p.version, p.root, "、".join(sorted(p.fragment["capabilities"])) or "無", "、".join(p.board_ids()) or "無"))
+        sep = T("cli.list_sep")
+        rep.say(T("cli.plugins.loaded", id=p.id, version=p.version, root=p.root, caps=sep.join(sorted(p.fragment["capabilities"])) or T("cli.none"), boards=sep.join(p.board_ids()) or T("cli.none")))
     for r in d.rejected:
-        rep.say("拒絕載入 %s（%s）：%s" % (r["id"] or "?", r["path"], r["reason"]))
+        rep.say(T("cli.plugins.rejected", id=r["id"] or "?", path=r["path"], reason=r["reason"]))
     if not d.loaded and not d.rejected:
-        rep.say("沒有設定外掛（edgeweave.toml 的 plugins 或環境變數 EDGEWEAVE_PLUGINS）；本體照常運作。")
+        rep.say(T("cli.plugins.none_set"))
     for s in sources.app_sources():
-        rep.say("app 來源 %s：%s（%d 個）" % (s.label, s.dir, len(s.app_dirs())))
+        rep.say(T("cli.plugins.app_source", label=s.label, dir=s.dir, n=len(s.app_dirs())))
     rep.data.update(loaded=[p.describe() for p in d.loaded], rejected=d.rejected,
                     app_sources=[dict(s.describe(), dir=str(s.dir)) for s in sources.app_sources()])
     return rep.finish()
@@ -187,17 +187,17 @@ def cmd_config(a):
     try:
         if cmd == "set":
             path = plugins.set_setting(a.key, a.values)
-            rep.say("已寫入 %s：%s" % (path, a.key))
+            rep.say(T("cli.config.written", path=path, key=a.key))
         elif cmd == "unset":
             had = plugins.unset_setting(a.key)
-            rep.say("已從 %s 拿掉 %s（回到預設）" % (plugins.config_path(), a.key) if had else "%s 本來就不在 %s 裡" % (a.key, plugins.config_path()))
-        rep.say("設定檔：%s%s" % (plugins.config_path(), "" if plugins.config_path().exists() else "（還沒有；weave config set 會建立）"))
+            rep.say(T("cli.config.removed", path=plugins.config_path(), key=a.key) if had else T("cli.config.not_there", key=a.key, path=plugins.config_path()))
+        rep.say(T("cli.config.file", path=plugins.config_path(), note="" if plugins.config_path().exists() else T("cli.config.file_missing")))
         rows = plugins.effective_settings()
     except plugins.PluginError as e:
         return die(str(e), a.json, 2)
     for r in rows:
-        value = "、".join(r["value"]) or "（沒有）" if isinstance(r["value"], list) else r["value"]
-        rep.say("%-12s %s    [來源：%s]" % (r["key"], value, r["source"]))
+        value = T("cli.list_sep").join(r["value"]) or T("cli.config.empty") if isinstance(r["value"], list) else r["value"]
+        rep.say("%-12s %s    %s" % (r["key"], value, T("cli.config.source", source=r["source"])))
     rep.data.update(config_file=str(plugins.config_path()), settings=rows)
     return rep.finish()
 
@@ -214,10 +214,10 @@ def cmd_app_new(a):
         return die(str(e), a.json, 2)
     rep = Report("app-new", a.json)
     rel = str(d)
-    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files) + "（工作區；git repo）")
+    rep.say(T("cli.appnew.dry" if a.dry_run else "cli.appnew.created") + rel + T("cli.appnew.tail", files=T("cli.list_sep").join(files)))
     if not a.dry_run:
-        rep.say("它是自己的 git repo（已有第一個 commit）；改完 git commit，上線的版本就是它的 commit。")
-        rep.say("下一步：寫好 %s/main.lua，再 `bin/weave app run %s`，另開終端機 `bin/weave sim <board>`。" % (rel, rel))
+        rep.say(T("cli.appnew.repo"))
+        rep.say(T("cli.appnew.next", rel=rel))
     rep.data.update(dir=rel, files=files, dry_run=a.dry_run)
     return rep.finish()
 
@@ -233,13 +233,13 @@ def cmd_mock(a):
         return die(str(e), a.json)
     caps = [c for c in board["capability"] if c["kind"] == "display.scene" and (a.cap in (None, c["id"]))]
     if not caps:
-        return die("板子 %s 沒有螢幕%s" % (board["id"], "（或沒有 id＝%s 的）" % a.cap if a.cap else ""), a.json)
+        return die(T("cli.mock.no_screen", id=board["id"], cap=T("cli.mock.no_screen_cap", cap=a.cap) if a.cap else ""), a.json)
     cdef = contract.load()["capabilities"]["display.scene"]
     spec = contract.checker().fields(cdef["spec"], caps[0]["spec"], "spec")
     try:
         raw = json.loads(Path(a.scene).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        return die("讀不到場景檔 %s：%s" % (a.scene, e), a.json)
+        return die(T("cli.mock.read_fail", path=a.scene, err=e), a.json)
     import base64
     for el in raw.get("elements", []) if isinstance(raw, dict) else []:
         if isinstance(el, dict):
@@ -248,7 +248,7 @@ def cmd_mock(a):
                 try:
                     r = RasterText().render(el.pop("raster_text"), int(el.pop("px", 16)), int(el.pop("max_width", spec["width"])))
                 except RasterError as e:
-                    return die("raster_text 失敗：%s" % e, a.json)
+                    return die(T("cli.mock.raster_fail", err=e), a.json)
                 el.update(kind="mask", w=r["w"], h=r["h"], bits=r["bits"])
                 if "right" in el:           # 靠右對齊：右緣的 x 座標
                     el["x"] = el.pop("right") - r["w"]
@@ -259,20 +259,19 @@ def cmd_mock(a):
     try:
         scene = contract.checker().check("Scene", raw)
     except ValueError as e:
-        rep.fail("場景不合契約：%s" % e)
+        rep.fail(T("cli.mock.contract_fail", err=e))
         rep.data["error"] = str(e)
         return rep.finish()
     r, fb = lib().render(spec, scene)
     rep.data.update(board=board["id"], cap=caps[0]["id"], width=spec["width"], height=spec["height"])
     if not r.ok:
-        rep.fail("場景被拒絕：%s" % r.message)
+        rep.fail(T("cli.mock.rejected", msg=r.message))
         rep.data.update(rejected={"element": r.element, "rule": r.code, "message": r.message})
         return rep.finish()
     imaging.save_png(a.output, spec["width"], spec["height"], spec["palette"], fb)
-    rep.say("已畫出 %s（%d×%d，板子 %s 的規格）；場景通過驗證，用到的顏色：%s" % (
-        a.output, spec["width"], spec["height"], board["id"], "、".join(imaging.colors_used(spec["palette"], fb))))
-    rep.say("注意：這張只是設計確認用的預覽，沒有經過 Hub、也不是節點讀回來的畫面，不能當驗收證據。")
-    rep.data.update(png=a.output, sha256=imaging.sha256(fb), evidence="mock（不是節點讀回的）")
+    rep.say(T("cli.mock.drawn", out=a.output, w=spec["width"], h=spec["height"], board=board["id"], colors=T("cli.list_sep").join(imaging.colors_used(spec["palette"], fb))))
+    rep.say(T("cli.mock.note"))
+    rep.data.update(png=a.output, sha256=imaging.sha256(fb), evidence="mock (not read back from a device)")
     return rep.finish()
 
 
@@ -293,7 +292,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     hub = Hub(token, trace=trace, port=port, night_wash=NightWash.from_env(), **lan_kw)      # 每天夜間對支援局部刷新的螢幕洗白一次（hub/nightwash.py）
     await hub.start()
     if hub.lan_port:
-        print("區網監聽：%s:%d（只收有金鑰的節點，HMAC 認證；不加密，見 docs/auth.md）" % (hub.lan[0], hub.lan_port), flush=True)
+        print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
     control = HubControl(hub, plugin_sources.app_sources())
     info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
@@ -306,19 +305,18 @@ async def _hub_main(apps, trace_path, port, as_json):
         loop.add_signal_handler(sig, stop.set)
     hosts = []
     try:
-        print("Hub 在 127.0.0.1:%d 執行（連線資訊 %s，trace %s）。Ctrl-C 結束。" % (hub.port, a_hubfile[0], trace_path), flush=True)
-        print("接下來可以：bin/weave sim <board>、bin/weave pool、bin/weave press/set/shot。", flush=True)
+        print(T("cli.hub.running", port=hub.port, hubfile=a_hubfile[0], trace=trace_path), flush=True)
+        print(T("cli.hub.next"), flush=True)
         for d in apps:
             try:
                 host = AppHost(hub, d)
             except AppError as e:
-                print("app %s 載入失敗：%s" % (d, e), flush=True)
+                print(T("cli.hub.app_fail", dir=d, err=e), flush=True)
                 continue
             host.start_when_ready()
             control.adopt(host.spec["id"], host)
             hosts.append(host)
-            print("app %s 已載入：所有必要的能力都出現在能力池後才會啟動（目前缺的話，請用 `bin/weave sim <board>` 補上）。"
-                  % host.spec["id"], flush=True)
+            print(T("cli.hub.app_loaded", id=host.spec["id"]), flush=True)
         await stop.wait()
     finally:
         await control.shutdown()
@@ -367,12 +365,11 @@ def cmd_sim(a):
             kind, _, path = item.partition("=")
             cls = registry.get(kind)
             if cls is None or not hasattr(cls, "source_from_fixture"):
-                raise SystemExit("--fixture %s：沒有這個能力，或它的提供者不吃假資料檔" % item)
+                raise SystemExit(T("cli.sim.bad_fixture", item=item))
             sources[kind] = cls.source_from_fixture(path)
         n = SimNode(a.board, a.name, info["token"], sources=sources, sandbox=a.sandbox)
         await n.connect(info["host"], info["port"])
-        print("節點 %s 已連上 Hub（node_id 0x%016x，boot_id %s），提供：%s。Ctrl-C 結束。" % (
-            n.name, n.client.node_id, n.client.boot_id, "、".join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
+        print(T("cli.sim.connected", name=n.name, nid=n.client.node_id, boot=n.client.boot_id, caps=T("cli.list_sep").join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -381,13 +378,13 @@ def cmd_sim(a):
         waiter = asyncio.ensure_future(stop.wait())
         await asyncio.wait([closed, waiter], return_when=asyncio.FIRST_COMPLETED)
         if closed.done():
-            print("Hub 結束了連線。", flush=True)
+            print(T("cli.sim.hub_closed"), flush=True)
         await n.close()
         return 0
     try:
         return asyncio.run(go())
     except (ConnectionError, OSError, ValueError, FileNotFoundError) as e:
-        return die("節點連不上或板子描述有問題：%s" % e, a.json, 1)
+        return die(T("cli.sim.cannot", err=e), a.json, 1)
 
 
 async def _with_tool(a, fn):
@@ -402,8 +399,8 @@ async def _with_tool(a, fn):
 def _find(c, ref):
     n = c.find_node(ref)
     if n is None:
-        names = "、".join(x["name"] for x in c.directory["nodes"]) or "（沒有節點）"
-        raise LookupError("能力池裡沒有節點「%s」。現在有：%s" % (ref, names))
+        names = T("cli.list_sep").join(x["name"] for x in c.directory["nodes"]) or T("cli.find.none")
+        raise LookupError(T("cli.find.missing", ref=ref, names=names))
     return n
 
 
@@ -413,7 +410,7 @@ def cmd_pool(a):
         from cli import demo
         res = asyncio.run(demo.run(ROOT / "out", report=None))
         # demo 結束時 Hub 已關閉；這裡印的是劇本結束前、Hub 內的能力池
-        rep.say("（--demo：剛跑完一次劇本，下面是劇本結束前的能力池）")
+        rep.say(T("cli.pool.demo"))
         for l in describe.pool_lines(res["directory"]):
             rep.say(l)
         rep.data["directory"] = res["directory"]
@@ -431,7 +428,7 @@ def cmd_pool(a):
     for l in lines[1:]:
         rep.say(l) if len(lines) <= 30 else rep.detail(l)
     if len(lines) > 30:
-        rep.say("（太長，其餘在完整輸出裡）")
+        rep.say(T("cli.pool.too_long"))
     rep.data["directory"] = d
     return rep.finish()
 
@@ -444,8 +441,8 @@ def cmd_press(a):
         btn = [x for x in n["caps"] if x["kind"] == "input.button" and
                (x["id"] == a.button or x["spec"]["label"].lower() == a.button.lower())]
         if not btn:
-            have = "、".join("%s（%s）" % (x["id"], x["spec"]["label"]) for x in n["caps"] if x["kind"] == "input.button") or "沒有按鈕"
-            raise LookupError("節點 %s 沒有按鈕「%s」。有：%s" % (n["name"], a.button, have))
+            have = T("cli.list_sep").join("%s (%s)" % (x["id"], x["spec"]["label"]) for x in n["caps"] if x["kind"] == "input.button") or T("cli.press.no_buttons")
+            raise LookupError(T("cli.press.missing", name=n["name"], button=a.button, have=have))
         r = await c.rpc(n["node_id"], "sim", "inject", {"cap": btn[0]["id"], "value": "click"})
         return n, btn[0], r
     try:
@@ -455,9 +452,9 @@ def cmd_press(a):
     except Exception as e:  # noqa: BLE001
         return die("%s: %s" % (type(e).__name__, e), a.json, 1)
     if r.get("ok"):
-        rep.say("已在 %s 按下 %s（down、up、click 三個事件）" % (n["name"], b["spec"]["label"]))
+        rep.say(T("cli.press.done", name=n["name"], label=b["spec"]["label"]))
     else:
-        rep.fail("注入失敗：%s" % r.get("error"))
+        rep.fail(T("cli.press.fail", err=r.get("error")))
     rep.data.update(node=n["name"], cap=b["id"], result=r)
     return rep.finish()
 
@@ -480,9 +477,9 @@ def cmd_set(a):
     except Exception as e:  # noqa: BLE001
         return die("%s: %s" % (type(e).__name__, e), a.json, 1)
     if r.get("ok"):
-        rep.say("已把 %s 的 %s 設為 %s" % (n["name"], a.cap, a.value))
+        rep.say(T("cli.set.done", name=n["name"], cap=a.cap, value=a.value))
     else:
-        rep.fail("設定失敗：%s" % r.get("error"))
+        rep.fail(T("cli.set.fail", err=r.get("error")))
     rep.data.update(node=n["name"], cap=a.cap, value=value, result=r)
     return rep.finish()
 
@@ -494,9 +491,9 @@ def cmd_shot(a):
         n = _find(c, a.node)
         scr = [x for x in n["caps"] if x["kind"] == "display.scene" and a.cap in (None, x["id"])]
         if not scr:
-            raise LookupError("節點 %s 沒有螢幕%s" % (n["name"], "（id＝%s）" % a.cap if a.cap else ""))
+            raise LookupError(T("cli.shot.no_screen", name=n["name"], cap=T("cli.shot.id_cap", cap=a.cap) if a.cap else ""))
         if len(scr) > 1:
-            raise LookupError("節點 %s 有多個螢幕（%s），請用 --cap 指定" % (n["name"], "、".join(x["id"] for x in scr)))
+            raise LookupError(T("cli.shot.several", name=n["name"], ids=T("cli.list_sep").join(x["id"] for x in scr)))
         return n, scr[0], await c.rpc(n["node_id"], scr[0]["id"], "snapshot", {})
     try:
         n, cap, s = asyncio.run(_with_tool(a, fn))
@@ -509,13 +506,13 @@ def cmd_shot(a):
     ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
     ident = {"node": n["name"], "node_id": "0x%016x" % s["node_id"], "boot_id": s["boot_id"],
              "directory_boot_id": n["boot_id"], "sha256": s["sha256"], "sha256_verified": ok_hash,
-             "width": s["width"], "height": s["height"], "png": out, "source": "節點即時讀回（display.scene.snapshot）"}
+             "width": s["width"], "height": s["height"], "png": out, "source": "read back from the device just now (display.scene.snapshot)"}
     if s["boot_id"] != n["boot_id"] or s["node_id"] != n["node_id"]:
-        rep.fail("身分對不上：節點回覆的 node_id／boot_id 和能力池裡的不同，這張圖不能當證據")
+        rep.fail(T("cli.shot.identity"))
     if not ok_hash:
-        rep.fail("sha256 對不上：回傳的像素和節點自報的雜湊不同")
-    rep.say("已存 %s（%d×%d）" % (out, s["width"], s["height"]))
-    rep.say("證據：節點 %s、node_id %s、開機編號 %s、像素 sha256 %s…" % (n["name"], ident["node_id"], s["boot_id"], s["sha256"][:16]))
+        rep.fail(T("cli.shot.hash"))
+    rep.say(T("cli.shot.saved", out=out, w=s["width"], h=s["height"]))
+    rep.say(T("cli.shot.evidence", name=n["name"], nid=ident["node_id"], boot=s["boot_id"], sha=s["sha256"][:16]))
     rep.data.update(ident)
     return rep.finish()
 
@@ -527,17 +524,16 @@ def cmd_demo(a):
     out_dir = Path(a.out)
     res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host,
                                                                   app_dir=a.app, photos_dir=a.photos), demo.DEMO_TIMEOUT + 10))
-    rep.say(("demo 完成" if res["ok"] else "demo 失敗") + "（%.1f 秒）：節點 %s；app %s" % (res["seconds"], "、".join(res["nodes"]), res.get("app", "comfort")))
+    rep.say(T("cli.demo.done" if res["ok"] else "cli.demo.failed") + T("cli.demo.head", sec=res["seconds"], nodes=T("cli.list_sep").join(res["nodes"]), app=res.get("app", "comfort")))
     for name, s in res["screens"].items():
-        rej = "；被螢幕拒絕：" + s["rejected"][0] if s["rejected"] else ""
-        rep.say("  %s：%s（%d×%d，顏色 %s，sha256 %s…，按鈕後換頁：%s）%s" % (
-            name, s["png"], s["width"], s["height"], "/".join(s["colors"]), s["sha256"][:12],
-            "是" if s["page_changed"] else "否", rej))
-    rep.say("  trace：%s（%d 筆）" % (res["trace"], res["trace_events"]))
+        rej = T("cli.demo.rejected") + s["rejected"][0] if s["rejected"] else ""
+        rep.say(T("cli.demo.screen", name=name, png=s["png"], w=s["width"], h=s["height"], colors="/".join(s["colors"]), sha=s["sha256"][:12],
+                  changed=T("cli.yes" if s["page_changed"] else "cli.no"), rej=rej))
+    rep.say(T("cli.demo.trace", path=res["trace"], n=res["trace_events"]))
     for p in res["problems"]:
-        rep.fail("  問題：" + p)
+        rep.fail(T("cli.demo.problem") + p)
     for s in res["steps"]:
-        rep.detail("步驟：" + s)
+        rep.detail(T("cli.demo.step") + s)
     rep.data.update(res)
     return rep.finish()
 
