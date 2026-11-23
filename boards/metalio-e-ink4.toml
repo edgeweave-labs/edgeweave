@@ -1,0 +1,162 @@
+# 腳位與板上零件的唯一來源是這個檔案的 [pins.*]（出處在各行註解）；韌體的 firmware/idf/metalio/components/metalio_board/include/metalio_pins.h
+# 逐項照抄這裡，tests/test_metalio_board.py 核對兩邊一致。esp32-bench（bench/boards_more.py 的 metalio-e-ink4）是桌上 3D 示意用的另一份，同樣核對過。
+id   = "metalio-e-ink4"
+name = "Metalio E-Ink 4"
+chip = "esp32s3"
+flash_mb = 16
+psram_mb = 8
+source = "Metalio E-Ink 4（3.97 吋 GDEM0397T81 800×480 電子紙、SSD1677、CST816S 電容觸控 480×800、蓋板三顆虛擬鍵、側鍵＋音量鍵、BQ27220 電量計、CX25601N 充電、TCA9555 IO 擴充、microSD、NT26 4G、ESP32-S3 16MB flash＋8MB octal PSRAM）；EdgeWeave 自己的韌體取代原廠，驅動層級沿用原廠開源程式（MIT）；此處以直向 480×800 登記（面板是橫向 800×480，板子層旋轉）"
+
+# ---- 出處代號（SPEC-METALIO.md §2 同）：
+#  [CZ]  原廠開源韌體 https://github.com/CloudZao/Metalio-E-INK4 @ d12f481f4a42420634bb56a928f3959a977367d4（2026-10-13，v2.0.63，MIT）
+#        main/boards/metalio-e-ink-4/config.h（腳位、時脈、虛擬鍵座標、鏡像旗標）、display/（esp_lcd_panel_ssd1677.c、metalio_epd.cc、metalio_touch.c）、
+#        bus/（metalio_i2c_bus.cc、metalio_io_expander.cc）、input/、periph/、main/boards/common/bus/IOExpander.hpp（TCA9555 腳位對照）、README.md §7
+#  [DEV] owner 這台的實機紀錄（2026-11-23）：原廠開機 log（TCA9555 out=0x0a73／in=0x1180、BQ27220 4362 mV、SD 卡掛載、SSD1677 ready、CST816S ready）、esptool 讀晶片資訊（ESP32-S3 QFN56 rev v0.2、PSRAM 8MB octal、flash 16MB、MAC 前綴 10:20:ba、USB 是內建 USB-Serial/JTAG）
+# 不從第三方 fork 推論；沒有版次問題（只有一版硬體）。原廠 v2.0.65（實機）比公開 repo 新，行為以 [DEV] 為準，[CZ] 原始碼當參考。
+# 已知的坑（[DEV][CZ]）：關機狀態插 USB 會 error -71 列舉失敗（開機後重插）；啟用 SD 當 USB 隨身碟時燒錄口消失（互斥）。
+
+[pins.epd]            # SPI3、mode 0、10 MHz [CZ config.h EPD_SPI_HOST／EPD_SPI_CLK_HZ]；SSD1677，面板 800×480
+mosi = 8              # [CZ config.h EPD_PIN_MOSI]
+sclk = 14             # [CZ config.h EPD_PIN_SCLK]
+cs   = 45             # [CZ config.h EPD_PIN_CS]
+dc   = 13             # [CZ config.h EPD_PIN_DC]
+rst  = 18             # [CZ config.h EPD_PIN_RST]：低有效（metalio_epd.cc reset_active_high=false）；重置時序 低 10 ms→高 10 ms，之後等 BUSY [CZ esp_lcd_panel_ssd1677.c epaper_panel_reset]
+busy = 9              # [CZ config.h EPD_PIN_BUSY]：高＝忙、低＝閒（驅動輪詢到 0 才繼續、空閒時下拉 [CZ esp_lcd_panel_ssd1677.c panel_epaper_wait_busy]）
+
+[pins.i2c]            # 共用匯流排：觸控、TCA9555、BQ27220、PCF8563、充電、加速度計（I2C_NUM_0、內部上拉、glitch 7）
+sda = 41              # [CZ config.h I2C_SDA_PIN]
+scl = 42              # [CZ config.h I2C_SCL_PIN]
+
+[pins.i2c.addr]       # 7 位元位址
+tca9555  = 0x20       # [CZ README §7.3][DEV 開機 log：TCA9555 ready addr=0x20]
+cst816s  = 0x15       # [CZ README §7.3]（esp_lcd_touch_cst816s 的 ESP_LCD_TOUCH_IO_I2C_CST816S_ADDRESS）
+pcf8563  = 0x51       # [CZ README §7.3]（這一波不用）
+bq27220  = 0x55       # [CZ bq27220_gauge.h kDefaultAddr][DEV 開機 log：BQ27220 online @0x55]
+cx25601n = 0x6B       # [CZ cx25601n.h CX25601N_I2C_ADDR]
+sc7a20h  = 0x19       # [CZ README §7.3][DEV 開機 log：SC7A20H online @0x19]（這一波不用）
+
+[pins.touch]          # CST816S，原生直向 480×800 [CZ metalio_touch.c 註解與 tp_cfg x_max=480 y_max=800]
+int = 1               # [CZ config.h TOUCH_INT_GPIO]：低有效；I2C 400 kHz（TOUCH_I2C_HZ，「勿用宏默認 100k」）。RST 在 TCA9555 P1.1（見 [pins.expander]）
+
+[pins.sd]             # SDMMC 1-bit（這一波不掛載；DAT3 仍要保持高）
+clk  = 38             # [CZ config.h SDMMC_CLK_PIN]
+cmd  = 40             # [CZ config.h SDMMC_CMD_PIN]
+d0   = 39             # [CZ config.h SDMMC_D0_PIN]
+dat3 = 46             # [CZ config.h SDMMC_DAT3_PIN]：必須保持高（防卡進 SPI 模式）；S3 的 GPIO46 只能輸入，用內部上拉 [CZ metalio_board_periph.cc MetalioPeriph_InitSdCard]
+
+[pins.modem]          # NT26 4G（利爾達 EC718PM）UART；這一波不用，但腳位先登記
+tx   = 12             # [CZ config.h NT26_TX_PIN]
+rx   = 11             # [CZ config.h NT26_RX_PIN]
+mrdy = 21             # [CZ config.h NT26_MRDY_PIN]
+srdy = 5              # [CZ config.h NT26_SRDY_PIN]
+
+[pins.misc]
+boot  = 0             # [CZ config.h BOOT_BUTTON_GPIO]：按下為低
+power = 3             # [CZ config.h POWER_BUTTON_GPIO]：接電源 IC（短按待機、長按 3 秒硬關機由電源 IC 處理）；GPIO3 是 strapping 腳，只讀不驅動；系統保留，不送給 node_core
+vibe  = 44            # [CZ config.h VIBRATION_MOTOR_GPIO]：高有效，短震 35 ms（VIBRATION_MOTOR_PULSE_MS）
+
+[pins.expander]       # TCA9555 IO 擴充，位址見 [pins.i2c.addr]；名字 p0_N＝Port0 的 bit N（io_index N）、p1_N＝Port1 的 bit N（io_index 8+N）。原理圖的「P11／P13」是 P1.1／P1.3，不是十進位腳號 [CZ README §7.2]
+int_gpio     = 2      # [CZ config.h IO_EXPANDER_INT_GPIO]：TCA9555 INT（ACCEL_INT 在 P1.4）
+usb_mux_sel  = "p0_0" # [CZ IOExpander.hpp Pin::USB_MUX_SEL]：輸出；FSUSB42UMX 高＝燒錄／除錯（內建 USB-Serial/JTAG）、低＝USB 鏡頭。開機一定拉高，否則下次燒不了錄 [CZ metalio_io_expander.cc]
+pa_switch    = "p0_1" # [CZ IOExpander.hpp Pin::PA_SWITCH]：輸出；功放來源 1＝4G 通話、0＝ESP32；開機設 0 [CZ metalio_io_expander.cc]
+pa           = "p0_4" # [CZ IOExpander.hpp Pin::PA]：輸出；功放開關，開機關（政策驅動才開）[CZ metalio_io_expander.cc]
+screen_socket_pwr = "p0_5"  # [CZ IOExpander.hpp Pin::SCREEN_SOCKET_PWR]：輸出；螢幕卡座供電，開機拉高
+main_pwr     = "p0_6" # [CZ IOExpander.hpp Pin::MAIN_PWR]：輸出；總電源，開機拉高（先於 SCREEN_SOCKET_PWR）
+vol_down     = "p0_7" # [CZ IOExpander.hpp Pin::VOLUME_DOWN]：輸入，低有效
+vol_up       = "p1_0" # [CZ IOExpander.hpp Pin::VOLUME_UP]：輸入，低有效
+touch_rst    = "p1_1" # [CZ IOExpander.hpp Pin::TOUCH_RST][CZ metalio_touch.c kTouchRstMask]：輸出，低有效；上電複位 低 10 ms→高 120 ms
+pwr_key_pulse = "p1_3" # [CZ IOExpander.hpp Pin::PWR_KEY_PULSE]：輸出；軟體關機脈衝，空閒拉高
+accel_int    = "p1_4" # [CZ IOExpander.hpp Pin::ACCEL_INT]：輸入（這一波不用）
+# 開機方向遮罩：輸出 0x0a73、輸入 0x1180 [DEV 開機 log：TCA9555 ready addr=0x20 out=0x0a73 in=0x1180]
+
+[pins.not_used]       # 查證過但這一波不用：先記下來，免得下一個人再推導一次
+i2s_mic_ws   = 43     # [CZ config.h AUDIO_I2S_MIC_GPIO_WS]
+i2s_mic_din  = 17     # [CZ config.h AUDIO_I2S_MIC_GPIO_DIN]
+i2s_spk_bclk = 6      # [CZ config.h AUDIO_I2S_SPK_GPIO_BCLK]
+i2s_spk_dout = 7      # [CZ config.h AUDIO_I2S_SPK_GPIO_DOUT]
+bt_audio_tx  = 48     # [CZ config.h BT_AUDIO_TX_PIN]：UART2 115200
+bt_audio_rx  = 47     # [CZ config.h BT_AUDIO_RX_PIN]
+usb_dm       = 19     # [CZ config.h USB_OTG_DM_PIN]：經 FSUSB42UMX，見 usb_mux_sel
+usb_dp       = 20     # [CZ config.h USB_OTG_DP_PIN]
+
+[pins.vkeys]          # 蓋板虛擬鍵：CST816S 原生直向座標，Y=900 在面板外（面板 y 範圍 0..799）[CZ config.h TOUCH_VK_*]
+y     = 900           # [CZ config.h TOUCH_VK_HOME_Y／PREV_Y／NEXT_Y]
+home_x = 80           # [CZ config.h TOUCH_VK_HOME_X]
+next_x = 240          # [CZ config.h TOUCH_VK_NEXT_X]（註解「下一页 X（盖板中）」）
+prev_x = 400          # [CZ config.h TOUCH_VK_PREV_X]（註解「上一页 X（盖板右）」）；原廠說明圖與此相反，待真機確認
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 480
+  height = 800
+  palette = ["white", "black"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 128        # firmware/idf/metalio/node_limits.h 的 NODE_MAX_ELEMENTS 要容得下
+  max_mask_bytes = 48000    # 滿版 480×800 的 1 bpp 遮罩
+  refresh = "slow"          # 契約的 Refresh 只有 fast／slow（沒有 partial）；電子紙整頁刷新要數秒，所以 slow；局部刷新由 partial_max 表達
+  sleepy = false            # 互動型、不深睡（SPEC-METALIO §4.2）；第一波常連 Hub
+  partial_max = 4           # 連續局部刷新最多 4 次後整頁一次洗掉殘影（初值，真機看殘影再調 [DEV 待驗]）
+  partial_clean = true      # 局部之後下一次沒變也整頁洗一次
+
+[[capability]]
+id   = "touch"
+kind = "input.touch"
+  [capability.spec]
+  width = 480
+  height = 800
+
+[[capability]]
+id   = "home"
+kind = "input.button"
+  [capability.spec]
+  label = "HOME"            # 蓋板虛擬鍵（Y=900、x=80）
+
+[[capability]]
+id   = "prev"
+kind = "input.button"
+  [capability.spec]
+  label = "PREV"            # 蓋板虛擬鍵（x=400；原廠 config.h 註解「蓋板右」）
+
+[[capability]]
+id   = "next"
+kind = "input.button"
+  [capability.spec]
+  label = "NEXT"            # 蓋板虛擬鍵（x=240；原廠 config.h 註解「蓋板中」）
+
+[[capability]]
+id   = "vol_up"
+kind = "input.button"
+  [capability.spec]
+  label = "VOL+"            # TCA9555 P1.0
+
+[[capability]]
+id   = "vol_down"
+kind = "input.button"
+  [capability.spec]
+  label = "VOL-"            # TCA9555 P0.7
+
+[[capability]]
+id   = "side"
+kind = "input.button"
+  [capability.spec]
+  label = "SIDE"            # BOOT（GPIO0）；POWER 不宣告（系統保留）
+
+[[capability]]
+id   = "battery"
+kind = "sense.battery"
+
+[[capability]]
+id   = "sleep"
+kind = "node.sleep"
+  [capability.spec]
+  deep = false              # 第一波不深睡（電源三段在之後的計畫）
+
+[[capability]]
+id   = "fw"
+kind = "sys.firmware"
+
+[[capability]]
+id   = "log"
+kind = "sys.log"

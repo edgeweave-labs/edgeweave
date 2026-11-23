@@ -56,7 +56,37 @@ BOARDS = {
         # USB 是 CH340（1a86:7523）：/dev/serial/by-id 的名字沒有 MAC（也沒有序號），所以另外用名字認；認到之後 chip_id 的 MAC 前綴還是會再確認一次身分
         "usb_by_id": "usb-1a86_USB_Serial",
     },
+    "metalio": {
+        "board": "metalio-e-ink4",
+        "project": "firmware/idf/metalio",
+        "chip": "esp32s3",
+        "flash_bytes": 0x1000000,           # 16MB（2026-11-23 esptool 唯讀：ESP32-S3 QFN56 rev v0.2、flash 16MB、PSRAM 8MB）
+        "mac_prefix": "10:20:ba",           # 2026-11-23 esptool 唯讀量到。USB 是晶片內建 USB-Serial/JTAG（303a:1001），/dev/serial/by-id 名字帶 MAC，和 epd154g／lcd349 一樣不需要 usb_by_id
+        "env": "edgeweave-metalio-1.env",
+        # 2026-11-24 真機：內建 USB-Serial/JTAG 在 esptool --after hard_reset 之後會停在 ROM 下載模式（boot:0x3）；
+        # 只有 watchdog_reset 會正常開機。別的板子沒有這個欄位，維持 hard_reset。
+        "reset_after": "watchdog_reset",
+    },
 }
+DEFAULT_RESET_AFTER = "hard_reset"
+
+
+def reset_after(info):
+    """燒完／備份完要回到 app 時，esptool 最後一步用的 --after 值：板子表有 reset_after 就用它，否則 hard_reset。"""
+    return info.get("reset_after", DEFAULT_RESET_AFTER)
+
+
+def reboot_title(info, what):
+    """最後一步（重開機）的標題：照實說這塊板子用哪種 reset，不再一律宣稱 hard reset 已驗證。"""
+    mode = reset_after(info)
+    if mode == DEFAULT_RESET_AFTER:
+        return "%s（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）" % what
+    return "%s（免按鍵；這塊板子真機驗證過 hard_reset 會停在 ROM 下載模式，所以改用 %s 才會正常開機）" % (what, mode)
+
+
+def same_port(a, b):
+    """兩條路徑是不是同一個序列埠：--port 常給 /dev/serial/by-id/... 符號連結，list_ports() 回的是真實路徑，所以比真實路徑。"""
+    return os.path.realpath(a) == os.path.realpath(b)
 
 
 def board_names():
@@ -175,14 +205,14 @@ def default_env(board_key):
     return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
 
 
-def refresh_sdkconfig(project, out):
+def refresh_sdkconfig(project, out, extra=b""):
     """sdkconfig.defaults 變了就丟掉 build 目錄裡舊的 sdkconfig，讓 idf.py 照新的 defaults 重產。
     舊的 sdkconfig 裡「# X is not set」也算有值，defaults 新加的選項永遠不會生效
     （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。"""
     defaults = Path(project) / "sdkconfig.defaults"
     if not defaults.exists():
         return False
-    want = hashlib.sha256(defaults.read_bytes()).hexdigest()
+    want = hashlib.sha256(defaults.read_bytes() + extra).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
     stamp = Path(out) / "sdkconfig.defaults.sha256"
     cfg = Path(out) / "sdkconfig"
     have = stamp.read_text().strip() if stamp.exists() else None
@@ -196,8 +226,21 @@ def refresh_sdkconfig(project, out):
     return redone
 
 
-def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
-    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
+SDK_OPT = re.compile(r'CONFIG_[A-Z0-9_]+=(?:y|n|-?\d+|0x[0-9a-fA-F]+|"[^"\\\n]*")')
+
+
+def check_sdk_opts(opts):
+    """--sdk-opt 的格式（CONFIG_名字=y／n／數字／"字串"）；其他一律拒絕，不讓任意文字進 sdkconfig。"""
+    for o in opts:
+        if not SDK_OPT.fullmatch(o):
+            raise DeviceError("--sdk-opt 要寫成 CONFIG_名字=y（或 n、數字、\"字串\"），收到：%r" % (o,))
+    return list(opts)
+
+
+def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_opts=()):
+    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。sdk_opts：額外的 sdkconfig 選項（例如 CONFIG_EW_M0_BENCH=y，試驗用的程式），
+    寫進建置目錄的 sdkconfig.overlay 疊在專案的 sdkconfig.defaults 之後；用了它的映像在 build-info.json 標出 sdk_opts。"""
+    sdk_opts = check_sdk_opts(sdk_opts)
     key, info = board_info(board)
     v = load_values(test_values, env_path or (None if test_values else default_env(key)))   # --test-values 不需要 secrets 檔（這塊板子還沒有自己的 secrets 檔）
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
@@ -221,13 +264,22 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
-    refresh_sdkconfig(ROOT / info["project"], out)
+    overlay = out / "sdkconfig.overlay"
+    overlay_text = "".join(o + "\n" for o in sdk_opts)
+    if sdk_opts:
+        overlay.write_text(overlay_text)
+    elif overlay.exists():
+        overlay.unlink()                         # 上一次用過 --sdk-opt，這一次沒有：不要殘留
+    refresh_sdkconfig(ROOT / info["project"], out, overlay_text.encode())
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
-            "-DEW_CONFIG_DIR=%s" % (out / "config"), "build"]
+            "-DEW_CONFIG_DIR=%s" % (out / "config")]
+    # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
+    args.append("-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
+    args.append("build")
     rc = idf_run(args, ROOT / info["project"], log)
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
-           "idf": IDF_VERSION, "fw_version": fw_version}
+           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts}
     m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
     if rc == 0 and m:
         res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
@@ -237,7 +289,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
         app = next(iter(sorted(out.glob("edgeweave_*.bin"))), None)
         res["app_image"] = str(app) if app else None
         meta = {"board": info["board"], "values": res["values"], "fw_version": fw_version, "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
-                "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION,
+                "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION, "sdk_opts": sdk_opts,
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
         (out / "build-info.json").write_text(json.dumps(meta, indent=1))
@@ -328,7 +380,7 @@ def list_ports():
 # 實測（2026-11-16，真機）：這塊板子平常在深睡USB 不會出現；醒來約 15–30 分鐘一次、
 # USB 出現約半分鐘。esptool 的標準 RTS/DTR 自動 reset 在它身上有效：醒著時連上
 # 就直接進 ROM 下載模式不用按 BOOT／RESET。所以以後燒錄／備份一律走這條路，
-# BOOT＋RESET 只留給變磚救援。燒完用 --after hard_reset 重開機（不斷電已驗證）。
+# BOOT＋RESET 只留給變磚救援。燒完用 --after 重開機（預設 hard_reset，不斷電已驗證；metalio 用 watchdog_reset，見 BOARDS reset_after）。
 
 def pick_port(ports, mac_prefix, by_id_hint=None):
     """從 list_ports() 的結果挑板子：by_id 含 MAC 前綴的優先（ESP32-S3 原生 USB 的序號就是 MAC）；
@@ -370,13 +422,14 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
         ports = list_ports()
         present = {p["path"] for p in ports}
         tried.intersection_update(present)        # 消失過的埠（睡著了）下次出現再試
-        cand = None
+        cand = real = None
         if want:
-            if want in present:
+            real = os.path.realpath(want)          # --port 可能是 by-id 符號連結：用真實路徑比對，交給 esptool 的仍是使用者給的路徑
+            if real in present:
                 cand = want
         else:
-            cand = pick_port(ports, mac_prefix, info.get("usb_by_id"))
-        if cand is not None and cand not in tried:
+            cand = real = pick_port(ports, mac_prefix, info.get("usb_by_id"))
+        if cand is not None and real not in tried:
             say("看到序列埠 %s，試著連進下載模式…" % cand)
             mac = read_mac_via_esptool(info, cand, log_path)
             if mac is not None and mac.startswith(mac_prefix.lower()):
@@ -384,7 +437,7 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
                 return cand
             if mac is not None:
                 raise DeviceError("抓到的是別的板子（MAC %s，前綴不是 %s），不敢動：換 --port 指明" % (mac, mac_prefix))
-            tried.add(cand)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
+            tried.add(real)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
         now = time.monotonic()
         if now >= deadline:
             raise DeviceError("等了 %.0f 秒沒看到板子：USB 線接著嗎（充電線不行要有傳輸）？板子在深睡約 15–30 分鐘醒一次" % timeout_s)
@@ -425,8 +478,8 @@ def backup_plan(key, port, out_dir):
         ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
         ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
         ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
-        ("重開機回到 app（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機回到 app"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, a
 
@@ -472,8 +525,8 @@ def flash_plan(key, port, backup):
         ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
          esptool(info, port, "write_flash", "@flash_args")),
         ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
-        ("重開機進新韌體（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機進新韌體"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
 
@@ -493,8 +546,8 @@ def restore_plan(key, port, backup):
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
-        ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
 
@@ -617,7 +670,7 @@ def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
     while True:
         ports = list_ports()
         if port_arg:
-            if any(p["path"] == port_arg for p in ports):
+            if any(same_port(p["path"], port_arg) for p in ports):
                 port = port_arg
         else:
             try:
@@ -667,6 +720,8 @@ def ota_publish(image, version, state_dir, key="epd154g"):
         bi = json.loads(bi_path.read_text())
         if bi.get("values") != "real":
             raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
+        if bi.get("sdk_opts"):
+            raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA" % "、".join(bi["sdk_opts"]))
         version = version or bi.get("fw_version")
         if image is None:
             apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
@@ -946,6 +1001,8 @@ def add_parser(sub):
     q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
     q.add_argument("--env", default=None, help=env_help())
     q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
+    q.add_argument("--sdk-opt", action="append", default=[], metavar="CONFIG_X=y",
+                   help="額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_M0_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts")
     q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
     q.add_argument("board", help="板子（%s）" % board_names())
     q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
@@ -1070,7 +1127,7 @@ def run(a):
                                                              n.get("received"), n.get("total"), n.get("error", "")))
             return rep.finish()
         if a.dev_cmd == "build":
-            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version)
+            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt)
             rep.data.update(r)
             if r["ok"]:
                 rep.say("建置成功（%s，值＝%s）" % (r["board"], r["values"]))

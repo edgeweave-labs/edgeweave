@@ -324,6 +324,152 @@ class E1002Board(Tmp):
         self.assertIn("e1002", buf.getvalue())
 
 
+class SdkOpts(Tmp):
+    """`weave device build --sdk-opt CONFIG_X=y`：試驗用的 sdkconfig 覆蓋（Metalio 的 EW_M0_BENCH）。格式嚴格、開關會讓 sdkconfig 重產、試驗映像不能 OTA 公告。"""
+
+    def test_only_well_formed_config_lines_are_accepted(self):
+        self.assertEqual(device.check_sdk_opts(["CONFIG_EW_M0_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"']),
+                         ["CONFIG_EW_M0_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"'])
+        for bad in ("EW_M0_BENCH=y", "CONFIG_X", "CONFIG_X=yes", "CONFIG_X=y\nCONFIG_Y=y", "CONFIG_x=y", 'CONFIG_S="a\\"', "CONFIG_X=y # c", ""):
+            with self.assertRaises(device.DeviceError, msg=repr(bad)):
+                device.check_sdk_opts([bad])
+
+    def test_toggling_an_option_regenerates_the_sdkconfig(self):
+        proj = self.dir / "proj"
+        out = self.dir / "out"
+        proj.mkdir()
+        out.mkdir()
+        (proj / "sdkconfig.defaults").write_text("CONFIG_A=y\n")
+        self.assertFalse(device.refresh_sdkconfig(proj, out))                  # 第一次：沒有舊的 sdkconfig 可丟
+        (out / "sdkconfig").write_text("# CONFIG_EW_M0_BENCH is not set\n")
+        self.assertFalse(device.refresh_sdkconfig(proj, out))                  # 沒變就不重產
+        self.assertTrue(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_M0_BENCH=y\n"))   # 加了選項：丟掉舊的（舊的「is not set」也算有值）
+        self.assertFalse((out / "sdkconfig").exists())
+        (out / "sdkconfig").write_text("x")
+        self.assertFalse(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_M0_BENCH=y\n"))
+        self.assertTrue(device.refresh_sdkconfig(proj, out))                   # 拿掉選項：也重產
+
+    def test_the_cli_takes_repeatable_sdk_opts_and_the_build_passes_them_on(self):
+        src = (ROOT / "cli" / "device.py").read_text()
+        self.assertIn('"--sdk-opt", action="append"', src)
+        self.assertIn("sdk_opts=a.sdk_opt", src)
+        self.assertIn('"-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else "")', src)   # 專案的 defaults 在前、覆蓋在後；沒有覆蓋時也明寫（CMake 快取）
+
+    def test_an_image_built_with_sdk_opts_cannot_be_published_for_ota(self):
+        bd = device.build_dir("metalio")
+        existing = (bd / "build-info.json").read_text() if (bd / "build-info.json").exists() else None
+        bd.mkdir(parents=True, exist_ok=True)
+        try:
+            (bd / "build-info.json").write_text(json.dumps({"values": "real", "fw_version": "v0.0.1", "sdk_opts": ["CONFIG_EW_M0_BENCH=y"]}))
+            with self.assertRaises(device.DeviceError) as cm:
+                device.ota_publish(None, None, str(self.dir / "state"), "metalio")
+            self.assertIn("--sdk-opt", str(cm.exception))
+        finally:
+            if existing is None:
+                (bd / "build-info.json").unlink()
+            else:
+                (bd / "build-info.json").write_text(existing)
+
+
+class MetalioBoard(Tmp):
+    """Metalio E-Ink 4（SPEC-METALIO、計畫 Task 1）：weave device 認得 metalio；計畫指令用它的身分與 16MB；USB 是內建 USB-Serial/JTAG（by-id 帶 MAC）。"""
+
+    def test_boards_entry_matches_the_measured_chip(self):
+        key, info = device.board_info("metalio")
+        self.assertEqual(key, "metalio")
+        self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("metalio-e-ink4", "firmware/idf/metalio", "esp32s3", 0x1000000, "10:20:ba", "edgeweave-metalio-1.env"))
+        self.assertEqual(device.board_info("metalio-e-ink4")[0], "metalio")                   # 板子 id 也認得
+        self.assertTrue((ROOT / "boards" / (info["board"] + ".toml")).is_file())
+        self.assertNotIn("usb_by_id", info)                                                   # 內建 USB-Serial/JTAG：序號就是 MAC，不需要名字提示
+        self.assertEqual(device.default_env("metalio").name, "edgeweave-metalio-1.env")      # 不和別的板子共用 secrets 檔
+
+    def test_the_plan_names_16mb_the_project_and_the_mac_prefix_and_runs_nothing(self):
+        steps, extra, problems = device.flash_plan("metalio", "/dev/ttyACM0", self.dir / "none.bin")
+        self.assertTrue(problems)                                                              # 沒有備份：--execute 會被拒絕
+        text = "\n".join(d for d, _ in steps)
+        self.assertIn("0x1000000", text)                                                       # flash 容量檢查是 16MB
+        self.assertIn("10:20:ba", steps[0][0])
+        for cmd in ("backup", "flash", "restore"):
+            extra = ["--backup", str(self.dir / "n.bin")] if cmd != "backup" else ["--out", str(self.dir)]
+            with mock.patch.object(device, "idf_run", side_effect=AssertionError("不該執行任何指令")) as m, \
+                    mock.patch("subprocess.run", side_effect=AssertionError("不該跑子行程")), \
+                    mock.patch("builtins.print") as pr:
+                cli_main.main(["device", cmd, "metalio", "--port", "/dev/ttyACM0", *extra])
+            m.assert_not_called()
+            out = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
+            self.assertIn("計畫（沒有執行；加 --execute 才會做）", out)
+            self.assertIn("0x1000000", out) if cmd != "restore" else None
+
+    def test_the_usb_jtag_by_id_carries_the_mac_so_the_board_is_picked_without_a_hint(self):
+        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00"}]
+        self.assertEqual(device.pick_port(ports, device.BOARDS["metalio"]["mac_prefix"]), "/dev/ttyACM0")
+
+    def test_metalio_reboots_with_watchdog_reset_because_hard_reset_leaves_it_in_rom_download(self):
+        """2026-11-24 真機：hard_reset 會停在 ROM 下載模式（boot:0x3），只有 watchdog_reset 正常開機。其他板子維持 hard_reset。"""
+        self.assertEqual(device.BOARDS["metalio"]["reset_after"], "watchdog_reset")
+        for k, v in device.BOARDS.items():
+            if k != "metalio":
+                self.assertNotIn("reset_after", v)                                             # 別的板子不動
+        backup = self.dir / "m.bin"
+        for k in device.BOARDS:
+            want = "watchdog_reset" if k == "metalio" else "hard_reset"
+            plans = [device.backup_plan(k, "/dev/ttyACM0", self.dir)[0],
+                     device.flash_plan(k, "/dev/ttyACM0", backup)[0],
+                     device.restore_plan(k, "/dev/ttyACM0", backup)[0]]
+            for steps in plans:
+                title, last = steps[-1]
+                self.assertEqual(last[last.index("--after") + 1], want, k)
+                for _, c in steps[:-1]:
+                    if c:
+                        self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 中間步驟仍不斷電
+                if k == "metalio":
+                    self.assertNotIn("已在真機驗證 hard reset 會正常開機", title)              # 標題不能再說謊
+                    self.assertIn("watchdog_reset", title)
+
+
+class PortSymlink(unittest.TestCase):
+    """--port 常給 /dev/serial/by-id/... 的符號連結，list_ports() 回的是真實路徑（/dev/ttyACM0）：要比對真實路徑。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.real = os.path.join(self.tmp, "ttyACM0")
+        Path(self.real).write_text("")
+        self.link = os.path.join(self.tmp, "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00")
+        os.symlink(self.real, self.link)
+        self.ports = [{"path": self.real, "by_id": "x"}]
+
+    def test_wait_accepts_a_by_id_symlink_and_keeps_the_users_path_for_esptool(self):
+        said = []
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:01"):
+            got = device.wait_and_enter_download({"chip": "esp32s3"}, self.link, "10:20:ba", 0, "/tmp/x.log",
+                                                 said.append, poll_s=0)
+        self.assertEqual(got, self.link)                                                       # 沒有等到逾時就找到了
+
+    def test_wait_does_not_hammer_a_symlinked_port_that_fails_to_connect(self):
+        calls = {"n": 0}
+
+        def fake_mac(*a):
+            calls["n"] += 1
+            return None
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "read_mac_via_esptool", side_effect=fake_mac):
+            with self.assertRaises(device.DeviceError):
+                device.wait_and_enter_download({"chip": "esp32s3"}, self.link, "10:20:ba", 0.3, "/tmp/x.log",
+                                               lambda m: None, poll_s=0.01)
+        self.assertEqual(calls["n"], 1)                                                        # 試過沒連上就等下次醒來，不是每輪重試
+
+    def test_wake_accepts_a_by_id_symlink(self):
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "send_wake") as sw, \
+                mock.patch.object(device, "_wake_verify", new=mock.Mock(return_value=None)), \
+                mock.patch("asyncio.run", return_value={"ok": True}):
+            device.wake("metalio", self.link, 0, 1, None, lambda m: None)
+        sw.assert_called_once_with(self.link)
+
+
 if __name__ == "__main__":
     unittest.main()
 
