@@ -30,6 +30,12 @@ void system_keymap(ew_keymap *out);
 // 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
 void system_hub_changed(int connected);
 
+// 系統設定「待機時間」（分鐘：1、3、10）：電源迴圈每一輪問一次，交給電源政策。系統層還沒起來時回預設值（3）。
+unsigned system_standby_min(void);
+
+// 關機畫面上方的裝置名稱（節點的顯示名稱；系統層還沒起來或沒有名稱＝"PDA"）。指標活到系統層結束。
+const char *system_device_title(void);
+
 #ifdef __cplusplus
 }
 #endif

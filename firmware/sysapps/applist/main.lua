@@ -7,6 +7,7 @@ local L = weave.layout
 local ui = sysui.new(weave.need("screen"), weave.need("text"))
 local apps = weave.need("apps")
 local notify = weave.need("notify")
+local settings = weave.need("settings")
 local status = weave.need("status")
 local clock = weave.need("clock")
 local touch = weave.need("touch")
@@ -27,9 +28,11 @@ local function launch(id)
   if not res.ok then weave.log("開不了 " .. tostring(id) .. "：" .. tostring(res.error)) end
 end
 
--- 長按一個 App 看它的設定。App 設定頁由設定（T9）統一畫；在那之前顯示「還沒有設定」。
+-- 長按一個 App 看它的設定：App 設定頁由設定 app 統一畫（sys.settings.open 打開設定 app、直接停在這個 App 的那一頁）。
+-- 沒有設定 app、或這個項目沒有設定頁（例如遠端畫面）時，在標題列旁說一聲。
 local function open_app_settings(app)
-  note = "「" .. app.name .. "」還沒有設定"
+  local r = settings and settings:open(app.id)
+  if not (r and r.ok) then note = "「" .. app.name .. "」沒有設定頁" end
 end
 
 local function draw_once()

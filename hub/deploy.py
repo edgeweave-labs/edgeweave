@@ -27,7 +27,7 @@ from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources
-from hub import ids, simcheck
+from hub import ids, settingsdecl, simcheck
 from hub.apphost import RT_PATH, AppError, AppHost, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
@@ -549,18 +549,8 @@ class Deployer:
         return "overdue" if now - info["hint_at"] <= 2 * secs else "lost"
 
     def _validate_settings(self, spec, values):
-        base, bad = spec["settings"], []
-        for k, v in (values or {}).items():
-            if k not in base:
-                bad.append("這一版沒有設定「%s」（有：%s）" % (k, "、".join(sorted(base)) or "沒有可調的設定"))
-                continue
-            d = base[k]
-            ok = (isinstance(d, bool) and isinstance(v, bool)) or \
-                 (isinstance(d, (int, float)) and not isinstance(d, bool) and isinstance(v, (int, float)) and not isinstance(v, bool)) or \
-                 (isinstance(d, str) and isinstance(v, str))
-            if not ok:
-                bad.append("設定「%s」的型別不對（預設值 %r）" % (k, d))
-        return bad
+        """weave deploy set 與上線檢查用的設定值驗證：有宣告的照宣告（hub/settingsdecl.py，裝置端同一份規則），舊寫法只比型別。"""
+        return settingsdecl.check_values(spec, values)
 
     async def _check_core(self, app, version, nodes, rec, settings=None, recheck=False, sim=True, why_sim_skipped=None):
         """上線前檢查的完整結果。ok＝照這個條件現在上線會成功（有人佔用或要確認權限也算不成功，deploy 再依 replace／confirm 放行）。"""

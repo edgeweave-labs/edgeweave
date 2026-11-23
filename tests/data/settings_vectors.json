@@ -1,0 +1,22 @@
+{
+  "note": "設定值驗證的向量：Python（hub/settingsdecl.py）與裝置端 C（firmware/ew_system/prov_settings.c）逐筆比對，結果要一樣。value 的型別照 JSON。",
+  "cases": [
+    {"name": "choice 選項內", "decl": {"kind": "choice", "options": ["到期日", "加入順序"], "default": "到期日"}, "value": "加入順序", "ok": true},
+    {"name": "choice 選項外", "decl": {"kind": "choice", "options": ["到期日", "加入順序"], "default": "到期日"}, "value": "亂寫", "ok": false},
+    {"name": "choice 給數字", "decl": {"kind": "choice", "options": ["1", "2"], "default": "1"}, "value": 1, "ok": false},
+    {"name": "toggle 真", "decl": {"kind": "toggle", "default": false}, "value": true, "ok": true},
+    {"name": "toggle 給數字", "decl": {"kind": "toggle", "default": false}, "value": 1, "ok": false},
+    {"name": "number 下限", "decl": {"kind": "number", "min": 5, "max": 60, "step": 5, "default": 30}, "value": 5, "ok": true},
+    {"name": "number 上限", "decl": {"kind": "number", "min": 5, "max": 60, "step": 5, "default": 30}, "value": 60, "ok": true},
+    {"name": "number 超過上限", "decl": {"kind": "number", "min": 5, "max": 60, "step": 5, "default": 30}, "value": 61, "ok": false},
+    {"name": "number 低於下限", "decl": {"kind": "number", "min": 5, "max": 60, "step": 5, "default": 30}, "value": 4, "ok": false},
+    {"name": "number 不在步進上也收（只擋範圍）", "decl": {"kind": "number", "min": 5, "max": 60, "step": 5, "default": 30}, "value": 7, "ok": true},
+    {"name": "number 給 bool", "decl": {"kind": "number", "min": 0, "max": 1, "default": 0}, "value": true, "ok": false},
+    {"name": "number 給文字", "decl": {"kind": "number", "min": 0, "max": 9, "default": 0}, "value": "3", "ok": false},
+    {"name": "number 給小數", "decl": {"kind": "number", "min": 0, "max": 9, "default": 0}, "value": 2.5, "ok": false},
+    {"name": "text 短", "decl": {"kind": "text", "max_len": 8, "default": ""}, "value": "你好", "ok": true},
+    {"name": "text 剛好上限（中文一字算一字）", "decl": {"kind": "text", "max_len": 4, "default": ""}, "value": "一二三四", "ok": true},
+    {"name": "text 超過上限", "decl": {"kind": "text", "max_len": 4, "default": ""}, "value": "一二三四五", "ok": false},
+    {"name": "text 給數字", "decl": {"kind": "text", "default": ""}, "value": 3, "ok": false}
+  ]
+}

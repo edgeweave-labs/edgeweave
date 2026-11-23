@@ -1,0 +1,20 @@
+id = "t_settings_user"
+name = "一般設定測試"
+mark = "測"
+order = 531
+system = false                         # 一般 app：只能改自己的設定
+summary = "測試用：一般 app 不能改別人的設定、不能改系統設定"
+
+[settings.mode]
+kind = "choice"
+label = "模式"
+options = ["快", "慢"]
+default = "快"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.settings]
+kind  = "sys.settings"
+count = "one"

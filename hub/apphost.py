@@ -14,6 +14,7 @@ import contract
 from contract import cbor
 from hub import ids
 from hub.hub import Endpoint
+from hub import settingsdecl
 from link import message as M
 from scene.binding import lib as scene_lib
 
@@ -62,13 +63,19 @@ def load_app(app_dir):
     version = raw.get("version")                 # optional: the app's own version for people ("1.3"); not the commit
     if version is not None and (not isinstance(version, str) or not version.strip() or len(version) > 24):
         raise AppError("app.toml 的 version 要是 1–24 字的文字（例如 \"1.3\"）")
-    settings = dict(raw.get("settings", {}))
+    raw_settings = raw.get("settings", {})
+    if not isinstance(raw_settings, dict):
+        raise AppError("app.toml 的 settings 要是一張表")
+    try:
+        settings, decls = settingsdecl.split_settings(raw_settings)   # 宣告式（[settings.<鍵>] 有 kind）與舊的 key = value 寫法混著寫
+    except ValueError as e:
+        raise AppError(str(e)) from None
     if "interval_minutes" in raw:
         iv = raw["interval_minutes"]
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings,
+    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
             "widget": load_widget(raw.get("widget"))}
 

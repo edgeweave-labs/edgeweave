@@ -1,0 +1,12 @@
+local weave = require "weave"
+local set = weave.need("settings")
+local r = set:app_set("t_settings_user", "mode", "慢")
+weave.log("own -> " .. tostring(r.ok) .. " " .. tostring(r.error))
+r = set:app_set("t_settings", "sort", "加入順序")
+weave.log("other -> " .. tostring(r.ok) .. " " .. tostring(r.error))
+r = set:set("vol", "調音量")
+weave.log("system -> " .. tostring(r.ok) .. " " .. tostring(r.error))
+r = set:app("t_settings")
+weave.log("read other -> " .. tostring(r.ok) .. " " .. tostring(r.error))
+r = set:app("t_settings_user")
+weave.log("read own -> " .. tostring(r.ok) .. " items=" .. tostring(r.items and #r.items))

@@ -281,6 +281,9 @@ const char *ew_shutdown_key_label(const ew_keymap *km, int key)
     if (km == NULL || key < 0 || key >= EW_PKEY_COUNT) {
         return "";
     }
+    if (key == EW_PKEY_SIDE && km->side_notify) {
+        return "通知";                           /* 系統設定「側上鍵」選了打開通知 */
+    }
     return role_label(key_role(km, key));
 }
 

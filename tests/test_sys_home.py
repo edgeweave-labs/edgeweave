@@ -218,7 +218,7 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual(crop(image(h), (0, 90, 480, 680)), p1)
             self.assertEqual(h.info()["fg_id"], "applist")
 
-    def test_applist_tap_opens_app_and_long_press_says_no_settings_yet(self):
+    def test_applist_tap_opens_app_and_long_press_opens_the_app_settings_page(self):
         with self.host() as h:
             h.cmd("start")
             h.key("right")
@@ -226,10 +226,8 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "notify")
             h.key("left")
             h.key("right")
-            before = image(h)
             long_press(h, *tile_xy(1))
-            self.assertEqual(h.info()["fg_id"], "applist")
-            self.assertNotEqual(crop(image(h), (0, 40, 480, 50)), crop(before, (0, 40, 480, 50)))   # 標題列旁的說明換成「還沒有設定」
+            self.assertEqual(h.info()["fg_id"], "settings")   # 長按一個 App：設定 app 直接停在它的設定頁（T9 的 sys.settings.open）
 
     def test_home_pages_with_keys_when_widgets_overflow(self):
         with self.host() as h:
@@ -512,7 +510,7 @@ class Contract(unittest.TestCase):
                            capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(r.returncode, 0, r.stderr)
         line = [x for x in t.read_text().splitlines() if x.startswith('    {"about"')][0]
-        self.assertTrue(line.rstrip().endswith("1, 1},"), line)   # small、pass
+        self.assertIn("1, 1, NULL, 0},", line)   # small、pass；沒有宣告式設定
 
     def test_rescue_image_does_not_carry_the_system_apps(self):
         text = (ROOT / "firmware" / "idf" / "metalio" / "main" / "CMakeLists.txt").read_text(encoding="utf-8")

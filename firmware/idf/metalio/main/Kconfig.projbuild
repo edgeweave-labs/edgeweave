@@ -26,14 +26,6 @@ menu "EdgeWeave Metalio E-Ink 4"
             rt selftest ok instr_per_s=... heap_peak=... loop_stopped=1 bomb_stopped=1 internal_free=...
             A failure is only logged; it never stops the boot. instr_per_s is the number used to calibrate the default per-turn instruction limit.
 
-    config METALIO_STANDBY_MIN
-        int "Idle minutes before standby"
-        default 3
-        range 1 120
-        help
-            Minutes without any touch or key press before the node goes into standby (SPEC-METALIO 4.2: default 3). On battery, standby
-            then enters light sleep; with USB power it only changes state. A user setting replaces this fixed value in a later task.
-
     config METALIO_LIGHT_SLEEP
         bool "Enter light sleep in standby (on battery)"
         default y
@@ -56,13 +48,6 @@ menu "EdgeWeave Metalio E-Ink 4"
         range 1 1440
         help
             SPEC-METALIO 4.2: after the idle-to-standby time, another M minutes (default 30) before deep sleep. A user setting replaces this fixed value later.
-
-    config METALIO_DEVICE_TITLE
-        string "Device name shown at the top of the power-off screen"
-        default "PDA"
-        help
-            The name printed in the black tag at the top of the power-off screen. A system setting (T9) replaces this fixed value later; the platform
-            itself never hard-codes anybody's title. Keep it short (it must fit in the 480 px width at 28 px; otherwise "PDA" is shown).
 
     config EW_SYS_TESTAPPS
         bool "Include the system layer test apps (tests/sysapps; never part of a release image)"
