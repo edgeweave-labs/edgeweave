@@ -94,6 +94,23 @@ class AppLifecycle(unittest.TestCase):
             line = [x for x in h.logs if "labels" in x][0]
             self.assertTrue(line.endswith("labels NEXT,PREV,SIDE,VOL+,VOL-"), line)
 
+    def test_where_conditions_match_like_the_hub(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_where")
+            self.assertTrue(h.log_has("where screen=true huge=nil home=nil"), h.logs)
+
+    def test_chinese_scene_reaches_the_panel(self):
+        """app 的 Lua 字串（bytes）到節點核心要轉回 text、遮罩的 bits 要留著 bytes：一張含中文遮罩的畫面畫得出來。"""
+        with SysHost() as h:
+            h.cmd("start")
+            before = h.info()
+            h.cmd("launch t_hello")
+            after = h.info()
+            self.assertEqual(after["presents"], before["presents"] + 1)
+            self.assertNotEqual(after["fb_sha"], before["fb_sha"])
+            self.assertTrue(h.log_has("hello ready"))
+
     def test_tick_timers_run(self):
         with SysHost() as h:
             h.cmd("start")
