@@ -58,25 +58,23 @@ bin/weave device build metalio --sdk-opt CONFIG_EW_M0_BENCH=y
 
 要用別的字型檔：`EW_M0_FONT_C=/路徑/m0_font.c bin/weave device build …`。映像用了 `--sdk-opt` 之後，`build-info.json` 會標出 `sdk_opts`，`weave device ota publish` 會拒絕公告它（試驗映像不能當正式版推給真機）。
 
-## 結果（待主控者上機填）
+## 結果（2026-11-24 真機，owner 的 Metalio E-Ink 4，v0.1.0 board 層＋M0 映像）
 
 | 項目 | 第一頁（整頁） | 第二頁（局部） |
 | --- | --- | --- |
-| layout（µs） | | |
-| render（µs） | | |
-| rotate（ms） | | |
-| send（ms） | | |
-| busy（ms） | | |
-| 內部 RAM 剩餘（前／後／歷史最低） | | |
-| PSRAM 剩餘（前／後／歷史最低） | | |
+| 字數／行數／元素 | 600 字、28 行、600 個（避頭點 2 處、缺字 0、截斷 0） | 同左 |
+| layout（µs） | 3,526 | 3,531 |
+| render（µs） | 54,166 | 54,270 |
+| rotate（ms） | 34 | 34 |
+| send（ms） | 78 | 39 |
+| busy（ms） | 1,020（整頁） | 561（局部） |
+| 內部 RAM 剩餘（前／後／歷史最低） | 247,387／247,387／247,255 bytes | — |
+| PSRAM 剩餘（前／後／歷史最低） | 7,836,084／7,770,544／7,770,544 bytes | — |
 
-## 結論（待主控者填）
+字型子集 3,000 字、20 px、1 bpp，點陣 178,100 bytes（放 flash）。原始 log：主控者本機 `/var/tmp/metalio-m0.log`（不進 repo）。
 
-判斷規則（計畫 Task 3 Step 4）：
+## 結論（2026-11-24）
 
-- **排版＋渲染 < 300 ms 且內部 RAM 剩餘 > 60 KB → 不用 LVGL**。M2 照現有渲染器補「點選判定、局部刷新區域、長文排版」。
-- 否則另開一輪評估 LVGL。
+**不用 LVGL。** 排版＋渲染約 58 ms（門檻 300 ms，約 1/5）；內部 RAM 剩 241 KB（門檻 60 KB），這一頁幾乎不吃內部 RAM，只用了 64 KB PSRAM。翻一頁的時間由面板決定（整頁 BUSY 1.02 s、局部 0.56 s），軟體佔不到一成，換 LVGL 也快不了。
 
-結論填在這裡，並寫回 `SPEC-METALIO.md` §11-2。
-
-（待填）
+M2 照現有場景渲染器補：點選判定、局部刷新區域、長文排版（斷行／避頭點這次試驗的寫法可沿用）。render 54 ms 是 600 個 mask 元素逐一 validate＋畫的成本，之後真要壓可以做「整段文字一個元素」，目前不需要。
