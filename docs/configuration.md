@@ -33,5 +33,15 @@ The platform's code contains no other location of the workspace: the default abo
   has no identity of its own, and `app new` says so before it creates anything when git has none.
 - Vibe commits to the app's repository after every round. It may write inside that app's folder only (never `.git/`).
 - What goes live is a commit of the app's repository (rollback and version history are per app). `tests/` is not shipped with a version.
-- `bin/weave app test <app>` runs the app's `tests/` (unittest) with the import path set: the platform, the app's folder and the Python
-  path of every loaded plugin; `EDGEWEAVE_ROOT` points to the platform.
+- `bin/weave app test <app>` runs the app's `tests/` (unittest, working directory = the app's repository). The tests are loaded as the package
+  `app_tests` (a mirror of `tests/`), so `tests.…` is always the platform's own test support (`from tests.support import build`) and
+  relative imports (`from .support import X`) reach the app's own files. The platform sets the environment:
+
+  | variable | value |
+  | --- | --- |
+  | `PYTHONPATH` | the platform repository, the mirror, and the `python_path` of every loaded plugin (a plugin can ship a test harness) |
+  | `EDGEWEAVE_ROOT` | the platform repository |
+  | `EDGEWEAVE_APP_DIR` | the app's folder (its repository's root) |
+  | `EDGEWEAVE_PLUGINS`, `EDGEWEAVE_WORKSPACE` | the plugins and the workspace in effect (the platform's own `tests` package otherwise resets them) |
+
+  Arguments after the app name go to unittest: `weave app test photo-frame -k web -v`. The exit code is the suite's.

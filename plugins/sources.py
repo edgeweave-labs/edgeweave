@@ -73,14 +73,10 @@ def examples_source():
     return AppSource(EXAMPLE, EXAMPLES_DIR, ROOT)
 
 
-def app_sources(include_missing=False):
-    """Every app folder, in precedence order: workspace, examples (the first one with a name wins). Folders that do not exist
-    are left out."""
-    out = []
-    for src in (AppSource(WORKSPACE, plugins.workspace_dir()), examples_source()):
-        if include_missing or src.dir.is_dir():
-            out.append(src)
-    return out
+def app_sources():
+    """Every app folder, in precedence order: workspace, examples (the first one with a name wins). The workspace is listed
+    even when its folder does not exist yet (the first `weave app new` creates it; a running Hub then sees the new apps)."""
+    return [AppSource(WORKSPACE, plugins.workspace_dir()), examples_source()]
 
 
 def find_app(name):
