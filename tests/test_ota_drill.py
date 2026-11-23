@@ -385,8 +385,10 @@ class RescueBuild(Tmp):
         self.assertIn("CONFIG_EW_RESCUE_IMAGE", cmake)
         # 救援映像的分支不列系統層、字型、runtime：之後加進主映像的元件一律放在 NOT 分支
         rescue = region(cmake, "if(CONFIG_EW_RESCUE_IMAGE)", "else()")
-        for heavy in ("ew_runtime", "ew_font", "ew_system", "m0_bench", "fonts"):
+        for heavy in ("ew_runtime", "ew_font", "ew_system", "m0_bench", "fonts", "rt_selftest"):
             self.assertNotIn(heavy, rescue)
+        self.assertIn("rt_selftest.c", cmake[cmake.index("else()"):])             # 自我測試在主映像那一支
+        self.assertRegex((MAIN / "rt_selftest.h").read_text(), r"#if CONFIG_EW_RT_SELFTEST && !CONFIG_EW_RESCUE_IMAGE")
         self.assertIn("rescue_main.c", rescue)
         kc = (MAIN / "Kconfig.projbuild").read_text()
         for sym in ("EW_RESCUE_IMAGE", "EW_DRILL_PANIC_AT_BOOT"):
