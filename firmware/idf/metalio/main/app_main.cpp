@@ -46,6 +46,11 @@ extern "C" {
 #include "weave_contract.h" /* WEAVE_ELEM_*（測試圖用場景渲染器畫） */
 }
 #include "board_metalio.h" /* 由 firmware/tools/gen_board.py 從 boards/metalio-e-ink4.toml 產生 */
+#if CONFIG_EW_M0_BENCH
+extern "C" {
+#include "m0_bench.h" /* 排版試驗（SPEC-METALIO §11-2）：只在 Kconfig EW_M0_BENCH 打開時編進來 */
+}
+#endif
 
 static const char *TAG = "edgeweave";
 
@@ -391,6 +396,23 @@ void draw_testcard() {
 }
 #endif
 
+#if CONFIG_EW_M0_BENCH
+// M0 排版試驗把場景畫進 g_fb 之後，用這個函式交給面板並取回分項時間（板子層量的）。
+int m0_present(void *, int partial, m0_present_stats *out) {
+  board::Present p;
+  p.partial = partial != 0;
+  p.w = g_board.scene.width;
+  p.h = g_board.scene.height;
+  const int rc = board::display_present(g_fb, g_board.scene.width, g_board.scene.height, g_board.scene.palette, g_board.scene.palette_count, &p);
+  const board::PresentStats &s = board::display_last_stats();
+  out->rotate_ms = s.rotate_ms;
+  out->send_ms = s.send_ms;
+  out->busy_ms = s.busy_ms;
+  out->ok = rc == 0;
+  return rc;
+}
+#endif
+
 }  // namespace
 
 extern "C" void app_main(void) {
@@ -417,6 +439,12 @@ extern "C" void app_main(void) {
   }
 #if CONFIG_METALIO_BOOT_TESTCARD
   draw_testcard();
+#endif
+#if CONFIG_EW_M0_BENCH
+  {
+    m0_bench_env env = {g_fb, &g_board.scene, nullptr, m0_present};
+    m0_bench_run(&env);
+  }
 #endif
 
   node_config cfg;

@@ -11,6 +11,13 @@ struct Present {
   unsigned partial_n = 0;  // 這次之後的連續局部次數
 };
 
+// 最近一次 display_present 的分項時間（毫秒）：旋轉（含打包）、送出（SPI、載 LUT、命令；不含最後等 BUSY）、等 BUSY（面板真正在刷新）。M0 排版試驗用。
+struct PresentStats {
+  uint32_t rotate_ms = 0, send_ms = 0, busy_ms = 0;
+  bool partial = false;
+};
+const PresentStats &display_last_stats();
+
 // 建 SPI、配 DMA 緩衝、重置並初始化面板（原廠 metalio_epd.cc 的順序）。失敗回 false（記 log）；之後 display_present 會再嘗試重新初始化，不會當機。
 bool display_init();
 bool display_present_ready();   // 目前面板是不是可用（初始化成功過且最近一次刷新沒失敗）

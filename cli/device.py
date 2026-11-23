@@ -181,14 +181,14 @@ def default_env(board_key):
     return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
 
 
-def refresh_sdkconfig(project, out):
+def refresh_sdkconfig(project, out, extra=b""):
     """sdkconfig.defaults 變了就丟掉 build 目錄裡舊的 sdkconfig，讓 idf.py 照新的 defaults 重產。
     舊的 sdkconfig 裡「# X is not set」也算有值，defaults 新加的選項永遠不會生效
     （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。"""
     defaults = Path(project) / "sdkconfig.defaults"
     if not defaults.exists():
         return False
-    want = hashlib.sha256(defaults.read_bytes()).hexdigest()
+    want = hashlib.sha256(defaults.read_bytes() + extra).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
     stamp = Path(out) / "sdkconfig.defaults.sha256"
     cfg = Path(out) / "sdkconfig"
     have = stamp.read_text().strip() if stamp.exists() else None
@@ -202,8 +202,21 @@ def refresh_sdkconfig(project, out):
     return redone
 
 
-def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
-    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。"""
+SDK_OPT = re.compile(r'CONFIG_[A-Z0-9_]+=(?:y|n|-?\d+|0x[0-9a-fA-F]+|"[^"\\\n]*")')
+
+
+def check_sdk_opts(opts):
+    """--sdk-opt 的格式（CONFIG_名字=y／n／數字／"字串"）；其他一律拒絕，不讓任意文字進 sdkconfig。"""
+    for o in opts:
+        if not SDK_OPT.fullmatch(o):
+            raise DeviceError("--sdk-opt 要寫成 CONFIG_名字=y（或 n、數字、\"字串\"），收到：%r" % (o,))
+    return list(opts)
+
+
+def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_opts=()):
+    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。sdk_opts：額外的 sdkconfig 選項（例如 CONFIG_EW_M0_BENCH=y，試驗用的程式），
+    寫進建置目錄的 sdkconfig.overlay 疊在專案的 sdkconfig.defaults 之後；用了它的映像在 build-info.json 標出 sdk_opts。"""
+    sdk_opts = check_sdk_opts(sdk_opts)
     key, info = board_info(board)
     v = load_values(test_values, env_path or (None if test_values else default_env(key)))   # --test-values 不需要 secrets 檔（這塊板子還沒有自己的 secrets 檔）
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
@@ -227,13 +240,22 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
-    refresh_sdkconfig(ROOT / info["project"], out)
+    overlay = out / "sdkconfig.overlay"
+    overlay_text = "".join(o + "\n" for o in sdk_opts)
+    if sdk_opts:
+        overlay.write_text(overlay_text)
+    elif overlay.exists():
+        overlay.unlink()                         # 上一次用過 --sdk-opt，這一次沒有：不要殘留
+    refresh_sdkconfig(ROOT / info["project"], out, overlay_text.encode())
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
-            "-DEW_CONFIG_DIR=%s" % (out / "config"), "build"]
+            "-DEW_CONFIG_DIR=%s" % (out / "config")]
+    # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
+    args.append("-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
+    args.append("build")
     rc = idf_run(args, ROOT / info["project"], log)
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
-           "idf": IDF_VERSION, "fw_version": fw_version}
+           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts}
     m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
     if rc == 0 and m:
         res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
@@ -243,7 +265,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None):
         app = next(iter(sorted(out.glob("edgeweave_*.bin"))), None)
         res["app_image"] = str(app) if app else None
         meta = {"board": info["board"], "values": res["values"], "fw_version": fw_version, "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
-                "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION,
+                "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION, "sdk_opts": sdk_opts,
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
         (out / "build-info.json").write_text(json.dumps(meta, indent=1))
@@ -673,6 +695,8 @@ def ota_publish(image, version, state_dir, key="epd154g"):
         bi = json.loads(bi_path.read_text())
         if bi.get("values") != "real":
             raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
+        if bi.get("sdk_opts"):
+            raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA" % "、".join(bi["sdk_opts"]))
         version = version or bi.get("fw_version")
         if image is None:
             apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
@@ -952,6 +976,8 @@ def add_parser(sub):
     q.add_argument("--test-values", action="store_true", help="用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）")
     q.add_argument("--env", default=None, help=env_help())
     q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
+    q.add_argument("--sdk-opt", action="append", default=[], metavar="CONFIG_X=y",
+                   help="額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_M0_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts")
     q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
     q.add_argument("board", help="板子（%s）" % board_names())
     q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
@@ -1076,7 +1102,7 @@ def run(a):
                                                              n.get("received"), n.get("total"), n.get("error", "")))
             return rep.finish()
         if a.dev_cmd == "build":
-            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version)
+            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt)
             rep.data.update(r)
             if r["ok"]:
                 rep.say("建置成功（%s，值＝%s）" % (r["board"], r["values"]))

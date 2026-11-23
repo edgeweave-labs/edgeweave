@@ -17,6 +17,7 @@ bool g_panel_known = false;  // 面板上有一個完整畫過的畫面（局刷
 bool g_last_failed = false;
 uint8_t g_map[16];
 bool g_map_ready = false;
+PresentStats g_stats;
 
 bool start_panel() {
   const esp_err_t e = ssd1677_start(g_epd);
@@ -51,6 +52,8 @@ bool display_init() {
   return start_panel();
 }
 
+const PresentStats &display_last_stats() { return g_stats; }
+
 bool display_present_ready() { return g_epd != nullptr && g_started && !g_last_failed; }
 
 int display_present(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p) {
@@ -79,6 +82,11 @@ int display_present(const uint8_t *fb, int w, int h, const char *const *palette,
   const int64_t t1 = esp_timer_get_time();
   const esp_err_t e = mode == ML_EPD_PARTIAL ? ssd1677_present_partial(g_epd) : ssd1677_present_full(g_epd);
   const int64_t t2 = esp_timer_get_time();
+  g_stats.rotate_ms = static_cast<uint32_t>((t1 - t0) / 1000);
+  g_stats.busy_ms = ssd1677_last_busy_ms(g_epd);
+  const uint32_t present_ms = static_cast<uint32_t>((t2 - t1) / 1000);
+  g_stats.send_ms = present_ms > g_stats.busy_ms ? present_ms - g_stats.busy_ms : 0;
+  g_stats.partial = mode == ML_EPD_PARTIAL;
   if (p != nullptr) {
     ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d n=%u busy_ms=%u rotate_ms=%u total_ms=%u%s", mode == ML_EPD_PARTIAL ? "partial" : "full", p->x, p->y,
              p->w, p->h, p->partial_n, static_cast<unsigned>(ssd1677_last_busy_ms(g_epd)), static_cast<unsigned>((t1 - t0) / 1000),

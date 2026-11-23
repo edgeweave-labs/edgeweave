@@ -17,4 +17,13 @@ menu "EdgeWeave Metalio E-Ink 4"
             Fast-charge current written to the CX25601N. The factory firmware stores 500 or 1000 in NVS (charge/ichg_ma) and defaults to 1000;
             we use the same default. Use 500 or 1000 only (the factory firmware refuses other values).
 
+    config EW_M0_BENCH
+        bool "M0 layout benchmark (experiment; off by default)"
+        default n
+        help
+            Experiment for SPEC-METALIO 11-2 (use LVGL or not): after the panel and touch are up, lay out a fixed 600-character Chinese page,
+            render it as one mask element per character through the scene renderer, rotate and send it to the panel (one full and one partial refresh),
+            and log the timings and the internal RAM / PSRAM left (tag "m0"). It needs the bitmap font C file made by tools/m0_font_subset.py
+            (default /var/tmp/m0_font.c, or EW_M0_FONT_C). Never part of a release image; see docs/metalio-m0-bench.md.
+
 endmenu
