@@ -172,12 +172,136 @@ void ml_epd_lut_regs_of(const uint8_t lut[ML_EPD_LUT_BYTES], ml_epd_lut_regs *ou
     out->source[2] = lut[108];
 }
 
-int ml_epd_plan(int want_partial, int panel_known, int last_failed)
+uint8_t ml_epd_ctrl2(int mode, int opt_path)
 {
-    if (!want_partial || !panel_known || last_failed) {
-        return ML_EPD_FULL;
+    switch (mode) {
+    case ML_RM_FULL:
+    case ML_RM_STANDBY:
+        return opt_path ? ML_EPD_CTRL2_FULL_OPT : ML_EPD_CTRL2_FULL;
+    case ML_RM_PARTIAL:
+        return opt_path ? ML_EPD_CTRL2_PARTIAL_OPT : ML_EPD_CTRL2_PARTIAL;
+    case ML_RM_FULL_FAST:
+        return ML_EPD_CTRL2_FULL_FAST;
+    case ML_RM_GRAY:
+        return ML_EPD_CTRL2_GRAY;
+    default:
+        return 0;
     }
-    return ML_EPD_PARTIAL;
+}
+
+int ml_epd_lut_of_mode(int mode)
+{
+    switch (mode) {
+    case ML_RM_GRAY:
+        return ML_LUT_GRAY;
+    case ML_RM_PARTIAL:
+        return ML_LUT_PARTIAL;
+    default:
+        return ML_LUT_FAST;
+    }
+}
+
+int ml_epd_lut_after(int mode)
+{
+    return mode == ML_RM_FULL_FAST ? ML_LUT_NONE : ml_epd_lut_of_mode(mode);
+}
+
+int ml_epd_post_full(int mode, int opt_path)
+{
+    return !opt_path && mode != ML_RM_PARTIAL;
+}
+
+int ml_epd_analog_left_on(uint8_t ctrl2) { return (ctrl2 & 0x03u) == 0u; }
+
+int ml_epd_is_gray(int mode) { return mode == ML_RM_GRAY; }
+
+int ml_epd_pick_mode(int want_partial, int want_fast, int want_standby, int panel_known, int last_failed)
+{
+    const int trusted = panel_known && !last_failed;
+
+    if (want_partial && trusted) {
+        return ML_RM_PARTIAL;
+    }
+    if (want_standby) {
+        return ML_RM_STANDBY;
+    }
+    if (want_fast && trusted) {
+        return ML_RM_FULL_FAST;
+    }
+    return ML_RM_FULL;
+}
+
+/* ---- 局部視窗 */
+
+int ml_region_from_scene(int sx, int sy, int sw, int sh, ml_rect *out)
+{
+    int x1, y1, px0, px1;
+
+    if (sw <= 0 || sh <= 0) {
+        return -1;
+    }
+    x1 = sx + sw;
+    y1 = sy + sh;
+    if (sx < 0) {
+        sx = 0;
+    }
+    if (sy < 0) {
+        sy = 0;
+    }
+    if (x1 > ML_LOGIC_W) {
+        x1 = ML_LOGIC_W;
+    }
+    if (y1 > ML_LOGIC_H) {
+        y1 = ML_LOGIC_H;
+    }
+    if (sx >= x1 || sy >= y1) {
+        return -1;
+    }
+    px0 = sy & ~7;                                  /* 面板 x＝場景 y，往下對齊 8 */
+    px1 = (y1 + 7) & ~7;                            /* 往上對齊 8（800 是 8 的倍數，不會超出） */
+    out->x = px0;
+    out->w = px1 - px0;
+    out->y = ML_PANEL_H - x1;                       /* 面板 y＝479－場景 x：場景 x 範圍 [sx, x1) 轉成 [480-x1, 480-sx) */
+    out->h = x1 - sx;
+    return 0;
+}
+
+unsigned ml_region_bytes(const ml_rect *r) { return (unsigned)(r->w / 8) * (unsigned)r->h; }
+
+int ml_region_is_whole(const ml_rect *r) { return r->x == 0 && r->y == 0 && r->w == ML_PANEL_W && r->h == ML_PANEL_H; }
+
+void ml_idx_to_panel_region(const uint8_t *idx, const uint8_t map[16], const ml_rect *r, uint8_t *frame)
+{
+    const int lx0 = ML_PANEL_H - r->y - r->h;       /* 這一塊對應的場景 x 範圍 [lx0, lx0+h) */
+    int ly, lx;
+
+    for (ly = r->x; ly < r->x + r->w; ly++) {       /* 場景列優先讀（連續），面板位元組寫在內部 RAM 的緩衝裡，和 ml_idx_to_panel 同一個迴圈方向 */
+        const uint8_t *row = idx + (size_t)ly * ML_LOGIC_W;
+
+        for (lx = lx0; lx < lx0 + r->h; lx++) {
+            const uint8_t v = row[lx];
+            const int white = v < 16u ? (map[v] != 0u) : 0;
+            const int py = ML_PANEL_H - 1 - lx;
+            uint8_t *b = &frame[py * (ML_PANEL_W / 8) + (ly >> 3)];
+            const uint8_t mask = (uint8_t)(0x80u >> (ly & 7));
+
+            if (white) {
+                *b |= mask;
+            } else {
+                *b = (uint8_t)(*b & ~mask);
+            }
+        }
+    }
+}
+
+void ml_region_gather(const uint8_t *frame, const ml_rect *r, uint8_t *out)
+{
+    const int bytes = r->w / 8;
+    int i;
+
+    for (i = 0; i < r->h; i++) {
+        memcpy(out + (size_t)i * (size_t)bytes, frame + (size_t)(r->y + i) * (ML_PANEL_W / 8) + (size_t)(r->x / 8), (size_t)bytes);
+    }
 }
 
 /* ---- 按鍵 */

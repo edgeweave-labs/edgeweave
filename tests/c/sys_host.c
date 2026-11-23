@@ -67,11 +67,40 @@ static int p_present_ex(void *c, const uint8_t *fb, int w, int h, const node_pre
     (void)c; (void)fb; (void)w; (void)h;
     ++presents;
     if (info->partial) { ++partial_presents; } else { ++full_presents; }
-    printf("{\"event\":\"present\",\"partial\":%d,\"n\":%d}\n", info->partial, presents);
+    printf("{\"event\":\"present\",\"partial\":%d,\"n\":%d,\"rect\":[%d,%d,%d,%d],\"fast\":%d}\n", info->partial, presents,
+           info->rect.x, info->rect.y, info->rect.w, info->rect.h, info->fast);
     return 0;
 }
-static int p_get(void *c, const char *k, void *b, size_t cap) { (void)c; (void)k; (void)b; (void)cap; return -1; }
-static int p_put(void *c, const char *k, const void *b, size_t n) { (void)c; (void)k; (void)b; (void)n; return 0; }
+/* 小量持久資料放記憶體（真機是 NVS＋fbstore）：node_core 要靠存檔裡的舊畫面（"fb"）比出改變的外框，局部刷新才有得測 */
+static struct { char key[16]; uint8_t data[200000]; int len; } MEM[4];
+static int p_get(void *c, const char *k, void *b, size_t cap)
+{
+    int i;
+    (void)c;
+    for (i = 0; i < 4; ++i) {
+        if (MEM[i].len > 0 && strcmp(MEM[i].key, k) == 0) {
+            if ((size_t)MEM[i].len > cap) { return -1; }
+            memcpy(b, MEM[i].data, (size_t)MEM[i].len);
+            return MEM[i].len;
+        }
+    }
+    return -1;
+}
+static int p_put(void *c, const char *k, const void *b, size_t n)
+{
+    int i, slot = -1;
+    (void)c;
+    if (n > sizeof(MEM[0].data) || strlen(k) >= sizeof(MEM[0].key)) { return -1; }
+    for (i = 0; i < 4; ++i) {
+        if (MEM[i].len > 0 && strcmp(MEM[i].key, k) == 0) { slot = i; break; }
+        if (MEM[i].len == 0 && slot < 0) { slot = i; }
+    }
+    if (slot < 0) { return -1; }
+    strcpy(MEM[slot].key, k);
+    memcpy(MEM[slot].data, b, n);
+    MEM[slot].len = (int)n;
+    return 0;
+}
 static int p_sensor(void *c, int which, double *v)
 {
     (void)c;

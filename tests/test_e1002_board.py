@@ -681,7 +681,7 @@ class BoardDeclaration(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT))
         from firmware.tools import gen_board
-        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*1,\n\s*1\n\};", "生成的板子描述最後兩欄是 partial_max、partial_clean")
+        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*1,\n\s*1,\n\s*0,\n\s*0,\n\s*0,\n\s*0\n\};", "生成的板子描述最後六欄是 partial_max、partial_clean，加上沒宣告所以是 0 的 partial_area_pct、partial_budget_pct、full_after_s、clean_fast")
 
     def test_partial_clean_is_a_generic_board_option_not_an_e1002_special_case(self):
         """沒宣告 partial_clean 的板子產生 0；node_core 與模擬節點只認這個欄位，不認板子名字。"""

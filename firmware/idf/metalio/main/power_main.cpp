@@ -90,6 +90,7 @@ void draw_power_off(const char *battery_line) {
     board::Present p;
     p.w = W;
     p.h = H;   // partial＝false：整頁（關機畫面要一次洗乾淨，原廠 EpdShutdownFullFb）
+    p.standby = true;   // 原廠 FullRefreshBothSame(…, SSD1677_EPAPER_REFRESH_STANDBY)：和一般整頁同一個命令
     const int rc = board::display_present(fb, W, H, g_board->scene.palette, g_board->scene.palette_count, &p);
     ESP_LOGI(kTag, "power-off screen %s", rc == 0 ? "shown" : "FAILED");
     board::display_release();

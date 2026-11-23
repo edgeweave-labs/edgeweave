@@ -1,0 +1,15 @@
+id = "t_region"
+name = "區域"
+mark = "區"
+order = 510
+summary = "測試用：畫兩個方塊，按下一頁鍵只翻轉其中一個（局部刷新的外框要剛好是那一小塊）。"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.next]
+kind  = "input.button"
+count = "one"
+[needs.next.where]
+label = "NEXT"

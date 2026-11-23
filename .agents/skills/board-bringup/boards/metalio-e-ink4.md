@@ -31,6 +31,7 @@
 - 已知：3.97 吋 GDEM0397T81、SSD1677、原生橫向 800×480；EdgeWeave 以直向 480×800 登記場景，板子層旋轉。BUSY 高＝忙。
 - 已知：全刷用 fast LUT（0xC7）、局刷用局刷 LUT（0xCF）且每次都整頁寫進 RAM（原廠不開視窗）。
 - 待實機：開機測試圖四個角各一個 L 形標記＋中間「EdgeWeave」，用來確認方向與不鏡像；局部刷新殘影、`partial_max`（初值 4）是否合適、`busy_ms` 的實際值。
+- 顯示優化（T11）：原廠五種刷新模式已移植、局部只送改變的視窗、板子 toml 有 `partial_area_pct／partial_budget_pct／full_after_s／clean_fast`；上機量測用 `--sdk-opt CONFIG_EW_EPD_BENCH=y`，讀法與拍鬼影圖的步驟在 `docs/metalio-epd-bench.md`。
 
 ## 按鍵與觸控
 
