@@ -186,6 +186,11 @@ void ml_key_init(ml_key *k) { memset(k, 0, sizeof(*k)); }
 
 int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3])
 {
+    return ml_key_step_ex(k, pressed, now_ms, ML_KEY_LONG_MS, out);
+}
+
+int ml_key_step_ex(ml_key *k, int pressed, uint32_t now_ms, uint32_t long_ms, uint8_t out[3])
+{
     int n = 0;
     const uint8_t p = pressed ? 1u : 0u;
 
@@ -205,11 +210,119 @@ int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3])
             }
         }
     }
-    if (k->stable && !k->long_sent && (uint32_t)(now_ms - k->down_ms) >= ML_KEY_LONG_MS) {
+    if (k->stable && !k->long_sent && (uint32_t)(now_ms - k->down_ms) >= long_ms) {
         k->long_sent = 1;
         out[n++] = ML_KEY_EV_LONG;
     }
     return n;
+}
+
+/* ---- 電源鍵 */
+
+void ml_pwrkey_init(ml_pwrkey *p, int held_at_boot)
+{
+    memset(p, 0, sizeof(*p));
+    p->suppress = held_at_boot ? 1u : 0u;
+}
+
+void ml_pwrkey_wake(ml_pwrkey *p, int held_now)
+{
+    p->swallow = held_now ? 1u : 0u;
+}
+
+int ml_pwrkey_step(ml_pwrkey *p, int pressed, uint32_t now_ms, uint8_t out[3])
+{
+    uint8_t raw[3];
+    const int n = ml_key_step_ex(&p->k, pressed, now_ms, ML_PWR_LONG_MS, raw);
+    int i, m = 0, saw_up = 0;
+
+    for (i = 0; i < n; ++i) {
+        if (raw[i] == ML_KEY_EV_UP) {
+            saw_up = 1;
+        }
+    }
+    if (p->suppress) {
+        if (saw_up) {
+            p->suppress = 0;     /* 放開了：從下一次按壓開始認；這一批（含放開帶來的 click）全吞掉 */
+        }
+        return 0;
+    }
+    for (i = 0; i < n; ++i) {
+        if (p->swallow && raw[i] == ML_KEY_EV_CLICK) {
+            continue;
+        }
+        out[m++] = raw[i];
+    }
+    if (p->swallow && (saw_up || (!pressed && !p->k.stable))) {
+        p->swallow = 0;          /* 叫醒的那次按壓結束（或還沒過去彈跳就放開了）：之後的 click 照常 */
+    }
+    return m;
+}
+
+/* ---- PCF8563 */
+
+static int bcd_ok(uint8_t v) { return (v & 0x0Fu) <= 9u && (v >> 4) <= 9u; }
+static int bcd2(uint8_t v) { return (int)(v >> 4) * 10 + (int)(v & 0x0Fu); }
+static uint8_t to_bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
+
+int ml_pcf8563_decode(const uint8_t raw[7], ml_datetime *out)
+{
+    const uint8_t b[7] = {(uint8_t)(raw[0] & 0x7Fu), (uint8_t)(raw[1] & 0x7Fu), (uint8_t)(raw[2] & 0x3Fu), (uint8_t)(raw[3] & 0x3Fu),
+                          (uint8_t)(raw[4] & 0x07u), (uint8_t)(raw[5] & 0x1Fu), raw[6]};
+    unsigned i;
+
+    for (i = 0; i < 7; ++i) {
+        if (!bcd_ok(b[i])) {
+            return -1;
+        }
+    }
+    out->sec = bcd2(b[0]);
+    out->min = bcd2(b[1]);
+    out->hour = bcd2(b[2]);
+    out->day = bcd2(b[3]);
+    out->wday = b[4];
+    out->mon = bcd2(b[5]);
+    out->year = 2000 + bcd2(b[6]);
+    if (out->sec > 59 || out->min > 59 || out->hour > 23 || out->day < 1 || out->day > 31 || out->mon < 1 || out->mon > 12 || out->wday > 6) {
+        return -1;
+    }
+    return (raw[0] & 0x80u) ? 1 : 0;
+}
+
+int ml_pcf8563_encode(const ml_datetime *in, uint8_t raw[7])
+{
+    if (in->year < 2000 || in->year > 2099 || in->mon < 1 || in->mon > 12 || in->day < 1 || in->day > 31 || in->hour < 0 || in->hour > 23 ||
+        in->min < 0 || in->min > 59 || in->sec < 0 || in->sec > 59) {
+        return -1;
+    }
+    raw[0] = to_bcd(in->sec);
+    raw[1] = to_bcd(in->min);
+    raw[2] = to_bcd(in->hour);
+    raw[3] = to_bcd(in->day);
+    raw[4] = to_bcd(((in->wday % 7) + 7) % 7);
+    raw[5] = to_bcd(in->mon);
+    raw[6] = to_bcd(in->year - 2000);
+    return 0;
+}
+
+/* ---- I2C 逾時重試、light sleep 喚醒來源 */
+
+int ml_i2c_should_retry(int is_timeout, unsigned attempts_done)
+{
+    return is_timeout && attempts_done <= ML_I2C_RETRY_MAX;
+}
+
+int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck)
+{
+    const uint32_t keys = ML_WAKE_POWER | ML_WAKE_SIDE;
+    *enable = 0;
+    *stuck = 0;
+    if (want & low_now & keys) {
+        return 1;
+    }
+    *stuck = want & low_now & (ML_WAKE_TOUCH | ML_WAKE_EXP);
+    *enable = want & ~low_now;
+    return 0;
 }
 
 /* ---- 觸控事件流 */

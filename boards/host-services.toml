@@ -30,3 +30,7 @@ kind = "ha.entity"       # read-only (get / subscribe, permission read). sim/ha.
 [[capability]]
 id   = "hactl"
 kind = "ha.control"      # call (permission control): only entities on the [call] allow list of ha.toml; separate from ha.entity so a dashboard can still read when control is blocked
+
+[[capability]]
+id   = "clock"
+kind = "sys.clock"       # the host machine's time (UTC epoch, local time fields, time zone offset); same call shape as a device's clock

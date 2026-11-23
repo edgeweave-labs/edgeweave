@@ -17,7 +17,10 @@
 
 ## 上電與 USB
 
-- 已知：側邊電源鍵**長按**開機（短按待機、長按 3 秒硬關機由電源 IC 處理，GPIO3 是 strapping 腳，系統保留，只讀不驅動）。
+- 已知：側邊電源鍵**長按**開機（GPIO3 是 strapping 腳，系統保留，只讀不驅動）。
+- 電源鍵（第二波 T4 起）：短按＝進待機（待機中短按＝叫醒）；**按住 3 秒由我們的韌體處理關機**（畫 POWER OFF → PWR_KEY_PULSE 100／100 ms，照原廠 power_hw.cc；USB 供電切不掉時 10 秒後改進深睡等電源鍵）。「電源 IC 3 秒硬關機」的說法和原廠程式不一致，真機確認前不要當事實（SOURCE.md「還沒在真機驗過」19）。開機當下按著的那一次忽略到放開為止。
+- 待機與 light sleep（T4）：閒置 3 分鐘進待機；**電池時**再進 light sleep（電源鍵、觸控、音量鍵、側鍵叫醒，計時器每 10 分鐘醒一次；醒來不是重開機），**插 USB 不進 light sleep**。log 關鍵字：`standby enter`、`light sleep enter`、`light sleep exit … by=`。
+- 時鐘（T4）：PCF8563（0x51）開機設系統時間，連網後 SNTP（`time.google.com`、`pool.ntp.org`）對時並寫回 RTC；時區固定 UTC+8；`sys.clock.now` 回 `rtc`／`sntp`／`none`。
 - 已知：**關機狀態插 USB 會 `error -71` 列舉失敗**，開機後要重插線才認得到。
 - **USB_MUX_SEL（TCA9555 P0.0）開機必須拉高**：FSUSB42UMX 高＝燒錄／除錯（內建 USB-Serial/JTAG）、低＝USB 鏡頭。沒拉高下次就燒不了錄。韌體在板子 init 的第一個 TCA9555 寫入就設高（有原始碼守衛測試）。
 - 已知：啟用 SD 當 USB 隨身碟（MSC）時，燒錄口消失（互斥，GPIO19／20 共用）。我們的韌體不做 MSC。

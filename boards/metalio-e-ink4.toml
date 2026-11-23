@@ -160,3 +160,7 @@ kind = "sys.firmware"
 [[capability]]
 id   = "log"
 kind = "sys.log"
+
+[[capability]]
+id   = "clock"
+kind = "sys.clock"        # PCF8563（0x51）＋SNTP；開機用 RTC，斷網也有時間（firmware/idf/metalio/main/clock_main.cpp）

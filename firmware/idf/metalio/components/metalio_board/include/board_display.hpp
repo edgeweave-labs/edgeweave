@@ -22,6 +22,13 @@ const PresentStats &display_last_stats();
 bool display_init();
 bool display_present_ready();   // 目前面板是不是可用（初始化成功過且最近一次刷新沒失敗）
 
+// 面板的互斥鎖（遞迴）：display_present 自己會拿；系統要在 light sleep 前確定沒有刷新進行中、或要畫關機畫面時，用 display_acquire 拿住整段（等最多 timeout_ms）。
+// 拿到才回 true，之後一定要 display_release。
+bool display_acquire(uint32_t timeout_ms);
+void display_release();
+// 關機畫面刷完之後呼叫：之後所有 display_present 一律回 -1、不碰面板（原廠 ShowPoweredOffScreen 的 freeze_updates，免得 Hub 推的新畫面蓋掉關機畫面）。不可逆（要重開機）。
+void display_freeze();
+
 // framebuffer（每像素 1 byte＝palette 索引，直向 480×800）→ 面板。會阻塞到刷新完成（整頁約 2 秒、局部約 0.5 秒，真機待量）。
 // palette 是節點宣告的色名（只認 white／black，不認得的色名拒絕，不默默顯示成黑）。回 0 成功、-1 失敗（面板沒回應、BUSY 逾時…；下一次一定整頁並重新初始化）。
 int display_present(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p);

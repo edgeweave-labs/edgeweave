@@ -4,8 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test
-
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test
 gen:
 	$(PY) contract/gen.py
 
@@ -103,6 +102,15 @@ build/fw/node-local-test: tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) 
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
 	  tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
+# sys.clock.now 經 node_core 本機入口的 C 測試驅動：用 Metalio 的板子描述（有宣告 sys.clock；容量用它自己的 node_limits.h）（tests/test_metalio_power.py）
+build/gen/board_metalio.h: boards/metalio-e-ink4.toml firmware/tools/gen_board.py build/gen/contract_defs.py
+	$(PY) firmware/tools/gen_board.py metalio-e-ink4 $@
+
+build/fw/node-clock-test: tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_metalio.h firmware/node_core/node_core.h firmware/idf/metalio/node_limits.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
+	  tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
 E1002_BOARD = seeed-reterminal-e1002
 E1002_DIR = firmware/idf/e1002/components/e1002_board
 
@@ -133,6 +141,11 @@ METALIO_DIR = firmware/idf/metalio/components/metalio_board
 build/libmetalio_logic.so: $(METALIO_DIR)/metalio_logic.c $(METALIO_DIR)/metalio_logic.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -I$(METALIO_DIR) $< -o $@
+
+# 系統層的電源政策（firmware/ew_system/power_policy.c，可攜純函式）：編成 .so 給 tests/test_metalio_power.py；裝置上由 main/power_main.cpp 接硬體
+build/libew_power.so: firmware/ew_system/power_policy.c firmware/ew_system/power_policy.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
 
 # ---- ESP-IDF 韌體（要 ESP-IDF 工具鏈，慢，不在 make test 裡）：用假值建置，只證明編得過。真的值用 bin/weave device build epd154g。
 firmware: all
