@@ -1,0 +1,271 @@
+// Metalio E-Ink 4 板子層的純函式。沒有 ESP-IDF、不讀硬體、不配置 heap。出處見 metalio_logic.h 與 SOURCE.md。
+#include "metalio_logic.h"
+
+#include <string.h>
+
+/* ---- 旋轉 */
+
+void ml_rot_portrait_to_panel(const uint8_t *src, uint8_t *dst)
+{
+    int lx, ly;
+
+    memset(dst, 0xFF, ML_PANEL_BYTES);                                  /* 原廠 BlitA2i1ToPanelFb：先整面刷白 */
+    for (ly = 0; ly < ML_LOGIC_H; ly++) {
+        for (lx = 0; lx < ML_LOGIC_W; lx++) {
+            const int white = (src[ly * ML_LOGIC_STRIDE + (lx >> 3)] & (0x80u >> (lx & 7))) != 0;
+            const int px = ly;                                          /* 面板 x＝邏輯 y */
+            const int py = ML_PANEL_H - 1 - lx;                         /* 面板 y＝479－邏輯 x */
+            uint8_t *b = &dst[py * (ML_PANEL_W / 8) + (px >> 3)];
+            const uint8_t mask = (uint8_t)(0x80u >> (px & 7));
+            if (white) {
+                *b |= mask;
+            } else {
+                *b = (uint8_t)(*b & ~mask);
+            }
+        }
+    }
+}
+
+void ml_idx_to_panel(const uint8_t *idx, const uint8_t map[16], uint8_t *dst)
+{
+    int lx, ly;
+
+    memset(dst, 0xFF, ML_PANEL_BYTES);
+    for (ly = 0; ly < ML_LOGIC_H; ly++) {
+        const uint8_t *row = idx + (size_t)ly * ML_LOGIC_W;
+        for (lx = 0; lx < ML_LOGIC_W; lx++) {
+            const uint8_t v = row[lx];
+            const int white = v < 16u ? (map[v] != 0u) : 0;             /* 超出 palette 範圍的值當黑（node_core 驗證過，不會發生） */
+            const int px = ly;
+            const int py = ML_PANEL_H - 1 - lx;
+            uint8_t *b = &dst[py * (ML_PANEL_W / 8) + (px >> 3)];
+            const uint8_t mask = (uint8_t)(0x80u >> (px & 7));
+            if (white) {
+                *b |= mask;
+            } else {
+                *b = (uint8_t)(*b & ~mask);
+            }
+        }
+    }
+}
+
+unsigned ml_build_map(const char *const *palette, unsigned count, uint8_t map[16])
+{
+    unsigned i, bad = 0;
+
+    memset(map, 0, 16);
+    for (i = 0; i < count; i++) {
+        if (i >= 16u) {
+            bad++;
+        } else if (palette[i] != NULL && strcmp(palette[i], "white") == 0) {
+            map[i] = 1;
+        } else if (palette[i] != NULL && strcmp(palette[i], "black") == 0) {
+            map[i] = 0;
+        } else {
+            map[i] = 0;
+            bad++;
+        }
+    }
+    return bad;
+}
+
+/* ---- 觸控分類 */
+
+int ml_touch_classify(int x, int y, int *out_x, int *out_y)
+{
+    int d_home, d_next, d_prev;
+
+    if (x < 0 || x >= ML_LOGIC_W || y < 0 || y > ML_TOUCH_Y_MAX) {
+        return ML_TOUCH_NONE;
+    }
+    if (y < ML_LOGIC_H) {
+        if (out_x != NULL) {
+            *out_x = x;
+        }
+        if (out_y != NULL) {
+            *out_y = y;
+        }
+        return ML_TOUCH_SCREEN;
+    }
+    d_home = x > ML_VK_HOME_X ? x - ML_VK_HOME_X : ML_VK_HOME_X - x;
+    d_next = x > ML_VK_NEXT_X ? x - ML_VK_NEXT_X : ML_VK_NEXT_X - x;
+    d_prev = x > ML_VK_PREV_X ? x - ML_VK_PREV_X : ML_VK_PREV_X - x;
+    if (d_home <= d_next && d_home <= d_prev) {
+        return ML_KEY_HOME;
+    }
+    return d_next <= d_prev ? ML_KEY_NEXT : ML_KEY_PREV;
+}
+
+int ml_key_index_of(int cls)
+{
+    switch (cls) {
+    case ML_KEY_HOME:
+        return ML_KEYIDX_HOME;
+    case ML_KEY_PREV:
+        return ML_KEYIDX_PREV;
+    case ML_KEY_NEXT:
+        return ML_KEYIDX_NEXT;
+    default:
+        return -1;
+    }
+}
+
+/* ---- 電量 */
+
+int ml_bq27220_soc(uint16_t mv)
+{
+    if (mv >= ML_BATT_FULL_MV) {
+        return 100;
+    }
+    if (mv <= ML_BATT_EMPTY_MV) {
+        return 0;
+    }
+    return (int)(((uint32_t)(mv - ML_BATT_EMPTY_MV) * 100u + (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV) / 2u) / (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV));
+}
+
+/* ---- SSD1677 */
+
+static const ml_epd_step kInit[] = {
+    {ML_EPD_CMD_SWRST, 0, {0}, 10},
+    {ML_EPD_CMD_TEMP_SENSOR, 1, {0x80}, 0},
+    {ML_EPD_CMD_PING_PONG, 10, {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00}, 0},
+    {ML_EPD_CMD_BOOSTER, 5, {0xAE, 0xC7, 0xC3, 0xC0, 0x80}, 0},
+    {ML_EPD_CMD_DRIVER_OUTPUT, 3, {(uint8_t)((ML_PANEL_H - 1) & 0xFF), (uint8_t)((ML_PANEL_H - 1) >> 8), 0x02}, 0},
+    {ML_EPD_CMD_BORDER, 1, {ML_EPD_BORDER_FULL}, 0},
+};
+
+int ml_epd_init_step(unsigned i, ml_epd_step *out)
+{
+    if (i >= sizeof(kInit) / sizeof(kInit[0])) {
+        return -1;
+    }
+    *out = kInit[i];
+    return 0;
+}
+
+void ml_epd_ram_area(unsigned x, unsigned y, unsigned w, unsigned h, uint8_t ramx[4], uint8_t ramy[4], uint8_t xc[2], uint8_t yc[2])
+{
+    const unsigned yrev = ML_PANEL_H - y - h;
+    const unsigned xe = x + w - 1u;
+    const unsigned ys = yrev + h - 1u;
+
+    ramx[0] = (uint8_t)(x & 0xFF);
+    ramx[1] = (uint8_t)(x >> 8);
+    ramx[2] = (uint8_t)(xe & 0xFF);
+    ramx[3] = (uint8_t)(xe >> 8);
+    ramy[0] = (uint8_t)(ys & 0xFF);
+    ramy[1] = (uint8_t)(ys >> 8);
+    ramy[2] = (uint8_t)(yrev & 0xFF);
+    ramy[3] = (uint8_t)(yrev >> 8);
+    xc[0] = (uint8_t)(x & 0xFF);
+    xc[1] = (uint8_t)(x >> 8);
+    yc[0] = (uint8_t)(ys & 0xFF);
+    yc[1] = (uint8_t)(ys >> 8);
+}
+
+void ml_epd_lut_regs_of(const uint8_t lut[ML_EPD_LUT_BYTES], ml_epd_lut_regs *out)
+{
+    out->vcom = lut[109];
+    out->gate = lut[105];
+    out->source[0] = lut[106];
+    out->source[1] = lut[107];
+    out->source[2] = lut[108];
+}
+
+int ml_epd_plan(int want_partial, int panel_known, int last_failed)
+{
+    if (!want_partial || !panel_known || last_failed) {
+        return ML_EPD_FULL;
+    }
+    return ML_EPD_PARTIAL;
+}
+
+/* ---- 按鍵 */
+
+void ml_key_init(ml_key *k) { memset(k, 0, sizeof(*k)); }
+
+int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3])
+{
+    int n = 0;
+    const uint8_t p = pressed ? 1u : 0u;
+
+    if (p != k->cand) {
+        k->cand = p;
+        k->cand_ms = now_ms;
+    } else if (k->cand != k->stable && (uint32_t)(now_ms - k->cand_ms) >= ML_KEY_DEBOUNCE_MS) {
+        k->stable = k->cand;
+        if (k->stable) {
+            k->down_ms = now_ms;
+            k->long_sent = 0;
+            out[n++] = ML_KEY_EV_DOWN;
+        } else {
+            out[n++] = ML_KEY_EV_UP;
+            if (!k->long_sent) {
+                out[n++] = ML_KEY_EV_CLICK;
+            }
+        }
+    }
+    if (k->stable && !k->long_sent && (uint32_t)(now_ms - k->down_ms) >= ML_KEY_LONG_MS) {
+        k->long_sent = 1;
+        out[n++] = ML_KEY_EV_LONG;
+    }
+    return n;
+}
+
+/* ---- 觸控事件流 */
+
+void ml_ts_init(ml_ts *s) { memset(s, 0, sizeof(*s)); }
+
+static int d2(int ax, int ay, int bx, int by) { return (ax - bx) * (ax - bx) + (ay - by) * (ay - by); }
+
+static int ts_out(ml_ts_event *o, int kind, int x, int y)
+{
+    o->kind = kind;
+    o->x = x;
+    o->y = y;
+    return 1;
+}
+
+int ml_ts_step(ml_ts *s, int contact, int x, int y, uint32_t now_ms, ml_ts_event *out)
+{
+    if (s->tap_pending) {
+        s->tap_pending = 0;
+        return ts_out(out, ML_TS_TAP, s->tap_x, s->tap_y);
+    }
+    if (contact) {
+        s->x = x;
+        s->y = y;
+        if (!s->active) {
+            s->active = 1;
+            s->down_x = s->sent_x = x;
+            s->down_y = s->sent_y = y;
+            s->down_ms = s->sent_ms = s->last_contact_ms = now_ms;
+            s->max_d2 = 0;
+            return ts_out(out, ML_TS_DOWN, x, y);
+        }
+        {
+            const int dd = d2(x, y, s->down_x, s->down_y);
+            s->last_contact_ms = now_ms;
+            if (dd > s->max_d2) {
+                s->max_d2 = dd;
+            }
+            if ((uint32_t)(now_ms - s->sent_ms) >= ML_TS_MOVE_MIN_MS && d2(x, y, s->sent_x, s->sent_y) >= ML_TS_MOVE_MIN_PX * ML_TS_MOVE_MIN_PX) {
+                s->sent_x = x;
+                s->sent_y = y;
+                s->sent_ms = now_ms;
+                return ts_out(out, ML_TS_MOVE, x, y);
+            }
+        }
+        return 0;
+    }
+    if (s->active && (uint32_t)(now_ms - s->last_contact_ms) >= ML_TS_RELEASE_MS) {
+        s->active = 0;
+        if (s->max_d2 < ML_TS_TAP_MAX_PX * ML_TS_TAP_MAX_PX && (uint32_t)(s->last_contact_ms - s->down_ms) < ML_TS_TAP_MAX_MS) {
+            s->tap_pending = 1;
+            s->tap_x = s->down_x;
+            s->tap_y = s->down_y;
+        }
+        return ts_out(out, ML_TS_UP, s->x, s->y);
+    }
+    return 0;
+}
