@@ -45,6 +45,27 @@ function U:rect(x, y, w, h, o)
   self.els[#self.els + 1] = { kind = "rect", x = x, y = y, w = w, h = h, color = o.color or "black", filled = o.filled, radius = o.radius }
 end
 
+-- 狀態列左邊的時間（sys.clock）：「14:05」；沒有時鐘能力或還沒有可信的時間（source 是 none）就是空字串
+function U.clock_text(clock)
+  if not clock then return "" end
+  local c = clock:now()
+  if not c.ok or c.source == "none" then return "" end
+  return string.format("%d:%02d", c.h, c.mi)
+end
+
+-- 同一時間只畫一張：畫的過程要等 raster.text 與其他能力回覆（讓出），這時另一個回呼（鍵、觸控、計時）進來也想畫，
+-- 就會把元素混在同一份清單裡。忙的時候只記一筆「畫完再畫一次」。
+function U:redraw(fn)
+  if self.busy then self.again = true return end
+  self.busy = true
+  repeat
+    self.again = false
+    local ok, err = pcall(fn)
+    if not ok then self.busy = false error(err, 0) end
+  until not self.again
+  self.busy = false
+end
+
 -- 頂端狀態列（高 36，下面一條粗線）：左邊 left、右邊 right
 function U:status_bar(left, right)
   if left and left ~= "" then self:draw_text(16, 8, left, 16) end

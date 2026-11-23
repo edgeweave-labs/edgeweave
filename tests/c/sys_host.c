@@ -88,6 +88,14 @@ static void p_log(void *c, const char *line)
     jstr(line);
     printf("}\n");
 }
+static int p_clock(void *c, node_clock *out)
+{
+    (void)c;
+    out->epoch = 1795500300;       /* 2026-11-24 14:05:00 UTC+8 */
+    out->tz_offset_min = 480; out->y = 2026; out->mo = 11; out->d = 24; out->h = 14; out->mi = 5; out->s = 0; out->wday = 2;
+    out->source = "rtc";
+    return 0;
+}
 static int p_factory(void *c) { (void)c; ++factory_calls; return factory_mode == 1 ? 0 : -1; }
 static void p_restart(void *c) { (void)c; ++restarts; printf("{\"event\":\"restart\"}\n"); }
 static void on_publish(void *c, const char *cap, const char *data, const uint8_t *cbor, size_t len) { (void)c; ew_system_on_publish(SYS, cap, data, cbor, len); }
@@ -245,6 +253,7 @@ int main(int argc, char **argv)
     plat.on_publish = on_publish; plat.scene_gate = on_gate; plat.scene_stash = on_stash;
     if (factory_mode != -1) { plat.ota_boot_factory = p_factory; }
     plat.restart = p_restart;
+    plat.clock_now = p_clock;
     FB = (uint8_t *)calloc(1, fb_bytes);
     if (FB == NULL || node_init(&N, &cfg, &plat, FB, fb_bytes) != 0) {
         fprintf(stderr, "init failed\n");

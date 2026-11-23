@@ -5,6 +5,7 @@ local sysui = require "sysui"
 local ui = sysui.new(weave.need("screen"), weave.need("text"))
 local status = weave.need("status")
 local fw = weave.need("fw")
+local clock = weave.need("clock")
 
 local SLOT = { factory = "救援映像", ota_0 = "一般（A）", ota_1 = "一般（B）" }
 local RESET = {
@@ -42,9 +43,9 @@ local function rows()
   return out
 end
 
-local function draw()
+local function draw_once()
   local s = status:get()
-  ui:status_bar("", (s.ok and s.hub) and "主機已連上" or "主機離線")
+  ui:status_bar(sysui.clock_text(clock), (s.ok and s.hub) and "主機已連上" or "主機離線")
   ui:draw_text(20, 54, "關於本機", 28)
   local y = 112
   ui:rect(20, y - 6, ui.W - 40, 2, { filled = true })
@@ -57,5 +58,6 @@ local function draw()
   ui:flush()
 end
 
+local function draw() ui:redraw(draw_once) end
 draw()
 weave.every(30, draw)       -- 數字會變（電量、連線、開了多久）：每 30 秒重畫；內容沒變時節點不會刷新面板

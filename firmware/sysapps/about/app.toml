@@ -21,3 +21,8 @@ count = "one"
 kind     = "sys.firmware"
 count    = "one"
 optional = true
+
+[needs.clock]
+kind     = "sys.clock"
+count    = "one"
+optional = true

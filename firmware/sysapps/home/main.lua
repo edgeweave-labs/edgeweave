@@ -5,6 +5,7 @@ local sysui = require "sysui"
 local ui = sysui.new(weave.need("screen"), weave.need("text"))
 local apps_cap = weave.need("apps")
 local status = weave.need("status")
+local clock = weave.need("clock")
 local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
 
@@ -29,9 +30,9 @@ local function net_text()
   return conn
 end
 
-local function draw()
+local function draw_once()
   tiles = {}
-  ui:status_bar("", net_text())
+  ui:status_bar(sysui.clock_text(clock), net_text())
   local y0 = TOP
   local nh = ui:notice(weave.settings.notice)
   ui:draw_text(20, 46 + nh, "全部 App", 28)
@@ -56,6 +57,8 @@ local function draw()
   ui:flush()
 end
 
+local function draw() ui:redraw(draw_once) end
+
 local function turn(delta)
   local p = math.max(1, math.min(pages(), page + delta))
   if p ~= page then page = p draw() end
@@ -64,6 +67,7 @@ end
 local r = apps_cap:list()
 if r.ok then list = r.apps end
 draw()
+weave.every(60, draw)     -- 狀態列的時間：每分鐘重畫（畫面沒變時節點不刷新）
 
 if nextk then nextk:on("event", function(e) if e == "click" then turn(1) end end) end
 if prevk then prevk:on("event", function(e) if e == "click" then turn(-1) end end) end

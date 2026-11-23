@@ -23,6 +23,11 @@ kind     = "sys.status"
 count    = "one"
 optional = true
 
+[needs.clock]
+kind     = "sys.clock"
+count    = "one"
+optional = true
+
 [needs.touch]
 kind     = "input.touch"
 count    = "one"

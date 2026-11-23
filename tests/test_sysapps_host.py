@@ -104,6 +104,7 @@ class SameAppOnTheHub(unittest.TestCase):
                  {"id": "text", "kind": "raster.text", "data": {}, "methods": ["render"], "spec": {}},
                  {"id": "apps", "kind": "sys.apps", "data": {}, "methods": ["list", "launch", "stop"], "spec": {}},
                  {"id": "status", "kind": "sys.status", "data": {}, "methods": ["get"], "spec": {}},
+                 {"id": "clock", "kind": "sys.clock", "data": {}, "methods": ["now"], "spec": {}},
                  {"id": "fw", "kind": "sys.firmware", "data": {"progress": 0x120}, "methods": ["status"], "spec": {}}]
         client = await env.client("fakedev", decls)
 
@@ -121,6 +122,8 @@ class SameAppOnTheHub(unittest.TestCase):
             if req["cap"] == "status":
                 return {"name": "測試機", "version": "v9", "wifi": True, "hub": True, "battery": 80, "boots": 3,
                         "reset": "software", "uptime_s": 3700, "heap_free_kb": 200}
+            if req["cap"] == "clock":
+                return {"epoch": 1795500300, "tz_offset_min": 480, "y": 2026, "mo": 11, "d": 24, "h": 14, "mi": 5, "s": 0, "wday": 2, "source": "rtc"}
             if req["cap"] == "fw":
                 return {"version": "v9", "slot": "ota_0", "pending": False, "image": "x", "rejected": False}
             return {"ok": False, "error": "unexpected"}
