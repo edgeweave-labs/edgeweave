@@ -1,6 +1,6 @@
 # P3：電子紙的節點韌體（第一塊真板）
 
-目標：`apps/ai-quota` **不改一行**，顯示在真的 Waveshare ESP32-S3 ePaper 1.54G 上；兩次更新之間深度睡眠。owner 2026-11-15 定案：這是用 EdgeWeave 全新做的專案，那台刷節點韌體當專用顯示器，不動現有產品（`~/Projects/esp32-s3-epaper-1.54`）的任何檔案。
+目標：一個現成的資料顯示 app（Hub 上已經在跑的那種）**不改一行**，顯示在真的 Waveshare ESP32-S3 ePaper 1.54G 上；兩次更新之間深度睡眠。owner 2026-11-15 定案：這是用 EdgeWeave 全新做的專案，那台刷節點韌體當專用顯示器，不動現有產品（`~/Projects/esp32-s3-epaper-1.54`）的任何檔案。
 
 分兩段。**A 段不需要硬體，現在就做；B 段要 owner 把板子接上 USB 並提供 Wi-Fi，才能做。** A 段做完就停下來回報，不要自己進 B 段。
 
@@ -26,7 +26,7 @@ BorrowLink 的引用方式：把 `deps/borrowlink` submodule 指到本機的 `~/
 
 要做的事：
 - 契約 `node.sleep` 加「醒了」數據點；模擬節點（Python）也要會發，讓 app 在模擬與真機是同一條路。
-- `apps/ai-quota` 改成：螢幕有 `node.sleep` 而且會深睡時，由「醒了」事件驅動；沒有的螢幕維持原本的計時。這是 app 層的修改，允許做，但「同一份 app 同時支援兩種螢幕」而且**不出現任何板子名稱**。原有的 ai-quota 測試全部維持通過。
+- 那個 app 改成：螢幕有 `node.sleep` 而且會深睡時，由「醒了」事件驅動；沒有的螢幕維持原本的計時。這是 app 層的修改，允許做，但「同一份 app 同時支援兩種螢幕」而且**不出現任何板子名稱**。原有的 app 測試全部維持通過。
 - Hub 不新增信箱。
 
 ### 連線與安全
@@ -34,7 +34,7 @@ BorrowLink 的引用方式：把 `deps/borrowlink` submodule 指到本機的 `~/
 真板子在區網，不是 127.0.0.1：
 - Hub 增加「區網監聽」選項（預設關）：指定要聽的位址，不可預設聽在所有介面。
 - 節點認證不能再用明文 token：每個節點一把預先配好的金鑰，連線時做挑戰—回應（HMAC-SHA256），Hub 與節點互相驗證，通過前不處理任何訊息。寫成 `docs/` 裡的一份說明，並列入給 BorrowLink draft-3 的提案（stream binding 的認證）。TLS 這一階段不做，在文件裡寫明目前擋得住什麼、擋不住什麼（區網內的竊聽擋不住）。
-- 金鑰、Wi-Fi 名稱與密碼**不進 repo、不進 log、不進 commit**：建置時從 `~/.config/edgeweave/edgeweave.env`（權限 0600）讀，檔案不存在就明確報錯並說明要放哪些欄位。提供 `.example`。
+- 金鑰、Wi-Fi 名稱與密碼**不進 repo、不進 log、不進 commit**：建置時從 `~/.config/edgeweave/secrets.env`（權限 0600）讀，檔案不存在就明確報錯並說明要放哪些欄位。提供 `.example`。
 
 ### 分區與救援
 
@@ -55,7 +55,7 @@ A 段不可以做的事：對任何序列埠寫入、燒錄、連接真的裝置
 
 ## B 段：上真機（等 owner）
 
-需要 owner：把電子紙用 USB 接到 host；把 Wi-Fi 名稱與密碼放進 secrets 檔。之後的步驟（由 agent 經 `bin/weave` 執行，每一步留證據）：
+需要 owner：把電子紙用 USB 接到 主機；把 Wi-Fi 名稱與密碼放進 secrets 檔。之後的步驟（由 agent 經 `bin/weave` 執行，每一步留證據）：
 
 1. `weave device backup`：先把整顆 flash（8MB）讀出來存檔並算雜湊。這是現有產品韌體的完整備份，**備份驗證過之前不寫入任何東西**。
 2. `weave device flash`：寫入節點韌體。

@@ -61,7 +61,7 @@ class VibeWebTests(unittest.TestCase):
         st, r = await http.post("/api/vibe/p/countdown/open", {})
         self.assertEqual((st, r["field"]), (200, "/f/countdown"))
         st, f = await http.gj("/f/countdown/api/state")
-        self.assertEqual(sorted(n["name"] for n in f["nodes"]), ["host", "c6", "epaper"])
+        self.assertEqual(sorted(n["name"] for n in f["nodes"]), ["c6", "epaper", "host"])
 
         async def drawn():
             _, f = await http.gj("/f/countdown/api/state")

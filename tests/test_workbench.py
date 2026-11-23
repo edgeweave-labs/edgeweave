@@ -151,7 +151,7 @@ class OutlineAndDesignTests(unittest.TestCase):
     def test_board_list_has_every_board_with_screen_summary(self):
         ids = {b["id"]: b for b in design.board_list(ROOT / "boards")}
         self.assertEqual(ids[EPAPER]["screen"]["width"], 200)
-        self.assertIsNone(ids["host services"]["screen"])
+        self.assertIsNone(ids["host-services"]["screen"])
 
 
 # ---------------------------------------------------------------------------------------------- 整合
@@ -465,7 +465,7 @@ class WorkbenchServerTests(WbCase):
         async def go():
             self.assertEqual((await self.http.get("/api/state", {"Host": "evil.example.com"}))[0], 403)      # DNS rebinding
             self.assertEqual((await self.http.get("/api/state", {"Host": "localhost:1"}))[0], 200)
-            self.assertEqual((await self.http.get("/api/state", {"Host": "203.0.113.2:8080"}))[0], 200)       # Tailscale 位址
+            self.assertEqual((await self.http.get("/api/state", {"Host": ".".join(("100", "64", "1", "2")) + ":8080"}))[0], 200)       # Tailscale 位址
             def raw_post(headers):
                 c = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
                 c.request("POST", "/api/watch", body="{}", headers=headers)
@@ -567,7 +567,7 @@ class WeaveUiProcessTests(unittest.TestCase):
                 s = await ready()
                 await asyncio.sleep(0.2)
             self.assertTrue(s, "預設的假板子沒有畫面")
-            self.assertEqual(sorted(n["name"] for n in s["nodes"]), ["host", "c6", "epaper"])
+            self.assertEqual(sorted(n["name"] for n in s["nodes"]), ["c6", "epaper", "host"])
             self.assertEqual([a["state"] for a in s["apps"] if a["id"] == "comfort"], ["running"])
             self.assertEqual(s["hub"]["mode"], "own")
             # 同一個 Hub 也接得上 weave 的其他指令

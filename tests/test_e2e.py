@@ -327,7 +327,7 @@ class CliTests(unittest.TestCase):
                 info = json.loads(Path(hf).read_text())
                 self.assertEqual(info["host"], "127.0.0.1")
                 for board, name in (("waveshare-esp32-s3-epaper-1.54g", "epaper"), ("waveshare-esp32-c6-touch-lcd-1.83", "c6"),
-                                    ("host services", "host")):
+                                    ("host-services", "host")):
                     spawn("sim", board, "--name", name)
                 end = time.time() + 15
                 while time.time() < end:

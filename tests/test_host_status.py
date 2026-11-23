@@ -175,7 +175,7 @@ class HubUptimeTests(Fake):
 class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_read_over_rpc_and_contract_shape(self, env):
-        n = SimNode("host services", "host", TOKEN, host_status=S.FixedHostStatus(), host_actions=H.Catalog(None))
+        n = SimNode("host-services", "host", TOKEN, host_status=S.FixedHostStatus(), host_actions=H.Catalog(None))
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = Client("tool", "tool", [], TOKEN)
@@ -192,7 +192,7 @@ class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_optional_fields_may_be_missing_but_required_may_not(self, env):
         fixed = S.FixedHostStatus({"cpu_pct": 5, "mem_used_gb": 1, "mem_total_gb": 2})
-        n = SimNode("host services", "host", TOKEN, host_status=fixed, host_actions=H.Catalog(None))
+        n = SimNode("host-services", "host", TOKEN, host_status=fixed, host_actions=H.Catalog(None))
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = Client("tool", "tool", [], TOKEN)

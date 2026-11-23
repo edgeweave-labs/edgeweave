@@ -1,4 +1,4 @@
-"""Host 端的 BLE 橋：host（BlueZ 中央）<-> ESP32 節點（GATT 周邊）<-> Hub（TCP）。
+"""Host 端的 BLE 橋：主機（BlueZ 中央）<-> ESP32 節點（GATT 周邊）<-> Hub（TCP）。
 
 BorrowLink 的 GATT 承載（見 BorrowLink PROTOCOL.md §6–8）：一個 service、三個
 characteristic（Control／Reliable Data／Realtime Data），每個 value 恰好一個

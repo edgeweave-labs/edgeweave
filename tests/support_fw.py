@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from hub import ids
 from tests.support import ROOT, build
-from tests.support_aiq import TOKEN, AiqEnv, EPAPER
+from tests.support_env import TOKEN, Env, EPAPER
 
 HOST_BIN = "build/fw/edgeweave-node-host"
 EPD_BOARD = "waveshare-esp32-s3-epaper-1.54g"            # C 節點（host 版）編的是這塊板子的描述
@@ -133,8 +133,8 @@ class FwNode:
             self._tmp = None
 
 
-class FwEnv(AiqEnv):
-    """AiqEnv，但 screen0 是 C 節點。deep 內的名稱用 --deep（由醒了驅動）。"""
+class FwEnv(Env):
+    """Env，但 screen0 是 C 節點。deep 內的名稱用 --deep（由醒了驅動）。"""
 
     def __init__(self, fixture, c_screens=("screen0",), fw_opts=None, **kw):
         super().__init__(fixture, **kw)

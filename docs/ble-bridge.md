@@ -1,6 +1,6 @@
 # BLE 橋（host 端）：`bin/weave ble-bridge`
 
-host 用內建藍牙當中央，把講 BorrowLink GATT 的節點（目前是規劃中的 ESP32
+主機用內建藍牙當中央，把講 BorrowLink GATT 的節點（目前是規劃中的 ESP32
 韌體；P4 的工作）接到 Hub。這座橋只轉框、不跑 session、不碰金鑰：
 GATT value 與 Hub stream 幀一對一互換，channel 決定用哪個 characteristic。
 

@@ -1,6 +1,6 @@
 ---
 name: weave-app
-description: 寫、改、驗證 EdgeWeave app（apps/<name>/ 的 app.toml＋main.lua）時使用。照「設計確認 → 模擬驗證 →（真機，P3 才有）」三步做；所有操作只經過 bin/weave。
+description: 寫、改、驗證 EdgeWeave app（工作區 apps/<name>/ 的 app.toml＋main.lua；平台 repo 的範例在 examples/）時使用。照「設計確認 → 模擬驗證 →（真機，P3 才有）」三步做；所有操作只經過 bin/weave。
 ---
 
 # 寫 EdgeWeave app
@@ -43,7 +43,7 @@ app 只對**能力**寫，不對某一塊板子寫。同一份 app 要能在電�
 **3. 寫**
 - `app.toml`：**`id` 一定要等於資料夾名稱（不要改）**；`summary` 寫一句白話（使用者看得到）；`tags`；需要的能力用 `[needs.<名字>]`（螢幕用 `count = "all"`）。
   要中文就加選用的 `raster.text`；要日期時間就加選用的 `usage.ai`（見下面「日期與時間」）。
-- `main.lua`：照下面「寫法規則」和 `apps/comfort/main.lua`、`apps/ai-quota/main.lua` 的寫法。**排版用 `weave.layout`，數字、文字、顏色放進它回傳的場景之前先確認螢幕放得下**。
+- `main.lua`：照下面「寫法規則」和 `examples/comfort/main.lua`、`examples/photo-example/main.lua` 的寫法（平台 repo 裡的範例，唯讀）。**排版用 `weave.layout`，數字、文字、顏色放進它回傳的場景之前先確認螢幕放得下**。
 - layout 函式回傳的是普通的 Lua 表格（`{background=…, elements={…}}`），可以自己改：換某個元素的 `color`（只能用該螢幕 `spec.palette` 有的名字，先檢查）、加一個元素（例如多一行 `text`）。
   `big_number` 的 `value` 如果是數字會被格式化成一位小數（12 變 "12.0"）；要整數就傳字串（`tostring(math.floor(n))`）。想多一行小字可以用 `footer`，或自己加一個 `text` 元素。
 - 一次寫完整個 app，再去驗證；不要寫一半就停。
@@ -105,8 +105,8 @@ end
 - main.lua 結束、沒有任何 `weave.every`／`on` 回呼時 app 就結束了（狀態顯示「已停止」）；畫完一次就結束的 app 是合法的，但要定時更新或回應按鈕就要留著回呼。
 - 不要在 main.lua 出現節點名稱（epaper、c6）、板子 id、寬高數字。
 - 圖片（照片、大圖）用 `image` 元素，不要拿 1 bpp 遮罩拼：只有 `spec.max_image_bytes` 有值的螢幕才收（`weave.need` 拿到的螢幕物件 `.spec.max_image_bytes`，沒有就略過那個螢幕）。
-  像素是 `spec.palette` 的索引（`bpp` 1、2、4），照片要先轉成該螢幕的色盤：app 向 `photo.library` 要（`photos:next(w, h, palette, panel_rgb, "cover", "fs")`，見 `apps/photo-frame`）；
-  設計稿用 `bin/weave image <檔> --node <節點>` 轉成場景 JSON 再 `weave mock`。app 不碰檔案系統，照片資料夾在 host 主機那一側設定（`EDGEWEAVE_PHOTOS_DIR`）。
+  像素是 `spec.palette` 的索引（`bpp` 1、2、4），照片要先轉成該螢幕的色盤：app 向 `photo.library` 要（`photos:next(w, h, palette, panel_rgb, "cover", "fs")`，見 `examples/photo-example`）；
+  設計稿用 `bin/weave image <檔> --node <節點>` 轉成場景 JSON 再 `weave mock`。app 不碰檔案系統，照片資料夾在主機那一側設定（`EDGEWEAVE_PHOTOS_DIR`）。
   網路照片：`photos:next(..., "cover", "fs", source, query)` 的 `source`＝`"web"` 走網路來源（Wikimedia Commons，`query` 空字串＝精選風景）、省略或 `"local"` 是本機資料夾；網路失敗主機自己退回本機（結果的 `source`、`note` 說明），結果的 `credit`（作者｜授權｜來源頁）寫進 app log、不畫在畫面上。app 用設定（`source`、`web_query`）選，預設 local。
 
 ## 0. 開工前（一般模式；vibe 模式照上面一節）
@@ -116,7 +116,7 @@ bin/weave doctor             # 逐項檢查環境；有 [缺] 先處理（建置
 ```
 
 寫 app 的 API 說明由契約產生，看這份、不要憑記憶：`build/gen/api.md`（`make gen` 產生；`bin/weave demo`、`make test` 也會產生）。
-範例：`apps/comfort/`（`app.toml` 宣告需要的能力，`main.lua` 是 app）。
+範例：`examples/comfort/`（`app.toml` 宣告需要的能力，`main.lua` 是 app）。
 
 ## 1. 設計確認（畫面長什麼樣還沒定時，先做這步）
 
@@ -138,7 +138,7 @@ bin/weave mock waveshare-esp32-c6-touch-lcd-1.83 scene.json -o out/design-c6.png
 ## 2. 寫 app 並在模擬節點上驗證
 
 ```
-bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在會拒絕覆蓋；--dry-run 只列出會建立的檔案）
+bin/weave app new <name>             # 從範本在工作區產生 <name>/（工作區＝edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps；已存在會拒絕覆蓋；--dry-run 只列出會建立的檔案）
 ```
 
 寫法規則（細節在 `build/gen/api.md`）：
@@ -164,13 +164,13 @@ bin/weave app new <name>             # 從範本產生 apps/<name>/（已存在�
 ```
 bin/weave demo                       # 結束碼 0；產生 out/epaper.png、out/c6.png、out/trace.jsonl
 bin/weave demo --board <板子 id 或 .toml> # 多加一塊假板子，驗證 app 不改就能顯示或被明確拒絕
-bin/weave demo --no-host             # 不啟動 host 服務節點（沒有 raster.text），看 app 的退路
+bin/weave demo --no-host             # 不啟動主機服務節點（沒有 raster.text），看 app 的退路
 ```
 
 驗自己的 app（三個終端機，或後台執行）：
 
 ```
-bin/weave app run apps/<name>                          # 前景：啟動 Hub 並載入 app，Ctrl-C 結束
+bin/weave app run <工作區>/apps/<name>                 # 前景：啟動 Hub 並載入 app，Ctrl-C 結束
 bin/weave sim waveshare-esp32-s3-epaper-1.54g --name epaper   # 另一個：電子紙假節點
 bin/weave sim waveshare-esp32-c6-touch-lcd-1.83 --name c6     # 另一個：C6 假節點
 bin/weave pool                       # 看能力池：哪些節點、哪些能力、規格
@@ -187,18 +187,17 @@ app 要等它**必要**的能力都出現在能力池後才啟動（再等 0.6 �
 `weave app run` 是真實時間，只適合看「這一次」的畫面。要驗 15 分鐘輪詢、30 分鐘退避、2 小時強制重畫，用測試環境：
 `AppHost(hub, 目錄, virtual_clock=True)` 啟動 `weave-rt --virtual-clock`，之後 `host.advance(秒)` 才會往前，
 app 的 `weave.sleep`／`weave.every`／`weave.now` 都跟著走，途中到期的睡眠依序各在它到期的那一刻醒來。
-資料來源、`node.sleep` 的計時要用同一個假時鐘（`SimNode(..., clock=)`、`UsageSource(..., clock=)`）。
-完整範例：`tests/support_aiq.py`（`AiqEnv.tick(秒)`）與 `tests/test_ai_quota.py`。app 的模組（`require`）也是在這個環境裡跑，
+資料來源、`node.sleep` 的計時要用同一個假時鐘（`SimNode(..., clock=)`，外掛的資料來源也一樣）。
+完整範例：`tests/support_env.py`（`Env.tick(秒)`）與 `tests/test_photo_example.py`。app 的模組（`require`）也是在這個環境裡跑，
 所以時間規則靠這種端到端測試驗，不靠單元測試個別函式。
 
 ### 資料來源（能力提供者）與假資料
 
-app 不自己跑指令或連網；要新的資料就做成能力（例子：`usage.ai`，核心在 `sim/usage.py`，契約在 `contract/capabilities.toml`）。
-- 測試用 `apps/<name>/fixtures/` 的假資料，不要在單元測試裡叫真的外部程式（例：`sim.usage.FixtureRunner`）。
-- 手動看：`bin/weave sim host services --name host --usage-fixture apps/ai-quota/fixtures/one-95.json`（假的 usage tool）；
-  不加 `--usage-fixture` 就是真的 usage tool，設定檔看 `config/usage-ai.example.toml`（`EDGEWEAVE_USAGE_CONFIG` 指到你的檔案，要設在 `sim` 那個行程的環境裡）。
+app 不自己跑指令或連網；要新的資料就做成能力（本體的例子：`photo.library`，核心在 `sim/photos.py`，契約在 `contract/capabilities.toml`；自己的能力放外掛，見 `docs/plugins.md`）。
+- 測試用 `<app>/fixtures/` 的假資料，不要在單元測試裡叫真的外部程式。
+- 手動看：`bin/weave sim host-services --name host`（照片資料夾、HA、主機動作都讀主機真正的設定；外掛的能力可用 `--fixture 種類=檔案` 改成假資料）。
 - 真資料可能含帳號資訊：真的輸出只放 `/var/tmp`，不要 commit；圖和 log 出現 `@` 就是漏了。
-- 驗收圖：`make shots-ai-quota` 重新產生 `apps/ai-quota/shots/sim-*.png`（節點讀回的畫面）；`sim-live.png` 要真的 usage tool，手動用 `weave shot` 產生。
+- 驗收圖：用 `weave shot` 從節點讀回畫面，存在 app 自己的 `shots/` 底下。
 
 ### 驗收要看什麼
 
@@ -218,7 +217,7 @@ app 不用為排程改寫，但要知道這幾件事：
 - **`next_wake_seconds` 可能被平台縮短**（不超過下一個時段交界），所以不要拿它回頭推算「我設的間隔」。會深睡的螢幕仍然由「醒了」驅動：醒來時回 `show` 或 `hint` 都可以，目前這頁的 `hint` 在螢幕上不是你的畫面時會被平台換成你最後一張 `show`。
 - **凍結時段**（`--slot 01:00-07:00=freeze`）：沒有任何 app 能 show（你的 show／hint 都回 `held`），會深睡的節點由平台直接讓它睡到時段結束；你不用處理。
 - **換頁提示音**：平台在按鍵換頁時先對節點的 audio.tone 響一聲（`--page-sound on|off`），app 不用、也不要自己為換頁發聲。
-- 目前只有「醒了」驅動的 app（home-panel、status board）能在會深睡的螢幕上畫；計時器驅動的 app（例如 photo-frame）在睡著的螢幕上 `show` 會直接得到 `offline`，這是排程之前就有的限制。
+- 目前只有「醒了」驅動的 app 能在會深睡的螢幕上畫；計時器驅動的 app（例如 photo-example）在睡著的螢幕上 `show` 會直接得到 `offline`，這是排程之前就有的限制。
 
 ## 3. 真機驗證（P3 才有，現在沒有）
 
@@ -231,7 +230,7 @@ app 不用為排程改寫，但要知道這幾件事：
 | --- | --- |
 | `app 啟動失敗`／`bind_failed` | `bin/weave pool`：需要的能力有沒有在池子裡；`app.toml` 的 `kind`／`where` 有沒有寫對 |
 | 畫面沒更新 | trace 裡該螢幕的 `rpc_reply` 的 `result.error`（場景被拒絕時有第幾個元素、哪一條規則） |
-| 中文標題變英文 | 池子裡沒有 `raster.text`（host 服務節點沒起來，或這台沒有 Noto Sans CJK TC：`bin/weave doctor`） |
+| 中文標題變英文 | 池子裡沒有 `raster.text`（主機服務節點沒起來，或這台沒有 Noto Sans CJK TC：`bin/weave doctor`） |
 | `weave-rt` 沒有 | `make`（或 `make build/weave-rt`） |
 | 要看完整輸出 | 指令最後一行 `完整輸出：out/logs/…` |
 

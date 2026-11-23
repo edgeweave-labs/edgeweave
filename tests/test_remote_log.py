@@ -16,7 +16,7 @@ from hub.client import Client, RpcError
 from hub.firmware import _Caller
 from hub.hub import Hub
 from sim.node import SimNode
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_async import TOKEN as ATOKEN, asynctest
 from tests.support_fw import FwNode
 

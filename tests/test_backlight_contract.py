@@ -16,9 +16,9 @@ from hub import ids
 from hub.client import Client
 from hub.hub import Hub
 from sim.node import SimNode
-from tests.support_aiq import FakeClock
+from tests.support_env import FakeClock
 from tests.support import build
-from tests.support_aiq import TOKEN as FW_TOKEN
+from tests.support_env import TOKEN as FW_TOKEN
 from tests.support_async import TOKEN, asynctest
 from tests.support_fw import FwNode
 

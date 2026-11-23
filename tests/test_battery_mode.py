@@ -27,7 +27,7 @@ from hub.client import Client
 from hub.hub import Hub
 from sim.node import BATTERY_IDLE_CAP, SimNode
 from tests.support import build
-from tests.support_aiq import TOKEN, FakeClock
+from tests.support_env import TOKEN, FakeClock
 from tests.support_async import TOKEN as PLAIN_TOKEN, asynctest
 from tests.support_fw import FwNode
 from tests.test_ble_followup import CompiledCase

@@ -16,7 +16,7 @@ from hub import ids
 from hub.client import Client
 from hub.hub import Hub
 from tests.support import build
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 from tests.test_epd_refresh import scene_k
 

@@ -1,12 +1,13 @@
 # SPEC-HOST-ACTIONS：主機動作目錄（host.actions）
 
-日期：2026-11-19　狀態：實作於分支 `feat/host-actions`，模擬驗證完成；真機與正式場未驗。
+狀態：實作完成，模擬驗證完成；真機與正式場未驗。
 
 ## 1. 要解決什麼
 
-touch-bar app 的鍵原本是 `app.toml [settings]` 裡的靜態清單（`Q7`、`35%` 都是假的），點了只反白。
+觸控鍵、按鈕列這類 app 的鍵，原本只能是 `app.toml [settings]` 裡的靜態清單：狀態是假的，點了只反白。
+目標：鍵由主機的「動作目錄」決定，點了真的在主機上做事，狀態（某個佇列的長度、靜音與否…）是即時讀到的。
 
-依 AGENTS.md 的規則，這是一個新的**能力**（種類、方法、型別只在 `contract/capabilities.toml` 定義），提供者放在 host 服務節點，app 只用 `weave.need()` 拿到它。
+依 AGENTS.md 的規則，這是一個新的**能力**（種類、方法、型別只在 `contract/capabilities.toml` 定義），提供者放在主機服務節點（`boards/host-services.toml`），app 只用 `weave.need()` 拿到它。
 
 ## 2. 契約（`contract/capabilities.toml` 的 `host.actions`）
 
@@ -27,7 +28,7 @@ touch-bar app 的鍵原本是 `app.toml [settings]` 裡的靜態清單（`Q7`、
 
 ### 3.1 設定檔
 
-`~/.config/edgeweave/host-actions.toml`；`EDGEWEAVE_HOST_ACTIONS_CONFIG` 可覆寫。範例 `config/host-actions.example.toml`（逐項中文註解）、host 建議設定 `config/host-actions.local.toml`。
+`~/.config/edgeweave/host-actions.toml`；`EDGEWEAVE_HOST_ACTIONS_CONFIG` 可覆寫。範例 `config/host-actions.example.toml`（逐項中文註解）。外掛可以帶自己的設定範例（`config/`）。
 
 頂層：`refresh_seconds`（預設 30）、`wait_seconds`（預設 3）。每個 `[[action]]`：
 
@@ -63,85 +64,16 @@ touch-bar app 的鍵原本是 `app.toml [settings]` 裡的靜態清單（`Q7`、
 - 同一個 id 同時只跑一個 `run`；再按回 `ok=false`、`busy`。（`status` 的讀取另外序列化，不和 run 搶。）
 - run 成功後重跑該動作的 status，回傳「動作做完之後才開始讀」的新 `sub`；預算用完來不及就不帶 `sub`（下一次 list 會有）。
 
-### 3.3 快取與背景更新（照 `sim/usage.py`）
+### 3.3 快取與背景更新
 
 - 每個動作的 `sub` 有快取（`refresh_seconds`）。`list` 把該更新的動作丟到背景跑，**最多等 `wait_seconds`** 就回快取，不卡 Hub；沒讀完的動作這一輪回上一次的結果（從沒讀過是 `ok=false`）。
-- 提供者上線時 `start()` 預熱一次，之後由 `list`／`run` 推動，**沒人問就不空轉**（和 usage.ai 不同：usage 有常駐迴圈。
-- 沒有設定檔：`list` 回空清單、不猜預設。設定檔有問題：提供者仍然上線（不拖垮同一個節點的 usage.ai 與 raster.text），向 stderr 說一次原因，`list` 回 RPC 錯誤 `bad_config: …`、`run` 回 `ok=false, error=bad_config`。
+- 提供者上線時 `start()` 預熱一次，之後由 `list`／`run` 推動，**沒人問就不空轉**（這裡的命令可能要好幾秒、吃 CPU，沒有 app 在看時不該一直跑）。
+- 沒有設定檔：`list` 回空清單、不猜預設。設定檔有問題：提供者仍然上線（不拖垮同一個節點的其他能力），向 stderr 說一次原因，`list` 回 RPC 錯誤 `bad_config: …`、`run` 回 `ok=false, error=bad_config`。
 
 ## 4. 掛載
 
-- `boards/host services.toml`：`[[capability]] id="actions" kind="host.actions"`。
-- `sim/node.py`：`HostActions` Provider（`m_list`、`m_run`、`spec_defaults`）；`SimNode(host_actions=Catalog)` 可注入假的設定與假的命令執行（和 `usage=` 一樣）。
-- **沙箱**：工作台模擬裝置、vibe 模擬場、deploy 上線前的模擬檢查（`hub/simcheck.py`）、`weave demo` 一律注入 `hostactions.sandbox_catalog()`（固定三個示範動作、假的命令）。這些場合跑的是還沒驗證的 app，不能讓它碰到主機真正的設定檔。只有 `weave sim host services`（操作者明講要起正式服務節點）讀真的設定檔。
+- `boards/host-services.toml`：`[[capability]] id="actions" kind="host.actions"`。
+- `sim/node.py`：`HostActions` Provider（`m_list`、`m_run`、`spec_defaults`）；`SimNode(host_actions=Catalog)` 可注入假的設定與假的命令執行。
+- **沙箱**：工作台模擬裝置、vibe 模擬場、deploy 上線前的模擬檢查（`hub/simcheck.py`）、`weave demo` 一律用 `SimNode(sandbox=True)`：動作目錄是 `hostactions.sandbox_catalog()`（固定的示範動作、假的命令）。這些場合跑的是還沒驗證的 app，不能讓它碰到主機真正的設定檔。只有 `weave sim host-services`（操作者明講要起正式服務節點）讀真的設定檔。
+- **外掛的狀態來源**：設定檔的動作可以用 `status_builtin = "<名稱>"`（小寫名稱，例如 `vendor.source`）向同一個節點上的外掛提供者要狀態：提供者實作 `status_builtins()`（回 `{名稱: async callable}`），沙箱裡可再用 `sandbox_host_actions()` 補示範動作與假命令。沒有提供者認領的名稱讀不到（`ok＝false`）。
 - 標籤：`workbench/labels.py`、`hub/deployplan.py`、`cli/describe.py` 補「主機動作」。
-
-## 5. AI 用量鍵的 sub：決定
-
-AI 鍵沒有 run，sub 要是 usage.ai 的用量。三個做法：
-
-1. app 自己讀 `usage.ai` 算 sub——app 得知道「哪個鍵是 AI 鍵」，等於寫死 id，違反「修正要通用」。
-2. 提供者用 `status = ["usage tool", …]` 另外跑一次——和 usage.ai 重複打 usage tool／讀 mirror，兩份快取、兩套規則。
-3. **採用：動作設定 `status_builtin = "usage.ai"`**。目錄的提供者（同一個節點）向它自己的 usage.ai 來源取現成的快取，取第一個讀得到的額度的百分比（`35%`），和 touch-bar 底線同一個規則。
-
-理由：一件事一個主人（用量只由 usage.ai 算，不重算、不重打）；app 完全通用（只畫 list 給的 sub）；`status_builtin` 是白名單（`sim.hostactions.BUILTINS`），不能被設定檔拿去執行東西；沒有 usage.ai 來源時（例如單元測試的假目錄沒掛）那個鍵的 `ok=false`，畫 `?`，不編數字。
-
-## 6. touch-bar app
-
-Touch Bar v2 不再把整份動作清單排成鍵：情境區放的是目前功能（HOME／HOST，`apps/touch-bar/fn/*.lua`）宣告的模組，動作目錄只用在三個地方——常駐列的靜音鍵（`mute`）、HOST 的 HUB RESTART（`hub-restart`）、HOME 的 AI 小字（`usage` 的 sub）。這三個 id 是 app 與主機設定檔（`config/host-actions.local.toml`）的約定，寫在 `main.lua`／`fn/host.lua` 的常數裡；`ui/` 底下的檔案不認得任何動作 id。
-
-- 之後 `weave.every(spec.refresh_seconds)` 重問並重畫；會深睡的螢幕在「醒了」時，快取超過 `refresh_seconds` 才重問再畫。**list 成功但是空的就是空的**；list 失敗（RPC 錯誤）就當作沒有清單：靜音鍵畫虛線、HUB RESTART 畫「不能用」、AI 畫 `--`，不拿假資料充數（以前的 `settings.actions` 靜態 stand-in 已刪）。`ok=false`（這次讀不到狀態）畫 `?`。
-- 點鍵（Lua 的 RPC 是**同步寫法**：`actions:run(id)` 會讓出協程、回覆來了才繼續，期間其他回呼照常跑；沒有 callback，也沒有 `weave.after`，用 `weave.sleep` 當計時）：
-  1. 該動作已在執行中就忽略。
-  2. 鍵變 run 色（藍）、小字 `...`，立刻重畫。
-  3. 能力在、動作 `runnable` → `actions:run(id)`。
-  4. 回來後小字顯示結果：`ok` → 回傳的 `sub` 或 `OK`（綠）；失敗（含 RPC 錯誤）→ `ERR`（紅）。完成色停約 1 秒、失敗色停 3 秒。
-  5. 之後（期間沒有被別次點擊或實體鍵取代）恢復一般狀態、重新讀資料、重畫。
-  - 實體鍵（BOOT）仍然立刻清除結果顏色。
-- `confirm`：標了 `confirm` 的動作（`hub-restart`）一律先進第 2 層的滑到底確認（5 秒倒數、放手不到 90% 彈回、取消／逾時／斷線都不執行），確認完成才 `run`。HUB RESTART 另外只能送一次：確認一開就鎖住，送出後一直鎖到主機的能力斷線又回來（或 60 秒逾時），送出失敗則放掉。
-- 連不到主機（`host.actions`、`host.status` 的能力都不在線）：情境區換成「NO HUB n MIN／AUTO RETRY HH:MM」加 RETRY NOW，不顯示可能已經過期的數字；靜音與鈴鐺畫虛線，亮度（`display.backlight` 是螢幕節點自己的）照常。HH:MM 是本地時間：用 `usage.ai` 對時（連上時記下，之後用單調時鐘往前推）。
-
-## 7. 正式設定（建議檔，不自動安裝）
-
-安裝是人工的一步：複製到 `~/.config/edgeweave/host-actions.toml`，重啟 host 服務節點（`bin/weave sim host services`）。點它只會重新讀一次狀態。要加執行型動作時標 `confirm`，touch-bar v2 會先要求滑到底確認。
-
-`hub-restart`（`HUB RST`／重啟 Hub，`confirm = true`）是第一個執行型、會中斷服務的動作：argv 是 `systemd-run --user --on-active=2 systemctl --user restart edgeweave-hub`（絕對路徑）。不能直接 `systemctl restart`：Hub 重啟會連這個節點一起斷線，呼叫端收不到回覆；先排一個兩秒後的計時器、命令立刻結束，回覆就先送出去。人工安裝的 `~/.config/edgeweave/host-actions.toml` 要重新複製這份建議設定才有這個動作。touch-bar v2（會處理 `confirm`、只送一次）上線之後才能複製：舊版的 touch-bar 不理 `confirm`，一次點擊就會重啟 Hub。
-
-## 8. 驗收（`tests/test_host_actions.py`、`tests/test_touch_bar.py`）
-
-- 設定驗證：每種不合格都整份拒絕、錯誤訊息白話。
-- 逾時砍整個行程群組：真的起一個會生子行程的腳本，逾時後子行程也死了。
-- 不經 shell：argv 含 `;` 不會被解析（用真的命令驗證副作用不存在）。
-- 同 id 並行擋下；不同 id 不互擋。
-- status 的 regex／map／scale／前後綴／清洗；讀不到時 `ok=false`、不帶 sub。
-- `list` 不等超過 `wait_seconds`（慢命令；之後的 list 拿到新值）。
-- 輸出不外洩：命令的 stdout／stderr 不出現在 list／run 的任何欄位。
-- 提供者掛在模擬節點上，經真的 TCP＋BorrowLink＋Hub RPC 走 `list`／`run`。
-- touch-bar 在模擬節點＋假設定上跑真的 app：常駐列的 MUTE 看到 `...` 再到結果、失敗顯示 `ERR`、讀不到畫 `?`；HOST 的 HUB RESTART 滑到底確認、只送一次；連不到主機的畫面。
-- PNG：`bin/weave` 的 hub／sim／set／shot 起真的行程，臨時 state 在 `/var/tmp`，不碰正式場。
-
-## 9. 沒做／沒驗
-
-- 真機（lcd349 的實際觸控座標、真的 BLE／Wi-Fi 往返時間）沒驗；只有模擬節點。
-- 沒有部署到正式 Hub、沒有安裝正式設定檔、沒有對真的 `wpctl` 切換靜音（驗收用假命令；
-- `confirm` 旗標 app 不處理；長按／二次點擊留給後續。
-- 權限的「先問我」還沒有介面（P1 全自動），`host.actions` 是 control 類，之後接上詢問時會被一起擋。
-
-## 10. 主機資料：`host.status`（touch-bar v2 的 HOST 功能）
-
-兩個唯讀能力（`read` 權限），同樣掛在 host 服務節點上；沒有設定檔，來源固定。
-
-- `host.status.read {} -> { cpu_pct, mem_used_gb, mem_total_gb, power_w?, temp_c?, hub_up_s? }`：全是讀檔（`/proc/stat`、`/proc/meminfo`、`/sys/class/hwmon`），讀不到的欄位省略。`power_w` 是 amdgpu 回報的 SoC 封裝功耗（不是牆上功耗）；`temp_c` 是 k10temp 與 amdgpu 較高的那個；`hub_up_s` 來自 `systemctl --user show edgeweave-hub`（結果快取 30 秒）。沒人問就不做任何事。
-- 讀不到才退回命令（只在有 app 來問時，300 秒快取）。命令約 3 秒，60 秒快取、背景更新、`read` 最多等 3 秒就回快取；逾時回上一次的值，從沒讀到過回 `unavailable`。
-
-## 11.
-
-掛在 host 服務節點上（`read` 權限）。
-
-- 開機後第一次讀數只當基準，不通知。
-- `list {} -> { items }`：還沒處理的通知（最新的在前、最多 50 則），給 app 連上時補沒收到的。`ack { key } -> { ok }`：info、alert 從清單移除；
-- need、failed 的清單讀不到（數字大於 0 卻沒有項目）的那一輪不比也不當基準；第一次清單可信的讀數是靜默的基準。
-- Hub 斷線的 alert 不在這裡：host 服務節點離線時它自己也發不了，由 touch-bar 看到節點不在線時自己產生；自己按 HUB RESTART 造成的斷線不發，連線恢復時這則自動消失。
-- 合併（同來源同等級 10 秒內）、橫幅、已讀、勿擾都是 app 的事（`apps/touch-bar/ui/notify.lua`）。
-- 關屏時緊急通知要點亮螢幕：`display.backlight.wake`（`ScreenWhy` 的 `app`）。
-- app 端 `tests/test_touch_bar.py`（`NotifyTests`）。

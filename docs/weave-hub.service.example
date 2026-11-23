@@ -1,5 +1,5 @@
 # EdgeWeave 正式場 Hub 的 systemd user unit 範本（只是範本：這個 repo 不會安裝它）。
-# 之後要常駐，照 owner 的規矩登記到 host_server 的服務登錄（unit 與設定放 deploy/＋registry，不手放到 /etc 或 ~/.config/systemd），
+# 之後要常駐，照 owner 的規矩登記到 主機的服務登錄（unit 與設定放 deploy/＋registry，不手放到 /etc 或 ~/.config/systemd），
 # 登記時把下面的 <…> 換成實際值，細節見 docs/production-hub.md「之後怎麼常駐」。
 [Unit]
 Description=EdgeWeave production hub (weave hub --production)
@@ -12,7 +12,7 @@ Type=simple
 WorkingDirectory=<固定版本的 edgeweave 副本>
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=EDGEWEAVE_STATE_DIR=%S/edgeweave
-ExecStart=/usr/bin/python3 <固定版本的 edgeweave 副本>/bin/weave hub --production --repo <固定版本的 edgeweave 副本> --listen-lan <host 的區網位址>:<port>
+ExecStart=/usr/bin/python3 <固定版本的 edgeweave 副本>/bin/weave hub --production --repo <固定版本的 edgeweave 副本> --listen-lan <主機的區網位址>:<port>
 # 當掉自動重啟；狀態在 EDGEWEAVE_STATE_DIR，重啟後上線的小專案自己接回。
 Restart=on-failure
 RestartSec=3

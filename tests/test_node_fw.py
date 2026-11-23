@@ -18,7 +18,7 @@ from hub.hub import Hub
 from cli import demo
 from sim.node import SimNode
 from tests.support import ROOT, build
-from tests.support_aiq import EPAPER, TOKEN, AiqEnv
+from tests.support_env import EPAPER, TOKEN, Env
 from tests.support_fw import FwEnv, FwNode
 
 HOST349 = "build/fw/edgeweave-node-host-349"
@@ -47,7 +47,7 @@ def woke_values(hub, name):
 class PixelParity(unittest.TestCase):
     def test_ai_quota_pixels_are_identical_to_the_python_sim_node(self):
         async def one(fixture):
-            async with AiqEnv(fixture) as py:
+            async with Env(fixture) as py:
                 sp = await py.shot("screen0")
             async with FwEnv(fixture) as c:
                 sc = await c.shot("screen0")
@@ -107,7 +107,7 @@ class PixelParity(unittest.TestCase):
 
     def test_snapshot_carries_the_live_identity(self):
         async def go():
-            async with FwEnv("all-ok") as c:
+            async with FwEnv() as c:
                 s = await c.shot("screen0")
                 nid = ids.node_id_for("screen0")
                 self.assertEqual(s["node_id"], nid)
@@ -168,7 +168,7 @@ class WakeCycle(unittest.TestCase):
     def test_wake_then_picture_then_sleep_900_then_hint_only(self):
         """醒來→收到畫面→睡 900 秒；醒來→內容沒變→只收到 hint（間隔拉長）；睡覺期間畫面還在（持久的 framebuffer）。"""
         async def go():
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 800}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 800}) as env:
                 n = env.nodes["screen0"]
                 r1 = await n.read_cycle()
                 self.assertTrue(r1["connected"] and r1["answered"], r1)
@@ -193,7 +193,7 @@ class WakeCycle(unittest.TestCase):
                 self.assertEqual(r2["presented"], 0)                  # 沒有刷新面板
                 self.assertTrue(880 <= r2["sleep_seconds"] <= 900, r2)
                 snap = await grab
-                async with AiqEnv("all-ok") as py:
+                async with Env() as py:
                     expect = await py.shot("screen0")
                 self.assertEqual(snap["sha256"], expect["sha256"])    # 睡過一覺、framebuffer 從持久資料還原，仍和模擬節點相同
                 self.assertNotEqual(snap["boot_id"], "")
@@ -205,12 +205,12 @@ class WakeCycle(unittest.TestCase):
 
     def test_woke_carries_the_boot_info_the_platform_gives_and_nothing_when_it_gives_none(self):
         async def go():
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100, "reset": "task_wdt", "boot": 12}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 100, "reset": "task_wdt", "boot": 12}) as env:
                 r = await env.nodes["screen0"].read_cycle()
                 self.assertTrue(r["connected"], r)
                 self.assertEqual(woke_values(env.hub, "screen0"),
                                  [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False, "reset": "task_wdt", "boot": 12}])
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 100}) as env:
                 await env.nodes["screen0"].read_cycle()
                 self.assertEqual(woke_values(env.hub, "screen0"),
                                  [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False}])   # 沒有 hook：舊形狀不變

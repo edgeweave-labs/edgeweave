@@ -6,10 +6,9 @@ import asyncio
 import unittest
 
 from hub import ids
-from sim import usage as usage_mod
 from tests.support import ROOT, build
-from tests.support_aiq import FIXTURES, TZ_OFFSET, FakeClock
-from tests.support_deploy import HOST, EPAPER, SHOW_TOML, TOKEN, FakeWall, ProdEnv
+from tests.support_env import FakeClock
+from tests.support_deploy import HOST, EPAPER, SHOW_TOML, TOKEN, FakeWall, ProdEnv, photos_for
 from tests.support_fw import FwNode
 
 
@@ -18,8 +17,7 @@ def run(coro):
 
 
 def usage_for(clock):
-    runner = usage_mod.FixtureRunner(FIXTURES / "all-ok.json")
-    return usage_mod.UsageSource(runner.config, runner=runner, clock=clock, tz_offset_minutes=TZ_OFFSET)
+    return photos_for()
 
 
 WOKE_TOML = SHOW_TOML % "napper" + '[needs.z]\nkind = "node.sleep"\ncount = "all"\n'
@@ -49,7 +47,7 @@ class SleepyPythonNodeTests(Base):
         async def go():
             wall, clock = FakeWall(), FakeClock()
             async with ProdEnv(repo=ROOT, wall=wall) as env:
-                await env.add_node("host", HOST, clock=clock, usage=usage_for(clock))
+                await env.add_node("host", HOST, clock=clock, photos=usage_for(clock))
                 await env.add_node("e1", EPAPER, deep=True, clock=clock)
                 r0 = await env.cycle("e1", "first_boot", wait=0.3)         # 先醒來一次、沒人理，睡著：正式場記住它的能力
                 self.assertFalse(r0["answered"])
@@ -58,7 +56,7 @@ class SleepyPythonNodeTests(Base):
                 self.assertEqual((nodes["e1"]["online"], nodes["e1"]["sleepy"], nodes["e1"]["asleep"]), (False, True, True))
                 self.assertEqual(nodes["e1"]["link"], "sleeping")
 
-                r = await env.deploy("ai-quota", ["e1"], wait=0)
+                r = await env.deploy("photo-example", ["e1"], wait=0)
                 self.assertTrue(r["ok"], r)
                 d = r["deployment"]
                 self.assertEqual(d["state"], "waiting_wake")
@@ -66,14 +64,14 @@ class SleepyPythonNodeTests(Base):
                 self.assertEqual((t["state"], t["asleep"], t["next_wake_at"]), ("waiting_wake", True, None))
                 self.assertIn("醒來", d["headline"])
                 self.assertIn("醒來時間還不知道", d["headline"])
-                self.assertIsNone(env.deployer.runs["ai-quota"].host)             # 它在睡：app 還沒啟動
+                self.assertIsNone(env.deployer.runs["photo-example"].host)             # 它在睡：app 還沒啟動
                 self.assertEqual(env.events("app_start"), [])
 
                 w = await env.cycle("e1", "timer", wait=6.0)                      # 醒來
                 self.assertTrue(w["answered"], w)
                 self.assertEqual(w["sleep_seconds"], 900)
-                await env.wait_for(lambda: env.deployer.data["deployments"]["ai-quota"]["last_update"].get("e1"))
-                st = await env.status("ai-quota")
+                await env.wait_for(lambda: env.deployer.data["deployments"]["photo-example"]["last_update"].get("e1"))
+                st = await env.status("photo-example")
                 t = st["targets"][0]
                 self.assertEqual((st["state"], t["state"]), ("running", "running"))      # 醒來換好之後狀態更新
                 self.assertTrue(t["asleep"])                                            # 它又睡了
@@ -85,17 +83,17 @@ class SleepyPythonNodeTests(Base):
                 self.assertTrue(env.events("deploy_up"))
                 # 沒醒來的健康度：過了預期時間 → overdue；超過兩倍 → lost
                 wall.advance(901)
-                self.assertEqual((await env.status("ai-quota"))["targets"][0]["link"], "overdue")
-                self.assertEqual((await env.status("ai-quota"))["targets"][0]["wake_in_seconds"], 0)
+                self.assertEqual((await env.status("photo-example"))["targets"][0]["link"], "overdue")
+                self.assertEqual((await env.status("photo-example"))["targets"][0]["wake_in_seconds"], 0)
                 wall.advance(1000)
-                self.assertEqual((await env.status("ai-quota"))["targets"][0]["link"], "lost")
+                self.assertEqual((await env.status("photo-example"))["targets"][0]["link"], "lost")
                 # 下一次醒來：內容沒變，只回 hint，仍是 running，預計醒來時間更新
                 wall.advance(100)
                 await env.tick(900)
                 clock.advance(900)
                 w2 = await env.cycle("e1", "timer", wait=6.0)
                 self.assertTrue(w2["answered"], w2)
-                t = (await env.status("ai-quota"))["targets"][0]
+                t = (await env.status("photo-example"))["targets"][0]
                 self.assertEqual((t["state"], t["link"], t["next_wake_at"]), ("running", "sleeping", wall() + 900))
         run(go())
 
@@ -133,11 +131,11 @@ class SleepyPythonNodeTests(Base):
         async def go():
             wall, clock = FakeWall(), FakeClock()
             async with ProdEnv(repo=ROOT, wall=wall) as env:
-                await env.add_node("host", HOST, clock=clock, usage=usage_for(clock))
+                await env.add_node("host", HOST, clock=clock, photos=usage_for(clock))
                 await env.add_node("e1", EPAPER, deep=True, clock=clock)
                 await env.add_node("e2", EPAPER, clock=clock)
                 await env.cycle("e1", "first_boot", wait=0.3)
-                r = await env.deploy("ai-quota", ["e1", "e2"], wait=8.0)
+                r = await env.deploy("photo-example", ["e1", "e2"], wait=8.0)
                 self.assertTrue(r["ok"], r)
                 d = r["deployment"]
                 self.assertEqual({t["node"]: t["state"] for t in d["targets"]}, {"e1": "waiting_wake", "e2": "running"})
@@ -145,9 +143,9 @@ class SleepyPythonNodeTests(Base):
                 e2 = next(t for t in d["targets"] if t["node"] == "e2")
                 self.assertEqual(e2["evidence"]["sha256"], (await env.shot("e2"))["sha256"])
                 await env.cycle("e1", "timer", wait=6.0)
-                await env.wait_for(lambda: env.deployer.data["deployments"]["ai-quota"]["last_update"].get("e1"))
+                await env.wait_for(lambda: env.deployer.data["deployments"]["photo-example"]["last_update"].get("e1"))
                 self.assertEqual(len(env.events("deploy_rebind")), 1)                     # 新出現的目標：重綁一次
-                st = await env.status("ai-quota")
+                st = await env.status("photo-example")
                 self.assertEqual({t["node"]: t["state"] for t in st["targets"]}, {"e1": "running", "e2": "running"})
                 self.assertEqual(st["state"], "running")
         run(go())
@@ -158,7 +156,7 @@ class SleepyFirmwareHostNodeTests(Base):
         async def go():
             wall, clock = FakeWall(), FakeClock()
             async with ProdEnv(repo=ROOT, wall=wall) as env:
-                await env.add_node("host", HOST, clock=clock, usage=usage_for(clock))
+                await env.add_node("host", HOST, clock=clock, photos=usage_for(clock))
                 n = FwNode("c1", env.hub.port, deep=True, wait_ms=3000, linger_ms=0, token=TOKEN)
                 try:
                     await n.start()
@@ -169,13 +167,13 @@ class SleepyFirmwareHostNodeTests(Base):
                     self.assertTrue(reg["ok"], reg)
                     nodes = {x["name"]: x for x in (await env.call("nodes"))["nodes"]}
                     self.assertEqual((nodes["c1"]["kind"], nodes["c1"]["real_device"], nodes["c1"]["asleep"]), ("fw-host", False, True))
-                    r = await env.deploy("ai-quota", ["c1"], wait=0)
+                    r = await env.deploy("photo-example", ["c1"], wait=0)
                     self.assertTrue(r["ok"], r)
                     self.assertEqual(r["deployment"]["state"], "waiting_wake")
                     w = await n.cycle("timer", timeout=40)                      # 醒來；請它多醒著幾秒好讀回畫面
                     self.assertTrue(w["answered"], w)
-                    await env.wait_for(lambda: env.deployer.data["deployments"]["ai-quota"]["evidence"].get("c1"))
-                    st = await env.status("ai-quota")
+                    await env.wait_for(lambda: env.deployer.data["deployments"]["photo-example"]["evidence"].get("c1"))
+                    st = await env.status("photo-example")
                     t = st["targets"][0]
                     self.assertEqual((st["state"], t["state"], t["kind"]), ("running", "running", "fw-host"))
                     ev = t["evidence"]

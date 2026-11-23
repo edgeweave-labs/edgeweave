@@ -1,7 +1,7 @@
 #pragma once
 // BLE 承載（BorrowLink GATT，PROTOCOL.md §6）：NimBLE GATT server。
 //
-// 板子是 peripheral＋GATT server；host 跑 `weave ble-bridge` 當 central＋GATT client。
+// 板子是 peripheral＋GATT server；主機跑 `weave ble-bridge` 當 central＋GATT client。
 // 一個 characteristic value 恰恰一個 BorrowLink frame（seq 2＋opcode 1＋payload）；
 // channel 由 characteristic 決定（Control=0、Reliable=1），和 stream binding 的
 // channel number 對齊。RELIABLE only（v1）；Realtime characteristic 先不開。

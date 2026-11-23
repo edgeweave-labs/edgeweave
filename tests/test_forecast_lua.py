@@ -37,7 +37,7 @@ out("sig", F.signature("a", nil, "c", nil, "e"), F.signature("a", nil, "c", nil,
 local real = { { datetime = "2026-11-22T16:00:00+00:00", condition = "sunny" },     -- 本地 11-23 00:00（UTC 的日期還是 22 號）
                { datetime = "2026-11-23T16:00:00+00:00", condition = "rainy", temperature = 19.5, templow = 15.8, precipitation = 4.1 },
                { datetime = "2026-11-24T16:00:00+00:00", condition = "cloudy" } }
-local noon = { { datetime = "2026-11-23T04:00:00+00:00", condition = "partlycloudy" }, { datetime = "2026-11-24T04:00:00+00:00", condition = "rainy" } }   -- 本地中午（host 的 HA 真的這樣給）
+local noon = { { datetime = "2026-11-23T04:00:00+00:00", condition = "partlycloudy" }, { datetime = "2026-11-24T04:00:00+00:00", condition = "rainy" } }   -- 本地中午（主機的 HA 真的這樣給）
 local l = F.from_today(real, today, 3, 480)
 out("noon", #F.from_today(noon, today, 3, 480), F.from_today(noon, today, 3, 480)[2].cond)
 out("utc", #l, l[1].cond, l[2].cond, tostring(F.day_of("2026-11-22T16:00:00+00:00", 480) == today), tostring(F.day_of("2026-11-23T20:00:00Z", 480) - today),

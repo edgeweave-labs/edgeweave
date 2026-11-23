@@ -14,7 +14,7 @@ from hub.hub import Hub
 from hub.nightwash import NightWash, parse_window
 from sim.node import SimNode
 from tests.support import e1002_partial_board
-from tests.support_aiq import EPAPER, TOKEN
+from tests.support_env import EPAPER, TOKEN
 
 E1002 = "seeed-reterminal-e1002"
 

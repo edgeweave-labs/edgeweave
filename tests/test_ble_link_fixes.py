@@ -170,11 +170,11 @@ class RelayHubDown(unittest.TestCase):
 
 class HubTarget(unittest.TestCase):
     def test_explicit_addr_wins(self):
-        self.assertEqual(bb.hub_target({"host": "127.0.0.1", "port": 1}, "192.0.2.10:7788"), ("192.0.2.10", 7788))
+        self.assertEqual(bb.hub_target({"host": "127.0.0.1", "port": 1}, "192.0.2.249:7788"), ("192.0.2.249", 7788))
 
     def test_lan_listener_from_hub_file(self):
-        info = {"host": "127.0.0.1", "port": 1, "lan_host": "192.0.2.10", "lan_port": 7788}
-        self.assertEqual(bb.hub_target(info), ("192.0.2.10", 7788))
+        info = {"host": "127.0.0.1", "port": 1, "lan_host": "192.0.2.249", "lan_port": 7788}
+        self.assertEqual(bb.hub_target(info), ("192.0.2.249", 7788))
 
     def test_token_listener_is_never_used_for_real_nodes(self):
         with self.assertRaises(ValueError):

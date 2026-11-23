@@ -198,7 +198,7 @@ class BlockedTests(Base):
                 env.repo.show_app("hello", "one")
                 env.repo.commit("quota", "needs usage", toml=SHOW_TOML % "quota" + '[needs.u]\nkind = "usage.ai"\n', lua=SHOW_LUA % ("q", "q"))
                 await env.add_node("e1")
-                await env.add_node("host", "host services", usage=None)
+                await env.add_node("host", "host-services", usage=None)
                 r = await env.deploy("hello", ["ghost"])
                 self.assertIn("沒有看過「ghost」", " ".join(r["reasons"]))
                 r = await env.deploy("hello", ["host"])

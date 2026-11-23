@@ -69,7 +69,7 @@ local CASES = {
     return L.photo_list(spec, o)
   end,
   photo_hero = function(spec, o)
-    o.image, o.title = image_for(spec, "hero"), "host 現況"
+    o.image, o.title = image_for(spec, "hero"), "主機現況"
     o.hero = { title = "今天待辦", value = "3", unit = "件", level = lvl("warn"), lines = { "完成 2 件　延後 0 件" } }
     o.rows = { { label = "進行中", state = "2 件", level = "ok" }, { label = "主機溫度", state = "58°C", level = "ok" },
                { label = "主機負載", state = "23%", level = "ok" }, { label = "Hub 上線", state = "3 天 4 小時", level = "ok" } }

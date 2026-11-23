@@ -1,6 +1,6 @@
 // BLE 承載（BorrowLink GATT，PROTOCOL.md §6）：NimBLE GATT server。
 //
-// 板子是 peripheral＋GATT server；host 跑 `weave ble-bridge` 當 central。
+// 板子是 peripheral＋GATT server；主機跑 `weave ble-bridge` 當 central。
 // service／characteristic UUID 見 PROTOCOL.md §6（註解裡同時留原文）。
 // 一個 characteristic value 恰恰一個 BorrowLink frame（seq 2＋opcode 1＋payload）；
 // channel 由 characteristic 決定（Control＝0、Reliable＝1），和 stream binding 的

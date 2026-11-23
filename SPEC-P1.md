@@ -18,7 +18,7 @@ bin/weave pool     # demo 執行中（或 --demo）印出能力池：哪個節�
 demo 的劇本（無畫面、決定性、幾秒內跑完）：
 
 1. 啟動 Hub。
-2. 啟動三個模擬節點：電子紙板、C6 板（都由 `boards/*.toml` 產生）、以及 host 服務節點（提供 `raster.text`）。
+2. 啟動三個模擬節點：電子紙板、C6 板（都由 `boards/*.toml` 產生）、以及 主機服務節點（提供 `raster.text`）。
 3. 安裝並啟動 `apps/comfort`。它需要：所有 `display.scene`、一個 `sense.temperature`、一個 `sense.humidity`（選用）、所有 `input.button`（選用）、一個 `raster.text`（選用）。
 4. 電子紙節點發布溫度 23.5、濕度 61。兩塊螢幕都顯示第一頁（溫度大字＋中文標題「室內」，中文經 `raster.text` 點陣化成遮罩）。
 5. 模擬按下 C6 的 BOOT。兩塊螢幕都換到第二頁（濕度）。
@@ -75,7 +75,7 @@ weave.log("...")
 ### 模擬節點（`sim/`，Python）
 - 由 `boards/<id>.toml` 產生：照宣告提供能力，`display.scene` 用 `libweave_scene.so` 驗證與渲染並保存 framebuffer；`snapshot` 回傳它。
 - 可由測試或 CLI 注入：按鈕事件、觸控事件、感測值。
-- host 服務節點提供 `raster.text`：用 Pillow＋系統的 Noto Sans CJK TC 排版成 1 bpp 遮罩（找不到字型時能力不宣告，app 的選用需求就拿到 nil）。
+- 主機服務節點提供 `raster.text`：用 Pillow＋系統的 Noto Sans CJK TC 排版成 1 bpp 遮罩（找不到字型時能力不宣告，app 的選用需求就拿到 nil）。
 - 模擬節點和真節點走同一條連線路徑（真的開 TCP 連 Hub），不抄捷徑。
 
 ### 指令（`bin/weave`）

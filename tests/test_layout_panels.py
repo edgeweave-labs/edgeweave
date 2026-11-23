@@ -74,7 +74,7 @@ local CASES = {
     o.cards = {
       { title = "室溫", value = "26.4", unit = "°C", level = "ok" }, { title = "濕度", value = "78", unit = "%", level = "warn", word = "偏高" },
       { title = "空氣品質", value = "12", unit = "μg/m³", level = "ok" }, { title = "燈", value = "3", unit = "盞亮著", level = "ok" },
-      { title = "電量", value = "18", unit = "%", level = "bad", word = "偏低" }, { title = "host 負載", value = "41", unit = "%", level = "ok" },
+      { title = "電量", value = "18", unit = "%", level = "bad", word = "偏低" }, { title = "主機負載", value = "41", unit = "%", level = "ok" },
     }
     return L.card_grid(spec, o)
   end,
@@ -84,7 +84,7 @@ local CASES = {
     o.rows = {
       { label = "客廳燈", state = "開著", level = "ok" }, { label = "冷氣", state = "26°C 運轉", level = "ok" },
       { label = "空氣清淨機", state = "自動", level = "ok" }, { label = "洗衣機", state = "關閉" },
-      { label = "備份進度", state = "7／12", level = "warn" }, { label = "大門", state = "未上鎖", level = "bad" },
+      { label = "排程進度", state = "7／12", level = "warn" }, { label = "大門", state = "未上鎖", level = "bad" },
     }
     return L.hero_list(spec, o)
   end,

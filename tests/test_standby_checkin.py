@@ -14,7 +14,7 @@ import time
 import unittest
 
 from hub.hub import Hub
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 
 FAST = ("--usb", "--min-sleep", "1")

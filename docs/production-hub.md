@@ -80,9 +80,9 @@ bin/weave deploy …                                                       # 見
 被拒絕不是 RPC 錯誤：`ok = false` 加 `code`（`no_such_app`／`bad_version`／`blocked`／`conflict`／`needs_confirm`／`sim_failed`／`no_previous`／`not_deployed`／
 `bad_settings`／`bad_node`）、`message`、`reasons`。權限：除 `nodes`／`versions`／`check`／`status` 外都過「控制輸出」檢查點。
 
-## 之後怎麼常駐（還沒做，要走 host 的流程）
+## 之後怎麼常駐（還沒做，要走 主機的流程）
 
-`docs/weave-hub.service.example` 是 systemd user unit 範本。照 owner 的規矩，常駐服務登記到 host_server 的服務登錄
+`docs/weave-hub.service.example` 是 systemd user unit 範本。照 owner 的規矩，常駐服務登記到 主機的服務登錄
 （unit 與設定放它的 `deploy/` ＋ registry，不手放到 `/etc` 或 `~/.config/systemd`），開機自動啟動、當掉自動重啟、狀態目錄納入既有的備份。
 這個 repo 不安裝、不啟動它；那是 SPEC-DEPLOY「做的順序」第 4 步。登記時要決定：固定版本的副本放哪、`--listen-lan` 的位址、金鑰檔、狀態目錄。
 

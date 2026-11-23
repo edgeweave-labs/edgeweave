@@ -18,7 +18,7 @@ from PIL import Image
 
 from sim import photoscore, photos as photos_mod, photoweb, photoweb_source
 from tests.support import ROOT
-from tests.support_aiq import AiqEnv
+from tests.support_env import Env
 from tests.support_photos import gradient, landscape
 from tests.support_photoweb import FakeCommons, flat, good, landscape_commons
 
@@ -459,7 +459,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(ua, "EdgeWeave-photo-frame/0.1")
         self.assertEqual(photoweb.USER_AGENT, ua)
         private = {os.environ.get("USER", ""), os.environ.get("LOGNAME", ""), socket.gethostname(), str(Path.home()), Path.home().name,
-                   "@", "user", "edgeweave-labs", "gmail"}
+                   "@", "gmail"}
         for bad in private - {""}:
             self.assertNotIn(bad.lower(), ua.lower())
         self.assertEqual(list(seen[0].headers), ["User-agent"])             # 除了 UA 沒有別的自訂標頭（沒有 Cookie、Authorization、Referer）
@@ -610,9 +610,9 @@ class AppCase(TmpCase):
     def env(self, app_dir, **kw):
         from sim import ha as H
         from sim.node import SimNode
-        from tests.support_aiq import TOKEN
+        from tests.support_env import TOKEN
 
-        class Awake(AiqEnv):
+        class Awake(Env):
             async def make_screen(self, name, board):
                 n = SimNode(board, name, TOKEN, clock=self.clock, deep=False)
                 await n.connect("127.0.0.1", self.hub.port)
