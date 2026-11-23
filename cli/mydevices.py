@@ -106,6 +106,11 @@ def board_name(board):
         return board
 
 
+def app_text(a):
+    """clock v1.3 (the app's own version when it has one; the commit id is for `show`)."""
+    return a["app"] + (" v" + a["app_version"].lstrip("vV") if a.get("app_version") else "")
+
+
 def battery_text(d):
     b = d.get("battery")
     return "%g%%" % b["value"] if b else "—"
@@ -229,7 +234,7 @@ def _list(rep, listing, now):
         rows = [[_t("dev.col.name"), _t("dev.col.model"), _t("dev.col.state"), _t("dev.col.battery"), _t("dev.col.firmware"), _t("dev.col.apps")]]
         for d in added:
             rows.append([shown_name(d), board_name(d["board"]), state_text(d, now), battery_text(d),
-                         (d.get("firmware") or {}).get("version", "—"), ", ".join(x["app"] for x in d["apps"]) or "—"])
+                         (d.get("firmware") or {}).get("version", "—"), ", ".join(app_text(x) for x in d["apps"]) or "—"])
         rep.say(_t("dev.cli.my_devices", n=len(added)))
         for line in table(rows):
             rep.say("  " + line)

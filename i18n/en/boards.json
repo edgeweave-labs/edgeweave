@@ -10,7 +10,7 @@
  "board.to_confirm": "{n} to confirm",
  "board.invalid": "Has problems",
  "board.shadowed": "Hidden: the same id comes first in {origin}",
- "board.count": "{n} models",
+ "board.count": "({n})",
  "board.empty": "No models yet.",
  "board.section.builtin": "Built-in",
  "board.section.mine": "My models",

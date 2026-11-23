@@ -81,6 +81,21 @@ bin/weave deploy …                                                       # 見
 被拒絕不是 RPC 錯誤：`ok = false` 加 `code`（`no_such_app`／`bad_version`／`blocked`／`conflict`／`needs_confirm`／`sim_failed`／`no_previous`／`not_deployed`／
 `bad_settings`／`bad_node`）、`message`、`reasons`。權限：除 `nodes`／`versions`／`check`／`status` 外都過「控制輸出」檢查點。
 
+## 我的裝置（`hub.devices`）
+
+契約的 `hub.devices`（`hub/devices.py`，`weave hub --production` 掛上）：RPC 的 `to` 是 Hub、`cap` 寫 `devices`，方法 `list`、`rename`、`remove`、`restore`。
+工作台的「裝置」頁、`weave device list|show|rename|remove|undo-remove` 呼叫同一組。它沒有自己的登記表，用的就是上面那份狀態檔裡每台裝置的紀錄：
+
+- `list`：Hub 知道的每台裝置（含睡覺中、離線的）：id、改過的名字（`label`）、型號、種類、線上／睡眠中（下次醒來）／離線、最近一次電量、韌體版本（線上時問
+  `sys.firmware.status` 並記住）、裝在它上面的 App（`app_version` 是 `app.toml` 的 `version`，沒寫就是 null；`deployed_at` 是裝上去的時間）、能不能移除與不能的原因；
+  另外列出最近移除、還能復原的裝置。
+- `rename`：只改給人看的名字（1–40 字，不能和別台的名字或 id 重複；留空＝還原）。裝置自己的 id 不變，因為綁定、排程、上線紀錄都用它。
+- `remove`：把這台的紀錄（宣告、上次看到的時間、睡眠提示、穩定度紀錄 `<state>/nodes/<id>/`）收進狀態檔的 `removed_nodes` 與 `<state>/nodes-removed/<id>/`，**保留 30 天**，
+  期間用 `restore` 一切放回原樣（裝置在這段時間重新連上來的話，合併起來，它告訴我們的新資料優先）；過期就真的刪掉（Hub 啟動時、`list` 時、每次移除時檢查）。
+  現在在線上、還是某個 App 的安裝目標、或有螢幕排程的裝置不能移除（`ok = false`，`code` 是 `online`／`in_use`／`scheduled`）。
+- 回覆帶穩定的 `code`（`no_such_device`／`bad_name`／`name_taken`／`not_removed`…）和英文 `message`；工作台與指令列各自用 `code` 翻成當下語言的白話。
+- 權限：`list` 唯讀，其他三個過「控制輸出」檢查點。
+
 ## 之後怎麼常駐（還沒做，要走 主機的流程）
 
 `docs/weave-hub.service.example` 是 systemd user unit 範本。照 owner 的規矩，常駐服務登記到 主機的服務登錄
