@@ -45,6 +45,9 @@
 #include "fbstore.h"
 #include "power_main.h"   /* 電源迴圈：待機、light sleep、電源鍵關機 */
 #include "rt_selftest.h" /* 裝置端 Lua runtime 的開機自我測試（EW_RT_SELFTEST） */
+#if !CONFIG_EW_RESCUE_IMAGE
+#include "system_main.h" /* 系統層（app host、前景 app、按鍵路由）與板子的接線；救援映像不帶 */
+#endif
 
 extern "C" {
 #include "node_core.h"
@@ -228,6 +231,9 @@ int p_connect(void *) {
     return -1;
   }
   S.fd = fd;
+#if !CONFIG_EW_RESCUE_IMAGE
+  system_hub_changed(1);  // 向 Hub 借來的能力：回來時 app 收到 found
+#endif
   return 0;
 }
 
@@ -266,6 +272,9 @@ void p_close(void *) {
   if (S.fd >= 0) {
     close(S.fd);
     S.fd = -1;
+#if !CONFIG_EW_RESCUE_IMAGE
+    system_hub_changed(0);  // 斷線：向 Hub 借來的能力會收到 lost，呼叫回「離線」，app 不當機
+#endif
   }
   // Wi-Fi 常駐，不在這裡關
 }
@@ -356,6 +365,22 @@ int p_key(void *, int *key, int *code) {
 }
 
 int p_touch(void *, int *kind, int *x, int *y) { return board::touch_poll(kind, x, y) ? 1 : 0; }
+
+#if !CONFIG_EW_RESCUE_IMAGE
+// 主映像：按鍵與觸控先給系統層（輸入 task 取走板子的事件）；只有前景是「遠端 app」時才由系統層轉給 node_core，發給 Hub。
+int p_key_remote(void *, int *key, int *code) {
+  int bk = 0, c = 0;
+  while (system_poll_remote_key(&bk, &c)) {
+    if (bk >= 0 && bk < ML_KEY_COUNT && g_key_decl[bk] >= 0) {
+      *key = g_key_decl[bk];
+      *code = c;
+      return 1;
+    }
+  }
+  return 0;
+}
+int p_touch_remote(void *, int *kind, int *x, int *y) { return system_poll_remote_touch(kind, x, y); }
+#endif
 
 int p_screen_is_on(void *) { return 1; }  // 第一波螢幕一直亮：核心不收尾、不深睡
 
@@ -553,6 +578,11 @@ extern "C" void app_main(void) {
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
   plat.clock_now = clock_main_now;  // sys.clock.now
+#if !CONFIG_EW_RESCUE_IMAGE
+  system_attach(&plat);  // 場景閘門（前景不是遠端 app 時，Hub 的 show 照收照回成功但不畫）與電量等數據點的本機出口
+  plat.poll_key = p_key_remote;
+  plat.poll_touch = board::touch_present() ? p_touch_remote : nullptr;
+#endif
   core_lock_attach(&plat);  // 兩個 task 共用 node 時的互斥鎖（T2；這一版只有網路 task，不會有競爭）
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
@@ -563,6 +593,11 @@ extern "C" void app_main(void) {
     }
   }
   power_main_start(&g_board, drop_hub_link);  // 待機、light sleep、電源鍵關機（T4）
+#if !CONFIG_EW_RESCUE_IMAGE
+  if (system_start(g_node, &g_node->plat) != 0) {  // 系統層：首頁在 ui task 裡開；失敗（沒有 PSRAM）就只剩 Hub 端的路，不重開機
+    ESP_LOGE(TAG, "system layer did not start");
+  }
+#endif
   for (;;) {
     if (node_run_cycle(g_node) != 0) {  // 平台錯誤（例如隨機數失敗）：等一下再試，不重開機
       vTaskDelay(pdMS_TO_TICKS(5000));

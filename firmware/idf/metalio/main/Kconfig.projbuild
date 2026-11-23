@@ -2,7 +2,7 @@ menu "EdgeWeave Metalio E-Ink 4"
 
     config METALIO_BOOT_TESTCARD
         bool "Draw the orientation test card right after boot"
-        default y
+        default n
         help
             Before the node connects, draw one full-screen test card: four L-shaped corner marks with arms of different lengths
             (top-left longest, with a filled square), the labels TL/TR/BL/BR, TOP, and EdgeWeave in the middle.
@@ -40,6 +40,14 @@ menu "EdgeWeave Metalio E-Ink 4"
         help
             Turn it off to keep the node awake in standby (for example while debugging a wake-up problem). With USB power the node never
             light-sleeps either way (the USB-Serial/JTAG console would disconnect).
+
+    config EW_SYS_TESTAPPS
+        bool "Include the system layer test apps (tests/sysapps; never part of a release image)"
+        default n
+        help
+            Adds the apps under tests/sysapps (an infinite loop, a memory bomb, a missing required capability...) to the on-device app list so the
+            "a runaway app is stopped, home comes back, one error line" checks can be done on the real board. Off in every release image.
+            Turn on with `bin/weave device build metalio --sdk-opt CONFIG_EW_SYS_TESTAPPS=y` (the image is then marked with sdk_opts and cannot be announced).
 
     config EW_M0_BENCH
         bool "M0 layout benchmark (experiment; off by default)"

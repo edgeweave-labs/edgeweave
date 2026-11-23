@@ -188,7 +188,12 @@ class FactoryRescue(unittest.TestCase):
         rpc = rpc[:rpc.index("\n}\n")]
         self.assertNotIn("ota_boot_factory(", rpc)                                # RPC 處理裡只設旗子、回覆
         self.assertIn("reply_ota(n, q->id, 1, NULL, 0)", rpc)
-        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", c)), 1)
+        # 呼叫點只有兩處：一輪結束時（遠端的 rescue）與 node_request_rescue（本機的救援組合鍵，T7）；後者就是整個函式的目的
+        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", c)), 2)
+        local = c[c.index("int node_request_rescue("):]
+        local = local[:local.index("\n}\n")]
+        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", local)), 1)
+        self.assertLess(local.index("plat.ota_boot_factory("), local.index("plat.restart("))
         cyc = c[c.index("if (n->ota_restart) {\n        int go = 1;"):]
         self.assertLess(cyc.index("close_session(n)"), cyc.index("plat.ota_boot_factory("))
         self.assertLess(cyc.index("plat.ota_boot_factory("), cyc.index("plat.restart("))   # 順序：回覆（早就送了）→ 切 factory → 重開機
@@ -395,3 +400,98 @@ class RuntimeSplit(unittest.TestCase):
     def test_node_core_does_not_know_lua(self):
         for p in sources(ROOT / "firmware" / "node_core"):
             self.assertIsNone(re.search(r"\b(?:lua_\w+|luaL_\w+|rt_new|rt_deliver|ew_runtime\w*)\b", code(p)), p.name)
+
+
+SYS = ROOT / "firmware" / "ew_system"
+METALIO_MAIN = IDF / "metalio" / "main"
+
+
+class SystemLayer(unittest.TestCase):
+    """系統層（firmware/ew_system，wave2 T7）：可攜、只在主映像、板子層與 node_core 都不認識它的內部。"""
+
+    def test_system_layer_is_portable(self):
+        bad = []
+        for p in sources(SYS):
+            for m in re.finditer(r"\besp_\w+|\bfreertos\b|\bFreeRTOS\b|\bmolt\b|\bota::|\bheap_caps_\w+|#\s*include\s*<(?:pthread|unistd|poll)\.h>", code(p)):
+                bad.append("%s: %s" % (p.name, m.group(0)))
+        self.assertEqual(bad, [], "firmware/ew_system 不能出現 ESP-IDF、FreeRTOS、Molt 與 OS 標頭")
+
+    def test_system_layer_does_not_use_the_stdlib_allocator(self):
+        for p in sources(SYS, exts=(".c",)):
+            self.assertIsNone(re.search(r"\b(?:malloc|calloc|realloc|free)\s*\(", code(p)), "%s：配置一律經 plat.alloc（裝置上是 PSRAM）" % p.name)
+
+    def test_board_layer_does_not_reach_into_the_system_layer(self):
+        bad = []
+        for b in BOARDS:
+            for p in sources(IDF / b / "components"):
+                for m in re.finditer(r"#\s*include\s*[\"<](ew_sys\w*|ew_apps|apphost|fgapp|keyroute|ew_system\w*)\.h", code(p)):
+                    if m.group(1) != "ew_system":
+                        bad.append("%s: %s" % (p.name, m.group(0)))
+                if re.search(r"\bew_(?:system|keyroute|keymap|apps)\w*", code(p)):
+                    bad.append("%s 用了系統層的名字" % p.name)
+        self.assertEqual(bad, [])
+
+    def test_node_core_does_not_know_the_system_layer_internals(self):
+        for p in sources(ROOT / "firmware" / "node_core"):
+            self.assertIsNone(re.search(r"\bew_(?:system|keyroute|keymap|apps|sys_)\w*|\bsysapps\b", code(p)), p.name)
+
+    def test_system_layer_reaches_the_node_only_through_the_public_local_entry(self):
+        for p in sources(SYS, exts=(".c",)):
+            c = code(p)
+            self.assertIsNone(re.search(r"->\s*(?:cur_payload|els|pool|out|tx|rx|wire|fb)\b", c.replace("s->outbuf", "").replace("s->argbuf", "")), p.name)
+            self.assertIsNone(re.search(r"\bnode_(?:run_cycle|init)\b", c), "%s：系統層不開節點的週期" % p.name)
+
+    def test_weave_lua_is_embedded_by_path_only(self):
+        cm = (IDF / "common" / "ew_runtime" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('"${RT_DIR}/lua/*.lua"', cm)
+        found = [p for p in ROOT.rglob("weave.lua") if not any(x in p.parts for x in ("build", "deps", ".git", "out"))]
+        self.assertEqual([p.relative_to(ROOT).as_posix() for p in found], ["runtime/lua/weave.lua"])
+        sysapp_cm = (IDF / "common" / "ew_system_idf" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertNotIn("weave.lua", sysapp_cm)
+
+    def test_system_layer_and_system_apps_are_in_the_main_image_only(self):
+        cm = (METALIO_MAIN / "CMakeLists.txt").read_text(encoding="utf-8")
+        rescue_branch, main_branch = cm.split("if(CONFIG_EW_RESCUE_IMAGE)")[1].split("else()", 1)
+        self.assertNotIn("system_main", rescue_branch)
+        self.assertIn('"system_main.cpp"', main_branch)
+        app = (METALIO_MAIN / "app_main.cpp").read_text(encoding="utf-8")
+        self.assertRegex(app, r"#if !CONFIG_EW_RESCUE_IMAGE\s*\n#include \"system_main\.h\"")
+        for call in ("system_start(", "system_attach(", "system_hub_changed("):
+            for m in re.finditer(re.escape(call), app):
+                head = app[:m.start()]
+                self.assertGreater(head.rfind("#if !CONFIG_EW_RESCUE_IMAGE"), head.rfind("#endif"), "%s 不在 #if !CONFIG_EW_RESCUE_IMAGE 裡" % call)
+        for p in sources(METALIO_MAIN):
+            if p.name.startswith("rescue_"):
+                self.assertNotRegex(code(p), r"ew_system|system_main|sysapps", p.name)
+
+    def test_system_apps_live_in_firmware_sysapps_only(self):
+        for p in ROOT.rglob("app.toml"):
+            rel = p.relative_to(ROOT)
+            if rel.parts[0] in ("build", "deps", "out", ".git"):
+                continue
+            if "system" in p.read_text(encoding="utf-8") or rel.parts[:2] == ("firmware", "sysapps"):
+                self.assertIn(rel.parts[:2], (("firmware", "sysapps"), ("tests", "sysapps")), str(rel))
+        self.assertFalse((ROOT / "sysapps").exists())
+        self.assertFalse((ROOT / "examples" / "sysapps").exists())
+
+    def test_test_apps_reach_the_firmware_only_with_the_kconfig_switch(self):
+        raw = (IDF / "common" / "ew_system_idf" / "CMakeLists.txt").read_text(encoding="utf-8")
+        cm = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#"))
+        i = cm.index("if(CONFIG_EW_SYS_TESTAPPS)")
+        block = cm[i:cm.index("    endif()", i)]
+        self.assertGreater(block.count("tests/sysapps"), 0)
+        self.assertEqual(cm.count("tests/sysapps"), block.count("tests/sysapps"))   # 只有 Kconfig 開關裡那一段
+        kc = (METALIO_MAIN / "Kconfig.projbuild").read_text(encoding="utf-8")
+        self.assertRegex(kc, r"config EW_SYS_TESTAPPS\s+bool[^\n]*\n\s+default n")
+
+    def test_the_left_key_is_not_declared_to_the_hub(self):
+        import tomllib
+        with open(ROOT / "boards" / "metalio-e-ink4.toml", "rb") as f:
+            board = tomllib.load(f)
+        labels = [c["spec"]["label"] for c in board["capability"] if c["kind"] == "input.button"]
+        self.assertNotIn("HOME", labels)
+        self.assertNotIn("POWER", labels)
+
+    def test_the_default_instruction_limit_is_the_measured_five_million(self):
+        self.assertIn("#define RT_DEFAULT_INSTR_LIMIT 5000000ull", (ROOT / "runtime" / "rt_core.h").read_text(encoding="utf-8"))
+        self.assertIn("RT_DEFAULT_INSTR_LIMIT", (SYS / "ew_system.h").read_text(encoding="utf-8"))

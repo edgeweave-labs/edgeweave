@@ -1,0 +1,28 @@
+id = "about"
+name = "關於本機"
+mark = "機"
+order = 90
+summary = "關於本機：版本、開機分區、連線、電量、開機次數（資料都來自這台裝置自己）。"
+tags = ["system"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"
+
+[needs.status]
+kind  = "sys.status"
+count = "one"
+
+[needs.fw]
+kind     = "sys.firmware"
+count    = "one"
+optional = true
+
+[needs.clock]
+kind     = "sys.clock"
+count    = "one"
+optional = true

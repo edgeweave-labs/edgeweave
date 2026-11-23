@@ -1,0 +1,104 @@
+"""裝置端系統層的測試驅動：build/fw/edgeweave-sys-host（tests/c/sys_host.c）的子行程，一行命令、幾行 JSON。
+
+字型檔（16／28／96 px）用 tools/ewfont.py 產生一次，整個測試行程共用（放 /var/tmp，結束時清掉）。
+"""
+import atexit
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from tests.support import ROOT, build
+
+SYS_HOST = "build/fw/edgeweave-sys-host"               # 帶測試用的 app（tests/sysapps）
+SYS_HOST_SHOTS = "build/fw/edgeweave-sys-host-shots"   # 只有 firmware/sysapps，和韌體正式版同一組 app
+_FONTS = {}
+
+
+def font_dir():
+    if "dir" not in _FONTS:
+        d = Path(tempfile.mkdtemp(prefix="ew-sys-fonts-", dir="/var/tmp"))
+        atexit.register(shutil.rmtree, d, True)
+        for name, px, cs in (("t16", 16, "std"), ("t28", 28, "std"), ("t96", 96, "digits")):
+            subprocess.run(["/usr/bin/python3", str(ROOT / "tools" / "ewfont.py"), "build", "--px", str(px), "--set", cs,
+                            "--out", str(d / (name + ".ewf"))], check=True, capture_output=True)
+        _FONTS["dir"] = d
+    return _FONTS["dir"]
+
+
+class SysHost:
+    """一個模擬裝置。cmd() 送一行命令，收集到 done 之前的所有事件。"""
+
+    def __init__(self, *opts, fonts=True, shots=False):
+        args = [str(build(SYS_HOST_SHOTS if shots else SYS_HOST))]
+        if fonts:
+            args += ["--fonts", str(font_dir())]
+        args += list(opts)
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.events = []          # 全部事件（依序）
+        self.logs = []            # 系統層與 app 的 log 行
+        self.read_until("ready")
+
+    def read_until(self, name):
+        got = []
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("edgeweave-sys-host 結束了（%s）" % self.proc.poll())
+            ev = json.loads(line)
+            self.events.append(ev)
+            if ev["event"] == "log":
+                self.logs.append(ev["line"])
+            got.append(ev)
+            if ev["event"] == name:
+                return got
+
+    def cmd(self, line):
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+        return self.read_until("done")
+
+    def send(self, line):
+        """只送、不等（race_home 之後立刻要送下一個命令）。"""
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def key(self, name, code="click"):
+        return self.cmd("key %s %s" % (name, code))
+
+    def touch(self, x, y, kind="tap"):
+        return self.cmd("touch %s %d %d" % (kind, x, y))
+
+    def step(self, ms=0):
+        return self.cmd("step %d" % ms)
+
+    def info(self):
+        return [e for e in self.cmd("info") if e["event"] == "info"][0]
+
+    def fb(self, path):
+        self.cmd("fb %s" % path)
+        return Path(path).read_bytes()
+
+    def log_has(self, text):
+        return any(text in line for line in self.logs)
+
+    def close(self):
+        try:
+            self.proc.stdin.write("quit\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc.stdout.close()
+        self.proc.stdin.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()

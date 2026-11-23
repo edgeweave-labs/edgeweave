@@ -98,7 +98,7 @@ class BoardData(unittest.TestCase):
         self.assertEqual(
             [(c["id"], c["kind"]) for c in toml_board()["capability"]],
             [("screen", "display.scene"), ("touch", "input.touch"),
-             ("home", "input.button"), ("prev", "input.button"), ("next", "input.button"),
+             ("prev", "input.button"), ("next", "input.button"),     # 左鍵（HOME）不宣告：永遠屬於系統層（T7）
              ("vol_up", "input.button"), ("vol_down", "input.button"), ("side", "input.button"),
              ("battery", "sense.battery"), ("sleep", "node.sleep"), ("fw", "sys.firmware"), ("log", "sys.log"), ("clock", "sys.clock")])
         s = caps["screen"]["spec"]
@@ -340,7 +340,8 @@ class TouchClassify(unittest.TestCase):
     def test_key_indices_follow_the_declaration_order_in_the_toml(self):
         L = lib()
         ids = [c["id"] for c in toml_board()["capability"] if c["kind"] == "input.button"]
-        self.assertEqual(ids, ["home", "prev", "next", "vol_up", "vol_down", "side"])
+        # 固定索引 ML_KEYIDX_*：HOME＝0（系統保留，不宣告）、其餘照宣告順序接下去
+        self.assertEqual(ids, ["prev", "next", "vol_up", "vol_down", "side"])
         self.assertEqual([L.ml_key_index_of(c) for c in (self.HOME, self.PREV, self.NEXT)], [0, 1, 2])
         self.assertEqual([L.ml_key_index_of(c) for c in (self.NONE, self.SCREEN)], [-1, -1])
 

@@ -1,8 +1,8 @@
 /* 裝置端 Lua runtime 的開機自我測試：在自己的 task（內部 RAM 堆疊 16 KB）裡跑 ew_runtime_selftest，印一行結果。
  * 失敗只記 log，不影響開機（app_main 照常往下走）。
  *
- * 預設上限的校正（SPEC T1「主控者決定」）：每輪事件 2,000 萬條指令，目標約 2 秒（對齊 Hub 的 2 秒）。
- * 實際值要用真機這一行的 instr_per_s 校正：預設值 = instr_per_s × 2；真機量到之前先用 EW_RT_DEFAULT_INSTR_LIMIT（20,000,000）。 */
+ * 預設上限的校正（SPEC T1「主控者決定」）：每輪事件 500 萬條指令（rt_core.h 的 RT_DEFAULT_INSTR_LIMIT）。2026-11-24 真機量到 instr_per_s=2,584,386，
+ * 所以 500 萬條約 2 秒（對齊 Hub 的 2 秒）；原先計畫的 2,000 萬條要 7.7 秒，太久。換板子或換時脈時用這一行的 instr_per_s 重新校正：預設值 = instr_per_s × 2。 */
 #include "rt_selftest.h"
 
 #include "esp_heap_caps.h"

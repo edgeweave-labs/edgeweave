@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
 gen:
 	$(PY) contract/gen.py
 
@@ -110,6 +110,33 @@ build/fw/node-clock-test: tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) 
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
 	  tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# ---- 裝置端系統層（firmware/ew_system）在 Linux 上的模擬：node_core（Metalio 的板子）＋ew_system＋rt_core＋ew_font，和韌體同一份原始碼（tests/test_ew_system.py）
+METALIO_BOARD = metalio-e-ink4
+SYSAPP_FILES = $(shell find firmware/sysapps tests/sysapps -type f \( -name '*.lua' -o -name '*.toml' \) 2>/dev/null)
+SYS_SRC = $(wildcard firmware/ew_system/*.c) firmware/ew_font/ew_font.c runtime/rt_core.c runtime/wcbor.c
+
+# 系統 app（firmware/sysapps）與契約目錄嵌成 C；測試用的 app（tests/sysapps）只進這個模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶
+build/gen/sysapps_table.c: runtime/embed_apps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
+	@mkdir -p build/gen
+	$(PY) runtime/embed_apps.py $@ firmware/sysapps tests/sysapps
+
+build/fw/edgeweave-sys-host: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
+	@mkdir -p build/fw
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
+	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
+	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
+
+# 只帶 firmware/sysapps 的版本（和韌體正式版同一組 app）：出畫面截圖與回歸用，首頁清單裡沒有測試 app
+build/gen/sysapps_table_shots.c: runtime/embed_apps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
+	@mkdir -p build/gen
+	$(PY) runtime/embed_apps.py $@ firmware/sysapps
+
+build/fw/edgeweave-sys-host-shots: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
+	@mkdir -p build/fw
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
+	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
+	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
 
 E1002_BOARD = seeed-reterminal-e1002
 E1002_DIR = firmware/idf/e1002/components/e1002_board

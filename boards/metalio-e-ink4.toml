@@ -107,23 +107,19 @@ kind = "input.touch"
   width = 480
   height = 800
 
-[[capability]]
-id   = "home"
-kind = "input.button"
-  [capability.spec]
-  label = "HOME"            # 蓋板虛擬鍵（Y=900、x=80）
+# 蓋板左鍵（x=80、原廠叫 HOME）不宣告：它永遠屬於系統（點一下回首頁、長按通知中心），裝置上的 app 和 Hub 上的 app 都拿不到（SPEC-METALIO §11-4）。
 
 [[capability]]
 id   = "prev"
 kind = "input.button"
   [capability.spec]
-  label = "PREV"            # 蓋板虛擬鍵（x=400；原廠 config.h 註解「蓋板右」）
+  label = "PREV"            # 蓋板虛擬鍵（x=400；原廠 config.h 註解「蓋板右」）。板子層的名字照原廠；系統層的按鍵表決定實體鍵對應哪個語意：右鍵＝下一頁（NEXT）
 
 [[capability]]
 id   = "next"
 kind = "input.button"
   [capability.spec]
-  label = "NEXT"            # 蓋板虛擬鍵（x=240；原廠 config.h 註解「蓋板中」）
+  label = "NEXT"            # 蓋板虛擬鍵（x=240；原廠 config.h 註解「蓋板中」）。系統層的按鍵表：中鍵＝上一頁（PREV）
 
 [[capability]]
 id   = "vol_up"

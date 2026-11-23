@@ -1,0 +1,9 @@
+id = "t_tick"
+name = "計時器"
+mark = "測"
+order = 518
+summary = "測試用：每秒在 log 留一行"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"

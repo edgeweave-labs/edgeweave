@@ -1,0 +1,48 @@
+id = "home"
+name = "首頁"
+mark = "首"
+order = 0
+hidden = true
+summary = "系統首頁：列出裝置上所有可以開的 App（這一版是簡單的 App 清單，小工具首頁在之後的版本）。"
+tags = ["system"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"
+
+[needs.apps]
+kind  = "sys.apps"
+count = "one"
+
+[needs.status]
+kind     = "sys.status"
+count    = "one"
+optional = true
+
+[needs.clock]
+kind     = "sys.clock"
+count    = "one"
+optional = true
+
+[needs.touch]
+kind     = "input.touch"
+count    = "one"
+optional = true
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"
+
+[needs.prev]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.prev.where]
+label = "PREV"

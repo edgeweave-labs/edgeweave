@@ -1,0 +1,14 @@
+id = "t_optional"
+name = "選用能力"
+mark = "測"
+order = 514
+summary = "測試用：選用的能力沒有就是 nil"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.ha]
+kind     = "ha.entity"
+count    = "one"
+optional = true

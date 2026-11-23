@@ -1,0 +1,26 @@
+/* 裝置端系統層的 ESP-IDF 黏合：把 ew_system（可攜 C）接上 FreeRTOS、PSRAM、esp_timer 與韌體內嵌的字型，並起 ui task。
+ * 板子的輸入（按鍵、觸控）與狀態（電量、Wi-Fi）由呼叫的板子專案提供；這裡不認識任何板子。 */
+#ifndef EW_SYSTEM_IDF_H
+#define EW_SYSTEM_IDF_H
+
+#include "ew_system.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    node *node;                                          /* 已經 node_init 過的節點 */
+    void (*status)(void *ctx, ew_status *out);           /* 電量、Wi-Fi、開機次數…（可為 NULL） */
+    void *status_ctx;
+    const ew_remote_source *remote;                      /* Hub 來源（這一波 NULL） */
+} ew_system_idf_cfg;
+
+/* 建立系統層並啟動 ui task（內部 RAM 堆疊 24 KB；Lua 的 C 堆疊深度不能放 PSRAM，Lua heap 與緩衝放 PSRAM）。ui task 開首頁之後
+ * 一直跑 ew_system_step。失敗回 NULL。可以從任何 task 呼叫投遞函式（ew_system_post_key 等）。 */
+ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
