@@ -24,7 +24,8 @@ OUTQ_MAX = 4096
 RPC_TIMEOUT = 10.0
 # 有些能力的方法本來就慢，不能和一般方法共用 10 秒：sys.firmware 的第一塊要等節點抹整個 OTA 槽（約幾秒），
 # finish 要驗整個映像，BLE 上每塊還要多個連線間隔。能力種類 → 秒數（Hub(rpc_timeouts=…) 可以改）。
-KIND_RPC_TIMEOUT = {"sys.firmware": 60.0}
+# photo.library 的 web 來源要查資料、下載縮圖、轉圖（請求之間還要隔幾秒，伺服器叫等就等一次）：主機那一側自己限 50 秒內做完（不然退回本機），Hub 多給一點。
+KIND_RPC_TIMEOUT = {"sys.firmware": 60.0, "photo.library": 90.0}
 # 會睡的慢面板（display.scene 的 spec 同時宣告 refresh="slow" 與 sleepy＝true，例如 E1002 整頁刷新約 15–20 秒）：節點在連線還開著的時候刷新面板
 # （sleep.hold 生效中，見 firmware/node_core 的 early_present_due），刷新期間主迴圈被阻塞，不讀連線、也不回任何請求。
 # 這種節點的每一個請求（不只 show：緊跟在 show 之後的 hold、其他 app 的 show 也一樣）都可能碰上刷新，所以逾時不能低於一次刷新的時間；
