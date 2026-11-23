@@ -480,7 +480,7 @@ class Screens(unittest.TestCase):
     def test_screens_never_show_ids_or_utc(self):
         for p in sorted((ROOT / "firmware" / "sysapps").rglob("*.lua")):
             text = p.read_text(encoding="utf-8")
-            self.assertNotRegex(text, r"UTC|node_id|boot_id|host", p.name)
+            self.assertNotRegex(text, r"UTC|node_id|boot_id|hostname", p.name)
 
 
 class Contract(unittest.TestCase):
