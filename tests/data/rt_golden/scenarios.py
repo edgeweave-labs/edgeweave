@@ -103,4 +103,9 @@ def run(name, binary, extra_args=()):
         return r.stdout
 
 
+def decode(out):
+    """stdout 的每一行（十六進位的 CBOR map）解成值。map 內的鍵順序跟 Lua 的雜湊種子（每個行程隨機）有關，所以比對解開後的值，不比位元組。"""
+    return [cbor.loads(bytes.fromhex(l.decode().strip())) for l in out.splitlines()]
+
+
 NAMES = ("layout_demo", "sleep_virtual", "require_modules")

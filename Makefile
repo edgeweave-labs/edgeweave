@@ -60,8 +60,9 @@ build/rt_embed.c: runtime/embed.py $(RT_LUA)
 	@mkdir -p build
 	$(PY) runtime/embed.py $@ $(RT_LUA)
 
-build/weave-rt: runtime/weave_rt.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
-	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/weave_rt.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@
+# 可攜核心 rt_core.c ＋ Linux 平台 rt_linux.c（裝置版見 firmware/idf/common/ew_runtime）
+build/weave-rt: runtime/rt_core.c runtime/rt_core.h runtime/rt_linux.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/rt_core.c runtime/rt_linux.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@
 
 # ---- 節點韌體的 Linux 平台層（firmware/host）：節點核心（firmware/node_core）＋場景＋BorrowLink 的 C 端。
 # 板子資料由 boards/*.toml 產生標頭（firmware/tools/gen_board.py）；這裡的 host 版用電子紙那塊。
