@@ -279,7 +279,7 @@ function headline(dep) {
   const names = dep.targets.map(t => E().nameOf(t.node)).join(T('sep'));
   if (dep.state === 'faulted') return T('hl.faulted', { app: dep.app });
   if (dep.state === 'stopped') return T('hl.stopped', { app: dep.app });
-  if (dep.state === 'running') return T('hl.running', { app: dep.app, n: dep.targets.length });
+  if (dep.state === 'running') return dep.targets.length === 1 ? T('hl.running_one', { app: dep.app }) : T('hl.running', { app: dep.app, n: dep.targets.length });
   if (dep.state === 'waiting_wake') return T('hl.waiting', { app: dep.app, names: dep.targets.filter(t => t.state === 'waiting_wake').map(t => E().nameOf(t.node)).join(T('sep')) });
   return T('hl.applying', { app: dep.app, names });
 }

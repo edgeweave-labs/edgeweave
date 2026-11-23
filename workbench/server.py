@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import i18n
-from workbench import deployview, design, devicesview
+from workbench import boardapi, deployview, design, devicesview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -176,4 +176,5 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
 
     deployview.mount(wb, get, post)       # 安裝到裝置（接的是 Live Hub 才有用）
     devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）
+    boardapi.mount(wb, get, post)         # 型號庫：列表、單一型號、驗證、匯入
     return srv

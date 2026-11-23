@@ -423,7 +423,7 @@ function sensorText(n, c) {
 function specText(kind, spec) {
   if (kind === 'display.scene') {
     const pal = spec.palette || [];
-    const names = pal.map(c => T('color.' + c)).join('');
+    const names = pal.map(c => T('color.' + c)).join(T('sep'));
     return T('spec.screen', { w: spec.width, h: spec.height, colors: pal.length === 2 ? T('spec.mono') : T('spec.n_colors', { n: pal.length }), palette: names,
       refresh: spec.refresh === 'fast' ? T('spec.fast') : T('spec.slow') }) + (spec.sleepy ? ' ' + T('spec.sleepy') : '') + (spec.emissive ? ' ' + T('spec.emissive') : '');
   }
@@ -472,7 +472,7 @@ const Device = {
       const sv = screenView(n, s, { maxH: 720 });
       sv.node = n;
       const now = h('div', { class: 'now' });
-      const range = h('input', { type: 'range', min: 0, max: Math.max(0, fl.length - 1), step: 1, 'aria-label': '畫面歷史' });
+      const range = h('input', { type: 'range', min: 0, max: Math.max(0, fl.length - 1), step: 1, 'aria-label': T('history.title') });
       const thumbs = h('div', { class: 'thumbs' });
       const latestBtn = h('button', { class: 'btn small', onclick: () => { st.follow = true; st.idx = null; this.updateHistory(); } }, icon('right'), T('history.latest'));
       const prev = h('button', { class: 'btn small ghost', 'aria-label': T('history.prev'), onclick: () => this.step(s.cap, -1) }, icon('left'));

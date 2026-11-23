@@ -142,7 +142,12 @@ class Devices:
         apps = []
         for app in self._used_by(name):
             rec = self.d.data["deployments"][app]
-            apps.append({"app": app, "version": rec.get("version"), "short": rec.get("short"), "state": rec.get("state")})
+            try:
+                app_version = self.d._spec(app, rec["version"])["version"]
+            except Exception:  # noqa: BLE001  the installed copy cannot be read: no version to show, nothing else breaks
+                app_version = None
+            apps.append({"app": app, "app_version": app_version, "deployed_at": rec.get("deployed_at"), "version": rec.get("version"),
+                         "short": rec.get("short"), "state": rec.get("state")})
         why = self._why_not(name, nv["online"])
         return {"name": name, "label": info.get("label") or None, "board": nv["board"], "kind": nv["kind"],
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],

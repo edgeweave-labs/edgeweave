@@ -116,7 +116,8 @@ class DeployView:
                 if t["node"] != name:
                     continue
                 ev = t.get("evidence") or {}
-                runs.append({"app": d["app"], "version": d["version"], "short": d["short"], "subject": d["subject"],
+                runs.append({"app": d["app"], "app_version": d.get("app_version"), "deployed_at": d.get("deployed_at"),
+                             "version": d["version"], "short": d["short"], "subject": d["subject"],
                              "state": t["state"], "app_state": d["state"], "last_update": t["last_update"],
                              "evidence": ev.get("sha256"), "evidence_note": ev.get("note") or "",
                              "evidence_real": bool(ev.get("real_device")), "evidence_reason": ev.get("reason")})
