@@ -1,18 +1,28 @@
 """The workbench's model library: what /api/models says. Library code is contract/boardlib.py (same rules as `weave board`).
 
     GET  /api/models            {models: [...], boards_dir, ai_generate: {available}, import_link: {available}}
-    GET  /api/models/<id>       {model: {...}}  (fields, screen, capabilities, pins, sources, todo, problems)
+    GET  /api/models/<id>       {model: {...}}  (fields, screen, capabilities, pins, sources, conflicts, todo, problems)
     POST /api/models/validate   {text}            -> {ok, id, status, todo_count, problems}
     POST /api/models/import     {name, text, id?, force?}  -> {ok, id, status, ...}; a refusal is HTTP 400/409 with
                                 {ok: false, error, code, problems: [{path, code, reason}]}
+    POST /api/models/import-link  {url}           -> the same answer as import, for a link to a .toml file
+    POST /api/models/generate   {name?, urls: [...], files: [{name, data (base64)}], id?}  -> {ok, job}  (AI research, boardai/;
+                                one job at a time; the draft is saved by the job itself)
+    GET  /api/models/generate/<job>?since=N   {job, status: running|done|failed|stopped, events, next, docs, elapsed, result?}
+    POST /api/models/generate/<job>/stop      -> {ok}
 
 Language of every sentence: req.lang (set by the server from ?lang= / X-Weave-Lang / Accept-Language), else those headers here.
-Nothing here starts an AI or fetches a link: both entries are reported as not available yet.
 """
+import asyncio
+import base64
+import binascii
+
 import i18n
 import plugins
+from boardai import research
 from contract import boardlib, boardprofile as bp
 from plugins import sources
+from workbench.boardjobs import BoardJobs, result_view
 from workbench.httpd import HttpError, json_response
 
 
@@ -37,6 +47,15 @@ def _flatten_pins(pins):
     return out
 
 
+def _conflicts(data):
+    out = []
+    for c in data.get("conflicts") or []:
+        if isinstance(c, dict) and isinstance(c.get("field"), str):
+            out.append({"field": c["field"], "claims": [{"doc": x.get("doc", ""), "where": x.get("where", ""), "says": x.get("says", "")}
+                                                        for x in c.get("claims") or [] if isinstance(x, dict)]})
+    return out
+
+
 def model_view(model_id, lang):
     entry, data, problems = boardlib.find_model(model_id)
     caps = []
@@ -45,18 +64,20 @@ def model_view(model_id, lang):
         key = "board.cap." + kind
         label = i18n.t(key, lang) if key in i18n.catalog("en") else kind
         caps.append({"id": c.get("id"), "kind": kind, "label": label, "spec": c.get("spec", {})})
-    srcs = [{"field": k, "doc": v.get("doc", ""), "where": v.get("where", ""), "confidence": v.get("confidence", "unknown")}
+    srcs = [{"field": k, "doc": v.get("doc", ""), "where": v.get("where", ""), "confidence": v.get("confidence", "unknown"), "note": v.get("note", "")}
             for k, v in (data.get("sources") or {}).items() if isinstance(v, dict)]
     return {"id": entry["id"], "name": entry["name"], "chip": data.get("chip", ""), "origin": entry["origin"], "path": entry["path"],
             "status": entry["status"], "revision": data.get("revision", ""), "homepage": data.get("homepage", ""),
             "flash_mb": data.get("flash_mb"), "psram_mb": data.get("psram_mb"), "source": data.get("source", ""),
             "valid": not problems, "problems": bp.explain_all(problems, lang), "screen": entry["screen"], "capabilities": caps,
             "pins": _flatten_pins(data.get("pins")), "i2c_scan": data.get("i2c_scan", []), "sources": srcs,
-            "todo": list(data.get("todo") or []), "editable": entry["origin"] == sources.MINE}
+            "todo": list(data.get("todo") or []), "editable": entry["origin"] == sources.MINE,
+            "revision_uncertain": entry["revision_uncertain"], "conflicts": _conflicts(data)}
 
 
-def mount(wb, get, post):
-    """Routes. get / post are server.build's decorators (they turn WorkbenchError into an HTTP error)."""
+def mount(wb, get, post, jobs=None):
+    """Routes. get / post are server.build's decorators (they turn WorkbenchError into an HTTP error). `jobs` (tests) or `wb.board_jobs` is the BoardJobs to use."""
+    jobs = jobs or getattr(wb, "board_jobs", None) or BoardJobs()
 
     def refuse(e, lang, status):
         d = e.to_dict(lang)
@@ -66,7 +87,7 @@ def mount(wb, get, post):
     async def models(req):
         rows = boardlib.list_models()
         return json_response({"models": rows, "boards_dir": str(plugins.boards_dir()),
-                              "ai_generate": {"available": False}, "import_link": {"available": False}})
+                              "ai_generate": {"available": jobs.available()}, "import_link": {"available": True}})
 
     @get(r"/api/models/([^/]+)")
     async def model(req, model_id):
@@ -101,3 +122,59 @@ def mount(wb, get, post):
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
         return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})
+
+    # ------------------------------------------------------------ import from a link, AI generation
+
+    @post("/api/models/import-link")
+    async def import_link(req):
+        lang, a = lang_of(req), req.json()
+        url = a.get("url")
+        if not isinstance(url, str) or not url.strip():
+            return refuse(boardlib.LibraryError("url_refused"), lang, 400)
+        try:
+            text = await asyncio.to_thread(boardlib.fetch_text, url.strip())
+            r = boardlib.import_text(text, a.get("id") or None, bool(a.get("force")))
+        except boardlib.LibraryError as e:
+            return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
+        return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})
+
+    def gen_refuse(e, lang, status=400):
+        params = dict(e.params)
+        return json_response({"ok": False, "code": e.code, "error": i18n.t("board.gen.err." + e.code, lang, **params)}, 409 if e.code == "busy" else status)
+
+    def files_of(a):
+        out = []
+        for f in a.get("files") or []:
+            if not isinstance(f, dict) or not isinstance(f.get("name"), str):
+                raise research.ResearchError("bad_request")
+            try:
+                out.append((f["name"], base64.b64decode(f.get("data") or "", validate=True)))
+            except (binascii.Error, ValueError):
+                raise research.ResearchError("bad_request") from None
+        return out
+
+    @post("/api/models/generate")
+    async def generate(req):
+        lang, a = lang_of(req), req.json()
+        urls = a.get("urls") if isinstance(a.get("urls"), list) else [x for x in str(a.get("urls") or "").split() if x]
+        try:
+            jid = jobs.start(str(a.get("name") or ""), [str(u) for u in urls], files_of(a), want_id=a.get("id") or None)
+        except research.ResearchError as e:
+            return gen_refuse(e, lang)
+        return json_response({"ok": True, "job": jid})
+
+    @get(r"/api/models/generate/([0-9a-f]+)")
+    async def generate_view(req, jid):
+        lang = lang_of(req)
+        try:
+            return json_response(jobs.view(jid, lang, int(req.arg("since", "0") or 0)))
+        except research.ResearchError as e:
+            return gen_refuse(e, lang, 404)
+
+    @post(r"/api/models/generate/([0-9a-f]+)/stop")
+    async def generate_stop(req, jid):
+        try:
+            jobs.stop(jid)
+        except research.ResearchError as e:
+            return gen_refuse(e, lang_of(req), 404)
+        return json_response({"ok": True})

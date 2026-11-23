@@ -1,4 +1,4 @@
-"""weave device list | show | rename | remove | undo-remove — my devices on the Live Hub (the same calls the workbench's Devices page makes).
+"""weave device list | show | rename | remove | undo-remove | add — my devices on the Live Hub (the same calls the workbench's Devices page makes).
 
 These verbs live in their own module and are attached to the existing `weave device` command (firmware build, flash, OTA...) by
 `extend()`, so the firmware code in cli/device.py stays as it is. Words follow docs/glossary.md; the language follows
@@ -10,6 +10,7 @@ EDGEWEAVE_LANG / LC_ALL / LANG (default English). The Hub answers with codes; th
     weave device rename <device> <new name>      (an empty name shows its own name again)
     weave device remove <device> [--yes]         (undoable for 30 days)
     weave device undo-remove <device>
+    weave device add --model <id> (--existing <device> | --pair --id <id> | --usb --id <id>) [...]    (cli/adddevice.py)
 
 <device> is the device's id or its name (case does not matter). Connection: the Live Hub's state directory (--state-dir or
 EDGEWEAVE_STATE_DIR), like `weave deploy`.
@@ -22,7 +23,7 @@ import unicodedata
 
 import i18n
 
-VERBS = ("list", "show", "rename", "remove", "undo-remove")
+VERBS = ("list", "show", "rename", "remove", "undo-remove", "add")
 
 
 def _t(key, **kw):
@@ -49,6 +50,19 @@ def extend(device_parser):
     q.add_argument("--yes", action="store_true", help=_t("dev.cli.arg_yes"))
     q = mk("undo-remove", "dev.cli.help_restore")
     q.add_argument("device", help=_t("dev.cli.arg_device"))
+    q = mk("add", "dev.cli.help_add")
+    q.add_argument("--model", required=True, help=_t("dev.cli.add.model"))
+    q.add_argument("--id", default=None, help=_t("dev.cli.add.id"))
+    q.add_argument("--label", default=None, help=_t("dev.cli.add.label"))
+    q.add_argument("--existing", default=None, metavar="DEVICE", help=_t("dev.cli.add.existing"))
+    q.add_argument("--pair", action="store_true", help=_t("dev.cli.add.pair"))
+    q.add_argument("--usb", action="store_true", help=_t("dev.cli.add.usb"))
+    q.add_argument("--port", default=None, help=_t("dev.cli.add.port"))
+    q.add_argument("--wifi-ssid", default=None, help=_t("dev.cli.add.wifi_ssid"))
+    q.add_argument("--wifi-password-env", default=None, metavar="VAR", help=_t("dev.cli.add.wifi_env"))
+    q.add_argument("--no-check", action="store_true", help=_t("dev.cli.add.no_check"))
+    q.add_argument("--execute", action="store_true", help=_t("dev.cli.add.execute"))
+    q.add_argument("--wait", type=int, default=120, help=_t("dev.cli.add.wait"))
 
 
 # ------------------------------------------------------------------ words for a device's state (shared logic with the workbench)
@@ -167,8 +181,17 @@ def run(a, die, Report):
         return die(str(e), as_json, 1)
 
 
+async def connect(a):
+    from cli import hubfile
+    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(_state_dir(a) / "hub.json")
+    return await hubfile.tool_client(hubfile.read(path))
+
+
 async def _run(a, die, Report, as_json):
     rep = Report("device " + a.dev_cmd, as_json)
+    if a.dev_cmd == "add":
+        from cli import adddevice
+        return await adddevice.cli_add(a, rep, lambda: connect(a))
     listing = await call(a, "list")
     now = listing["now"]
     if a.dev_cmd == "list":

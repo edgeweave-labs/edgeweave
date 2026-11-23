@@ -58,3 +58,21 @@ boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-
 # `bin/weave fetch <url> -o <自己>/assets/<檔>`（<自己> 是工作區裡的 app 資料夾）；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
 enabled = false
 tools = ["WebSearch", "WebFetch"]   # 開著時加進 --tools 的工具
+
+[board_research]
+# 「型號研究」：AI 讀官方文件、寫型號設定檔草稿（weave board generate／工作台型號庫的「用 AI 產生」，程式在 boardai/）。
+# 引擎沿用 [agent]：argv 留空就用同一個指令和同一個旗標組（--restricted、dontAsk、--settings 的 hook）；換廠牌只改 [agent]。
+# 權限：只能讀網路（WebSearch、WebFetch，不連內網）、讀自己的工作資料夾、寫「一個」輸出檔；沒有 Bash、沒有子 agent。
+# 三層和 vibe 一樣（--tools 白名單、permissions、PreToolUse hook = boardai/guard.py），hook 壞了就一律拒絕。
+argv = []
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch"]
+model = "sonnet"                # owner 的規矩：讀文件、寫檔的 agent 只用 sonnet 以下
+effort = "medium"
+timeout_seconds = 1500          # 一次研究（含修正）的上限；要讀很多頁，比 vibe 的一輪長
+max_turns = 150
+max_budget_usd = 5.0            # 一次 agent 呼叫的費用上限
+max_fix_attempts = 1            # 檢查沒過時，把問題交回同一個 session 再修的次數
+max_upload_mb = 10              # 每個上傳檔的大小上限
+max_uploads = 8
+max_urls = 12
+max_prefetch = 4               # 程式先替 agent 下載的 PDF 數（起始頁面連到的原理圖、規格書；agent 的 WebFetch 讀不了 PDF）。0＝不下載

@@ -37,7 +37,7 @@ def js(expr, lang="en", **data):
     """在 node 裡載入 i18n.js（載入 lang 的語言檔）和 ia.js，把 data 當全域變數，回傳 expr 的 JSON 結果。"""
     prog = "const I = require(%s); I.load(%s, %s); const IA = require(%s); const D = %s; process.stdout.write(JSON.stringify((%s)));" % (
         json.dumps(str(STATIC / "i18n.js")), json.dumps(lang), json.dumps(i18n.catalog(lang)), json.dumps(str(STATIC / "ia.js")), json.dumps(data), expr)
-    r = subprocess.run([NODE, "-e", prog], capture_output=True, text=True)
+    r = subprocess.run([NODE, "-"], input=prog, capture_output=True, text=True)         # on stdin: the catalogs are too long for one argument
     if r.returncode != 0:
         raise AssertionError(r.stderr)
     return json.loads(r.stdout)

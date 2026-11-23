@@ -123,6 +123,8 @@ def narrate(ev, ctx):
         return put(Tr("tl.directory", rev=ev.get("rev")), main=False)
     if e in ("app_up", "app_down"):
         return put(Tr("tl.app_up" if e == "app_up" else "tl.app_down", name=who(name)[0]), main=False, app=who(name)[1])
+    if e == "device_paired":
+        return put(Tr("tl.device_paired", node=ev.get("node")), nodes=[ev.get("node")])
     if e in ("device_renamed", "device_removed", "device_restored"):
         if e == "device_renamed":
             msg = Tr("tl.device_renamed", node=ev.get("node"), label=ev.get("label")) if ev.get("label") else Tr("tl.device_renamed_reset", node=ev.get("node"))

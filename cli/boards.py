@@ -1,7 +1,9 @@
-"""weave board list | validate | import | verify: the model library from the command line (library code: contract/boardlib.py).
+"""weave board list | validate | import | verify | generate: the model library from the command line (library code: contract/boardlib.py;
+`generate` is the AI research of boardai/).
 
 Text comes from the catalog (i18n/<lang>/boards.json, keys cli.board.* and board.*); the language follows EDGEWEAVE_LANG / LC_ALL / LANG.
-Exit codes: 0 done, 1 the file or model has problems (validate, import, verify), 2 could not run (bad arguments, no such model, no link).
+Exit codes: 0 done, 1 the file or model has problems (validate, import, verify) or the AI could not make a model (generate), 2 could not run
+(bad arguments, no such model, no link, no AI program).
 """
 import json
 import sys
@@ -41,6 +43,12 @@ def add_parser(sub):
     q.add_argument("--trust-status", action="store_true", help=_t("cli.board.arg.trust_status"))
     q = mk("verify")
     q.add_argument("id", help=_t("cli.board.arg.model_id"))
+    q = mk("generate")
+    q.add_argument("items", nargs="*", help=_t("cli.board.arg.gen_items"))
+    q.add_argument("--name", default=None, help=_t("cli.board.arg.gen_name"))
+    q.add_argument("--file", action="append", default=[], metavar="FILE", help=_t("cli.board.arg.gen_file"))
+    q.add_argument("--id", default=None, help=_t("cli.board.arg.gen_id"))
+    q.add_argument("--keep-work", action="store_true", help=_t("cli.board.arg.gen_keep"))
     return p
 
 
@@ -64,7 +72,7 @@ def _refuse(a, e, code=1):
 def run(a):
     cmd = a.board_cmd
     try:
-        return {"list": cmd_list, "validate": cmd_validate, "import": cmd_import, "verify": cmd_verify}[cmd](a)
+        return {"list": cmd_list, "validate": cmd_validate, "import": cmd_import, "verify": cmd_verify, "generate": cmd_generate}[cmd](a)
     except boardlib.LibraryError as e:
         return _refuse(a, e, 2 if e.code in ("not_found", "url_refused", "url_failed", "not_text", "too_big", "bad_id") else 1)
 
@@ -137,3 +145,77 @@ def cmd_verify(a):
     r = boardlib.verify(a.id)
     _out(a, {"ok": True, **r}, [_t("cli.board.verify.ok", id=r["id"], path=r["path"])])
     return 0
+
+
+# ---------------------------------------------------------------- generate (AI research, boardai/)
+
+def step_text(ev, lang):
+    """One progress event of boardai.research -> a sentence in `lang` (the same words in the workbench: board.gen.step.*)."""
+    step = ev["step"]
+    if step == "read":
+        return i18n.t("board.gen.step.read_file" if ev["what"] == "file" else "board.gen.step.read_url", lang, target=ev["target"])
+    if step in ("start", "search", "fix", "done", "prefetch"):
+        p = {k: v for k, v in ev.items() if k not in ("step", "t")}
+        return i18n.t("board.gen.step." + step, lang, **p)
+    return i18n.t("board.gen.step." + step, lang)
+
+
+def error_text(res, lang):
+    return i18n.t("board.gen.err." + res.get("code", "other"), lang, **(res.get("params") or {}))
+
+
+def render_text(render, lang):
+    st = render.get("status")
+    if st == "ok":
+        return i18n.t("board.gen.render.ok", lang, w=render["width"], h=render["height"])
+    if st == "skipped":
+        return i18n.t("board.gen.render.skipped", lang)
+    key = "board.gen.render.reason." + str(render.get("reason"))
+    return i18n.t("board.gen.render.failed", lang, reason=i18n.t(key if key in i18n.catalog("en") else "board.gen.render.reason.other", lang))
+
+
+def split_items(items, name=None):
+    """The positional words: those that look like links are links, the rest (joined) is the name."""
+    urls = [x for x in items if "://" in x]               # anything with a scheme is a link; boardai refuses the ones that are not http(s)
+    words = [x for x in items if x not in urls]
+    return (name or " ".join(words)).strip(), urls
+
+
+def cmd_generate(a):
+    import asyncio
+
+    from boardai import research
+    lang = i18n.cli_lang()
+    name, urls = split_items(a.items, a.name)
+    uploads = []
+    for f in a.file:
+        try:
+            uploads.append((Path(f).name, Path(f).expanduser().read_bytes()))
+        except OSError as e:
+            return _out(a, {"ok": False, "code": "bad_request", "detail": str(e)}, [_t("cli.board.error", message=str(e))], err=True) or 2
+    as_json = getattr(a, "json", False)
+
+    def show(ev):
+        if ev["step"] != "failed":
+            print(_t("cli.board.gen.progress", t=int(ev["t"]), text=step_text(ev, lang)), file=sys.stderr, flush=True)
+    r = research.Research(on_event=show, keep_work=a.keep_work)
+    res = asyncio.run(r.run(name, urls, uploads, want_id=a.id))
+    if res["ok"]:
+        lines = [_t("cli.board.gen.saved", id=res["id"], path=res["path"]), _t("cli.board.gen.docs", n=len(res["docs"])),
+                 i18n.t("board.gen.summary" if res["revision"] else "board.gen.summary_norev", lang, revision=res["revision"], sourced=res["sourced"],
+                        fields=res["fields"], todo=res["todo_count"], conflicts=res["conflicts"])]
+        if res["revision_uncertain"]:
+            lines.append(i18n.t("board.gen.revision_note", lang))
+        lines.append(render_text(res["render"], lang))
+        lines += [_t("cli.board.gen.todo_line", path=p) for p in res["todo"]]
+        lines.append(_t("cli.board.gen.next", id=res["id"]))
+        if res.get("work"):
+            lines.append(res["work"])
+        _out(a, res, lines)
+        return 0
+    lines = [_t("cli.board.gen.failed"), _t("cli.board.error", message=error_text(res, lang))]
+    lines += [_t("cli.board.validate.line", where=bp.where(x["path"], lang), reason=x["reason"]) for x in bp.explain_all(res.get("problems") or [], lang)]
+    if res.get("kept_at"):
+        lines.append(_t("cli.board.gen.kept", path=res["kept_at"]))
+    _out(a, dict(res, problems=bp.explain_all(res.get("problems") or [], lang)), lines, err=True)
+    return 2 if res["code"] in ("no_input", "bad_url", "url_internal", "too_many_urls", "too_many_files", "bad_file_type", "file_too_big", "no_agent", "bad_name") else 1
