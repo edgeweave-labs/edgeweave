@@ -147,6 +147,33 @@ bin/weave app test <name>            # 跑這個 app 自己 repo 裡 tests/ 的 
 - 會睡覺／電子紙這類省電螢幕：內容沒變就不要 `show`（每次刷新都耗電）；每個週期仍用 `node.sleep` 的 `hint(秒)` 或 `show(scene, 秒)` 的第二個參數告訴節點「下次什麼時候再來」。
 - `app.toml` 可以有 `version = "1.3"`（給人看的版號，1–24 字；工作台顯示成「v1.3・11/24 更新」，commit 訊息與 SHA 只在詳細頁）。
 - app 自己的設定放 `app.toml` 的 `[settings]`（頂層可有 `interval_minutes`），main.lua 用 `weave.settings` 讀；`weave.now()` 是單調時鐘，日期時間要向提供者要。
+- 要讓使用者在設定頁調的選項，用宣告式寫法（`[settings.<鍵>]`，`kind` 只有四種；畫面由系統統一畫，app 不自己做設定頁；規則的唯一定義在 `hub/settingsdecl.py`）：
+
+  ```toml
+  [settings.sort]                       # choice：2–6 個大選項選一個
+  kind = "choice"
+  label = "排序"                        # 設定頁上的名字（省略＝鍵名）
+  options = ["到期日", "加入順序"]
+  default = "到期日"
+  [settings.sound]                      # toggle：開／關
+  kind = "toggle"
+  default = true
+  [settings.every]                      # number：整數，min、max 一定要寫（設定頁用 － ＋ 調）
+  kind = "number"
+  min = 5
+  max = 60
+  step = 5
+  unit = "分鐘"
+  default = 30
+  [settings.title]                      # text：文字（裝置沒有鍵盤，設定頁只顯示；改它用主機或手機）
+  kind = "text"
+  max_len = 32
+  default = ""
+  ```
+
+  值照舊用 `weave.settings.<鍵>` 讀；app 跑著的時候被改了，`weave.on_settings(function(settings) … end)` 收到新的整份值（`weave.settings` 也已原地換成新的）。
+  `weave deploy set <app> 鍵=值` 與裝置上的設定頁用同一份驗證（choice 要在選項裡、number 要在範圍內、text 不超過 max_len）。舊的 `key = value` 寫法完全不變，不會出現在設定頁。
+  一個 app 最多宣告 8 項；設定要粗粒度，只留幾個大選項。要放在首頁的小工具另外宣告 `[widget]`，「放在首頁：不放／小格／整排」由系統在同一頁處理。
 - 「一列一個項目」的畫面用 `weave.layout.bar_list`／`notice`，不要自己算座標；它會依螢幕選字級、挑顏色、列數太多時自動縮。
 - 天氣預報用 `ha.entity` 的唯讀方法 `forecast`（`ha:forecast("weather.xxx", "daily")`，回 `days`：每天 `datetime`、`condition`、`temperature`、`templow`、`precipitation`，加 `now`、`utc_offset_minutes`）；
   整理成字串用 `weave.forecast`（`runtime/lua/forecast.lua`：今天是哪天、日期、星期、高低溫、雨量、狀況中文、低電量）。E1002 這類慢刷螢幕不放時鐘與現在的溫度，只放預報。

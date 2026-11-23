@@ -33,7 +33,6 @@ constexpr int kStackBytes = 8192;   // 關機時在這個 task 裡跑場景渲�
 constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核心結束這一輪的時間（有上限）
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）
-constexpr uint32_t kStandbyMin = CONFIG_METALIO_STANDBY_MIN;   // 系統設定（T9）之前的固定值
 #if CONFIG_METALIO_DEEP_SLEEP
 constexpr uint32_t kDeepSleepMin = CONFIG_METALIO_DEEP_SLEEP_MIN;   // 待機之後再閒置多久深睡
 #else
@@ -111,7 +110,7 @@ void draw_screen(int kind, int reason, int battery_pct) {
   } else {
     ew_shutdown_info in = {};
     in.reason = reason;
-    in.title = CONFIG_METALIO_DEVICE_TITLE;   // 裝置名稱：設定值（預設 "PDA"），平台不寫死個人稱呼
+    in.title = system_device_title();   // 裝置名稱：節點的顯示名稱（沒有就 "PDA"），平台不寫死個人稱呼
     system_keymap(&in.keymap);   // 目前的按鍵對照表：改了用途，關機圖跟著變
     node_clock clk = {};
     if (clock_main_now(nullptr, &clk) == 0 && clk.source != nullptr && strcmp(clk.source, "none") != 0) {
@@ -295,7 +294,7 @@ void power_task(void *) {
     memset(&in, 0, sizeof(in));
     in.idle_ms = now - last_act;
     in.since_wake_ms = S.slept ? now - S.last_wake_ms : EW_POWER_NEVER_SLEPT;
-    in.standby_min = kStandbyMin;
+    in.standby_min = system_standby_min();   // 系統設定「省電 › 待機時間」（T9）
     in.on_usb = board::usb_present() ? 1 : 0;
     in.ota_active = ota ? 1 : 0;
     in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
@@ -336,8 +335,8 @@ void power_main_start(const node_board *board, void (*drop_link)(void)) {
     ESP_LOGW(kTag, "power task not started: no standby, no light sleep, no power-key shutdown");
     return;
   }
-  ESP_LOGI(kTag, "power policy ready: standby after %u min idle, light sleep %s, deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
-           static_cast<unsigned>(kStandbyMin), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
+  ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), light sleep %s, deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
+           static_cast<unsigned>(system_standby_min()), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
            static_cast<unsigned>(EW_BATT_SHUTDOWN_MV), static_cast<unsigned>(ML_PWR_LONG_MS),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));   // 全部任務合併後不得低於 60 KB（計畫的「大東西放 PSRAM」）
 }

@@ -456,7 +456,7 @@ class LowBatteryFirmware(unittest.TestCase):
         self.assertIn("ew_shutdown_render(&cv, &in, nullptr)", body)
         self.assertIn("ew_lowbatt_render(&cv, battery_pct, nullptr)", body)
         self.assertNotIn("POWER OFF", c)                                                  # 簡易畫面已換成動態的
-        self.assertIn("in.title = CONFIG_METALIO_DEVICE_TITLE;", body)                    # 名稱來自設定，不寫死
+        self.assertIn("in.title = system_device_title();", body)                          # 名稱來自節點的顯示名稱，不寫死
         self.assertIn("in.todo_n = 0;", body)                                             # 待辦：骨架
         self.assertIn("MALLOC_CAP_SPIRAM", body)                                          # 大東西放 PSRAM
         self.assertIn("heap_caps_free(work)", body)
@@ -919,7 +919,8 @@ class ClockMain(unittest.TestCase):
         self.assertIn('#include "power_policy.h"', c)
         self.assertIn("ew_power_next(&in)", c)
         k = (MAIN / "Kconfig.projbuild").read_text()
-        self.assertRegex(k, r"config METALIO_STANDBY_MIN\s+int[^\n]*\n\s+default 3\n\s+range 1 120")
+        self.assertNotIn("METALIO_STANDBY_MIN", k)                   # 待機分鐘由系統設定（sys.settings）決定，不再是編譯時的固定值
+        self.assertIn("in.standby_min = system_standby_min();", c)
         self.assertIn("config METALIO_LIGHT_SLEEP", k)
         cm = (MAIN / "CMakeLists.txt").read_text()
         self.assertIn("power_policy.c", cm)

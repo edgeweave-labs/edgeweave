@@ -1,0 +1,13 @@
+id = "t_blink"
+name = "閃一下"
+mark = "測"
+order = 532
+summary = "測試用：每點一下畫一個位置不同的小方塊（看局部刷新與整頁刷新的比例）"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.touch]
+kind  = "input.touch"
+count = "one"
