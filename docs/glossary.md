@@ -1,0 +1,77 @@
+# Glossary
+
+The words the workbench, the `weave` command line and the documents use, in English with the Traditional Chinese
+(zh-TW) wording next to it. **UI text, CLI help and docs follow this table.** A new word goes in here first, then in
+the catalogs (`i18n/en/*.json`, `i18n/zh-TW/*.json`). `tests/test_wording.py` keeps the retired words below out of the
+workbench and the CLI.
+
+## Where things run
+
+| English | 繁體中文 | Meaning |
+|---|---|---|
+| **Live** | **線上** | The Hub that real devices use (`weave hub --production`). Apps installed there keep running without the computer's workbench. Shown as the label of the home page. |
+| **Simulated** | **模擬** | Runs only inside the computer: a Hub started by `weave ui`, with simulated devices. Nothing here touches a physical device. |
+| **Hub** | **Hub** | The program every device and app connects to. Kept in English. "Hub connected" / 「Hub 已連線」 is the status at the bottom of the sidebar. |
+| **Host services** | **主機服務** | Services that run on the computer itself and have no screen (text rendering, photo folder, usage readers…). They are devices in the protocol, but are listed apart from screens. |
+
+## Devices
+
+| English | 繁體中文 | Meaning |
+|---|---|---|
+| **Device** | **裝置** | Anything that connects to the Hub and offers capabilities: a physical board, a simulated board or a host service. |
+| **My devices** | **我的裝置** | The devices that were added to this Hub. |
+| **Physical device** | **實體裝置** | A real board. Opposite: *simulated device* / 模擬裝置. |
+| **Simulated device** | **模擬裝置** | A board that exists only as a program. |
+| **Device not added yet** | **還沒加入的裝置** | The Hub sees it, but nobody added it yet. Has an **Add** / 「加入」 button. |
+| **Add** | **加入** | Make a device one of *my devices* (the guided setup comes later). |
+| **Rename** | **改名** | Changes the name shown to people; the device's own id never changes. |
+| **Remove** | **移除** | Takes a device out of *my devices* together with its connection history. It can be **restored** for 30 days. |
+| **Restore** | **復原** | Undo a removal. |
+| **Online** | **線上** | The device is connected right now. (Also the word for *Live*; the context tells which: a device is online, a Hub is live.) |
+| **Asleep** | **睡眠中** | A device that sleeps between wake-ups; shown with its **next wake** / 下次醒來. |
+| **Offline** | **離線** | Not connected; shown with how long ago it was last seen. |
+| **Battery** | **電量** | Last reported charge. |
+| **Firmware** | **韌體** | The program on the device itself (not an app). |
+| **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
+
+## Apps
+
+| English | 繁體中文 | Meaning |
+|---|---|---|
+| **App** | **App** | A program made with weave that shows things on devices. One word everywhere; never "mini project", "vibe", "小專案". |
+| **My apps** | **我的 App** | Apps in your workspace. |
+| **Install on device** | **安裝到裝置** | Put one version of an app on one or more physical devices (the old "go live"). |
+| **Update** | **更新** | Install a newer version of the app that is already installed. |
+| **Roll back** | **退回上一版** | Go back to the version that was installed before. |
+| **Updates when the device wakes (about 07:00)** | **裝置醒來後更新（約 07:00）** | The device is asleep; the new version arrives at its next wake. |
+| **Version** | **版本** | Shown as the app's own version (`version` in `app.toml`) with the **updated** date: "v1.3 · updated 11/24". Commit message and SHA only on the detail page. |
+
+## Model library
+
+| English | 繁體中文 | Meaning |
+|---|---|---|
+| **Model library** | **型號庫** | All models: built-in ones and *my models*. |
+| **Built-in** | **內建** | Ships with the platform (`boards/`). |
+| **My models** | **我的型號** | Your own folder (`boards_dir` in `edgeweave.toml`). |
+| **Draft** | **草稿** | Imported or generated, not yet tried on a physical device. Usable on simulated devices. |
+| **Verified** | **已驗證** | Tried on a physical device, nothing left to confirm. |
+| **To confirm** | **待確認** | A field nobody has checked against the official document. |
+| **Import** | **匯入** | Add a model file to *my models*. |
+
+## Retired words
+
+These must not appear in the workbench or in CLI output (a test checks it).
+
+| Retired (繁中) | Use instead |
+|---|---|
+| 正式場、目前場地 | 線上 (Live) |
+| 模擬場 | 模擬 (Simulated) |
+| 小專案 | App |
+| 節點、未登記的節點 | 裝置、還沒加入的裝置 |
+| 真機 | 實體裝置 |
+| 上線（指安裝）、上一版 | 安裝到裝置、更新、退回上一版 |
+| 等它醒來換上 | 裝置醒來後更新 |
+| 服務能力 | 主機服務 |
+
+English: "production field", "mini project", "node" (for a device the user deals with), "real device", "go live" (for installing).
+The protocol and the developer documents still say *node* where they describe the wire protocol.

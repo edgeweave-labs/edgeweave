@@ -364,14 +364,14 @@ class HubCommand(unittest.TestCase):
             proc = await asyncio.create_subprocess_exec(
                 sys.executable, str(root / "bin" / "weave"), "hub", "--listen-lan", "127.0.0.1:0", "--secrets", str(env),
                 "--hub-file", str(d / "hub.json"), "--trace", str(d / "t.jsonl"),
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(root)))
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(root), EDGEWEAVE_LANG="en"))
             node = None
             try:
                 port = None
                 for _ in range(40):
                     line = (await asyncio.wait_for(proc.stdout.readline(), 15)).decode()
-                    if "區網監聽：127.0.0.1:" in line:
-                        port = int(line.split("127.0.0.1:")[1].split("（")[0])
+                    if "LAN listener: 127.0.0.1:" in line:
+                        port = int(line.split("127.0.0.1:")[1].split(" ")[0])
                         break
                 self.assertIsNotNone(port)
                 node = FwNode("scr", port, key_hex=KEY.hex())

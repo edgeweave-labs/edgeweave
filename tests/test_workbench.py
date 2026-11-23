@@ -41,40 +41,50 @@ def line(e, ctx=None):
     return narrate.narrate(e, ctx or Ctx(1000.0))
 
 
+def zh(it):
+    """The same sentence in Traditional Chinese (the item's text is English; the page asks for its own language)."""
+    return narrate.render(it, "zh-TW")
+
+
 class NarrateTests(unittest.TestCase):
     def test_accepted_show(self):
         it = line(ev(1, "rpc_reply", caller="app:comfort", target="epaper", method="show", cap="screen", ok=True,
                      result={"ok": True}, hub_rpc=7))
-        self.assertEqual(it["text"], "comfort 請 epaper 顯示新畫面 → 成功")
+        self.assertEqual(it["text"], "comfort asked epaper to show a new picture: done")
+        self.assertEqual(zh(it), "comfort 請 epaper 顯示新畫面 → 成功")
         self.assertEqual((it["lvl"], it["main"], it["app"], it["nodes"], it["rejected"]), ("ok", True, "comfort", ["epaper"], None))
         self.assertEqual(it["wall"], 1001.0)
 
     def test_rejected_show_names_the_element_in_plain_words(self):
         it = line(ev(2, "rpc_reply", caller="app:comfort", target="電子紙", method="show", cap="screen", ok=True,
                      result={"ok": False, "error": "元素 #2：out_of_bounds（超出螢幕邊界）"}, hub_rpc=9))
-        self.assertEqual(it["text"], "電子紙 拒絕了 comfort 的畫面：第 3 個元素超出螢幕邊界")
+        self.assertEqual(it["text"], "電子紙 refused a picture from comfort: Element 3 is outside the screen")
+        self.assertEqual(zh(it), "電子紙 拒絕了 comfort 的畫面：第 3 個元素超出螢幕邊界")
         self.assertEqual((it["lvl"], it["rejected"]), ("error", 9))
 
     def test_button_and_sensor_and_touch(self):
         ctx = Ctx(0, lambda n, c: {"boot": "input.button", "t": "sense.temperature", "touch": "input.touch"}[c],
                   lambda n, c: "BOOT")
-        self.assertEqual(line(ev(1, "publish", name="c6", cap="boot", data="event", value="click", status="ACCEPTED"), ctx)["text"],
-                         "c6 按下 BOOT")
+        click = line(ev(1, "publish", name="c6", cap="boot", data="event", value="click", status="ACCEPTED"), ctx)
+        self.assertEqual((click["text"], zh(click)), ("c6 pressed BOOT", "c6 按下 BOOT"))
         down = line(ev(2, "publish", name="c6", cap="boot", data="event", value="down", status="ACCEPTED"), ctx)
         self.assertFalse(down["main"])
-        self.assertEqual(line(ev(3, "publish", name="e", cap="t", data="value", value=23.5, status="ACCEPTED"), ctx)["text"],
-                         "e 回報溫度 23.5°C")
+        temp = line(ev(3, "publish", name="e", cap="t", data="value", value=23.5, status="ACCEPTED"), ctx)
+        self.assertEqual((temp["text"], zh(temp)), ("e reported temperature 23.5°C", "e 回報溫度 23.5°C"))
         bctx = Ctx(0, lambda n, c: {"batt": "sense.battery"}[c], lambda n, c: "BAT")
-        self.assertEqual(line(ev(5, "publish", name="e", cap="batt", data="value", value=86.0, status="ACCEPTED"), bctx)["text"],
-                         "e 回報電量 86%")
-        self.assertEqual(line(ev(6, "publish", name="e", cap="batt", data="voltage", value=4074.0, status="ACCEPTED"), bctx)["text"],
-                         "e 回報電量電壓 4074mV")
-        self.assertIn("（10, 20）", line(ev(4, "publish", name="c6", cap="touch", data="event", value={"kind": "tap", "x": 10, "y": 20},
-                                          status="ACCEPTED"), ctx)["text"])
+        batt = line(ev(5, "publish", name="e", cap="batt", data="value", value=86.0, status="ACCEPTED"), bctx)
+        self.assertEqual((batt["text"], zh(batt)), ("e reported battery 86%", "e 回報電量 86%"))
+        volt = line(ev(6, "publish", name="e", cap="batt", data="voltage", value=4074.0, status="ACCEPTED"), bctx)
+        self.assertEqual((volt["text"], zh(volt)), ("e reported battery voltage 4074mV", "e 回報電量電壓 4074mV"))
+        tap = line(ev(4, "publish", name="c6", cap="touch", data="event", value={"kind": "tap", "x": 10, "y": 20}, status="ACCEPTED"), ctx)
+        self.assertIn("(10, 20)", tap["text"])
+        self.assertIn("（10, 20）", zh(tap))
 
     def test_errors_are_errors_and_noise_is_detail(self):
         self.assertEqual(line(ev(1, "app_error", app="comfort", where="load", msg="boom"))["lvl"], "error")
-        self.assertIn("載入時", line(ev(1, "app_error", app="comfort", where="load", msg="boom"))["text"])
+        loaded = line(ev(1, "app_error", app="comfort", where="load", msg="boom"))
+        self.assertIn("while loading", loaded["text"])
+        self.assertIn("載入時", zh(loaded))
         self.assertEqual(line(ev(2, "bind_failed", app="x", need="s", kind="display.scene"))["lvl"], "error")
         for name in ("link_up", "directory", "subscribe", "deliver", "rpc_request"):
             st = "forwarded" if name == "rpc_request" else "ACCEPTED"
@@ -88,25 +98,31 @@ class NarrateTests(unittest.TestCase):
     def test_failed_rpc_keeps_only_the_human_sentence(self):
         it = line(ev(5, "rpc_request", caller="app:a", target="e", method="show", status="failed",
                      error="permission_denied: 權限類別「控制輸出」目前不允許"))
-        self.assertEqual(it["text"], "a 呼叫 e 的 show 失敗：權限類別「控制輸出」目前不允許")
+        self.assertEqual(it["text"], "a called show on e: failed (權限類別「控制輸出」目前不允許)")      # the reason is the Hub's own sentence
+        self.assertEqual(zh(it), "a 呼叫 e 的 show 失敗：權限類別「控制輸出」目前不允許")
 
     def test_app_control_and_reload(self):
-        self.assertIn("檔案有變動（main.lua）", line(ev(1, "app_reload", app="comfort", files=["main.lua"]))["text"])
+        reload_ = line(ev(1, "app_reload", app="comfort", files=["main.lua"]))
+        self.assertIn("Files of comfort changed (main.lua)", reload_["text"])
+        self.assertIn("檔案有變動（main.lua）", zh(reload_))
         auto = line(ev(2, "app_control", app="comfort", action="restart", reason="檔案有變動"))
         self.assertFalse(auto["main"])
         manual = line(ev(3, "app_control", app="comfort", action="stop", reason="手動停止"))
         self.assertTrue(manual["main"])
-        self.assertEqual(manual["text"], "你停止 comfort（手動停止）")
+        self.assertEqual((manual["text"], zh(manual)), ("You stopped comfort (手動停止)", "你停止 comfort（手動停止）"))
 
     def test_renderer_wording_inside_app_logs_is_normalised(self):
         it = line(ev(1, "app_log", app="a", msg="螢幕 c6 拒絕了場景： 元素 #2：out_of_bounds（超出螢幕邊界）"))
-        self.assertIn("第 3 個元素超出螢幕邊界", it["text"])
+        self.assertIn("Element 3 is outside the screen", it["text"])
+        self.assertIn("第 3 個元素超出螢幕邊界", zh(it))
         self.assertNotIn("#2", it["text"])
+        self.assertNotIn("#2", zh(it))
 
     def test_same_event_same_sentence(self):
         e = ev(1, "manifest", name="epaper", board="b", boot_id="x", caps=[{"id": "s", "kind": "display.scene"}, {"id": "sim", "kind": "sim.control"}])
         self.assertEqual(line(e)["text"], line(e)["text"])
-        self.assertEqual(line(e)["text"], "epaper 上線了，有 螢幕")
+        self.assertEqual(line(e)["text"], "epaper connected, with Screen")
+        self.assertEqual(zh(line(e)), "epaper 連線了，有 螢幕")
 
 
 class OutlineAndDesignTests(unittest.TestCase):
@@ -120,7 +136,9 @@ class OutlineAndDesignTests(unittest.TestCase):
         self.assertGreater(im.width, 200)
         self.assertEqual((info["first_bad"], info["bad_count"]), (2, 1))
         self.assertTrue(info["elements"][1]["outside"])
-        self.assertEqual(info["elements"][1]["reason"], "超出螢幕邊界")
+        self.assertEqual(info["elements"][1]["reason"], "is outside the screen")
+        _, info_zh = outline.describe(SPEC_EPAPER, self.SCENE, "zh-TW")
+        self.assertEqual((info_zh["elements"][1]["reason"], info_zh["elements"][1]["kind_label"]), ("超出螢幕邊界", "方塊"))
         self.assertIn((255, 107, 91), set(im.convert("RGB").getdata()))       # 出錯的元素用紅框標出
 
     def test_outline_accepts_trace_style_masks(self):
@@ -142,7 +160,8 @@ class OutlineAndDesignTests(unittest.TestCase):
 
     def test_parse_scene_errors_and_hex_bits(self):
         self.assertIn("JSON", design.parse_scene("{oops")[1])
-        self.assertIn("場景格式不合", design.parse_scene('{"background": "white"}')[1])
+        self.assertIn("does not fit the format", design.parse_scene('{"background": "white"}')[1])
+        self.assertIn("場景格式不合", design.parse_scene('{"background": "white"}', "zh-TW")[1])
         sc, err = design.parse_scene(json.dumps({"background": "white", "elements": [
             {"kind": "mask", "x": 0, "y": 0, "w": 8, "h": 1, "color": "black", "bits_hex": "ff"}]}))
         self.assertIsNone(err)
@@ -323,8 +342,12 @@ class WorkbenchServerTests(WbCase):
                 st, t = await self.http.gj("/api/timeline?limit=500")
                 return next((i for i in t["items"] if i["rejected"] is not None), None)
             it = await self.until(item)
-            self.assertEqual(it["text"], "epaper 拒絕了 bad 的畫面：第 2 個元素超出螢幕邊界")
+            self.assertEqual(it["text"], "epaper refused a picture from bad: Element 2 is outside the screen")
             self.assertEqual(it["lvl"], "error")
+            st, t_zh = await self.http.gj("/api/timeline?limit=500&lang=zh-TW")             # the same sentence in the page's language
+            self.assertEqual(next(i for i in t_zh["items"] if i["n"] == it["n"])["text"], "epaper 拒絕了 bad 的畫面：第 2 個元素超出螢幕邊界")
+            st, r_zh = await self.http.gj("/api/rejected/%d?lang=zh-TW" % it["rejected"])
+            self.assertEqual(r_zh["info"]["elements"][1]["reason"], "超出螢幕邊界")
             st, r = await self.http.gj("/api/rejected/%d" % it["rejected"])
             self.assertEqual((st, r["info"]["first_bad"], r["app"], r["node"]), (200, 2, "bad", "epaper"))
             st, png = await self.http.get(r["png"])
@@ -340,7 +363,9 @@ class WorkbenchServerTests(WbCase):
             async def has_err():
                 return (await self.http.gj("/api/app/bad"))[1]["app"].get("last_error")
             err = await self.until(has_err)                       # 被螢幕拒絕的畫面也算這個小專案的最近一次錯誤
-            self.assertIn("拒絕了它的畫面：第 2 個元素超出螢幕邊界", err["msg"])
+            self.assertEqual(err["msg"], "epaper refused its picture: Element 2 is outside the screen")
+            st, d_zh = await self.http.gj("/api/app/bad?lang=zh-TW")
+            self.assertEqual(d_zh["app"]["last_error"]["msg"], "epaper 拒絕了它的畫面：第 2 個元素超出螢幕邊界")
         await self.scenario(env, go)
 
     @asynctest
@@ -366,7 +391,7 @@ class WorkbenchServerTests(WbCase):
             await read_until(b"event: hello")
             await self.http.post("/api/inject", {"node": "epaper", "cap": "temp", "value": 22.5})
             await read_until(b"event: timeline")
-            await read_until("回報溫度 22.5".encode())
+            await read_until(b"reported temperature 22.5")
             w.close()
             await w.wait_closed()
         await self.scenario(env, go)
@@ -403,7 +428,9 @@ class WorkbenchServerTests(WbCase):
             self.assertEqual((n["name"], n["mode"]), ("realboard", "real"))
             st, r = await self.http.post("/api/inject", {"node": "realboard", "cap": "screen", "value": 1})
             self.assertEqual(st, 409)
-            self.assertIn("真機", r["error"])
+            self.assertIn("physical device", r["error"])
+            st, r = await self.http.post("/api/inject?lang=zh-TW", {"node": "realboard", "cap": "screen", "value": 1})
+            self.assertIn("實體裝置", r["error"])
         await self.scenario(env, go)
 
     @asynctest
@@ -441,10 +468,41 @@ class WorkbenchServerTests(WbCase):
 
             async def redrawn():
                 st, t = await self.http.gj("/api/timeline?limit=500")
-                return any("自動重新啟動" in i["text"] for i in t["items"])
+                return any("restarting it automatically" in i["text"] for i in t["items"])
             await self.until(redrawn)
             self.assertEqual((await self.http.post("/api/app", {"id": "pager", "action": "stop"}))[0], 200)
             await self.until(lambda: self.wb.apps and self.wb.apps[0]["state"] == "stopped")
+        await self.scenario(env, go)
+
+    @asynctest
+    async def test_language_follows_the_request(self, env):
+        node = SimNode(EPAPER, "epaper", TOKEN)
+        await node.connect("127.0.0.1", env.hub.port)
+        env.clients.append(node.client)
+
+        async def go():
+            st, en = await self.http.get("/i18n/en.json")
+            st2, zh = await self.http.get("/i18n/zh-TW.json")
+            self.assertEqual((st, st2), (200, 200))
+            en, zh = json.loads(en), json.loads(zh)
+            self.assertEqual((en["nav.devices"], zh["nav.devices"]), ("Devices", "裝置"))
+            self.assertFalse([k for k in en if k.startswith("cli.")])                      # the command line's words stay out of the browser
+            self.assertEqual((await self.http.get("/i18n/xx.json"))[0], 404)
+            # the browser says its language with ?lang=, X-Weave-Lang or Accept-Language; English when it says nothing
+            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1})
+            self.assertEqual(r["error"], "nobody is not online right now")
+            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1}, {"X-Weave-Lang": "zh-TW"})
+            self.assertEqual(r["error"], "nobody 現在不在線上")
+            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1}, {"Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"})
+            self.assertEqual(r["error"], "nobody 現在不在線上")
+            st, r = await self.http.post("/api/inject?lang=en", {"node": "nobody", "cap": "x", "value": 1}, {"Accept-Language": "zh-TW"})
+            self.assertEqual(r["error"], "nobody is not online right now")               # ?lang= beats the header
+            st, s_en = await self.http.gj("/api/state")
+            st, s_zh = await self.http.gj("/api/state?lang=zh-TW")
+            self.assertEqual((s_en["lang"], s_zh["lang"]), ("en", "zh-TW"))
+            cap_kinds = {c["kind"] for c in s_en["nodes"][0]["caps"]}
+            self.assertIn("display.scene", cap_kinds)
+            self.assertNotIn("kind_zh", s_en["nodes"][0]["caps"][0])                         # no words in the node data: the page translates by kind
         await self.scenario(env, go)
 
     @asynctest
@@ -454,7 +512,10 @@ class WorkbenchServerTests(WbCase):
             st, r = await self.http.post("/api/design", {"scene": scene, "boards": [EPAPER, C6]})
             self.assertEqual(st, 200)
             self.assertEqual([x["ok"] for x in r["results"]], [False, True])
+            self.assertIn("no proof", r["note"])
+            st, r = await self.http.post("/api/design?lang=zh-TW", {"scene": scene, "boards": [EPAPER, C6]})
             self.assertIn("不能當驗收證據", r["note"])
+            self.assertEqual(r["results"][0]["error"][:4], "第 1 ")
             st, r = await self.http.post("/api/design", {"scene": "{nope", "boards": [C6]})
             self.assertFalse(r["ok"])
             self.assertEqual((await self.http.post("/api/design", {"scene": scene, "boards": []}))[0], 400)
@@ -531,7 +592,7 @@ class WeaveUiProcessTests(unittest.TestCase):
         p = await asyncio.create_subprocess_exec(
             str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "ui", "--port", "0", *extra,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT,
-            env={**os.environ, "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
+            env={**os.environ, "EDGEWEAVE_LANG": "en", "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
         out = []
         url = None
         while url is None:
@@ -540,8 +601,8 @@ class WeaveUiProcessTests(unittest.TestCase):
                 raise AssertionError("weave ui 提早結束：%s" % "".join(out))
             t = raw.decode()
             out.append(t)
-            if t.startswith("工作台："):
-                url = t.split("：", 1)[1].strip()
+            if t.startswith("Workbench: "):
+                url = t.split(": ", 1)[1].strip()
         while not out[-1].startswith("Ctrl-C"):              # 警告行在網址之後、Ctrl-C 提示之前
             out.append((await asyncio.wait_for(p.stdout.readline(), 10)).decode())
         return p, url, out
@@ -591,11 +652,11 @@ class WeaveUiProcessTests(unittest.TestCase):
     def test_default_bind_is_loopback_and_non_loopback_warns(self):
         async def go():
             p, url, out = await self.start_ui("--empty", "--no-app", "--host", "0.0.0.0")
-            self.assertIn("沒有登入", "".join(out))
+            self.assertIn("there is no login", "".join(out))
             await self.stop_ui(p)
             p, url, out = await self.start_ui("--empty", "--no-app")
             self.assertTrue(url.startswith("http://127.0.0.1:"))
-            self.assertNotIn("沒有登入", "".join(out))
+            self.assertNotIn("there is no login", "".join(out))
             await self.stop_ui(p)
         asyncio.run(go())
 
@@ -610,7 +671,7 @@ class WeaveUiProcessTests(unittest.TestCase):
             env.clients.append(node.client)
             try:
                 p, url, out = await self.start_ui()
-                self.assertIn("已接上現有的 Hub", "".join(out))
+                self.assertIn("Attached to the Hub that is already running", "".join(out))
                 port = int(url.rstrip("/").rsplit(":", 1)[1])
                 st, s = await Http(port).gj("/api/state")
                 self.assertEqual(s["hub"]["mode"], "attached")

@@ -22,7 +22,7 @@ Rules for an app (examples and your own):
 
 - One folder per app; apps do not `require` each other (the sandbox only reads `.lua` files of its own folder). One app can be split into several files (`require "ui.keys"`).
 - A new data source is a capability provider defined in a contract (the core's `contract/capabilities.toml`, or a plugin's `contract.toml`); an app never runs commands or opens connections itself.
-- `app.toml` has `summary` and `tags`; an app that refreshes periodically sets `interval_minutes`; its own settings go under `[settings]`.
+- `app.toml` has `summary` and `tags`, and optionally `version` (the app's own version for people, for example `version = "1.3"`; the workbench shows it as "v1.3" with the update date, the commit stays on the detail page); an app that refreshes periodically sets `interval_minutes`; its own settings go under `[settings]`.
 - Time-dependent logic (polling, back-off, forced redraw) must be testable with a virtual clock; never wait for real.
 
 | example | what it shows |

@@ -6,6 +6,7 @@ import io
 
 from PIL import Image, ImageDraw, ImageFont
 
+import i18n
 from scene import binding
 from scene.binding import lib
 from workbench import labels
@@ -42,8 +43,8 @@ def revive_bits(scene):
     return out
 
 
-def describe(spec, scene):
-    """回傳 (圖的 PNG bytes, 資訊 dict)。scene 的 bits 要是 bytes（或 {"bytes": n}）。"""
+def describe(spec, scene, lang=i18n.DEFAULT):
+    """回傳 (圖的 PNG bytes, 資訊 dict)。scene 的 bits 要是 bytes（或 {"bytes": n}）。文字用 lang 寫（原因不隨語言的圖是同一張）。"""
     scene = revive_bits(scene)
     L = lib()
     boxes = L.element_boxes(spec, scene)
@@ -64,8 +65,8 @@ def describe(spec, scene):
     elements = []
     for b in boxes:
         e = scene["elements"][b["index"]]
-        rec = {"n": b["index"] + 1, "kind": b["kind"], "kind_zh": labels.KIND_ELEMENT_ZH.get(b["kind"], str(b["kind"])),
-               "ok": b["ok"], "code": b["code"], "reason": "" if b["ok"] else labels.rule_zh(b["code"]),
+        rec = {"n": b["index"] + 1, "kind": b["kind"], "kind_label": i18n.text(labels.element_tr(b["kind"]), lang),
+               "ok": b["ok"], "code": b["code"], "reason": "" if b["ok"] else i18n.text(labels.rule_tr(b["code"]), lang),
                "box": [b["x"], b["y"], b["w"], b["h"]] if b["has_box"] else None,
                "outside": bool(b["has_box"] and (b["x"] < 0 or b["y"] < 0 or b["x"] + b["w"] > W or b["y"] + b["h"] > H)),
                "text": e.get("text") if e.get("kind") == "text" else None}

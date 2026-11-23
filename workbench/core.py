@@ -15,11 +15,13 @@ import time
 from collections import OrderedDict, deque
 
 import contract
+import i18n
 from cli import imaging
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
+from workbench.devicesview import DevicesView
 from workbench.narrate import Ctx
 
 FRAMES_MAX = 80
@@ -34,9 +36,11 @@ NAME_RE = re.compile(r"^[^\s/\\?#%][^/\\?#%\x00-\x1f]{0,31}$")
 
 
 class WorkbenchError(Exception):
-    def __init__(self, message, status=400):
+    """message：語系檔的訊息代碼（srv.*）加參數，或原樣顯示的字；server.py 用請求的語言寫出來。"""
+
+    def __init__(self, message, status=400, **params):
         super().__init__(message)
-        self.status = status
+        self.status, self.params = status, params
 
 
 class Frame:
@@ -103,7 +107,8 @@ class Workbench:
         self._apps_lock = asyncio.Lock()
         self.replaying = False
         self.board_names = {}
-        self.deploy = DeployView(self)        # 接的是正式場才有用（hub.deploy）；見 workbench/deployview.py
+        self.deploy = DeployView(self)        # 接的是 Live Hub 才有用（hub.deploy）；見 workbench/deployview.py
+        self.devices = DevicesView(self)      # 我的裝置（hub.devices）；見 workbench/devicesview.py
         for b in self._boards():
             self.board_names[b["id"]] = b["name"]
 
@@ -125,6 +130,8 @@ class Workbench:
             self.has_control = False
         if await self.deploy.refresh():
             self._spawn(self.deploy.loop())
+        if await self.devices.refresh():
+            self._spawn(self.devices.loop())
         self._refresh_nodes()
         if self.has_control:
             await self._refresh_apps()
@@ -163,7 +170,7 @@ class Workbench:
     async def _watch_connection(self):
         await self.client.closed.wait()
         self.connected = False
-        self._broadcast("hub", self.hub_view())
+        self._broadcast("hub", lambda lang: self.hub_view())
 
     # ------------------------------------------------------------------ 對 Hub 的呼叫
 
@@ -177,35 +184,35 @@ class Workbench:
     async def inject(self, node, cap, value):
         info = self.nodes.get(node)
         if info is None or not info["online"]:
-            raise WorkbenchError("%s 現在不在線上" % node, 409)
+            raise WorkbenchError("srv.device_offline", 409, name=node)
         if not any(c["kind"] == "sim.control" for c in info["caps"]):
-            raise WorkbenchError("%s 是真機，只能看，不能注入" % node, 409)
+            raise WorkbenchError("srv.cannot_inject", 409, name=node)
         try:
             r = await self.client.rpc(info["node_id"], "sim", "inject", {"cap": cap, "value": value})
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("注入失敗：%s" % e, 409) from None
+            raise WorkbenchError("srv.inject_failed", 409, why=e) from None
         if not r.get("ok"):
-            raise WorkbenchError("注入失敗：%s" % r.get("error"), 409)
+            raise WorkbenchError("srv.inject_failed", 409, why=r.get("error"))
         return r
 
     async def app_action(self, app_id, action):
         if not self.has_control:
-            raise WorkbenchError("這個 Hub 沒有開管理介面，不能啟動或停止小專案", 409)
+            raise WorkbenchError("srv.no_control", 409)
         method = {"start": "app_start", "stop": "app_stop", "restart": "app_restart"}.get(action)
         if method is None:
-            raise WorkbenchError("不認得的動作：%s" % action)
+            raise WorkbenchError("srv.bad_action", action=action)
         r = await self._hub(method, id=app_id)
         if not r.get("ok"):
-            raise WorkbenchError(r.get("error") or "失敗", 409)
+            raise WorkbenchError(r.get("error") or "srv.failed", 409)
         await self._refresh_apps()
         return r
 
     async def set_watch(self, on):
         if not self.has_control:
-            raise WorkbenchError("這個 Hub 沒有開管理介面", 409)
+            raise WorkbenchError("srv.no_control_short", 409)
         r = await self._hub("watch", on=bool(on))
         self.watch = r["on"]
-        self._broadcast("hub", self.hub_view())
+        self._broadcast("hub", lambda lang: self.hub_view())
         return r
 
     # ------------------------------------------------------------------ 假節點的新增與移除
@@ -226,18 +233,18 @@ class Workbench:
         try:
             board = load_board(board_id)
         except (FileNotFoundError, ValueError) as e:
-            raise WorkbenchError("沒有這塊板子：%s" % e) from None
+            raise WorkbenchError("srv.no_such_board", why=e) from None
         name = (name or "").strip() or self.suggest_name(board["id"])
         if not NAME_RE.match(name):
-            raise WorkbenchError("名稱不能空白，不能含 / ? # %，最多 32 個字")
+            raise WorkbenchError("srv.bad_sim_name")
         if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
-            raise WorkbenchError("已經有一個叫「%s」的裝置了，換個名字" % name, 409)
+            raise WorkbenchError("srv.name_in_use", 409, name=name)
         # 工作台的模擬裝置跑的是還沒驗證過的 app：動作目錄一律用假的，不碰主機真正的設定檔
         node = SimNode(board["id"], name, self.info["token"], sandbox=True, sources=sources)
         try:
             await node.connect(self.info["host"], self.info["port"])
         except (ConnectionError, OSError, asyncio.TimeoutError) as e:
-            raise WorkbenchError("連不上 Hub：%s" % e, 409) from None
+            raise WorkbenchError("srv.hub_unreachable", 409, why=e) from None
         self.sims[name] = node
         self._spawn(self._reap_when_closed(name, node))
         return name
@@ -250,7 +257,7 @@ class Workbench:
     async def remove_sim(self, name):
         node = self.sims.get(name)
         if node is None:
-            raise WorkbenchError("「%s」不是這個工作台起的模擬節點，不能在這裡移除" % name, 409)
+            raise WorkbenchError("srv.not_my_sim", 409, name=name)
         await node.close()
         self.sims.pop(name, None)
         self.forget(name)
@@ -308,14 +315,13 @@ class Workbench:
         screens, buttons, touches, sensors, caps = [], [], [], [], []
         for c in info["caps"]:
             kind, spec = c["kind"], c["spec"]
-            caps.append({"id": c["id"], "kind": kind, "kind_zh": labels.kind_zh(kind), "spec_text": labels.spec_zh(kind, spec),
-                         "spec": spec, "data": sorted(c["data"]), "methods": c["methods"]})
+            caps.append({"id": c["id"], "kind": kind, "spec": spec, "data": sorted(c["data"]), "methods": c["methods"]})
             if kind == "display.scene":
                 sc = self.screens.get((name, c["id"]))
                 last = sc.last if sc else None
                 screens.append({"cap": c["id"], "width": spec["width"], "height": spec["height"],
                                 "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
-                                "spec_text": labels.spec_zh(kind, spec), "ver": last.i if last else 0,
+                                "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
                                 "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True})
             elif kind == "input.button":
@@ -325,7 +331,7 @@ class Workbench:
             elif kind in SENSOR_RANGE:
                 lo, hi, step = SENSOR_RANGE[kind]
                 unit = self.c["capabilities"][kind]["data"]["value"]["unit"]
-                sensors.append({"cap": c["id"], "kind": kind, "label": labels.SENSOR_ZH[kind], "unit": unit,
+                sensors.append({"cap": c["id"], "kind": kind, "unit": unit,
                                 "min": lo, "max": hi, "step": step, "value": self.values.get((name, c["id"]))})
         sim = any(c["kind"] == "sim.control" for c in info["caps"])
         return {"name": name, "board": info["board"], "board_name": self.board_names.get(info["board"], info["board"]),
@@ -334,11 +340,11 @@ class Workbench:
                 "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None, **self._deploy_fields(name)}
 
     def _deploy_fields(self, name):
-        """正式場對這台裝置的描述（種類、睡覺、上面跑哪個小專案）；接的不是正式場就是空的。"""
+        """Live Hub 對這台裝置的描述（種類、睡覺、上面裝著哪些 App）；接的不是 Live Hub 就是空的。"""
         d = self.deploy.node_info(name)
         if d is None:
             return {"deploy": None}
-        return {"deploy": d, "kind": d["kind"], "kind_label": d["kind_label"], "real_device": d["real_device"]}
+        return {"deploy": d, "kind": d["kind"], "real_device": d["real_device"]}
 
     def nodes_view(self):
         return [self.node_view(n) for n in self.nodes] + self.deploy.offline_nodes(self.nodes)
@@ -347,16 +353,32 @@ class Workbench:
         return {"connected": self.connected, "control": self.has_control, "mode": self.mode, "watch": self.watch,
                 "wall0": self.wall0, "deploy": self.deploy.enabled}
 
-    def state_payload(self):
-        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps,
-                "deploy": self.deploy.payload()}
+    def apps_view(self, lang):
+        """App 清單；被螢幕拒絕的那種錯誤是 Tr，這裡用 lang 寫成字（Hub 自己寫的錯誤原樣放）。"""
+        out = []
+        for a in self.apps:
+            le = a.get("last_error")
+            if le is not None and not isinstance(le.get("msg"), str):
+                a = dict(a, last_error=dict(le, msg=i18n.text(le["msg"], lang)))
+            out.append(a)
+        return out
+
+    def state_payload(self, lang=i18n.DEFAULT):
+        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
+                "deploy": self.deploy.payload(), "devices": self.devices.payload(), "lang": lang}
 
     # ------------------------------------------------------------------ 廣播
 
     def _broadcast(self, event, obj):
+        """obj：要送的東西，或「語言 → 要送的東西」的函式（文字依每個瀏覽器分頁的語言寫，同一語言只算一次）。"""
+        made = {}
         for s in list(self.streams):
             if s.closed:
                 self.streams.discard(s)
+            elif callable(obj):
+                if s.lang not in made:
+                    made[s.lang] = obj(s.lang)
+                s.send(made[s.lang], event)
             else:
                 s.send(obj, event)
 
@@ -438,7 +460,7 @@ class Workbench:
             if evs:
                 after = evs[-1]["n"]
             if batch and not self.replaying:
-                self._broadcast("timeline", {"items": [self.public(i) for i in batch]})
+                self._broadcast("timeline", lambda lang: {"items": [self.public(i, lang) for i in batch]})
             if self.replaying and after >= live_from:
                 self.replaying = False
                 self._schedule_apps()
@@ -452,6 +474,8 @@ class Workbench:
         kind = ev["ev"]
         if kind.startswith("deploy_") and not replay:
             self.deploy.poke()
+        if kind in ("directory", "device_renamed", "device_removed", "device_restored") and not replay:
+            self.devices.poke()
         if kind == "directory" and not replay:
             self._sync_directory(ev)
             self.deploy.poke()
@@ -499,7 +523,7 @@ class Workbench:
             wall = self.wall0 + ev["t"]
             node, cap = ev.get("target"), ev.get("cap")
             rec = {"wall": wall, "node": node, "cap": cap, "ok": ok, "frame": None, "rejected": None,
-                   "error": None if ok else narrate.reject_sentence(res.get("error") or ev.get("error"))}
+                   "error": None if ok else narrate.reject_sentence(res.get("error") or ev.get("error"))}      # str 或 Tr；served with the request's language
             if not ok and p is not None:
                 spec = self._spec_of(node, cap)
                 if spec is not None:
@@ -526,13 +550,15 @@ class Workbench:
 
     # ------------------------------------------------------------------ 公開的資料形狀
 
-    def public(self, item):
-        """時間軸項目（不含原始事件；展開時另外要）。"""
-        return {k: v for k, v in item.items() if k != "raw"}
+    def public(self, item, lang=i18n.DEFAULT):
+        """時間軸項目（不含原始事件和代碼；展開時另外要），text 用 lang 寫。"""
+        out = {k: v for k, v in item.items() if k not in ("raw", "msg")}
+        out["text"] = narrate.render(item, lang)
+        return out
 
-    def timeline_view(self, limit=500):
+    def timeline_view(self, limit=500, lang=i18n.DEFAULT):
         items = list(self.timeline)[-limit:]
-        return [self.public(i) for i in items]
+        return [self.public(i, lang) for i in items]
 
     def raw_event(self, n):
         for i in reversed(self.timeline):
@@ -540,13 +566,14 @@ class Workbench:
                 return i["raw"]
         return None
 
-    def rejection(self, rid):
+    def rejection(self, rid, lang=i18n.DEFAULT):
         r = self.rejected.get(rid)
         if r is None:
             return None
         if r["png"] is None:
             r["png"], r["info"] = outline.describe(r["spec"], r["scene"])
-        return r
+        info = r["info"] if lang == i18n.DEFAULT else outline.describe(r["spec"], r["scene"], lang)[1]
+        return dict(r, info=info, error=i18n.text(r["error"], lang))
 
     def node_detail(self, name):
         if name not in self.nodes:
@@ -558,13 +585,13 @@ class Workbench:
             frames[s["cap"]] = [{"i": f.i, "wall": f.wall, "app": f.app} for f in (sc.frames if sc else [])]
         return {"node": v, "frames": frames}
 
-    def app_detail(self, app_id):
-        item = next((a for a in self.apps if a["id"] == app_id), None)
+    def app_detail(self, app_id, lang=i18n.DEFAULT):
+        item = next((a for a in self.apps_view(lang) if a["id"] == app_id), None)
         if item is None:
             return None
-        logs = [self.public(i) for i in self.timeline
+        logs = [self.public(i, lang) for i in self.timeline
                 if i["app"] == app_id and (i["main"] or i["lvl"] == "error")][-200:]
-        shows = list(self.shows.get(app_id, []))[-60:]
+        shows = [dict(s, error=i18n.text(s["error"], lang) if s["error"] is not None else None) for s in list(self.shows.get(app_id, []))[-60:]]
         return {"app": item, "logs": logs, "shows": shows}
 
     # ------------------------------------------------------------------ apps
@@ -584,15 +611,15 @@ class Workbench:
             apps = [self._decorate(a) for a in r["apps"]]
             if apps != self.apps:
                 self.apps = apps
-                self._broadcast("apps", {"apps": self.apps})
+                self._broadcast("apps", lambda lang: {"apps": self.apps_view(lang)})
 
     def _decorate(self, a):
-        """被螢幕拒絕的畫面也算這個小專案的錯誤：比 Hub 記的最近一次錯誤新，就用它。"""
+        """被螢幕拒絕的畫面也算這個 App 的錯誤：比 Hub 記的最近一次錯誤新，就用它。"""
         shows = self.shows.get(a["id"])
         bad = next((s for s in reversed(shows) if not s["ok"]), None) if shows else None
         if bad is not None:
             t = round(bad["wall"] - self.wall0, 3)
             le = a.get("last_error")
             if le is None or t > le["t"]:
-                a = dict(a, last_error={"t": t, "where": "show", "msg": "%s 拒絕了它的畫面：%s" % (bad["node"], bad["error"])})
+                a = dict(a, last_error={"t": t, "where": "show", "msg": i18n.Tr("srv.app_rejected", node=bad["node"], why=bad["error"])})
         return a

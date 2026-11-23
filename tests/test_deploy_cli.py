@@ -19,7 +19,7 @@ from tests.support_deploy import HOST, photos_for
 EPAPER = "sim-spectra6-800x480"           # the example photo app needs a screen that accepts images
 
 WEAVE = [sys.executable, str(ROOT / "bin" / "weave")]
-ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_STATE_DIR": "/nonexistent-must-not-be-used"}
+ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_STATE_DIR": "/nonexistent-must-not-be-used", "EDGEWEAVE_LANG": "en"}
 
 
 class Prod:
@@ -104,14 +104,14 @@ class CliTests(unittest.TestCase):
                 # 還沒有上線的：看得到未安裝區（有哪些小專案、能不能上線）
                 code, out, _ = await weave("deploy", "status", state=self.state)
                 self.assertEqual(code, 0)
-                self.assertIn("未安裝", out)
+                self.assertIn("not installed", out)
                 self.assertIn("photo-example", out)
                 # 裝置：種類分得清
                 code, j = await weave_json("deploy", "nodes", state=self.state)
                 kinds = {n["name"]: (n["kind"], n["real_device"]) for n in j["nodes"]}
                 self.assertEqual(kinds, {"host": ("sim", False), "e1": ("sim", False)})
                 code, out, _ = await weave("deploy", "nodes", state=self.state)
-                self.assertIn("模擬節點", out)
+                self.assertIn("Simulated device", out)
                 # 上線前檢查：含模擬檢查
                 code, j = await weave_json("deploy", "check", "photo-example", "--to", "e1", state=self.state)
                 self.assertEqual(code, 0, j)
@@ -130,7 +130,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(ev["sha256"], nodes[1].providers["screen"].m_snapshot({})["sha256"])
                 self.assertFalse(ev["real_device"])
                 code, out, _ = await weave("deploy", "status", state=self.state)
-                for word in ("photo-example", "線上運作", "模擬節點", "node_id", "boot_id", "sha256", "不是真機結果", "權限：讀數據、控制輸出"):
+                for word in ("photo-example", "Running", "Simulated device", "node_id", "boot_id", "sha256", "not a physical-device result", "Permissions: 讀數據, 控制輸出"):
                     self.assertIn(word, out)
                 # 已經有人用：說現在是誰在用，帶 --replace 才換
                 code, out, _ = await weave("deploy", "comfort", "--to", "e1", "--wait", "3", state=self.state)
@@ -140,7 +140,7 @@ class CliTests(unittest.TestCase):
                 # 設定覆寫、停止、重試
                 code, out, _ = await weave("deploy", "set", "photo-example", "interval_minutes=30", state=self.state)
                 self.assertEqual(code, 0, out)
-                self.assertIn("interval_minutes＝30", out)
+                self.assertIn("interval_minutes=30", out)
                 code, out, _ = await weave("deploy", "set", "photo-example", "nope=1", state=self.state)
                 self.assertEqual(code, 1)
                 code, out, _ = await weave("deploy", "stop", "photo-example", state=self.state)
@@ -150,7 +150,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual((code, j["deployment"]["state"]), (0, "running"))
                 code, out, _ = await weave("deploy", "versions", "photo-example", state=self.state)
                 self.assertEqual(code, 0)
-                self.assertIn("← 線上", out)
+                self.assertIn("<- installed", out)
                 code, out, _ = await weave("deploy", "rollback", "photo-example", state=self.state)
                 self.assertEqual(code, 1)
                 self.assertIn("只上線過一個版本", out)
@@ -167,7 +167,7 @@ class CliTests(unittest.TestCase):
                 self.assertFalse((self.state / "hub.json").exists())
                 code, out, err = await weave("deploy", "status", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("沒有在跑的正式場 Hub", err)
+                self.assertIn("No live Hub is running", err)
                 await prod.start()
                 nodes = await self.nodes(prod)
                 for _ in range(100):
@@ -204,7 +204,7 @@ class CliTests(unittest.TestCase):
                 sched = ["deploy", "schedule", "e1/screen"]
                 code, out, _ = await weave(*sched, state=self.state)                     # 還沒有排程
                 self.assertEqual(code, 0)
-                self.assertIn("沒有排程", out)
+                self.assertIn("has no schedule", out)
                 self.assertIn("--slot", out)
                 code, out, err = await weave(*sched, "--slot", "07:00-22:00", state=self.state)       # 寫法不對：還沒問 Hub 就擋下
                 self.assertEqual(code, 2)
@@ -226,20 +226,20 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(j["schedule"]["page_sound"], {"setting": "auto", "active": True})   # E1002 有蜂鳴器：預設響
                 code, out, _ = await weave(*sched, state=self.state)
                 self.assertEqual(code, 0)
-                for word in (day, night, "layout-demo → photo-example", "← 現在", "第 1 頁／共 2 頁", "換頁鍵：key2 上一頁、key1 下一頁",
-                             "換頁提示音：響（上一頁低、下一頁高）"):
+                for word in (day, night, "layout-demo → photo-example", "<- now", "page 1 of 2", "Page keys: key2 previous page, key1 next page",
+                             "Page beep: on (low for previous, high for next)"):
                     self.assertIn(word, out)
                 code, j = await weave_json("deploy", "status", "photo-example", state=self.state)
                 self.assertEqual(j["deployments"][0]["schedules"], ["e1/screen"])
                 code, j = await weave_json(*sched, "--slot", day + "=layout-demo,photo-example", "--slot", night + "=layout-demo", "--page-sound", "off", state=self.state)
                 self.assertEqual(j["schedule"]["page_sound"], {"setting": "off", "active": False})
                 code, out, _ = await weave(*sched, state=self.state)
-                self.assertIn("換頁提示音：不響", out)
+                self.assertIn("Page beep: off", out)
                 code, out, _ = await weave(*sched, "--clear", "--keep", "layout-demo", state=self.state)
                 self.assertEqual(code, 0, out)
                 self.assertIn("回到只跑 layout-demo", out)
                 code, out, _ = await weave(*sched, state=self.state)
-                self.assertIn("沒有排程", out)
+                self.assertIn("has no schedule", out)
             finally:
                 for n in nodes:
                     try:
@@ -280,7 +280,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(sorted(s["freeze"] for s in j["schedule"]["slots"]), [False, True])
                 code, out, _ = await weave(*sched, state=self.state)
                 self.assertEqual(code, 0)
-                for word in (frozen + "　凍結（不刷新）", "← 現在", "這個時段凍結", rest + "　layout-demo"):
+                for word in (frozen + "  frozen (no refresh)", "<- now", "This slot is frozen", rest + "  layout-demo"):
                     self.assertIn(word, out)
                 code, out, _ = await weave(*sched, "--clear", state=self.state)
                 self.assertEqual(code, 0, out)

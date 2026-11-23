@@ -18,6 +18,8 @@ import re
 import time
 from pathlib import Path
 
+from cli.lang import T
+
 GAP_FACTOR = 2.0                 # 間隔超過預期間隔的幾倍才算空窗
 DEFAULT_INTERVAL_S = 300.0       # 沒有鄰居可比時的預期間隔：有線待命的定時 check-in 預設 300 秒
 MIN_EXPECTED_S = 60.0            # 預期間隔的下限：除錯時幾秒一次的連續 check-in 不該讓「半分鐘沒來」被當成空窗
@@ -290,11 +292,11 @@ def as_json(tl):
 # ---------------------------------------------------------------- CLI
 
 def add_arguments(q):
-    q.add_argument("node", help="節點名稱（Hub trace 裡的名字，例如 touchbar-1）")
-    q.add_argument("--since", default="24h", metavar="時間", help="從哪裡開始（本地時間：2026-11-20 01:50、01:50，或 3h／90m／2d 以前；預設 24h）")
-    q.add_argument("--until", default=None, metavar="時間", help="到哪裡為止（格式同 --since；預設現在）")
-    q.add_argument("--interval", type=float, default=None, metavar="秒", help="預期的 check-in 間隔；不給就看每個空窗前後的間隔中位數")
-    q.add_argument("--state-dir", default=None, help="正式場狀態目錄（預設 ~/.local/state/edgeweave；trace 在底下的 logs/）")
+    q.add_argument("node", help=T("cli.timeline.h00"))
+    q.add_argument("--since", default="24h", metavar=T("cli.timeline.h01"), help=T("cli.timeline.h02"))
+    q.add_argument("--until", default=None, metavar=T("cli.timeline.h01"), help=T("cli.timeline.h04"))
+    q.add_argument("--interval", type=float, default=None, metavar=T("cli.timeline.h05"), help=T("cli.timeline.h06"))
+    q.add_argument("--state-dir", default=None, help=T("cli.timeline.h07"))
 
 
 def run(a, state_dir):

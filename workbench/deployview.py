@@ -1,9 +1,9 @@
-"""工作台的「裝到裝置」：正式場 Hub（hub.deploy）的客戶端。
+"""工作台的「安裝到裝置」：Live Hub（hub.deploy）的客戶端。
 
 和工作台其他部分一樣只走 Hub 的對外介面（RPC，cap＝deploy）：
-- 偵測：接上去的 Hub 有沒有 hub.deploy（正式場才有）。沒有就整組停用，介面白話說明原因；
-- 狀態：定期（和有 deploy_* 事件時）把「正式場知道的裝置」和「每個上線的小專案的線上狀態」抓下來，
-  變了就用 SSE 的 deploy 事件推給瀏覽器，也併進每台裝置的卡片（哪個小專案、哪一版、下次醒來）；
+- 偵測：接上去的 Hub 有沒有 hub.deploy（Live Hub 才有）。沒有就整組停用，介面白話說明原因；
+- 狀態：定期（和有 deploy_* 事件時）把「Live Hub 知道的裝置」和「每個安裝著的 App 的狀態」抓下來，
+  變了就用 SSE 的 deploy 事件推給瀏覽器，也併進每台裝置的卡片（哪個 App、哪一版、下次醒來）；
 - 動作：check／deploy／rollback／stop／retry 原封不動轉給 Hub，結果（含為什麼不行）照樣回給瀏覽器；
 - 讀回的畫面：用 Hub 的 evidence 方法取 PNG，工作台不碰正式場的狀態目錄；
 - 螢幕排程（SPEC-SCREEN-SCHEDULE）：只讀顯示（schedule_get）——每個螢幕的時段、頁面、現在是哪一頁，併進裝置卡片；編輯用 weave deploy schedule，這裡先不做。
@@ -13,14 +13,12 @@ import base64
 import json
 
 from hub.client import RpcError
-from workbench import labels
 from workbench.httpd import HttpError, Response, json_response
 
 REFRESH_SECONDS = 5.0
 ARGS = {"check": ("app", "version", "nodes", "recheck", "sim"),
         "deploy": ("app", "version", "nodes", "replace", "confirm", "recheck", "wait"),
         "rollback": ("app", "to", "replace", "wait"), "stop": ("app",), "retry": ("app", "wait")}
-NO_DEPLOY = "這個工作台接的是模擬場，不是正式場，所以不能裝到真的裝置。要裝的話：先啟動正式場（bin/weave hub --production），再把工作台接上去（bin/weave --hub-file <狀態目錄>/hub.json ui）。"
 
 
 class DeployView:
@@ -28,6 +26,7 @@ class DeployView:
         self.wb = wb
         self.enabled = False
         self.nodes = []              # Hub 的 nodes 方法（去掉每次都會變的 wake_in_seconds）
+        self.available = []          # Hub 的 status 方法：還沒安裝的 App
         self.deployments = []        # Hub 的 status 方法
         self.schedules = []          # Hub 的 schedule_get 方法（去掉每分鐘都會變的欄位）；舊的正式場沒有這個方法就是空的
         self.now = None
@@ -39,18 +38,17 @@ class DeployView:
     async def call(self, method, timeout=180.0, **args):
         from workbench.core import WorkbenchError
         if not self.enabled:
-            raise WorkbenchError(NO_DEPLOY, 409)
+            raise WorkbenchError("srv.no_live", 409)
         try:
             return await self.wb.client.rpc(self.wb.client.hub_id, "deploy", method, args, timeout=timeout)
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("正式場沒有回應（%s）：%s" % (method, e or "逾時"), 503) from None
+            raise WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout") from None
 
     def poke(self):
         self._poke.set()
 
     # ------------------------------------------------------------------ 狀態
 
-        self.available = []          # Hub 的 status 方法：還沒上線的小專案
     async def refresh(self):
         """抓一次狀態。第一次也當作偵測：Hub 沒有 hub.deploy 就回 False，之後不再試。"""
         c = self.wb.client
@@ -99,14 +97,14 @@ class DeployView:
 
     def payload(self):
         if not self.enabled:
-            return {"enabled": False, "why": NO_DEPLOY}
+            return {"enabled": False}
         return {"enabled": True, "nodes": self.nodes, "deployments": self.deployments,
                 "available": self.available, "schedules": self.schedules, "now": self.now}
 
     # ------------------------------------------------------------------ 併進裝置卡片
 
     def node_info(self, name):
-        """正式場對這台裝置的描述＋現在在它上面跑的小專案。工作台不是接正式場，或正式場沒看過這台就是 None。"""
+        """Live Hub 對這台裝置的描述＋現在裝在它上面的 App。工作台不是接 Live Hub，或 Live Hub 沒看過這台就是 None。"""
         if not self.enabled:
             return None
         nv = next((n for n in self.nodes if n["name"] == name), None)
@@ -118,28 +116,28 @@ class DeployView:
                 if t["node"] != name:
                     continue
                 ev = t.get("evidence") or {}
-                runs.append({"app": d["app"], "version": d["version"], "short": d["short"], "subject": d["subject"],
+                runs.append({"app": d["app"], "app_version": d.get("app_version"), "deployed_at": d.get("deployed_at"),
+                             "version": d["version"], "short": d["short"], "subject": d["subject"],
                              "state": t["state"], "app_state": d["state"], "last_update": t["last_update"],
                              "evidence": ev.get("sha256"), "evidence_note": ev.get("note") or "",
                              "evidence_real": bool(ev.get("real_device")), "evidence_reason": ev.get("reason")})
-        return {"kind": nv["kind"], "kind_label": nv["kind_label"], "real_device": nv["real_device"], "sleepy": nv["sleepy"],
+        return {"kind": nv["kind"], "real_device": nv["real_device"], "sleepy": nv["sleepy"],
                 "asleep": nv["asleep"], "link": nv["link"], "next_wake_at": nv["next_wake_at"], "last_seen_at": nv["last_seen_at"],
                 "runs": runs, "schedules": [x for x in self.schedules if x["node"] == name]}
 
     def offline_nodes(self, known):
-        """正式場知道、但工作台的目錄裡現在沒有的裝置（睡覺中、離線）：照樣給首頁一張卡。"""
+        """Live Hub 知道、但工作台的目錄裡現在沒有的裝置（睡覺中、離線）：照樣給首頁一張卡。"""
         if not self.enabled:
             return []
         out = []
         for n in self.nodes:
             if n["name"] in known:
                 continue
-            caps = [{"id": c["id"], "kind": c["kind"], "kind_zh": labels.kind_zh(c["kind"]), "spec_text": "", "spec": {},
-                     "data": [], "methods": []} for c in n["caps"] if c["kind"] != "sim.control"]
+            caps = [{"id": c["id"], "kind": c["kind"], "spec": {}, "data": [], "methods": []} for c in n["caps"] if c["kind"] != "sim.control"]
             out.append({"name": n["name"], "board": n["board"], "board_name": self.wb.board_names.get(n["board"], n["board"]),
                         "mode": "sim" if n["kind"] == "sim" else "real", "online": False, "since": None, "removable": False,
                         "screens": [], "buttons": [], "touches": [], "sensors": [], "caps": caps, "wake": None,
-                        "deploy": self.node_info(n["name"]), "kind": n["kind"], "kind_label": n["kind_label"],
+                        "deploy": self.node_info(n["name"]), "kind": n["kind"],
                         "real_device": n["real_device"]})
         return out
 
@@ -155,11 +153,11 @@ def mount(wb, get, post):
             if v is not None:
                 out[k] = v
         if not isinstance(out.get("app"), str) or not out["app"]:
-            raise HttpError(400, "要有小專案名稱（app）")
+            raise HttpError(400, "srv.app_needed")
         if "nodes" in out and not (isinstance(out["nodes"], list) and all(isinstance(x, str) for x in out["nodes"])):
-            raise HttpError(400, "nodes 要是裝置名稱的清單")
+            raise HttpError(400, "srv.nodes_list")
         if "confirm" in out and not (isinstance(out["confirm"], list) and all(isinstance(x, str) for x in out["confirm"])):
-            raise HttpError(400, "confirm 要是權限類別的清單")
+            raise HttpError(400, "srv.confirm_list")
         return out
 
     @get("/api/deploy/state")
@@ -195,6 +193,6 @@ def mount(wb, get, post):
     async def evidence(req, app, node):
         r = await dv.call("evidence", app=app, node=node)
         if not r.get("ok"):
-            raise HttpError(404, r.get("message") or "沒有讀回過的畫面")
+            raise HttpError(404, "srv.no_readback")
         return Response(base64.b64decode(r["png_base64"]), 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
 

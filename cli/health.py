@@ -15,6 +15,7 @@ import sys
 import time
 
 from cli import timeline
+from cli.lang import T
 from hub import nodehealth
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
@@ -210,9 +211,9 @@ def as_json(r):
 
 
 def add_arguments(q):
-    q.add_argument("node", help="節點名稱（Hub trace 裡的名字，例如 metalio-1）")
-    q.add_argument("--since", default="24h", metavar="時間", help="從哪裡開始（本地時間：2026-11-20 01:50、01:50，或 3h／90m／2d 以前；預設 24h）")
-    q.add_argument("--state-dir", default=None, help="正式場狀態目錄（預設 ~/.local/state/edgeweave；trace 在 logs/，異常記錄在 nodes/）")
+    q.add_argument("node", help=T("cli.health.h00"))
+    q.add_argument("--since", default="24h", metavar=T("cli.health.h01"), help=T("cli.health.h02"))
+    q.add_argument("--state-dir", default=None, help=T("cli.health.h03"))
 
 
 def run(a, state_dir):

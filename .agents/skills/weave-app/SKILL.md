@@ -145,6 +145,7 @@ bin/weave app test <name>            # 跑這個 app 自己 repo 裡 tests/ 的 
 寫法規則（細節在 `build/gen/api.md`）：
 
 - 會睡覺／電子紙這類省電螢幕：內容沒變就不要 `show`（每次刷新都耗電）；每個週期仍用 `node.sleep` 的 `hint(秒)` 或 `show(scene, 秒)` 的第二個參數告訴節點「下次什麼時候再來」。
+- `app.toml` 可以有 `version = "1.3"`（給人看的版號，1–24 字；工作台顯示成「v1.3・11/24 更新」，commit 訊息與 SHA 只在詳細頁）。
 - app 自己的設定放 `app.toml` 的 `[settings]`（頂層可有 `interval_minutes`），main.lua 用 `weave.settings` 讀；`weave.now()` 是單調時鐘，日期時間要向提供者要。
 - 「一列一個項目」的畫面用 `weave.layout.bar_list`／`notice`，不要自己算座標；它會依螢幕選字級、挑顏色、列數太多時自動縮。
 - 天氣預報用 `ha.entity` 的唯讀方法 `forecast`（`ha:forecast("weather.xxx", "daily")`，回 `days`：每天 `datetime`、`condition`、`temperature`、`templow`、`precipitation`，加 `now`、`utc_offset_minutes`）；

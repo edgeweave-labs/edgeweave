@@ -9,9 +9,12 @@ import asyncio
 import time
 from pathlib import Path
 
+import i18n
 from cli import hubfile, imaging
 from hub.client import RpcError
 from workbench import narrate, outline
+
+LANG = "zh-TW"        # 這份回饋是給 vibe 的 agent 讀的，用中文寫（語言檔的繁中）
 
 
 class CheckError(Exception):
@@ -129,7 +132,7 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
     # ---- 判斷
     if state == "failed":
         msg = (item.get("problem") or (item.get("last_error") or {}).get("msg") or "原因不明")
-        problems.append(_problem("not_running", "小專案沒有跑起來：" + narrate.plain_msg(msg)))
+        problems.append(_problem("not_running", "小專案沒有跑起來：" + i18n.text(narrate.plain_msg(msg), LANG)))
     elif state == "waiting":
         problems.append(_problem("not_running", "小專案在等能力上線：" + (item.get("problem") or "還缺少必要的能力")))
     elif state != "running":
@@ -137,19 +140,19 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
     for ev in errors:
         text = ev.get("msg") or ev.get("reason") or ev["ev"]
         where = ev.get("where") or ev["ev"]
-        problems.append(_problem("app_error", "小專案出錯（%s）：%s" % (where, narrate.plain_msg(text)), raw=text))
+        problems.append(_problem("app_error", "小專案出錯（%s）：%s" % (where, i18n.text(narrate.plain_msg(text), LANG)), raw=text))
     outlines = []
     for i, rj in enumerate(rejected):
         scr = screens.get((rj["node"], rj["cap"]))
         err = rj["error"] or ""
-        p = _problem("rejected", "%s 拒絕了畫面：%s（原話：%s）" % (rj["node"], narrate.reject_sentence(err), err), node=rj["node"], raw=err)
+        p = _problem("rejected", "%s 拒絕了畫面：%s（原話：%s）" % (rj["node"], i18n.text(narrate.reject_sentence(err), LANG), err), node=rj["node"], raw=err)
         if scr is not None and rj["scene"]:
             try:
-                png, info = outline.describe(scr["spec"], rj["scene"])
+                png, info = outline.describe(scr["spec"], rj["scene"], LANG)
                 path = out_dir / ("rejected-%s-%d.png" % (rj["node"], i + 1))
                 path.write_bytes(png)
                 p["outline"] = str(path)
-                p["elements"] = [{"n": e["n"], "kind": e["kind_zh"], "ok": e["ok"], "reason": e["reason"], "text": e["text"], "box": e["box"]}
+                p["elements"] = [{"n": e["n"], "kind": e["kind_label"], "ok": e["ok"], "reason": e["reason"], "text": e["text"], "box": e["box"]}
                                  for e in info["elements"] if not e["ok"]][:8]
             except Exception:  # noqa: BLE001  輪廓圖失敗不能讓檢查本身失敗
                 pass

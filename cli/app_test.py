@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import plugins
+from cli.lang import T
 from plugins import sources
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,9 +65,9 @@ def env_for(app_dir, mount, base=None):
 def run(a, die, Report):
     d = find(a.app)
     if d is None:
-        return die("找不到 app：%s（工作區和範例裡都沒有；工作區見 weave config）" % a.app, a.json, 2)
+        return die(T("cli.apptest.not_found", app=a.app), a.json, 2)
     if not (d / "tests").is_dir():
-        return die("%s 沒有 tests/ 資料夾：app 的測試放在自己 repo 的 tests/（unittest）" % d.name, a.json, 2)
+        return die(T("cli.apptest.no_tests", name=d.name), a.json, 2)
     extra = [x for x in a.unittest_args if x != "--"]
     with tempfile.TemporaryDirectory(prefix="weave-app-test-", dir="/var/tmp") as mount:
         pkg = mirror(d / "tests", mount)

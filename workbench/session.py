@@ -7,6 +7,7 @@ import signal
 from pathlib import Path
 
 from cli import hubfile
+from cli.lang import T
 from cli.demo import HOST, STANDARD
 from hub.control import HubControl
 from hub.hub import Hub
@@ -36,7 +37,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
         try:
             info = hubfile.read(hub_file)
             mode = "attached"
-            say("已接上現有的 Hub（%s:%d）。" % (info["host"], info["port"]))
+            say(T("cli.ui.attached", host=info["host"], port=info["port"]))
         except hubfile.NoHub:
             token = secrets.token_hex(16)
             trace_path = Path(hub_file).with_name("ui-trace.jsonl")      # 預設就是 out/ui-trace.jsonl
@@ -53,7 +54,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             hubfile.write(info, hub_file)
             wrote_hubfile = True
             mode = "own"
-            say("沒有執行中的 Hub，已經自己起了一個（127.0.0.1:%d）。" % hub.port)
+            say(T("cli.ui.own_hub", port=hub.port))
 
         wb = Workbench(info, plugin_sources.board_dirs(), mode)
         await wb.start()
@@ -66,7 +67,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
                 try:
                     await wb.app_action(a, "start")
                 except Exception as e:  # noqa: BLE001
-                    say("小專案 %s 啟動失敗：%s" % (a, e))
+                    say(T("cli.ui.app_failed", app=a, err=e))
         srv = server.build(wb, host, port, allow_hosts)
         if vibe:
             from vibe import web as vibe_web
@@ -74,17 +75,17 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             try:
                 engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
             except (OSError, plugins.PluginError) as e:      # no usable workspace: the workbench still runs, only "say one sentence" is off
-                say("工作區用不了，不掛上「說一句話做出功能」：%s" % e)
+                say(T("cli.ui.no_workspace", err=e))
                 engine = None
             if engine is not None:
                 vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host
         url = "http://%s:%d/" % (shown, srv.port)
-        say("工作台：" + url)
+        say(T("cli.ui.url") + url)
         if not is_loopback(host):
-            say("注意：沒有登入。只在信任的網路（例如 Tailscale）上開放，不要放到公開網路。")
-        say("Ctrl-C 結束；結束時會收掉這次自己起的 Hub、模擬節點和小專案。")
+            say(T("cli.ui.no_login"))
+        say(T("cli.ui.bye"))
         if ready:
             ready(url, info)
         stop = stop_event or asyncio.Event()

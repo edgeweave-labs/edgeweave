@@ -403,7 +403,7 @@ class WorkbenchDeployTests(Base):
                     await wb2.stop()
         run(go())
 
-    def test_firmware_host_node_is_labelled_as_not_a_real_device(self):
+    def test_firmware_host_node_is_marked_as_not_a_physical_device(self):
         async def go():
             wall = FakeWall()
             async with WbProd(wall=wall) as t:
@@ -424,7 +424,7 @@ class WorkbenchDeployTests(Base):
                     s = await t.payload(lambda x: any(a["app"] == "napper" and a["targets"][0].get("evidence") for a in x["deploy"]["deployments"]))
                     card = t.node(s, "c1")
                     self.assertEqual((card["kind"], card["real_device"]), ("fw-host", False))
-                    self.assertIn("不是真機", card["kind_label"])
+                    self.assertNotIn("kind_label", card)                       # the page words the kind itself (pill.fw_host), the Hub's Chinese label is not passed on
                     ev = next(a for a in s["deploy"]["deployments"] if a["app"] == "napper")["targets"][0]["evidence"]
                     self.assertFalse(ev["real_device"])
                     st, png = await t.http.get("/api/deploy/evidence/napper/c1.png?v=" + ev["sha256"])
@@ -448,10 +448,13 @@ class NotAProductionHubTests(Base):
                     st, s = await http.gj("/api/state")
                     self.assertFalse(s["hub"]["deploy"])
                     self.assertEqual(s["deploy"]["enabled"], False)
-                    self.assertIn("模擬場", s["deploy"]["why"])
+                    self.assertNotIn("why", s["deploy"])                      # the page words it (deploy.not_live); the server only says it is off
                     st, r = await http.post("/api/deploy/check", {"app": "x", "nodes": ["e1"]})
                     self.assertEqual(st, 409)
-                    self.assertIn("模擬場", r["error"])
+                    self.assertIn("simulated Hub", r["error"])
+                    st, r_zh = await http.post("/api/deploy/check?lang=zh-TW", {"app": "x", "nodes": ["e1"]})
+                    self.assertIn("模擬的 Hub", r_zh["error"])
+                    self.assertNotIn("正式場", r["error"] + r_zh["error"])
                     self.assertEqual((await http.post("/api/deploy/deploy", {"app": "x"}))[0], 409)
                     self.assertEqual((await http.get("/api/deploy/evidence/x/e1.png"))[0], 409)
                     st, s2 = await http.gj("/api/deploy/state")
@@ -470,10 +473,12 @@ class FrontEndSourceTests(unittest.TestCase):
         html = (static / "index.html").read_text(encoding="utf-8")
         self.assertIn('/deploy.js', html)
         self.assertIn('/deploy.css', html)
+        for part in ('/i18n.js', '/devices.js', '/devices.css', '/boards.js', '/boards.css'):
+            self.assertIn(part, html)
         node = shutil.which("node")
         if node is None:
             self.skipTest("這台沒有 node")
-        for js in ("deploy.js", "app.js", "vibe.js"):
+        for js in ("deploy.js", "app.js", "vibe.js", "devices.js", "i18n.js", "ia.js", "boards.js"):
             r = subprocess.run([node, "--check", str(static / js)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, "%s：%s" % (js, r.stderr))
 
