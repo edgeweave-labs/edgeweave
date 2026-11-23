@@ -16,6 +16,7 @@
 #include "board_keys.hpp"
 #include "board_power.hpp"
 #include "board_touch.hpp"
+#include "core_lock.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -479,6 +480,7 @@ extern "C" void app_main(void) {
   plat.wired_wait = p_wired_wait;
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
+  core_lock_attach(&plat);  // 兩個 task 共用 node 時的互斥鎖（T2；這一版只有網路 task，不會有競爭）
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
   if (node_init(g_node, &cfg, &plat, g_fb, node_fb_needed(&g_board)) != 0) {
