@@ -188,7 +188,12 @@ class FactoryRescue(unittest.TestCase):
         rpc = rpc[:rpc.index("\n}\n")]
         self.assertNotIn("ota_boot_factory(", rpc)                                # RPC 處理裡只設旗子、回覆
         self.assertIn("reply_ota(n, q->id, 1, NULL, 0)", rpc)
-        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", c)), 1)
+        # 呼叫點只有兩處：一輪結束時（遠端的 rescue）與 node_request_rescue（本機的救援組合鍵，T7）；後者就是整個函式的目的
+        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", c)), 2)
+        local = c[c.index("int node_request_rescue("):]
+        local = local[:local.index("\n}\n")]
+        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", local)), 1)
+        self.assertLess(local.index("plat.ota_boot_factory("), local.index("plat.restart("))
         cyc = c[c.index("if (n->ota_restart) {\n        int go = 1;"):]
         self.assertLess(cyc.index("close_session(n)"), cyc.index("plat.ota_boot_factory("))
         self.assertLess(cyc.index("plat.ota_boot_factory("), cyc.index("plat.restart("))   # 順序：回覆（早就送了）→ 切 factory → 重開機

@@ -1,0 +1,148 @@
+// 系統層與 Metalio 板子的接線。見 system_main.h。
+#include "system_main.h"
+
+#include "board_keys.hpp"
+#include "board_power.hpp"
+#include "board_touch.hpp"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "ew_system_idf.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "metalio_logic.h"
+
+namespace {
+
+const char *TAG = "sys";
+ew_system *g_sys = nullptr;
+const node_platform *g_plat = nullptr;  // boot_info（重開機原因與次數）從這裡問，由 ew_compat 接 Molt
+
+// 板子的固定按鍵索引（ML_KEYIDX_*）→ 系統層的實體鍵。中間那顆（x=240）板子層叫 NEXT、右邊（x=400）叫 PREV（照原廠 config.h 的註解），
+// 但 SPEC-METALIO §11-4 與原廠關機圖的用途是中＝上一頁、右＝下一頁，所以這裡的對照是交叉的；語意由系統層的 keymap 決定（keyroute.c）。
+int pkey_of(int board_key) {
+  switch (board_key) {
+    case ML_KEYIDX_HOME: return EW_PKEY_LEFT;
+    case ML_KEYIDX_NEXT: return EW_PKEY_MIDDLE;
+    case ML_KEYIDX_PREV: return EW_PKEY_RIGHT;
+    case ML_KEYIDX_VOL_UP: return EW_PKEY_VOL_UP;
+    case ML_KEYIDX_VOL_DOWN: return EW_PKEY_VOL_DOWN;
+    case ML_KEYIDX_SIDE: return EW_PKEY_SIDE;
+    default: return -1;
+  }
+}
+
+// 系統層的語意鍵 → 板子宣告的按鍵索引（Hub 上的 app 綁的是宣告出去的 input.button，語意名字和宣告的 id 一樣）
+int board_key_of_role(int role) {
+  switch (role) {
+    case EW_ROLE_PREV: return ML_KEYIDX_PREV;
+    case EW_ROLE_NEXT: return ML_KEYIDX_NEXT;
+    case EW_ROLE_VOL_UP: return ML_KEYIDX_VOL_UP;
+    case EW_ROLE_VOL_DOWN: return ML_KEYIDX_VOL_DOWN;
+    case EW_ROLE_SIDE: return ML_KEYIDX_SIDE;
+    default: return -1;
+  }
+}
+
+void status_cb(void *, ew_status *st) {
+  esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  esp_netif_ip_info_t ip;
+  st->wifi = sta != nullptr && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;
+  const uint32_t mv = board::battery_millivolts();
+  st->battery = mv == 0 ? -1 : ml_bq27220_soc(static_cast<uint16_t>(mv));
+  st->boots = 0;
+  st->reset = nullptr;
+  if (g_plat != nullptr && g_plat->boot_info != nullptr) {
+    const char *reset = nullptr;
+    uint32_t boot = 0;
+    g_plat->boot_info(g_plat->ctx, &reset, &boot);
+    st->reset = reset;
+    st->boots = boot;
+  }
+  st->heap_free_kb = static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+}
+
+// 輸入 task：板子層的事件 → 系統層的投遞佇列。獨立於 ui task：app 卡在長迴圈時，左鍵（HOME）還是第一時間被看到並中止它。
+void input_task(void *) {
+  for (;;) {
+    int k = 0, c = 0;
+    while (board::keys_poll(&k, &c)) {
+      const int pk = pkey_of(k);
+      if (pk >= 0 && g_sys != nullptr) {
+        ew_system_post_key(g_sys, pk, c);
+      }
+    }
+    int kind = 0, x = 0, y = 0;
+    while (board::touch_poll(&kind, &x, &y)) {
+      if (g_sys != nullptr) {
+        ew_system_post_touch(g_sys, kind, x, y);
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
+// ---- node_core 的 hook（ctx 是 node 的平台 ctx，這裡用全域的系統層）
+
+void on_publish(void *, const char *cap, const char *data, const uint8_t *cbor, size_t len) {
+  if (g_sys != nullptr) {
+    ew_system_on_publish(g_sys, cap, data, cbor, len);
+  }
+}
+
+int scene_gate(void *, int origin) {
+  return g_sys != nullptr ? ew_system_scene_gate(g_sys, origin) : NODE_GATE_PASS;   // 系統層還沒起來：照舊畫
+}
+
+void scene_stash(void *, const uint8_t *cbor, size_t len) {
+  if (g_sys != nullptr) {
+    ew_system_scene_stash(g_sys, cbor, len);
+  }
+}
+
+}  // namespace
+
+extern "C" {
+
+int system_poll_remote_key(int *board_key, int *code) {
+  int role = 0;
+  if (g_sys == nullptr || !ew_system_poll_key(g_sys, &role, code)) {
+    return 0;
+  }
+  *board_key = board_key_of_role(role);
+  return *board_key >= 0;
+}
+
+int system_poll_remote_touch(int *kind, int *x, int *y) {
+  return g_sys != nullptr && ew_system_poll_touch(g_sys, kind, x, y) ? 1 : 0;
+}
+
+void system_attach(node_platform *plat) {
+  plat->on_publish = on_publish;
+  plat->scene_gate = scene_gate;
+  plat->scene_stash = scene_stash;
+}
+
+int system_start(node *n, const node_platform *plat) {
+  g_plat = plat;
+  ew_system_idf_cfg cfg = {};
+  cfg.node = n;
+  cfg.status = status_cb;
+  g_sys = ew_system_idf_start(&cfg);
+  if (g_sys == nullptr) {
+    return -1;
+  }
+  if (xTaskCreate(input_task, "sys_input", 4096, nullptr, 6, nullptr) != pdPASS) {
+    ESP_LOGW(TAG, "input task not started: keys and touch will not reach the system");
+    return -1;
+  }
+  return 0;
+}
+
+void system_hub_changed(int connected) {
+  if (g_sys != nullptr) {
+    ew_system_hub_changed(g_sys, connected);
+  }
+}
+
+}  // extern "C"

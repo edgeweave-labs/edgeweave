@@ -1,0 +1,28 @@
+// 系統層與 Metalio 板子的接線（只有主映像：救援映像不編、不引用）。
+// 板子層（按鍵、觸控、電量）→ 系統層的投遞函式；系統層 → node_core 的 hook；node_core 看不到系統層、板子層也看不到。
+#pragma once
+
+#include "node_core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// 把系統層的 hook 掛到 node 的平台函式表上（node_init 之前呼叫）：on_publish、scene_gate、scene_stash，
+// 以及「前景是遠端 app（Hub 上的 app 借了這塊螢幕）」時才有輸入的 poll_key／poll_touch。
+void system_attach(node_platform *plat);
+
+// node_init 之後：建立系統層、起輸入 task 與 ui task（首頁在 ui task 裡開）。回 0＝成功。
+int system_start(node *n, const node_platform *plat);
+
+// 前景是遠端 app（Hub 上的 app 借了這塊螢幕）時，輸入照舊經 node_core 發給 Hub：app_main 的 poll_key／poll_touch 從這裡取。
+// key 是板子層的固定索引（ML_KEYIDX_*），由 app_main 換成「第幾顆 input.button」。沒有事件回 0。
+int system_poll_remote_key(int *board_key, int *code);
+int system_poll_remote_touch(int *kind, int *x, int *y);
+
+// 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
+void system_hub_changed(int connected);
+
+#ifdef __cplusplus
+}
+#endif
