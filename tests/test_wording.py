@@ -3,6 +3,7 @@
 - every key the Python code asks for through i18n exists;
 - the retired words (docs/glossary.md, "Retired words") do not appear in the catalogs, the workbench's page code or the workbench's Python strings."""
 import ast
+import json
 import re
 import unittest
 from pathlib import Path
@@ -71,7 +72,8 @@ class RetiredWordsTests(unittest.TestCase):
                 self.assertFalse(w in text, "%s: %s" % (p.name, w))
             self.assertIsNone(re.search(RETIRED_ZH_RE, text), "%s: 上一版" % p.name)
         for p in (ROOT / "i18n" / "en").glob("*.json"):
-            text = re.sub(r"\{\w+\}", "", p.read_text(encoding="utf-8").lower())          # {placeholders} are code, not words
+            text = re.sub(r"\{\w+\}", "", "\n".join(json.loads(p.read_text(encoding="utf-8")).values()).lower())          # the words only: not the keys, not the {placeholders}
+            text = re.sub(r"--nodes?\b|\bnodes?[./]\S*", "", text)          # identifiers: --node, node.sleep.hold, nodes/ are code, not words
             for pat in RETIRED_EN:
                 found = re.search(pat, text)
                 self.assertIsNone(found, "%s: %s" % (p.name, found and found.group(0)))
