@@ -30,9 +30,9 @@ I (…) m0: heap_internal_free_before=… after=… min=…  psram_free_before=�
 
 ## 字型與授權
 
-- 字型：**Noto Sans CJK TC**（Regular），Google／Adobe 的開源字型，授權 **SIL Open Font License 1.1**（可再散布、可修改、可內嵌在產品裡；不可單獨賣字型本身）。本機路徑 `/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc`（Fedora 套件 `google-noto-sans-cjk-fonts`，TTC 裡挑 `Noto Sans CJK TC` 那一個）。授權全文隨字型套件，本 repo 不複製字型檔本身，只產生點陣子集（衍生物）；正式要內嵌之前要把授權檔放進 `LICENSE-font`（SPEC §4.1-6）。
-- 點陣子集由 `tools/m0_font_subset.py` 產生：**3,000 字、20 px、1 bpp**。字集＝本頁的 600 字原文用到的字（一定在）＋ ASCII ＋ 常用全形標點，再從 Big5 第一字集（`0xA440` 起的 5,401 個常用繁體字，編碼順序）依序補滿 3,000 字。**這個補字不是依字頻挑的**：試驗只量排版與渲染的成本，字數對了、原文每個字都有就夠；真正的常用字表（教育部常用字、字頻）是 M4 的事。
-- 輸出的 C 檔含：每字的點陣（每列補齊到整個位元組，全形字 20×20＝3 byte×20 列＝60 byte；半形字 10 px 寬）、依碼點排序的字表（二分搜尋）、字距（全形 20、半形 10），以及這一頁的原文（單一來源是本頁，工具從下面的標記區塊取）。
+- 字型：**Noto Sans CJK TC Bold**（和 Hub 的 `raster.text` 同一個字型），Google／Adobe 的開源字型，授權 **SIL Open Font License 1.1**（可再散布、可修改、可內嵌在產品裡；不可單獨賣字型本身）。本機路徑 `/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc`（Fedora 套件 `google-noto-sans-cjk-fonts`，TTC 裡挑 `Noto Sans CJK TC` 那一個）。授權全文在 `firmware/fonts/LICENSE-font`；本 repo 不複製字型檔本身，只在建置時產生點陣子集（衍生物）。
+- 點陣子集由 `tools/ewfont.py build --px 20 --set m0` 產生，格式是離線中文用的 EWF1（`firmware/ew_font` 讀）：**3,000 字、20 px、1 bpp**，每個字裁到墨的外框、字距取字型的整數字距。字集＝本頁的 600 字原文用到的字（一定在）＋ ASCII ＋ 常用全形標點，再從 Big5 第一字集（`0xA440` 起的 5,401 個常用繁體字，編碼順序）依序補滿 3,000 字。**這個補字不是依字頻挑的**：試驗只量排版與渲染的成本，字數對了、原文每個字都有就夠；真正的常用字表是離線中文（M4）的標準字集（`firmware/fonts/README.md`）。
+- 這一頁的原文 C 檔由 `tools/ewfont.py m0-text` 從下面的標記區塊產生（本頁是唯一來源）。
 
 ## 原文（600 字，含標點，不含換行）
 
@@ -46,17 +46,14 @@ I (…) m0: heap_internal_free_before=… after=… min=…  psram_free_before=�
 ## 怎麼跑
 
 ```sh
-# 1. 產生字型子集（主機上；用 /usr/bin/python3，有 Pillow）
-/usr/bin/python3 tools/m0_font_subset.py --px 20 --out /var/tmp/m0_font.c
-
-# 2. 建置（--sdk-opt 打開試驗；--test-values 用假值，只證明編得過、不能燒）
+# 1. 建置（--sdk-opt 打開試驗；--test-values 用假值，只證明編得過、不能燒）。字型與原文會在建置時由 tools/ewfont.py 自動產生（要 /usr/bin/python3 的 Pillow）
 bin/weave device build metalio --test-values --sdk-opt CONFIG_EW_M0_BENCH=y
 
-# 3.（主控者）真值建置、燒錄、讀 log：看 tag m0 的那幾行
+# 2.（主控者）真值建置、燒錄、讀 log：看 tag m0 的那幾行
 bin/weave device build metalio --sdk-opt CONFIG_EW_M0_BENCH=y
 ```
 
-要用別的字型檔：`EW_M0_FONT_C=/路徑/m0_font.c bin/weave device build …`。映像用了 `--sdk-opt` 之後，`build-info.json` 會標出 `sdk_opts`，`weave device ota publish` 會拒絕公告它（試驗映像不能當正式版推給真機）。
+要用別的字型檔：改 `tools/ewfont.py build --font /路徑/字型.ttc`（目前只收 Noto Sans CJK TC Bold）。映像用了 `--sdk-opt` 之後，`build-info.json` 會標出 `sdk_opts`，`weave device ota publish` 會拒絕公告它（試驗映像不能當正式版推給真機）。
 
 ## 結果（2026-11-24 真機，owner 的 Metalio E-Ink 4，v0.1.0 board 層＋M0 映像）
 
