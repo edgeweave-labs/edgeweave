@@ -59,7 +59,7 @@ REQUIRE_FILES = {
 
 def scenarios(metrics):
     """名稱 → (main.lua 文字, 其他檔案, [送進去的訊息])"""
-    layout_main = (ROOT / "examples" / "layout-demo" / "main.lua").read_text(encoding="utf-8")
+    layout_main = (Path(__file__).parent / "layout_demo_main.lua").read_text(encoding="utf-8")   # 拆分前 apps/layout-demo/main.lua 的凍結副本（範例本身會演進）
     screen = _cap(1, "display.scene", cid="screen", spec=SPEC, methods={"show": ["scene"]})
     layout_needs = {"screen": {"count": "all", "optional": False, "caps": [screen]},
                     "text": {"count": "one", "optional": True, "caps": []},
