@@ -3,7 +3,7 @@ summary = "版面樣板示範：用假資料畫出 weave.layout 的整頁版面�
 tags = ["display", "demo"]
 
 [settings]
-layout = "card_grid"     # photo_full、photo_sidebar、card_grid、hero_list、bar_panel、today
+layout = "card_grid"     # photo_full、photo_sidebar、card_grid、hero_list、bar_panel、today、photo_cards_left、photo_cards_top、photo_list、photo_hero
 
 [needs.screen]
 kind  = "display.scene"
