@@ -125,6 +125,72 @@ class ConvertTests(unittest.TestCase):
             imageconv.to_indices(im, PAL6, {"white": "red"}, (8, 8))
 
 
+class PhotoDitherTests(unittest.TestCase):
+    """dither="photo"：照片專用（拉開對比與飽和度、Atkinson 蛇行擴散、Lab 最近色）。"""
+
+    def idx(self, im, dither="photo", palette=PAL6, panel=PANEL, size=(64, 64)):
+        return imageconv.to_indices(im, palette, panel, size, dither=dither)[2]
+
+    def test_default_dither_is_photo(self):
+        self.assertEqual(imageconv.DEFAULT_DITHER, "photo")
+        self.assertIn("photo", imageconv.DITHERS)
+        im = landscape(64, 64)
+        self.assertEqual(imageconv.to_indices(im, PAL6, PANEL, (64, 64))[2], self.idx(im, "photo"))
+
+    def test_flat_grey_uses_only_black_and_white(self):
+        grey = Image.new("RGB", (64, 64), (128, 128, 128))
+        self.assertEqual(set(self.idx(grey)) - {0, 1}, set())        # 0＝white、1＝black
+        self.assertEqual(set(self.idx(grey)), {0, 1})                # 兩色都要用到才抖得出灰
+        # 舊的 fs 沒有灰色原色，會用紅綠黃藍的細點湊出灰：這就是 photo 要解決的問題
+        self.assertTrue(set(self.idx(grey, "fs")) & {2, 3, 4, 5})
+
+    def test_grey_ramp_has_no_coloured_speckle(self):
+        ramp = Image.new("RGB", (64, 64))
+        ramp.putdata([(x * 4,) * 3 for y in range(64) for x in range(64)])
+        self.assertEqual(set(self.idx(ramp)) - {0, 1}, set())
+
+    def test_saturated_patch_maps_to_its_palette_colour(self):
+        for name, rgb, want in (("red", (196, 50, 58), 2), ("yellow", (230, 200, 40), 3),
+                                ("green", (60, 140, 75), 4), ("blue", (40, 85, 180), 5)):
+            got = self.idx(Image.new("RGB", (64, 64), rgb))
+            share = got.count(want) / len(got)
+            self.assertGreater(share, 0.9, "%s 的純色應該幾乎全選到自己的色（實際 %.2f）" % (name, share))
+
+    def test_deterministic(self):
+        im = landscape(120, 90)
+        a = imageconv.to_indices(im, PAL6, PANEL, (80, 48), dither="photo")
+        self.assertEqual(a, imageconv.to_indices(im, PAL6, PANEL, (80, 48), dither="photo"))
+        self.assertEqual(imageconv.convert(im, PAL6, PANEL, (80, 48), dither="photo")["bits"],
+                         imageconv.convert(im, PAL6, PANEL, (80, 48), dither="photo")["bits"])
+
+    def test_other_modes_unchanged_and_different(self):
+        im = landscape(120, 90)
+        photo, fs, none = (imageconv.to_indices(im, PAL6, PANEL, (80, 48), dither=d)[2] for d in ("photo", "fs", "none"))
+        self.assertNotEqual(photo, fs)
+        self.assertNotEqual(photo, none)
+        # none 仍是純最近色（RGB 距離），和擴散無關：全白圖與全黑圖
+        self.assertEqual(set(self.idx(Image.new("RGB", (8, 8), (245, 245, 240)), "none", size=(8, 8))), {0})
+
+    def test_palette_without_black_and_white_still_works(self):
+        grey = Image.new("RGB", (32, 32), (128, 128, 128))
+        got = self.idx(grey, palette=["red", "blue", "green"], size=(32, 32))
+        self.assertTrue(set(got) <= {0, 1, 2})
+        self.assertEqual(len(got), 32 * 32)
+
+    def test_two_colour_palette_and_output_in_range(self):
+        got = self.idx(landscape(), palette=["white", "black"], panel=None, size=(80, 48))
+        self.assertTrue(set(got) <= {0, 1})
+        self.assertEqual(len(got), 80 * 48)
+
+    def test_serpentine_symmetry(self):
+        # 蛇行掃描：左右鏡射的圖，結果不會逐像素鏡射（奇偶列方向不同），但整體各色占比要接近
+        im = landscape(96, 64)
+        a = imageconv.to_indices(im, PAL6, PANEL, (96, 64), dither="photo")[2]
+        b = imageconv.to_indices(im.transpose(Image.FLIP_LEFT_RIGHT), PAL6, PANEL, (96, 64), dither="photo")[2]
+        for c in range(6):
+            self.assertAlmostEqual(a.count(c) / len(a), b.count(c) / len(b), delta=0.03)
+
+
 class CliImageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir="/var/tmp", prefix="edgeweave-img-")

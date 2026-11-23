@@ -23,7 +23,8 @@ def add_parser(sub):
     p.add_argument("--cap", default=None, help="螢幕的能力 id（一個節點或板子有多個螢幕時用）")
     p.add_argument("--size", metavar="寬x高", help="輸出尺寸（--node／--board 預設是螢幕的寬高；--palette 一定要給）")
     p.add_argument("--fit", choices=("cover", "contain"), default="cover", help="cover＝填滿、裁掉多的邊（預設）；contain＝整張放進去，空白用白色")
-    p.add_argument("--dither", choices=("fs", "none"), default="fs", help="fs＝Floyd–Steinberg 抖動（預設）；none＝每個像素直接取最近色")
+    p.add_argument("--dither", choices=("photo", "fs", "none"), default="photo",   # 要和 imageconv.DITHERS 一致（這裡不匯入，免得 --help 要載入 PIL）
+                   help="photo＝照片專用（拉開對比與飽和度、Atkinson 擴散、Lab 最近色；預設）；fs＝Floyd–Steinberg 抖動；none＝每個像素直接取最近色")
     p.add_argument("-o", "--out", default=None, metavar="場景.json", help="場景 JSON 的存放位置（預設 out/image.json）")
     p.add_argument("--preview", default=None, metavar="預覽.png", help="預覽 PNG 的存放位置（預設是 JSON 的名字加 .preview.png）")
     return p
@@ -124,7 +125,7 @@ def run(a, die, Report):
     pim.save(prev)
     used = sorted({palette[v] for v in set(idx)})
     rep.say("已轉成 %d×%d、%d bpp、%d bytes（%s、%s 抖動）；用到的顏色：%s" % (
-        el["w"], el["h"], el["bpp"], len(el["bits"]), "填滿裁邊" if a.fit == "cover" else "整張放進", "Floyd–Steinberg" if a.dither == "fs" else "無", "、".join(used)))
+        el["w"], el["h"], el["bpp"], len(el["bits"]), "填滿裁邊" if a.fit == "cover" else "整張放進", {"photo": "照片專用（Atkinson＋Lab）", "fs": "Floyd–Steinberg", "none": "無"}[a.dither], "、".join(used)))
     rep.say("場景 JSON：%s（可給 `weave mock` 驗證）；預覽 PNG：%s（用面板實拍色畫的）" % (out, prev))
     rep.data.update(json=str(out), png=str(prev), w=el["w"], h=el["h"], bpp=el["bpp"], bytes=len(el["bits"]), colors=used)
     return rep.finish()

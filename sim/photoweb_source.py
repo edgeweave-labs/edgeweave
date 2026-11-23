@@ -156,7 +156,7 @@ class WebPhotoSource:
 
     # ------------------------------------------------------------ 換圖
 
-    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="fs", query=""):
+    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="photo", query=""):
         """回傳 dict：name、w、h、bpp、bits、credit、score、total。失敗丟 WebPhotoError。"""
         query = (query or "").strip()
         palette = list(palette)

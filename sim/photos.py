@@ -70,7 +70,7 @@ class PhotoLibrary:
             self._web = photoweb_source.from_environment()
         return self._web
 
-    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="fs", source=None, query=None):
+    def next(self, width, height, palette, panel_rgb=None, fit="cover", dither="photo", source=None, query=None):
         """回傳結果 dict（契約 photo.library.next 的 result）。壞掉的圖跳過、試下一張，全壞才回錯誤。
         source＝web 時先試網路來源，失敗就退回本機（結果的 source、note 說明）。"""
         palette = list(palette)
@@ -78,7 +78,7 @@ class PhotoLibrary:
         try:
             imageconv.bpp_for(len(palette))
             if fit not in imageconv.FITS or dither not in imageconv.DITHERS:
-                raise imageconv.ImageConvError("fit 只能是 cover、contain；dither 只能是 fs、none")
+                raise imageconv.ImageConvError("fit 只能是 cover、contain；dither 只能是 photo、fs、none")
             if source not in SOURCES:
                 raise imageconv.ImageConvError("source 只能是 %s" % "、".join(SOURCES))
         except imageconv.ImageConvError as e:

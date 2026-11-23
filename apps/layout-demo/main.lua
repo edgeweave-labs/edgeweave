@@ -12,7 +12,7 @@ local DATA = {}
 local function photo_for(spec, kind)
   if not photos or not spec.max_image_bytes then return nil end
   local a = (kind == "full" or kind == "sidebar") and weave.layout.photo_area(spec, kind) or weave.layout.photo_half_area(spec, kind)
-  local r = photos:next(a.w, a.h, spec.palette, spec.panel_rgb, "cover", "fs")
+  local r = photos:next(a.w, a.h, spec.palette, spec.panel_rgb, "cover", "photo")
   if not r.ok then weave.log("換照片失敗：", tostring(r.error)) return nil end
   return { w = r.w, h = r.h, bpp = r.bpp, bits = r.bits }
 end
