@@ -12,13 +12,17 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "clock_main.h"
 #include "ew_compat.h"
+#include "ew_fonts.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "metalio_logic.h"
 #include "power_policy.h"
 #include "system_main.h"   // 進／出待機頁、待機頁的時鐘（T8）
 #include "sdkconfig.h"
+#include "shutdown_screen.h"
+#include "system_main.h"
 #include "weave_contract.h"
 
 namespace {
@@ -30,6 +34,11 @@ constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核�
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）
 constexpr uint32_t kStandbyMin = CONFIG_METALIO_STANDBY_MIN;   // 系統設定（T9）之前的固定值
+#if CONFIG_METALIO_DEEP_SLEEP
+constexpr uint32_t kDeepSleepMin = CONFIG_METALIO_DEEP_SLEEP_MIN;   // 待機之後再閒置多久深睡
+#else
+constexpr uint32_t kDeepSleepMin = EW_POWER_DEEP_NEVER;
+#endif
 
 const node_board *g_board = nullptr;
 void (*g_drop_link)(void) = nullptr;
@@ -53,67 +62,101 @@ void wifi_resume() {
   }
 }
 
-// ---- 簡易關機畫面（T10 換成動態的）：內建 ASCII 字級的 POWER OFF 與電量。放在自己的緩衝（PSRAM），不動節點的 framebuffer。
-void draw_power_off(const char *battery_line) {
+// ---- 畫面：關機畫面與低電量提示（firmware/ew_system/shutdown_screen.c，用 C 現畫、不經 Lua）。放在自己的緩衝（PSRAM），不動節點的 framebuffer。
+// 整頁刷新之後才呼叫 power_off_now（呼叫者的順序）；任何一步失敗只記 log、照樣關機（關機一定要成功）。
+
+// 把畫好的 fb 整頁刷到面板（拿住面板鎖，最多等 kShutdownLockMs）。回 true＝刷了。
+bool present_full(const uint8_t *fb, int W, int H) {
+  if (!board::display_acquire(kShutdownLockMs)) {
+    ESP_LOGW(kTag, "panel still busy after %u ms; powering off without the screen", static_cast<unsigned>(kShutdownLockMs));
+    return false;
+  }
+  board::Present p;
+  p.w = W;
+  p.h = H;   // partial＝false：整頁（關機畫面要一次洗乾淨，原廠 EpdShutdownFullFb）
+  p.standby = true;   // 原廠 FullRefreshBothSame(…, SSD1677_EPAPER_REFRESH_STANDBY)：關機畫面與低電量提示都用 T11 的 STANDBY 模式，不另開路徑
+  const int rc = board::display_present(fb, W, H, g_board->scene.palette, g_board->scene.palette_count, &p);
+  ESP_LOGI(kTag, "full refresh of the power screen %s", rc == 0 ? "done" : "FAILED");
+  board::display_release();
+  return rc == 0;
+}
+
+// 配一個畫面緩衝與工作區（PSRAM）、畫、整頁刷、釋放。kind＝0 關機畫面、1 低電量提示。
+void draw_screen(int kind, int reason, int battery_pct) {
   if (g_board == nullptr) {
     return;
   }
   const int W = g_board->scene.width, H = g_board->scene.height;
-  uint8_t *fb = static_cast<uint8_t *>(heap_caps_malloc(static_cast<size_t>(W) * static_cast<size_t>(H), MALLOC_CAP_SPIRAM));
-  if (fb == nullptr) {
-    ESP_LOGW(kTag, "no PSRAM for the power-off screen; powering off without it");
-    return;
-  }
-  weave_element els[2];
-  memset(els, 0, sizeof(els));
-  const char *lines[2] = {"POWER OFF", battery_line};
-  const char *tiers[2] = {"large", "medium"};
-  const int advance[2] = {28, 14};   // 內建字型每字的寬（large 28、medium 14），置中用
-  for (int i = 0; i < 2; ++i) {
-    const int len = static_cast<int>(strlen(lines[i]));
-    els[i].kind = WEAVE_ELEM_TEXT;
-    els[i].has = WEAVE_HAS_X | WEAVE_HAS_Y;
-    els[i].x = (W - len * advance[i]) / 2;
-    els[i].y = H / 2 - 40 + i * 64;
-    els[i].color = "black";
-    els[i].text = lines[i];
-    els[i].text_len = static_cast<uint32_t>(len);
-    els[i].tier = tiers[i];
-  }
-  weave_scene sc = {"white", els, 2};
-  const weave_status st = weave_render(&g_board->scene, &sc, fb, static_cast<size_t>(W) * static_cast<size_t>(H));
-  if (st.code != WEAVE_OK) {
-    ESP_LOGW(kTag, "power-off screen rejected by the scene renderer: %s", weave_code_name(st.code));
+  const size_t fb_size = static_cast<size_t>(W) * static_cast<size_t>(H);
+  uint8_t *fb = static_cast<uint8_t *>(heap_caps_malloc(fb_size, MALLOC_CAP_SPIRAM));
+  void *work = heap_caps_malloc(EW_SHUTDOWN_WORK_BYTES, MALLOC_CAP_SPIRAM);
+  if (fb == nullptr || work == nullptr) {
+    ESP_LOGW(kTag, "no PSRAM for the power screen; powering off without it");
     heap_caps_free(fb);
+    heap_caps_free(work);
     return;
   }
-  if (board::display_acquire(kShutdownLockMs)) {
-    board::Present p;
-    p.w = W;
-    p.h = H;   // partial＝false：整頁（關機畫面要一次洗乾淨，原廠 EpdShutdownFullFb）
-    p.standby = true;   // 原廠 FullRefreshBothSame(…, SSD1677_EPAPER_REFRESH_STANDBY)：和一般整頁同一個命令
-    const int rc = board::display_present(fb, W, H, g_board->scene.palette, g_board->scene.palette_count, &p);
-    ESP_LOGI(kTag, "power-off screen %s", rc == 0 ? "shown" : "FAILED");
-    board::display_release();
+  const ew_font_set *fonts = ew_fonts_text();
+  ew_shutdown_canvas cv = {};
+  cv.spec = &g_board->scene;
+  cv.f16 = ew_font_pick(fonts, 16);
+  cv.f28 = ew_font_pick(fonts, 28);
+  cv.work = work;
+  cv.work_cap = EW_SHUTDOWN_WORK_BYTES;
+  cv.pixels = fb;
+  cv.pixels_size = fb_size;
+  int rc;
+  if (kind == 1) {
+    rc = ew_lowbatt_render(&cv, battery_pct, nullptr);
   } else {
-    ESP_LOGW(kTag, "panel still busy after %u ms; powering off without the screen", static_cast<unsigned>(kShutdownLockMs));
+    ew_shutdown_info in = {};
+    in.reason = reason;
+    system_keymap(&in.keymap);   // 目前的按鍵對照表：改了用途，關機圖跟著變
+    node_clock clk = {};
+    if (clock_main_now(nullptr, &clk) == 0 && clk.source != nullptr && strcmp(clk.source, "none") != 0) {
+      in.has_time = 1;
+      in.mon = clk.mo;
+      in.day = clk.d;
+      in.hour = clk.h;
+      in.min = clk.mi;
+    }
+    in.battery_pct = battery_pct;
+    in.todo_n = 0;   // 關機前未完成的待辦：骨架（沒有待辦提供者就不印這一區）
+    rc = ew_shutdown_render(&cv, &in, nullptr);
+  }
+  if (rc == 0) {
+    present_full(fb, W, H);
+  } else {
+    ESP_LOGW(kTag, "power screen not drawn (rc=%d); powering off without it", rc);
   }
   heap_caps_free(fb);
+  heap_caps_free(work);
 }
 
-[[noreturn]] void shutdown_now() {
-  ESP_LOGW(kTag, "power key held: powering off");
-  board::power_off_prepare();   // 原廠順序：觸控先睡、PA 關、軌保持；然後才畫關機畫面
-  char line[24];
+int battery_percent() {
   const uint32_t mv = board::battery_millivolts();
-  if (mv != 0) {
-    snprintf(line, sizeof(line), "BATTERY %d%%", ml_bq27220_soc(static_cast<uint16_t>(mv)));
-  } else {
-    snprintf(line, sizeof(line), "BATTERY ?");
-  }
-  draw_power_off(line);
+  return mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1;
+}
+
+void draw_power_off(int reason) { draw_screen(0, reason, battery_percent()); }
+
+[[noreturn]] void shutdown_now(int reason) {
+  ESP_LOGW(kTag, "powering off (%s)", reason == EW_SHUTDOWN_LOW_BATTERY ? "battery too low" : "power key held");
+  board::power_off_prepare();   // 原廠順序：觸控先睡、PA 關、軌保持；然後才畫關機畫面
+  draw_power_off(reason);
   board::display_freeze();   // 之後 Hub 推來的畫面不能蓋掉它（原廠 freeze_updates）
   board::power_off_now();
+}
+
+// 低電量關機（原廠 battery_uv_shutdown.cc:30-48,86-108）：觸控先睡 → 全螢幕提示（整頁）→ 停 2 秒 → 走一般關機流程（關機畫面、脈衝）。
+// 提示與等待期間一直拿著面板鎖（遞迴鎖，shutdown_now 之後會再拿），Hub 推來的畫面蓋不掉提示；每一步都有上限。
+[[noreturn]] void low_battery_shutdown(uint32_t mv) {
+  ESP_LOGW(kTag, "vbat=%u mV below %u: low-battery notice, then power off", static_cast<unsigned>(mv), static_cast<unsigned>(EW_BATT_SHUTDOWN_MV));
+  board::power_off_prepare();
+  (void)board::display_acquire(kShutdownLockMs);   // 沒拿到鎖就照樣往下走：關機畫面自己會再試一次，拿不到也照樣送脈衝
+  draw_screen(1, EW_SHUTDOWN_LOW_BATTERY, battery_percent());
+  vTaskDelay(pdMS_TO_TICKS(EW_BATT_NOTICE_MS));
+  shutdown_now(EW_SHUTDOWN_LOW_BATTERY);
 }
 
 struct State {
@@ -123,6 +166,8 @@ struct State {
   bool slept = false;            // 睡過至少一次（since_wake 才有意義）
   uint32_t sleep_retry_at_ms = 0;
   bool power_down_in_standby = false;   // 這一次電源鍵按壓是在待機中開始的：它的 click 只是「叫醒」，不再算「進待機」
+  uint32_t slept_in_standby_ms = 0;     // 待機以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）
+  uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
 
 const char *wake_name(uint32_t by) {
@@ -152,6 +197,7 @@ void do_light_sleep(uint32_t timer_s) {
   ESP_LOGI(kTag, "woke by %s", wake_name(by));
   if (by == 0) {
     system_timer_wake();   // 計時器醒來：待機頁重畫時鐘（每 10 分鐘一次）
+    S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
   }
   if (by != 0) {
     S.in_standby = false;   // 人叫醒的：離開待機（輸入活動已經由板子層記下）
@@ -160,6 +206,47 @@ void do_light_sleep(uint32_t timer_s) {
     vTaskDelay(pdMS_TO_TICKS(300));
     system_standby(0);
     ESP_LOGI(kTag, "standby exit (woken by %s)", wake_name(by));
+  }
+}
+
+// 進待機到現在多久：取 esp_timer 算的與「計時器叫醒睡掉的時間」的較大者（醒來後 esp_timer 有沒有算進睡眠時間要真機確認，SOURCE.md 偏差 41）。
+uint32_t standby_ms(uint32_t now) {
+  if (!S.in_standby) {
+    return 0;
+  }
+  const uint32_t elapsed = now - S.standby_enter_ms;
+  return elapsed > S.slept_in_standby_ms ? elapsed : S.slept_in_standby_ms;
+}
+
+// 深睡（醒來＝重開機）：和 light sleep 一樣先關掉到 Hub 的連線、停 Wi-Fi，然後板子層做完剩下的。成功不回來；沒睡成（被拒絕）就恢復 Wi-Fi、過一陣子再試。
+void do_deep_sleep() {
+  ESP_LOGI(kTag, "deep sleep: standby for %u min on battery; the power key or a touch wakes it (reboot)", static_cast<unsigned>(kDeepSleepMin));
+  if (g_drop_link != nullptr) {
+    g_drop_link();
+    vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
+  }
+  wifi_pause();
+  board::deep_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH);
+  wifi_resume();
+  S.last_wake_ms = now_ms();
+  S.slept = true;
+  S.sleep_retry_at_ms = now_ms() + kSleepRetryMs;
+}
+
+// 低電量檢查（原廠每秒一次）：電壓在 [2500, 3200) mV 且沒在充電才關機。OTA 進行中不檢查（原廠：OTA 畫面在時跳過）。
+void check_low_battery(uint32_t now, bool ota) {
+  if (ota || static_cast<int32_t>(now - S.next_batt_check_ms) < 0) {
+    return;
+  }
+  S.next_batt_check_ms = now + EW_BATT_CHECK_MS;
+  const uint32_t mv = board::battery_millivolts();
+  if (!ew_power_low_battery(mv, 0, 0)) {   // 電壓正常（或讀不到）就不用再讀電流
+    return;
+  }
+  int16_t ma = 0;
+  const bool known = board::battery_current_ma(&ma);
+  if (ew_power_low_battery(mv, known ? 1 : 0, ma)) {
+    low_battery_shutdown(mv);
   }
 }
 
@@ -186,11 +273,12 @@ void power_task(void *) {
       }
     }
     const bool ota = ew_compat_ota_active();
+    check_low_battery(now, ota);
     if (long_press) {
       if (ota) {
         ESP_LOGI(kTag, "power long press ignored: firmware update in progress");   // 原廠 PowerKey_OnLongPress：OTA 中擋掉
       } else {
-        shutdown_now();
+        shutdown_now(EW_SHUTDOWN_USER);
       }
     }
 
@@ -212,16 +300,25 @@ void power_task(void *) {
     in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
     in.in_standby = S.in_standby ? 1 : 0;
     in.power_click = click ? 1 : 0;
+    in.standby_ms = standby_ms(now);
+    in.deep_sleep_min = kDeepSleepMin;
     const ew_power_decision d = ew_power_next(&in);
     if (d.action == EW_POWER_ENTER_STANDBY) {
       S.in_standby = true;
       S.standby_enter_ms = now;
       system_standby(1);   // 畫面換成待機頁（時鐘、日期、小工具快照）
+      S.slept_in_standby_ms = 0;
       ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
 #if CONFIG_METALIO_LIGHT_SLEEP
       if (static_cast<int32_t>(now - S.sleep_retry_at_ms) >= 0) {
         do_light_sleep(d.timer_s);
+      }
+#endif
+    } else if (d.action == EW_POWER_DEEP_SLEEP) {
+#if CONFIG_METALIO_DEEP_SLEEP
+      if (static_cast<int32_t>(now - S.sleep_retry_at_ms) >= 0) {
+        do_deep_sleep();
       }
 #endif
     }
@@ -238,7 +335,8 @@ void power_main_start(const node_board *board, void (*drop_link)(void)) {
     ESP_LOGW(kTag, "power task not started: no standby, no light sleep, no power-key shutdown");
     return;
   }
-  ESP_LOGI(kTag, "power policy ready: standby after %u min idle, light sleep %s, power key long press %u ms, internal RAM free %u", static_cast<unsigned>(kStandbyMin),
-           CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(ML_PWR_LONG_MS),
+  ESP_LOGI(kTag, "power policy ready: standby after %u min idle, light sleep %s, deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
+           static_cast<unsigned>(kStandbyMin), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
+           static_cast<unsigned>(EW_BATT_SHUTDOWN_MV), static_cast<unsigned>(ML_PWR_LONG_MS),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));   // 全部任務合併後不得低於 60 KB（計畫的「大東西放 PSRAM」）
 }

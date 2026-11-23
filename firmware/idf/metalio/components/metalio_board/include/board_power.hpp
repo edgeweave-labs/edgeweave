@@ -33,6 +33,13 @@ bool usb_present();
 // *woke_by＝ML_WAKE_* 的位元（哪個來源叫醒的）；0＝計時器。
 int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by);
 
+// 深睡（SPEC-METALIO §4.2、計畫 T10；偏差見 SOURCE.md 41）：醒來＝重開機（回首頁，app 自己用 weave.store 存狀態）。wake_mask 是 ML_WAKE_* 的組合，只認電源鍵（GPIO3）與觸控 INT（GPIO1），
+// ext1 任一為低就叫醒；已經是低電位的腳這一次不當喚醒源（不然一睡就醒、重開機迴圈）、電源鍵正按著或沒有電源鍵可當喚醒源就不睡。
+// 睡前：面板鎖拿住（沒有刷新進行中）、I2C 閘門拿住、先讀一次 TCA9555 輸入放開 INT、觸控中斷停、EPD_RST 鎖在高電位並讓鎖撐過深睡（面板不會因腳位漂而被重置）、
+// 兩個喚醒腳開 RTC 上拉（RTC_PERIPH 保持供電，內部上拉才有用）。MAIN_PWR 不關（觸控與 TCA9555 要醒著當喚醒源）、TCA9555 輸出一個都不動（USB_MUX_SEL 保持高）。
+// 成功時不回來；回 -1＝沒睡（鎖拿不到、被按著的電源鍵、沒有喚醒源、或被拒絕），狀態已恢復，呼叫者過一陣子再試。
+int deep_sleep(uint32_t wake_mask);
+
 // 關機（SOURCE.md 偏差 24、25）。照原廠順序：BeginPowerOffLocked（觸控晶片先睡）→ PrepareForPowerOff（PA 關、MAIN_PWR 與 SCREEN_SOCKET_PWR 保持高）→ 關機畫面（呼叫者畫）→ PWR_KEY_PULSE。
 // power_off_prepare 是前兩步（可重複呼叫）；畫面由呼叫者在它之後畫好、display_freeze；power_off_now 再做一次 prepare（已做過就跳過）然後送脈衝：高 100 ms／低 100 ms 反覆，
 // 斷電就結束。**偏差**：脈衝反覆 10 秒還活著（USB 供電切不掉）就停脈衝、PWR_KEY 回到空閒高，只留 GPIO3 低電位喚醒進深睡（醒來＝開機）。永遠不寫低 TCA9555 P0.0（USB_MUX_SEL）。

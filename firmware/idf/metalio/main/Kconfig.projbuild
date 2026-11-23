@@ -41,6 +41,22 @@ menu "EdgeWeave Metalio E-Ink 4"
             Turn it off to keep the node awake in standby (for example while debugging a wake-up problem). With USB power the node never
             light-sleeps either way (the USB-Serial/JTAG console would disconnect).
 
+    config METALIO_DEEP_SLEEP
+        bool "Deep sleep after a long idle in standby (on battery)"
+        default y
+        help
+            After the standby page, an extra METALIO_DEEP_SLEEP_MIN minutes without any input puts the node into deep sleep (SPEC-METALIO 4.2). The
+            power key or a touch wakes it; waking is a reboot back to the home page (apps keep state with weave.store). Never with USB power.
+            Turn it off to keep using light sleep only.
+
+    config METALIO_DEEP_SLEEP_MIN
+        int "Minutes in standby before deep sleep"
+        depends on METALIO_DEEP_SLEEP
+        default 30
+        range 1 1440
+        help
+            SPEC-METALIO 4.2: after the idle-to-standby time, another M minutes (default 30) before deep sleep. A user setting replaces this fixed value later.
+
     config EW_SYS_TESTAPPS
         bool "Include the system layer test apps (tests/sysapps; never part of a release image)"
         default n

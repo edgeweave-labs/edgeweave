@@ -180,6 +180,14 @@ void touch_reset_power_on() {
 }  // namespace
 
 bool power_init() {
+  // 從深睡醒來＝重開機（T10 的閒置深睡，以及關機脈衝切不掉時的 USB 退路）：睡前 gpio_hold_en 鎖住的腳（EPD_RST）在重開機後仍然被鎖，
+  // 要放開，面板的重置脈衝才打得出去。冷開機時放開一個沒鎖的腳是無害的。
+  gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  gpio_deep_sleep_hold_dis();
+  const esp_sleep_wakeup_cause_t boot_cause = esp_sleep_get_wakeup_cause();
+  if (boot_cause != ESP_SLEEP_WAKEUP_UNDEFINED) {
+    ESP_LOGI(kTag, "boot after deep sleep: cause=%d ext1_pins=0x%x", static_cast<int>(boot_cause), static_cast<unsigned>(esp_sleep_get_ext1_wakeup_status()));
+  }
   g_gauge_lock = xSemaphoreCreateMutex();
   const bool bus_ok = i2c_open();
   bool exp_ok = false;
@@ -358,6 +366,66 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
   *woke_by = by;
   ESP_LOGI(kTag, "light sleep exit: %s cause=%d by=0x%x slept_ms=%lld", esp_err_to_name(err), static_cast<int>(cause), static_cast<unsigned>(by), static_cast<long long>(slept_ms));
   return err == ESP_OK ? 0 : -1;
+}
+
+int deep_sleep(uint32_t wake_mask) {
+  wake_mask &= ML_WAKE_POWER | ML_WAKE_TOUCH;
+  if (!display_acquire(kDisplayLockMs)) {
+    ESP_LOGW(kTag, "deep sleep skipped: the panel is still busy after %d ms", kDisplayLockMs);
+    return -1;
+  }
+  uint16_t dummy_in = 0;
+  tca_read_fresh(&dummy_in);   // 先讀一次輸入把 TCA9555 的 INT 放開（要在拿 I2C 閘門之前）
+  if (!i2c_quiesce(kI2cQuiesceMs)) {
+    display_release();
+    ESP_LOGW(kTag, "deep sleep skipped: an I2C transfer is still running after %d ms", kI2cQuiesceMs);
+    return -1;
+  }
+  uint32_t enable = 0, stuck = 0;
+  const int hold = ml_ls_plan(wake_mask, levels_low(wake_mask), &enable, &stuck);
+  if (hold != 0 || (enable & ML_WAKE_POWER) == 0) {
+    i2c_resume();
+    display_release();
+    ESP_LOGW(kTag, "deep sleep skipped: the power key is held or cannot be a wake source (enable=0x%x)", static_cast<unsigned>(enable));
+    return -1;   // 電源鍵是一定要有的喚醒源：沒有它就只剩斷電重來才醒得了
+  }
+  if (stuck != 0) {
+    ESP_LOGW(kTag, "deep sleep: wake source(s) 0x%x already low (touch INT stuck?); left out of this sleep", static_cast<unsigned>(stuck));
+  }
+  touch_before_sleep();
+  uint64_t ext1 = 0;
+  for (uint32_t bit : kWakeBits) {
+    if ((enable & bit) != 0) {
+      const gpio_num_t g = static_cast<gpio_num_t>(wake_gpio_of(bit));
+      rtc_gpio_pullup_en(g);   // 兩個喚醒腳閒置時是高電位：RTC_PERIPH 保持供電，內部上拉才有用（下面）
+      rtc_gpio_pulldown_dis(g);
+      ext1 |= 1ULL << static_cast<int>(g);
+    }
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  const esp_err_t werr = esp_sleep_enable_ext1_wakeup_io(ext1, ESP_EXT1_WAKEUP_ANY_LOW);
+  if (werr != ESP_OK) {
+    ESP_LOGW(kTag, "deep sleep skipped: ext1 wake config failed: %s", esp_err_to_name(werr));
+    touch_after_wake(false);
+    i2c_resume();
+    display_release();
+    return -1;
+  }
+  gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);   // 面板的 RST 在深睡時鎖在高電位，避免誤重置讓墨水漂移（原廠 EpdRstHoldForLightSleep 同一個做法）
+  gpio_hold_en(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  gpio_deep_sleep_hold_en();
+  ESP_LOGI(kTag, "deep sleep enter wake=0x%x (ext1 any low, pins 0x%llx)", static_cast<unsigned>(enable), static_cast<unsigned long long>(ext1));
+  fflush(stdout);
+  vTaskDelay(pdMS_TO_TICKS(kUartDrainMs));
+  esp_deep_sleep_start();   // 不返回；醒來是重開機（power_init 放開 EPD_RST 的鎖）
+  // 萬一被拒絕：恢復，讓呼叫者過一陣子再試（面板鎖與 I2C 閘門都還拿著，這裡放掉）
+  gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  gpio_deep_sleep_hold_dis();
+  touch_after_wake(false);
+  i2c_resume();
+  display_release();
+  return -1;
 }
 
 void power_off_prepare() {
