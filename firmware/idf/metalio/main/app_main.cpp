@@ -46,6 +46,9 @@
 
 extern "C" {
 #include "node_core.h"
+#if !CONFIG_EW_RESCUE_IMAGE /* 救援映像不帶字型與 runtime */
+#include "font_card.h" /* 開機測試圖的離線中文（16／28 px 與大數字） */
+#endif
 #include "weave_contract.h" /* WEAVE_ELEM_*（測試圖用場景渲染器畫） */
 }
 #include "board_metalio.h" /* 由 firmware/tools/gen_board.py 從 boards/metalio-e-ink4.toml 產生 */
@@ -395,7 +398,7 @@ void rescue_note_ip() {
 // 開機測試圖：四個角各一個 L 形（臂長不同：左上最長還有實心方塊）、角落標籤、TOP、中間大字。用場景渲染器畫進 framebuffer，整頁刷一次。
 // 人眼一眼看得出面板有沒有動、直向 480×800 有沒有鏡像或轉錯。
 void draw_testcard() {
-  static weave_element els[24];
+  static weave_element els[32];
   unsigned n = 0;
   auto rect = [&](int x, int y, int w, int h) {
     weave_element &e = els[n++];
@@ -433,6 +436,9 @@ void draw_testcard() {
   text(W / 2 - 21, 24, "TOP", "medium");
   text((W - 9 * 28) / 2, (H - 48) / 2, "EdgeWeave", "large");
   text((W - 7 * 14) / 2, (H - 48) / 2 + 64, "480x800", "medium");
+#if !CONFIG_EW_RESCUE_IMAGE
+  n = font_card_add(els, n, 32, W, H);
+#endif
   weave_scene sc = {"white", els, n};
   const weave_status st = weave_render(&g_board.scene, &sc, g_fb, static_cast<size_t>(g_board.scene.width) * static_cast<size_t>(g_board.scene.height));
   if (st.code != WEAVE_OK) {

@@ -1,0 +1,275 @@
+{
+ "comment": "raster.text 斷行的共用測試向量（sim.raster.wrap_lines 與 firmware/ew_font 的 ew_text_measure 都要切在同一個位置）。advance：字距表（cjk＝碼點 >= U+2E80；ascii＝其餘；space；overrides 逐字覆寫），寬度＝字距相加。",
+ "advance": {
+  "cjk": 16,
+  "ascii": 8,
+  "space": 4,
+  "overrides": {
+   "i": 3,
+   "l": 3,
+   "W": 12,
+   "m": 12
+  }
+ },
+ "vectors": [
+  {
+   "name": "純中文放得進一行",
+   "text": "電子紙是一種螢幕",
+   "max_width": 200,
+   "lines": [
+    "電子紙是一種螢幕"
+   ]
+  },
+  {
+   "name": "純中文剛好整除",
+   "text": "一二三四五六七八",
+   "max_width": 64,
+   "lines": [
+    "一二三四",
+    "五六七八"
+   ]
+  },
+  {
+   "name": "純中文多行",
+   "text": "電子紙靠反射環境光顯示畫面，一旦寫好就算切斷電源也不會消失。",
+   "max_width": 96,
+   "lines": [
+    "電子紙靠反射",
+    "環境光顯示畫",
+    "面，一旦寫好",
+    "就算切斷電源",
+    "也不會消失。"
+   ]
+  },
+  {
+   "name": "中英混合",
+   "text": "EdgeWeave 是一套能力平台 weave device",
+   "max_width": 120,
+   "lines": [
+    "EdgeWeave",
+    "是一套能力平台",
+    "weave device"
+   ]
+  },
+  {
+   "name": "英文用空白斷行",
+   "text": "hello world foo bar baz",
+   "max_width": 60,
+   "lines": [
+    "hello",
+    "world",
+    "foo bar",
+    "baz"
+   ]
+  },
+  {
+   "name": "沒有空白的長英文",
+   "text": "abcdefghijklmnopqrstuvwxyz",
+   "max_width": 50,
+   "lines": [
+    "abcdef",
+    "ghijklm",
+    "nopqrs",
+    "tuvwxy",
+    "z"
+   ]
+  },
+  {
+   "name": "強制換行",
+   "text": "第一行\n第二行\n第三行",
+   "max_width": 200,
+   "lines": [
+    "第一行",
+    "第二行",
+    "第三行"
+   ]
+  },
+  {
+   "name": "空段落",
+   "text": "a\n\nb",
+   "max_width": 100,
+   "lines": [
+    "a",
+    "",
+    "b"
+   ]
+  },
+  {
+   "name": "結尾換行",
+   "text": "結尾有換行\n",
+   "max_width": 200,
+   "lines": [
+    "結尾有換行",
+    ""
+   ]
+  },
+  {
+   "name": "開頭空白",
+   "text": "  ab cd",
+   "max_width": 30,
+   "lines": [
+    "  ab",
+    "cd"
+   ]
+  },
+  {
+   "name": "放不下的空白就地丟掉",
+   "text": "abcdefgh ijk",
+   "max_width": 64,
+   "lines": [
+    "abcdefgh",
+    "ijk"
+   ]
+  },
+  {
+   "name": "連續空白",
+   "text": "a   b   c   d   e",
+   "max_width": 40,
+   "lines": [
+    "a   b  ",
+    "c   d  ",
+    "e"
+   ]
+  },
+  {
+   "name": "一個字比寬度還寬",
+   "text": "電子紙",
+   "max_width": 10,
+   "lines": [
+    "電",
+    "子",
+    "紙"
+   ]
+  },
+  {
+   "name": "寬度剛好一個字",
+   "text": "電子紙",
+   "max_width": 16,
+   "lines": [
+    "電",
+    "子",
+    "紙"
+   ]
+  },
+  {
+   "name": "窄字與寬字",
+   "text": "illiWmmWilWi lli",
+   "max_width": 50,
+   "lines": [
+    "illiWmm",
+    "WilWi lli"
+   ]
+  },
+  {
+   "name": "行尾有空白",
+   "text": "abc def ",
+   "max_width": 28,
+   "lines": [
+    "abc",
+    "def "
+   ]
+  },
+  {
+   "name": "只有空白",
+   "text": "     ",
+   "max_width": 12,
+   "lines": [
+    "   ",
+    " "
+   ]
+  },
+  {
+   "name": "中文夾空白",
+   "text": "電子 紙 螢幕 顯示 很清楚",
+   "max_width": 70,
+   "lines": [
+    "電子 紙",
+    "螢幕 顯示",
+    "很清楚"
+   ]
+  },
+  {
+   "name": "數字與冒號",
+   "text": "12:34 56%",
+   "max_width": 40,
+   "lines": [
+    "12:34",
+    "56%"
+   ]
+  },
+  {
+   "name": "長英文單字接在短字後",
+   "text": "go extraordinarily",
+   "max_width": 70,
+   "lines": [
+    "go",
+    "extraordi",
+    "narily"
+   ]
+  },
+  {
+   "name": "兩段各自斷行",
+   "text": "電子紙螢幕顯示非常清楚\n第二段也要斷行才放得下",
+   "max_width": 80,
+   "lines": [
+    "電子紙螢幕",
+    "顯示非常清",
+    "楚",
+    "第二段也要",
+    "斷行才放得",
+    "下"
+   ]
+  },
+  {
+   "name": "空白在斷點上",
+   "text": "abcdefg h",
+   "max_width": 56,
+   "lines": [
+    "abcdefg",
+    "h"
+   ]
+  },
+  {
+   "name": "空白在第一格後",
+   "text": "a bcdefghijkl",
+   "max_width": 40,
+   "lines": [
+    "a",
+    "bcdef",
+    "ghijkl"
+   ]
+  },
+  {
+   "name": "空字串",
+   "text": "",
+   "max_width": 50,
+   "lines": [
+    ""
+   ]
+  },
+  {
+   "name": "長段落",
+   "text": "The quick brown fox jumps over the lazy dog. 電子紙的字型要離線也能顯示，不靠主機。",
+   "max_width": 120,
+   "lines": [
+    "The quick brown",
+    "fox jumps over",
+    "the lazy dog.",
+    "電子紙的字型要",
+    "離線也能顯示，",
+    "不靠主機。"
+   ]
+  },
+  {
+   "name": "寬度極小",
+   "text": "abc 電",
+   "max_width": 1,
+   "lines": [
+    "a",
+    "b",
+    "c",
+    "電"
+   ]
+  }
+ ]
+}
