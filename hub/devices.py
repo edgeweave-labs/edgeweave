@@ -12,7 +12,8 @@ on top of that record and nothing else:
               target of an app, or has a screen schedule cannot be removed: removing it would only make it come back as a device
               that is not added yet, or leave an app without its target.
 - the view    one list for the workbench and `weave device list|show`: id, label, board, kind, online / asleep / offline, next wake,
-              firmware version (read from `sys.firmware.status` of online devices and remembered), the apps installed on it.
+              battery (the last `sense.battery` value the device published), firmware version (read from `sys.firmware.status`
+              of online devices and remembered), the apps installed on it.
 
 Wire interface: contract capability `hub.devices` (RPC to the Hub, cap `devices`). The Hub's replies carry a stable `code` and an
 English `message`; each surface (workbench, CLI) translates from the code.
@@ -31,6 +32,7 @@ LABEL_MAX = 40
 FIRMWARE_TTL = 60.0          # seconds a remembered firmware version is trusted before an online device is asked again
 FIRMWARE_TIMEOUT = 3.0
 READ_ONLY = {"list"}
+BATTERY_SAVE_EVERY = 300.0   # seconds between writes of a changed battery value to the state file
 
 
 def _reply(ok, code=None, message="", reasons=None, **extra):
@@ -45,6 +47,27 @@ class Devices:
         self.retention = retention_days * 86400.0
         self.c = deployer.c
         self.ck = deployer.ck
+        self._battery_saved = 0.0
+        deployer.hub.trace.listeners.append(self._on_trace)
+
+    def _on_trace(self, rec):
+        """Remember the last battery value each device published (kept in its record, written with the next state save)."""
+        try:
+            if rec.get("ev") != "publish" or rec.get("data") != "value" or rec.get("status") not in (None, "ACCEPTED"):
+                return
+            v, name = rec.get("value"), rec.get("name")
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or name not in self.d._online():
+                return
+            kind = next((c["kind"] for n in self.hub.directory.nodes.values() if n["name"] == name for c in n["caps"] if c["id"] == rec.get("cap")), None)
+            if kind != "sense.battery":
+                return
+            info = self.d.data["nodes"].setdefault(name, {})
+            info["battery"] = {"value": v, "at": self.now()}
+            if self.now() - self._battery_saved >= BATTERY_SAVE_EVERY:
+                self._battery_saved = self.now()
+                self.d.save()
+        except Exception:  # noqa: BLE001  a trace listener must never raise into the Hub
+            pass
 
     # ------------------------------------------------------------------ state helpers
 
@@ -124,7 +147,7 @@ class Devices:
         return {"name": name, "label": info.get("label") or None, "board": nv["board"], "kind": nv["kind"],
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
-                "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
+                "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
                 "apps": apps, "removable": not why, "why_not": why}
 
     async def m_list(self, a):

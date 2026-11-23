@@ -131,6 +131,8 @@ def parser():
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
     _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore（SPEC-P3）
+    from cli import mydevices as _mydevices
+    _mydevices.extend(sub.choices["device"])     # weave device list／show／rename／remove／restore（我的裝置，cli/mydevices.py）
     from cli import deploy as _deploy
     _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場（SPEC-DEPLOY）
     from cli import fetch as _fetch
@@ -572,6 +574,9 @@ def main(argv=None):
     a_hubfile[0] = a.hub_file
     try:
         if a.cmd == "device":
+            from cli import mydevices
+            if a.dev_cmd in mydevices.VERBS:
+                return mydevices.run(a, die, Report)
             from cli import device
             return device.run(a)
         if a.cmd == "icon":

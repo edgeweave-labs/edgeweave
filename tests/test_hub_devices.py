@@ -77,6 +77,19 @@ class ListTests(unittest.TestCase):
                 self.assertEqual(d["firmware"]["version"], "sim-0")          # the last version it told us
         run(go())
 
+    def test_the_last_battery_value_is_remembered_after_the_device_goes_away(self):
+        async def go():
+            async with DevEnv() as env:
+                n = await env.add_node("e1", EPAPER)
+                self.assertIsNone((await env.device("e1"))["battery"])
+                self.assertEqual(await env.tool.rpc(n.client.node_id, "sim", "inject", {"cap": "battery", "value": 87}), {"ok": True})
+                await env.settle()
+                self.assertEqual((await env.device("e1"))["battery"]["value"], 87)
+                await env.nodes["e1"].close()
+                await env.settle()
+                self.assertEqual((await env.device("e1"))["battery"]["value"], 87)
+        run(go())
+
     def test_a_device_nobody_added_is_marked_not_added(self):
         async def go():
             from hub.client import Client
