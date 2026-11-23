@@ -10,7 +10,9 @@ from cli import hubfile
 from cli.demo import HOST, STANDARD
 from hub.control import HubControl
 from hub.hub import Hub
+import plugins
 from hub.trace import Trace
+from plugins import sources as plugin_sources
 from workbench import server
 from workbench.core import Workbench
 
@@ -42,14 +44,18 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             trace = Trace(str(trace_path), max_events=TRACE_KEEP)
             hub = Hub(token, trace=trace)
             await hub.start()
-            control = HubControl(hub, ROOT / "apps", watch=watch)
+            try:
+                plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
+            except (OSError, plugins.PluginError):
+                pass                                  # no usable workspace: examples and plugin apps are still listed
+            control = HubControl(hub, plugin_sources.app_sources(), watch=watch)
             info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
             hubfile.write(info, hub_file)
             wrote_hubfile = True
             mode = "own"
             say("沒有執行中的 Hub，已經自己起了一個（127.0.0.1:%d）。" % hub.port)
 
-        wb = Workbench(info, ROOT / "boards", mode)
+        wb = Workbench(info, plugin_sources.board_dirs(), mode)
         await wb.start()
         if mode == "own" and defaults:
             for board, name in list(STANDARD) + [HOST]:
@@ -65,8 +71,13 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
         if vibe:
             from vibe import web as vibe_web
             from vibe.engine import Engine
-            engine = vibe_engine or Engine(ROOT)
-            vibe_web.mount(srv, engine)
+            try:
+                engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
+            except (OSError, plugins.PluginError) as e:      # no usable workspace: the workbench still runs, only "say one sentence" is off
+                say("工作區用不了，不掛上「說一句話做出功能」：%s" % e)
+                engine = None
+            if engine is not None:
+                vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host
         url = "http://%s:%d/" % (shown, srv.port)

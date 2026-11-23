@@ -22,7 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IDF_VERSION = "v5.5.2"
-SECRETS_DIR = Path.home() / ".config" / "edgeweave"
+import plugins  # noqa: E402
+
+SECRETS_DIR = plugins.secrets_dir()                  # edgeweave.toml 的 secrets_dir；預設 ~/.config/edgeweave
 SECRETS = SECRETS_DIR / "edgeweave.env"
 TEST_ENV = ROOT / "firmware" / "idf" / "test-build.env"
 REQUIRED_FIELDS = ["EDGEWEAVE_WIFI_SSID", "EDGEWEAVE_WIFI_PASSWORD", "EDGEWEAVE_HUB_HOST", "EDGEWEAVE_HUB_PORT",

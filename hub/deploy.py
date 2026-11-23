@@ -25,6 +25,7 @@ import contract
 from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
+from plugins import sources as plugin_sources
 from hub import ids, simcheck
 from hub.apphost import RT_PATH, AppError, AppHost, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
@@ -116,14 +117,16 @@ class Run:
 
 
 class Deployer:
-    def __init__(self, hub, state_dir=None, repo=ROOT, clock=time.time, rt_path=RT_PATH, virtual_clock=False,
+    def __init__(self, hub, state_dir=None, repo=ROOT, sources=None, clock=time.time, rt_path=RT_PATH, virtual_clock=False,
                  fault_threshold=FAULT_THRESHOLD, keep_versions=KEEP_VERSIONS, hold_seconds=HOLD_SECONDS, sim_check=True,
                  sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None):
         """sim_check＝False 只給不在乎模擬檢查的單元測試用（結果會寫明「略過」）。virtual_clock 是測試用：app 用虛擬時鐘。
-        tz_offset_minutes：螢幕排程的本地時間偏移（分鐘；預設用這台機器的本地時間，測試給固定值）。"""
+        tz_offset_minutes：螢幕排程的本地時間偏移（分鐘；預設用這台機器的本地時間，測試給固定值）。
+        sources：app 的來源清單（plugins.sources.app_sources()：工作區、外掛、範例各自的 git repo）；沒給就只有 repo 底下的 apps/（單元測試用）。"""
         self.hub = hub
         self.state = state_dir if isinstance(state_dir, StateDir) else StateDir(state_dir)
-        self.repo, self.clock, self.rt_path, self.virtual_clock = Path(repo), clock, Path(rt_path), virtual_clock
+        self.sources = list(sources) if sources else [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(repo) / "apps", repo, "apps")]
+        self.clock, self.rt_path, self.virtual_clock = clock, Path(rt_path), virtual_clock
         self.fault_threshold, self.keep_versions, self.hold_seconds = fault_threshold, keep_versions, hold_seconds
         self.sim_check, self.sim_timeout, self.debounce, self.prune_min_age = sim_check, sim_timeout, debounce, prune_min_age
         self.c = contract.load()
@@ -404,7 +407,7 @@ class Deployer:
         run = Run(app, rec["version"], rec["targets"])
         self.runs[app] = run
         try:       # 版本是 git commit，內容不會變：狀態目錄裡的資料夾不見了就從 git 再取一次
-            await asyncio.to_thread(SRC.extract, self.repo, app, rec["version"], self.state.version_dir(app, rec["version"]))
+            await asyncio.to_thread(SRC.extract, self._repo(app), app, rec["version"], self.state.version_dir(app, rec["version"]))
         except SRC.SourceError as e:
             async with run.lock:
                 await self._fault_locked(run, "版本 %s 的檔案不見了，而且從 git 取不回來：%s" % (rec["short"], e))
@@ -566,13 +569,13 @@ class Deployer:
         hard = out["reasons"]
         try:
             SRC.check_app_name(app)
-            sha = await asyncio.to_thread(SRC.resolve, self.repo, app, version)
+            sha = await asyncio.to_thread(SRC.resolve, self._repo(app), app, version)
             out["version"], out["short"] = sha, sha[:8]
-            out["subject"] = await asyncio.to_thread(SRC.subject, self.repo, sha)
-            out["dirty"] = await asyncio.to_thread(SRC.dirty, self.repo, app)
+            out["subject"] = await asyncio.to_thread(SRC.subject, self._repo(app), sha)
+            out["dirty"] = await asyncio.to_thread(SRC.dirty, self._repo(app), app)
             if out["dirty"]:
-                out["warnings"].append("apps/%s/ 有還沒 commit 的改動，它們不會上線（上線的是 commit %s）" % (app, sha[:8]))
-            vdir = await asyncio.to_thread(SRC.extract, self.repo, app, sha, self.state.version_dir(app, sha))
+                out["warnings"].append("%s/%s/ 有還沒 commit 的改動，它們不會上線（上線的是 commit %s）" % (self._repo(app).prefix, app, sha[:8]))
+            vdir = await asyncio.to_thread(SRC.extract, self._repo(app), app, sha, self.state.version_dir(app, sha))
             spec = self._spec(app, sha) if (app, sha) in self._specs else load_app(vdir)
             self._specs[(app, sha)] = spec
         except SRC.SourceError as e:
@@ -818,12 +821,12 @@ class Deployer:
         rec = self.data["deployments"].get(app)
         try:
             SRC.check_app_name(app)
-            rows = await asyncio.to_thread(SRC.log, self.repo, app, a.get("limit") or 20)
-            dirty = await asyncio.to_thread(SRC.dirty, self.repo, app)
+            rows = await asyncio.to_thread(SRC.log, self._repo(app), app, a.get("limit") or 20)
+            dirty = await asyncio.to_thread(SRC.dirty, self._repo(app), app)
         except SRC.SourceError as e:
             return {"ok": False, "message": str(e), "versions": [], "current": None, "history": [], "dirty": False}
         live = rec["version"] if rec else None
-        cids = await asyncio.to_thread(SRC.content_ids, self.repo, app, [r["version"] for r in rows] + ([live] if live else []))
+        cids = await asyncio.to_thread(SRC.content_ids, self._repo(app), app, [r["version"] for r in rows] + ([live] if live else []))
         for r in rows:
             r["online"] = r["version"] == live
             r["deployed_before"] = bool(rec) and any(h["version"] == r["version"] for h in rec["history"])
@@ -979,6 +982,23 @@ class Deployer:
                 "height": ev.get("height"), "real_device": bool(ev.get("real_device")), "node_kind": ev.get("node_kind"),
                 "note": ev.get("note") or "", "png_base64": base64.b64encode(path.read_bytes()).decode("ascii")}
 
+    def _repo(self, app):
+        """The source (git repo + folder) that holds `app`: the first one that has it; the first source when none does."""
+        for src in self.sources:
+            if SRC.app_exists_in_tree(src, app):
+                return src
+        return self.sources[0]
+
+    def _list_apps(self):
+        out, seen = [], set()
+        for src in self.sources:
+            for row in SRC.list_apps(src):
+                if row["id"] not in seen:
+                    seen.add(row["id"])
+                    row["source"] = src.describe()
+                    out.append(row)
+        return out
+
     async def m_status(self, a):
         apps = [a["app"]] if a.get("app") else sorted(self.data["deployments"])
         if a.get("readback"):
@@ -988,7 +1008,7 @@ class Deployer:
                     online = self._online()
                     await asyncio.gather(*[self._capture(run, t) for t in run.targets if t in online and not self._sleepy(t)])
         try:
-            listed = await asyncio.to_thread(SRC.list_apps, self.repo)
+            listed = await asyncio.to_thread(self._list_apps)
         except Exception:  # noqa: BLE001 — repo 讀不到時狀態照回，未安裝區留空
             listed = []
         deployed = set(self.data["deployments"])
@@ -1047,7 +1067,7 @@ class Deployer:
                             "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
-               "schedules": self.sched.keys_for_app(app)}
+               "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}
         if rec.get("fault"):
             out["fault"] = rec["fault"]
         return _clean(out)

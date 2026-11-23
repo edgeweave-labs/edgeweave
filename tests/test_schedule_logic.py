@@ -3,8 +3,8 @@ import unittest
 
 from hub import schedule as S
 
-DAY_NIGHT = [{"start": "07:00", "end": "22:00", "pages": ["home-panel", "status board"]},
-             {"start": "22:00", "end": "07:00", "pages": ["photo-frame"]}]
+DAY_NIGHT = [{"start": "07:00", "end": "22:00", "pages": ["dashboard", "status"]},
+             {"start": "22:00", "end": "07:00", "pages": ["gallery"]}]
 
 
 def at(h, m=0, s=0):
@@ -21,9 +21,9 @@ class ParseTests(unittest.TestCase):
                 S.parse_clock(bad)
 
     def test_slot_spec_from_the_command_line(self):
-        self.assertEqual(S.parse_slot_spec("07:00-22:00=home-panel,status board"),
-                         {"start": "07:00", "end": "22:00", "pages": ["home-panel", "status board"]})
-        for bad in ("07:00-22:00", "07:00=home-panel", "07:00-08:00-09:00=x"):
+        self.assertEqual(S.parse_slot_spec("07:00-22:00=dashboard,status"),
+                         {"start": "07:00", "end": "22:00", "pages": ["dashboard", "status"]})
+        for bad in ("07:00-22:00", "07:00=dashboard", "07:00-08:00-09:00=x"):
             with self.assertRaises(S.ScheduleError, msg=bad):
                 S.parse_slot_spec(bad)
 
@@ -67,7 +67,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_the_stored_form_drops_the_working_fields(self):
         self.assertEqual(S.public(S.normalize(DAY_NIGHT)), [
-            {"start": "07:00", "end": "22:00", "pages": ["home-panel", "status board"]}, {"start": "22:00", "end": "07:00", "pages": ["photo-frame"]}])
+            {"start": "07:00", "end": "22:00", "pages": ["dashboard", "status"]}, {"start": "22:00", "end": "07:00", "pages": ["gallery"]}])
 
 
 class WhichSlotTests(unittest.TestCase):
@@ -123,8 +123,8 @@ class PagingTests(unittest.TestCase):
         self.assertFalse(out[0].endswith("← 現在"))
 
 
-HOME = [{"start": "07:00", "end": "18:00", "pages": ["photo-frame"]},
-        {"start": "18:00", "end": "01:00", "pages": ["home-panel", "status board"]},
+HOME = [{"start": "07:00", "end": "18:00", "pages": ["gallery"]},
+        {"start": "18:00", "end": "01:00", "pages": ["dashboard", "status"]},
         {"start": "01:00", "end": "07:00", "pages": [], "freeze": True}]
 
 
@@ -133,11 +133,11 @@ class FreezeSlotTests(unittest.TestCase):
 
     def test_the_command_line_spells_a_frozen_slot_as_freeze(self):
         self.assertEqual(S.parse_slot_spec("01:00-07:00=freeze"), {"start": "01:00", "end": "07:00", "pages": [], "freeze": True})
-        self.assertEqual(S.parse_slot_spec("07:00-18:00=photo-frame"), {"start": "07:00", "end": "18:00", "pages": ["photo-frame"]})
+        self.assertEqual(S.parse_slot_spec("07:00-18:00=gallery"), {"start": "07:00", "end": "18:00", "pages": ["gallery"]})
 
     def test_freeze_is_a_reserved_word_not_an_app_name_and_cannot_mix_with_pages(self):
         with self.assertRaises(S.ScheduleError):
-            S.parse_slot_spec("01:00-07:00=freeze,photo-frame")
+            S.parse_slot_spec("01:00-07:00=freeze,gallery")
         with self.assertRaises(S.ScheduleError):
             S.normalize([{"start": "00:00", "end": "24:00", "pages": ["freeze"]}])
         with self.assertRaises(S.ScheduleError):

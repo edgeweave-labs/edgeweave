@@ -13,7 +13,7 @@ from hub.hub import Hub
 from link import message as M
 from link import session, wire
 from sim.node import SimNode
-from tests.support_aiq import EPAPER
+from tests.support_env import EPAPER
 from tests.support_fw import FwNode
 
 KEY = bytes.fromhex("11" * 32)

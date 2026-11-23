@@ -85,5 +85,5 @@ bin/weave device restore epd154g --port P --backup out/backups/<檔>.bin        
 
 - `缺 secrets 檔／欄位／權限太寬`：照 `config/edgeweave.env.example` 補、`chmod 600`。
 - 序列埠沒有權限：需要人把使用者加進 dialout／uucp 群組；不要自己用 sudo。
-- 區網的 Hub：`bin/weave hub --listen-lan <區網位址>:<port>`；位址要寫具體的，不能是 0.0.0.0；host 要用固定 IP。
+- 區網的 Hub：`bin/weave hub --listen-lan <區網位址>:<port>`；位址要寫具體的，不能是 0.0.0.0；Hub 所在的主機要用固定 IP。
 - 板子沒反應：開機前按住 BOOT 會進 ROM 下載模式（應用程式不跑，這是救援路徑）；`factory` 分區不需要任何程式碼就救得回來。

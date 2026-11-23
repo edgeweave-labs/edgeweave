@@ -20,7 +20,7 @@ from hub.hub import Hub
 from sim import refresh as R
 from sim.node import SimNode
 from tests.support import build, e1002_partial_board
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 
 E1002 = "seeed-reterminal-e1002"

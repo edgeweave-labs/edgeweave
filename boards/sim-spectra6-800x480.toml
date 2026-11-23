@@ -1,11 +1,11 @@
-# 模擬用的 800×480 六色電子紙（規格照 SPEC-E1002 的 E1002 面板：7.3" E Ink Spectra 6，整頁刷新）。
-# 只給模擬器、測試與相框 demo 用，不對應腳位；真機的板子描述是 seeed-reterminal-e1002.toml（A 塊）。
+# 模擬用的 800×480 六色電子紙（規格照 reTerminal E1002 的面板：7.3" E Ink Spectra 6，整頁刷新）。
+# 只給模擬器、測試與相框 demo 用，不對應腳位；真機的板子描述是 seeed-reterminal-e1002.toml。
 id   = "sim-spectra6-800x480"
 name = "假板子：800×480 六色電子紙"
 chip = "none"
 flash_mb = 0
 psram_mb = 0
-source = "虛構的模擬板；螢幕規格與實拍色取自 SPEC-E1002（面板 E Ink Spectra 6 800×480；實拍色 [ZEP] Zephyr ed2208 調色盤）"
+source = "虛構的模擬板；螢幕規格與實拍色取自 reTerminal E1002（面板 E Ink Spectra 6 800×480；實拍色 [ZEP] Zephyr ed2208 調色盤）"
 
 [[capability]]
 id   = "screen"

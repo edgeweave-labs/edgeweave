@@ -1,0 +1,18 @@
+id = "photo-example"
+summary = "Example: show a photo from photo.library on a slow six-colour e-paper screen (palette conversion, slow refresh, no redraw when nothing changed)."
+tags = ["display", "photo", "demo"]
+example = true                # an example app shipped with the platform (make check-clean only allows example = true apps in examples/)
+interval_minutes = 60         # how often to change the photo
+
+[needs.screen]                # every screen that accepts images (spec.max_image_bytes); others are skipped
+kind  = "display.scene"
+count = "all"
+
+[needs.photos]                # the core's photo.library: a folder of pictures, random without repeats, converted for the screen
+kind  = "photo.library"
+count = "one"
+
+[needs.sleep]                 # optional: a screen that sleeps deeply is driven by its "woke" event instead of a timer
+kind     = "node.sleep"
+count    = "all"
+optional = true

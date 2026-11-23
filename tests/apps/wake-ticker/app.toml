@@ -1,0 +1,16 @@
+id = "wake-ticker"
+summary = "Test app for the sleep cycle: shows the host CPU figure, hints the node when nothing changed, stretches the interval after two quiet rounds."
+tags = ["test"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "all"
+
+[needs.sleep]
+kind     = "node.sleep"
+count    = "all"
+optional = true
+
+[needs.status]
+kind  = "host.status"
+count = "one"

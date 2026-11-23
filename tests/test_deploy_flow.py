@@ -196,9 +196,9 @@ class BlockedTests(Base):
         async def go():
             async with ProdEnv() as env:
                 env.repo.show_app("hello", "one")
-                env.repo.commit("quota", "needs usage", toml=SHOW_TOML % "quota" + '[needs.u]\nkind = "usage.ai"\n', lua=SHOW_LUA % ("q", "q"))
+                env.repo.commit("quota", "needs photos", toml=SHOW_TOML % "quota" + '[needs.u]\nkind = "photo.library"\n', lua=SHOW_LUA % ("q", "q"))
                 await env.add_node("e1")
-                await env.add_node("host", "host services", usage=None)
+                await env.add_node("host", "host-services")
                 r = await env.deploy("hello", ["ghost"])
                 self.assertIn("沒有看過「ghost」", " ".join(r["reasons"]))
                 r = await env.deploy("hello", ["host"])
@@ -206,14 +206,14 @@ class BlockedTests(Base):
                 self.assertEqual(r["code"], "blocked")
                 r = await env.deploy("hello", [])
                 self.assertIn("還沒指定", " ".join(r["reasons"]))
-                self.assertTrue((await env.deploy("quota", ["e1"]))["ok"])     # host 在線：用量借得到
+                self.assertTrue((await env.deploy("quota", ["e1"]))["ok"])     # host 在線：照片資料夾借得到
                 await env.nodes["host"].close()
                 await env.settle()
                 r = await env.deploy("hello", ["e1"], replace=True)
                 r = await env.call("check", app="quota", nodes=["e1"])
                 self.assertFalse(r["ok"])
-                self.assertEqual(r["missing"][0]["kind"], "usage.ai")
-                self.assertIn("缺少必要的AI 用量", " ".join(r["reasons"]))
+                self.assertEqual(r["missing"][0]["kind"], "photo.library")
+                self.assertIn("缺少必要的照片資料夾", " ".join(r["reasons"]))
         run(go())
 
     def test_bad_app_version_and_missing_app(self):

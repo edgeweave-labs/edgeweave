@@ -14,7 +14,7 @@ from pathlib import Path
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from tests.support import build
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import EPD_BOARD, FwNode, LCD349_BOARD, fake_app_image, publish_latest
 
 

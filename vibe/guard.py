@@ -1,7 +1,7 @@
 """vibe agent 的工具層權限檢查（Claude Code 的 PreToolUse hook）。
 
 提示詞不算數：每一次工具呼叫在執行前都經過這裡，不合規矩就擋下。規則（root＝工作區根目錄，app＝小專案名）：
-- 寫檔（Write／Edit／MultiEdit／NotebookEdit）：真實路徑必須在 root/apps/<app>/ 之內，而且不在 .vibe/ 裡（那是工作台的紀錄）。
+- 寫檔（Write／Edit／MultiEdit／NotebookEdit）：真實路徑必須在 root/apps/<app>/ 之內（root＝工作區，不是平台 repo），而且不在 .vibe/ 裡（那是工作台的紀錄）。
 - 讀檔（Read／Glob／Grep）：只能在 root 之內；不能讀 hub.json（有連線金鑰）、.git、別的小專案的 .vibe。
 - Bash：只准「一個」bin/weave 指令；不准任何 shell 的組合、重新導向、變數展開；子指令只有
   mock／shot／press／set／pool／doctor／vibe；不准 --hub-file（模擬場由環境變數指定）；輸出檔（-o）只能放在 out/vibe/<app>/。
@@ -22,6 +22,7 @@ WEAVE_SUBS = {"mock", "shot", "press", "set", "pool", "doctor", "vibe", "icon"}
 VIBE_SUBS = {"check", "designs", "choice", "needs", "title"}
 APP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SECRET_NAMES = {"hub.json", ".env", "id_rsa", "id_ed25519"}
+CODE_READABLE = ("AGENTS.md", ".agents", "build/gen", "examples", "boards")   # 平台 repo 裡 agent 可以讀的部分（工作區和平台 repo 分開時）
 SHELL_META = ";|&<>(){}$`\\!#*?[]~"
 
 
@@ -46,11 +47,12 @@ def _inside(path, base):
 
 
 class Guard:
-    def __init__(self, root, app, network=False):
+    def __init__(self, root, app, network=False, code_root=None):
         self.network = bool(network)
         if not APP_RE.match(app or ""):
             raise Deny("小專案名稱不合法：%r" % (app,))
         self.root = os.path.realpath(root)
+        self.code_root = os.path.realpath(code_root) if code_root else None
         self.app = app
         self.app_dir = os.path.join(self.root, "apps", app)
         self.out_dir = os.path.join(self.root, "out", "vibe", app)
@@ -75,6 +77,8 @@ class Guard:
 
     def check_read(self, p):
         r = self._resolve(p)
+        if self.code_root and self.code_root != self.root and any(_inside(r, os.path.join(self.code_root, c)) for c in CODE_READABLE):
+            return r                                   # 平台的說明、範例、板子描述：唯讀
         if not _inside(r, self.root):
             raise Deny("只能讀這個 repo 裡的檔案，不能讀 %s" % p)
         parts = os.path.relpath(r, self.root).split(os.sep)
@@ -300,7 +304,8 @@ def hook_main(stdin=None, env=None, out=None, argv=None):
     network = "--network" in (sys.argv[1:] if argv is None else argv)
     try:
         ev = json.loads((stdin or sys.stdin).read())
-        g = Guard(env.get("EW_VIBE_ROOT") or ev.get("cwd") or os.getcwd(), env.get("EW_VIBE_APP", ""), network=network)
+        g = Guard(env.get("EW_VIBE_ROOT") or ev.get("cwd") or os.getcwd(), env.get("EW_VIBE_APP", ""), network=network,
+                  code_root=env.get("EW_VIBE_CODE_ROOT"))
         g.decide(ev.get("tool_name"), ev.get("tool_input"))
         decision, why = "allow", "vibe guard：符合規矩"
     except Deny as e:

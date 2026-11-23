@@ -19,11 +19,24 @@ from hub.trace import Trace
 from sim.node import SimNode
 from tests.support import ROOT
 
+
+def photos_for():
+    """A photo library of generated pictures (no real photos, no network) for the host node of a test."""
+    from sim import photos as photos_mod
+    return photos_mod.sandbox_library()
+
 TOKEN = "deploy-test"
 EPAPER = "waveshare-esp32-s3-epaper-1.54g"
 C6 = "waveshare-esp32-c6-touch-lcd-1.83"
 MONO = "sim-mono-128x64"
-HOST = "host services"
+HOST = "host-services"
+
+def commit_ticker(env, name="wake-ticker"):
+    """Commit tests/apps/wake-ticker into the temporary repository of a ProdEnv: an app that serves sleeping and timer screens with a hint when nothing
+    changed (it borrows host.status; give the host node a fixed host_status so the content only changes when a test changes it)."""
+    src = ROOT / "tests" / "apps" / "wake-ticker"
+    return env.repo.commit(name, "wake-ticker", toml=(src / "app.toml").read_text(encoding="utf-8"), lua=(src / "main.lua").read_text(encoding="utf-8"))
+
 
 SHOW_TOML = 'id = "%s"\nsummary = "測試用的小專案"\n[needs.s]\nkind = "display.scene"\ncount = "all"\n'
 SHOW_LUA = '''local weave = require "weave"
@@ -141,6 +154,9 @@ class ProdEnv:
         kw = dict(self.kw)
         if self.wall is not None:
             kw["clock"] = self.wall
+        if self.repo_path == ROOT:                    # the platform's own repo: its apps live in examples/
+            from plugins import sources as plugin_sources
+            kw["sources"] = [plugin_sources.AppSource(plugin_sources.EXAMPLE, ROOT / "examples", ROOT, "examples")]
         self.deployer = Deployer(self.hub, self.state_path, repo=self.repo_path, **kw)
         self.control.extensions["deploy"] = self.deployer
         await self.deployer.start()

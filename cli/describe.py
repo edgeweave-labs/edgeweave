@@ -1,4 +1,5 @@
 """把能力池／規格寫成白話。"""
+import contract
 
 
 def spec_text(kind, spec):
@@ -13,8 +14,6 @@ def spec_text(kind, spec):
         return "%d×%d" % (spec["width"], spec["height"])
     if kind == "input.button":
         return "按鈕「%s」" % spec["label"]
-    if kind == "usage.ai":
-        return "AI 用量（來源平台 global quota），最短 %d 秒問一次" % spec["cache_seconds"]
     if kind == "host.actions":
         return "主機動作目錄（設定檔定義，只能傳 id），狀態最多每 %d 秒重讀" % spec["refresh_seconds"]
     if kind == "ha.entity":
@@ -25,7 +24,8 @@ def spec_text(kind, spec):
         return "主機的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀）"
     if kind == "node.sleep":
         return "會記下「下次什麼時候再來」；%s" % ("收到提示後真的深度睡眠" if spec["deep"] else "只記錄，不真的睡")
-    return ""
+    cdef = contract.load()["capabilities"].get(kind)             # 外掛的能力：用它在 contract.toml 寫的 summary
+    return cdef["summary"].split("。")[0] if cdef and kind not in contract.base()["capabilities"] else ""
 
 
 def pool_lines(directory):

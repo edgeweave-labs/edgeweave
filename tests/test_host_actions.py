@@ -17,10 +17,10 @@ from hub.client import Client, RpcError
 from sim import hostactions as H
 from sim.node import SimNode
 from tests.support import ROOT
-from tests.support_actions import HOST_CONFIG, Env, FakeHost, host_catalog
+from tests.support_actions import EXAMPLE_CONFIG, Env, FakeHost, example_catalog
 from tests.support_async import TOKEN, asynctest
 
-HOST = "host services"
+HOST = "host-services"
 
 
 def run(coro, t=20):
@@ -45,9 +45,12 @@ def is_dead(pid):
 
 
 class TestsNeverTouchTheLiveHostTests(unittest.TestCase):
-    """…"""
+    """測試的預設環境（tests/__init__.py）：動作設定檔的路徑不指到主機真正的家目錄。"""
 
     def test_default_paths_are_not_under_the_real_home(self):
+        p = H.default_config_path()
+        self.assertFalse(str(p).startswith(str(Path.home())), p)
+        self.assertFalse(Path(p).exists(), p)
         self.assertIsNone(H.load_config_file())
 
 
@@ -84,9 +87,8 @@ class ConfigTests(TmpDir):
                 os.environ["EDGEWEAVE_HOST_ACTIONS_CONFIG"] = old
 
     def test_shipped_configs_are_valid(self):
-        for name in ("host-actions.example.toml", "host-actions.local.toml"):
-            c = H.Catalog(H.load_config_file(ROOT / "config" / name))
-            self.assertGreaterEqual(len(c.actions), 3, name)
+        c = H.Catalog(H.load_config_file(ROOT / "config" / "host-actions.example.toml"))
+        self.assertGreaterEqual(len(c.actions), 3)
 
     def test_one_bad_action_rejects_the_whole_file(self):
         good = act("good", "GOOD", run=["/usr/bin/true"])
@@ -106,8 +108,8 @@ class ConfigTests(TmpDir):
         self.bad(cfg(act("a", "A", status=["x"], timeout_seconds=9)), "不能超過")
         self.bad(cfg(act("a", "A", timeout_seconds=0, status=["x"])), "正數")
         self.bad(cfg(act("a", "A", status_regex="(\\d+)")), "沒有 status")
-        self.bad(cfg(act("a", "A", status=["x"], status_builtin="usage.ai")), "二選一")
-        self.bad(cfg(act("a", "A", status_builtin="shell")), "status_builtin")
+        self.bad(cfg(act("a", "A", status=["x"], status_builtin="vendor.gauge")), "二選一")
+        self.bad(cfg(act("a", "A", status_builtin="rm -rf; echo")), "status_builtin")
         self.bad(cfg(act("a", "A", status=["x"], status_map=[{"match": "x"}])), "match")
         self.bad(cfg(act("a", "A", status=["x"], status_map=[{"match": "x", "text": "toolongtext"}])), "text")
         self.bad(cfg(act("a", "A", status=["x"], sub_prefix="TOOLONG")), "sub_prefix")
@@ -156,13 +158,6 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(H.clean_sub("100%"), "100%")
         self.assertEqual(H.clean_sub("中文"), "")
         self.assertEqual(self.parse("   \n\n"), None)
-
-    def test_usage_headline_uses_first_readable_item(self):
-        snap = {"items": [{"ok": False, "used_percent": 99.0}, {"ok": True, "used_percent": 34.6},
-                          {"ok": True, "used_percent": 80.0}]}
-        self.assertEqual(H.usage_headline(snap), "35%")
-        self.assertIsNone(H.usage_headline({"items": [{"ok": False, "used_percent": 5.0}]}))
-        self.assertIsNone(H.usage_headline({"items": []}))
 
 
 class ExecutionTests(TmpDir):
@@ -244,19 +239,21 @@ class StatusCacheTests(unittest.TestCase):
     def test_run_returns_the_status_read_after_the_action(self):
         async def go():
             host = FakeHost()
-            c = host_catalog(Env(), host)
+            c = example_catalog(Env(), host)
             await c.list()
-            self.assertEqual([a.get("sub") for a in c.build()["actions"]], ["Q31", None, "45%"])
+            self.assertEqual([a.get("sub") for a in c.build()["actions"]], ["Q31", "45%", None])
             r = await c.run("mute")
             self.assertEqual(r, {"ok": True, "message": "已執行", "sub": "MUTED"})
             self.assertEqual(host.count("get-volume"), 2)                # run 之後又讀了一次
-            self.assertEqual(c.build()["actions"][2]["sub"], "MUTED")
+            self.assertEqual(c.build()["actions"][1]["sub"], "MUTED")
         run(go())
 
     def test_list_serves_the_cache_until_it_expires(self):
         async def go():
-            runner = H.FixtureRunner({})
+            runner = H.FixtureRunner({("queue",): (0, "Q 7")})
             clock = [1000.0]
+            c = H.Catalog(cfg(act("f", "F", status=["queue"], status_regex="Q (\\d+)", refresh_seconds=60)),
+                          runner=runner, clock=lambda: clock[0])
             for _ in range(3):
                 await c.list()
             self.assertEqual(len(runner.calls), 1)
@@ -269,7 +266,7 @@ class StatusCacheTests(unittest.TestCase):
         async def go():
             host = FakeHost()
             host.fail.add("get-volume")
-            c = host_catalog(Env(), host)
+            c = example_catalog(Env(), host)
             mute = [a for a in (await c.list())["actions"] if a["id"] == "mute"][0]
             self.assertEqual((mute["ok"], "sub" in mute), (False, False))
             self.assertTrue(mute["runnable"])
@@ -293,11 +290,11 @@ class StatusCacheTests(unittest.TestCase):
 
     def test_builtin_status_source(self):
         async def go():
-            async def usage():
+            async def gauge():
                 return "35%"
-            c = H.Catalog(cfg(act("u", "U", status_builtin="usage.ai")), builtins={"usage.ai": usage})
+            c = H.Catalog(cfg(act("u", "U", status_builtin="vendor.gauge")), builtins={"vendor.gauge": gauge})
             self.assertEqual((await c.list())["actions"][0]["sub"], "35%")
-            nobody = H.Catalog(cfg(act("u", "U", status_builtin="usage.ai")))     # 沒有人提供內建來源
+            nobody = H.Catalog(cfg(act("u", "U", status_builtin="vendor.gauge")))     # 沒有人提供內建來源
             self.assertEqual((await nobody.list())["actions"][0]["ok"], False)
         run(go())
 
@@ -305,17 +302,17 @@ class StatusCacheTests(unittest.TestCase):
         async def go():
             c = H.sandbox_catalog()
             lst = await c.list()
-            self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE"])
+            self.assertEqual([a["label"] for a in lst["actions"]], ["QUEUE", "MUTE"])
             self.assertTrue((await c.run("mute"))["ok"])
             self.assertTrue(all(argv[0].startswith("demo-") for argv, _ in c._runner.calls))      # 只有假命令
         run(go())
 
 
 class HubRestartTests(unittest.TestCase):
-    """host 建議設定裡的 hub-restart：要確認、命令是「兩秒後才重啟」的計時器（先把回覆送出去），不碰真的 Hub。"""
+    """範例設定裡的 hub-restart：要確認、命令是「兩秒後才重啟」的計時器（先把回覆送出去），不碰真的 Hub。"""
 
     def catalog(self, runner):
-        return H.Catalog(H.load_config_file(HOST_CONFIG), runner=runner)
+        return H.Catalog(H.load_config_file(EXAMPLE_CONFIG), runner=runner)
 
     def action(self, lst):
         return next(a for a in lst["actions"] if a["id"] == "hub-restart")
@@ -330,7 +327,7 @@ class HubRestartTests(unittest.TestCase):
             self.assertFalse([1 for argv, _ in runner.calls if "systemd-run" in argv[0] or "restart" in argv])     # 列出只讀狀態，不會執行 hub-restart
         run(go())
         # 其他動作都不要求確認：只有會中斷服務的這個要
-        acts = H.normalize_config(H.load_config_file(HOST_CONFIG))["actions"]
+        acts = H.normalize_config(H.load_config_file(EXAMPLE_CONFIG))["actions"]
         self.assertEqual([a["id"] for a in acts if a["confirm"]], ["hub-restart"])
 
     def test_run_argv_and_immediate_reply(self):
@@ -347,7 +344,7 @@ class HubRestartTests(unittest.TestCase):
 
     def test_failure_is_reported_not_swallowed(self):
         async def go():
-            argv = H.normalize_config(H.load_config_file(HOST_CONFIG))["actions"][-1]["run"]
+            argv = H.normalize_config(H.load_config_file(EXAMPLE_CONFIG))["actions"][-1]["run"]
             for reply, error in (((1, ""), "exit_code"), ("spawn_failed", "spawn_failed")):
                 c = self.catalog(H.FixtureRunner({tuple(argv): reply}))
                 r = await c.run("hub-restart")
@@ -371,7 +368,7 @@ class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_list_and_run_over_rpc(self, env):
         host = FakeHost()
-        catalog = host_catalog(Env(), host, without=())
+        catalog = example_catalog(Env(), host, without=())
         n, t = await self.setup(env, catalog)
         node = env.hub.directory.nodes[n.client.node_id]
         cap = next(c for c in node["caps"] if c["kind"] == "host.actions")
@@ -380,15 +377,16 @@ class OnTheSimNodeTests(unittest.TestCase):
         c = contract.load()
         self.assertEqual(c["capabilities"]["host.actions"]["permission"], "control")
         lst = await t.rpc(n.client.node_id, "actions", "list", {})
-        self.assertEqual([a["id"] for a in lst["actions"]], ["usage", "mute", "hub-restart"])
-        self.assertEqual([a["label"] for a in lst["actions"]], ["AI", "MUTE", "HUB RST"])
-        self.assertEqual([a["runnable"] for a in lst["actions"]], [False, False, True, True])
+        self.assertEqual([a["id"] for a in lst["actions"]], ["queue", "mute", "gauge", "hub-restart"])
+        self.assertEqual([a["label"] for a in lst["actions"]], ["QUEUE", "MUTE", "GAUGE", "HUB RST"])
+        self.assertEqual([a["runnable"] for a in lst["actions"]], [False, True, False, True])
         self.assertEqual(lst["actions"][0]["sub"], "Q31")
-        self.assertEqual(lst["actions"][0]["zh"], "流程")
+        self.assertEqual(lst["actions"][0]["zh"], "排隊")
         self.assertIsInstance(lst["now"], int)
         r = await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
         self.assertEqual(r, {"ok": True, "message": "已執行", "sub": "MUTED"})
         self.assertTrue(host.muted)
+        r = await t.rpc(n.client.node_id, "actions", "run", {"id": "queue"})
         self.assertEqual((r["ok"], r["error"]), (False, "not_runnable"))
         # 呼叫端只能傳 id：多餘的參數（想塞指令）被契約檢查擋下，不會到達提供者
         with self.assertRaises(RpcError):
@@ -411,7 +409,7 @@ class OnTheSimNodeTests(unittest.TestCase):
     async def test_control_permission_gates_it(self, env):
         env.hub.policy.set("control", "deny")
         host = FakeHost()
-        n, t = await self.setup(env, host_catalog(Env(), host))
+        n, t = await self.setup(env, example_catalog(Env(), host))
         with self.assertRaises(RpcError) as cm:
             await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
         self.assertIn("permission_denied", str(cm.exception))

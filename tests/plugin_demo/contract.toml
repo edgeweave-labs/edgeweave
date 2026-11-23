@@ -1,0 +1,26 @@
+[enums]
+DemoMode = ["up", "down"]
+
+[types.DemoReading]
+count = "int"
+mode  = "DemoMode"
+
+[capability."demo.counter"]
+label = "Demo counter"
+summary = "A counter that can be bumped and read."
+permission = "control"
+  [capability."demo.counter".spec]
+  start = "int"
+
+  [capability."demo.counter".methods.bump]
+  summary = "Add one (or subtract one in mode down)."
+  args   = { by = "int?" }
+  result = { ok = "bool", reading = "DemoReading?" }
+
+  [capability."demo.counter".methods.read]
+  summary = "Read the counter."
+  args   = {}
+  result = { reading = "DemoReading" }
+
+  [capability."demo.counter".data.changed]
+  type = "DemoReading"

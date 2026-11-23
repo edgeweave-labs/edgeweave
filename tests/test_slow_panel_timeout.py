@@ -11,7 +11,7 @@ import unittest
 from hub.hub import Hub, RPC_TIMEOUT, SLOW_PANEL_RPC_TIMEOUT
 from hub.client import Client, RpcError
 from sim.node import DisplayScene, SimNode
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 
 E1002 = "seeed-reterminal-e1002"
 SIM_SLOW = "sim-spectra6-800x480"                 # refresh＝slow 但 sleepy＝false

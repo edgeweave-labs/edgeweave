@@ -1,0 +1,7 @@
+# A demonstration plugin used by tests/test_plugins.py: one capability kind, one board, one app.
+id = "demo"
+name = "Demo plugin"
+version = "0.1.0"
+summary = "Counts button presses. Exists to prove loading, namespaces, conflicts and permissions."
+requires_contract = 0
+providers = ["demo_plugin.providers"]

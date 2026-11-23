@@ -38,7 +38,7 @@ def settings_for(root, code_root, app, network=False):
 
 
 SYSTEM = ("你在 EdgeWeave 工作台的 vibe 模式：使用者只用一句話說想要什麼，你負責做完。"
-          "先讀 AGENTS.md 和 .agents/skills/weave-app/SKILL.md（裡面的「vibe 模式」一節是這次的流程），照它做。"
+          "先讀 {code}/AGENTS.md 和 {code}/.agents/skills/weave-app/SKILL.md（裡面的「vibe 模式」一節是這次的流程；範例 app 在 {code}/examples/），照它做。"
           "你只能寫 apps/<小專案>/ 裡的檔案、只能執行 bin/weave；平台做不到的事用 bin/weave vibe needs 說明，不要自己去改平台。"
           "回覆使用者用繁體中文、白話、一兩句，不貼程式碼。")
 
@@ -54,7 +54,7 @@ def build_command(cfg, *, root, code_root, app, model=None, session=None, resume
     net = bool(cfg.get("network", {}).get("enabled"))
     tools = list(a["tools"]) + ([t for t in cfg["network"]["tools"] if t not in a["tools"]] if net else [])
     base_system = system or SYSTEM
-    sub = {"{tools}": ",".join(tools), "{model}": model or a["model"], "{effort}": a["effort"], "{system}": base_system + (NETWORK_SYSTEM if net else ""), "{root}": str(root),
+    sub = {"{tools}": ",".join(tools), "{model}": model or a["model"], "{effort}": a["effort"], "{system}": (base_system + (NETWORK_SYSTEM if net else "")).replace("{code}", str(Path(code_root).resolve())), "{root}": str(root),
            "{settings}": json.dumps(settings_for(root, code_root, app, net), ensure_ascii=False),
            "{max_budget}": str(max_budget if max_budget is not None else cfg["limits"]["max_budget_usd"]),
            "{session}": session or ""}

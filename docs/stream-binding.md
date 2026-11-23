@@ -6,7 +6,7 @@
 
 ## 1. 為什麼
 
-GATT 是 BorrowLink 的原生承載，但 Wi-Fi 上的裝置、模擬節點和 host 服務節點不需要 BLE。
+GATT 是 BorrowLink 的原生承載，但 Wi-Fi 上的裝置、模擬節點和 主機服務節點不需要 BLE。
 Stream binding 讓它們用同一套 session 與 Message profile，只換承載。
 
 ## 2. 記錄格式

@@ -4,7 +4,7 @@ import unittest
 
 from hub.client import RpcError
 from sim.node import MAX_NEXT_WAKE, SimNode
-from tests.support_aiq import EPAPER, FakeClock
+from tests.support_env import EPAPER, FakeClock
 from tests.support_async import TOKEN, asynctest
 
 GOOD = {"background": "white", "elements": [{"kind": "text", "x": 4, "y": 4, "text": "HI", "tier": "small", "color": "black"}]}
@@ -113,8 +113,7 @@ class ContractTests(unittest.TestCase):
         c = contract.load()["capabilities"]
         self.assertEqual(c["display.scene"]["methods"]["show"]["args"], {"scene": "Scene", "next_wake_seconds": "int?", "refresh": "RefreshMode?"})
         self.assertEqual(sorted(c["node.sleep"]["methods"]), ["hint", "hold", "status"])
-        self.assertEqual(list(c["usage.ai"]["methods"]), ["snapshot"])
-        self.assertIn("UsageItem", contract.load()["types"])
+        self.assertEqual(list(c["photo.library"]["methods"]), ["next"])
 
 
 if __name__ == "__main__":

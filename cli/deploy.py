@@ -101,7 +101,11 @@ async def _serve(a):
         hub = Hub(token, trace=trace, port=a.port, night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
         await hub.start()
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
-        deployer = Deployer(hub, state, repo=Path(a.repo).expanduser() if getattr(a, "repo", None) else ROOT)
+        if getattr(a, "repo", None):
+            deployer = Deployer(hub, state, repo=Path(a.repo).expanduser())
+        else:
+            from plugins import sources as plugin_sources
+            deployer = Deployer(hub, state, sources=plugin_sources.app_sources())    # 工作區、外掛、範例；各自的 git repo
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
         FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json

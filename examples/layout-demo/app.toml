@@ -1,6 +1,7 @@
 id = "layout-demo"
 summary = "版面樣板示範：用假資料畫出 weave.layout 的整頁版面（相框、卡片格、主卡＋清單、橫條、今日），給設計確認與驗證用。"
 tags = ["display", "demo"]
+example = true                # 平台 repo 的範例 app（乾淨檢查只允許 example = true 的 app 放在 examples/）
 
 [settings]
 layout = "card_grid"     # photo_full、photo_sidebar、card_grid、hero_list、bar_panel、today、photo_cards_left、photo_cards_top、photo_list、photo_hero、photo_cards_left2、photo_cards_top2、photo_list2、photo_list2_lowbat、photo_hero2、photo_overlay_br／tl／bottom（及 _lowbat、_rain）

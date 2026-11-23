@@ -2,7 +2,7 @@ PY ?= /usr/bin/python3
 export PYTHONPATH := $(CURDIR)
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all gen test clean shots-ai-quota shots-touch-bar firmware
+.PHONY: all gen test clean firmware check-clean
 
 all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
 
@@ -15,13 +15,9 @@ test: all
 	@$(PY) -W ignore::ResourceWarning -m unittest discover -s tests -t . > build/test.log 2>&1; rc=$$?; \
 	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
 
-# 重新產生 apps/ai-quota/shots/sim-*.png（節點讀回的畫面；情境見 tests/test_ai_quota.py）。sim-live.png 要真的 usage tool，不在這裡。
-shots-ai-quota: all
-	EDGEWEAVE_SHOTS=$(CURDIR)/apps/ai-quota/shots $(PY) -W ignore::ResourceWarning -m unittest tests.test_ai_quota
-
-# 重新產生 apps/touch-bar/shots/（HOME 長條等；給人工對照設計稿，設計稿畫成 2 倍）。
-shots-touch-bar: all
-	EDGEWEAVE_SHOTS=$(CURDIR)/apps/touch-bar/shots $(PY) -W ignore::ResourceWarning -m unittest tests.test_touch_bar
+# 乾淨檢查：平台 repo 不能帶任何個人環境的東西（私人字眼、位址、個人信箱、examples/ 裡的非範例 app）；規則在 tools/check_clean.py
+check-clean:
+	@$(PY) tools/check_clean.py
 
 clean:
 	rm -rf build out

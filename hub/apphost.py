@@ -65,7 +65,8 @@ def load_app(app_dir):
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings}
+    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings,
+            "example": raw.get("example") is True}
 
 
 class AppEndpoint(Endpoint):

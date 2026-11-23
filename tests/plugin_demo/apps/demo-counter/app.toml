@@ -1,0 +1,11 @@
+id = "demo-counter"
+summary = "Demo plugin app: show the demo counter on every screen."
+tags = ["demo"]
+
+[needs.screen]
+kind  = "display.scene"
+count = "all"
+
+[needs.counter]
+kind  = "demo.counter"
+count = "one"

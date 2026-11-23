@@ -29,7 +29,7 @@ def screen_node(name, mode, **kw):
 
 
 def service_node(name="host", online=False):
-    return node(name, "sim", [cap("raster.text"), cap("usage.ai")], online=online, board="host services")
+    return node(name, "sim", [cap("raster.text"), cap("photo.library")], online=online, board="host-services")
 
 
 def js(expr, **data):
@@ -94,20 +94,20 @@ class VenueTests(unittest.TestCase):
 class ServiceCardTests(unittest.TestCase):
     def test_offline_service_explains_the_effect_in_plain_words(self):
         got = js("IA.serviceInfo(D.n)", n=service_node(online=False))
-        self.assertEqual(got["provides"], "中文點陣化、AI 用量")
+        self.assertEqual(got["provides"], "中文點陣化、照片資料夾")
         self.assertEqual(got["status"], "離線中：用到它的 app 會暫時缺這個能力")
         self.assertNotIn("沒辦法操作", json.dumps(got, ensure_ascii=False))
 
     def test_online_service_just_says_what_it_offers(self):
         got = js("IA.serviceInfo(D.n)", n=service_node(online=True))
         self.assertEqual(got["status"], "在線")
-        self.assertEqual(got["provides"], "中文點陣化、AI 用量")
+        self.assertEqual(got["provides"], "中文點陣化、照片資料夾")
 
     def test_service_without_caps(self):
         self.assertEqual(js("IA.serviceInfo(D.n).provides", n=node("empty", "sim", [])), "沒有能力")
 
-    def test_usage_ai_has_a_chinese_name(self):
-        self.assertEqual(labels.kind_zh("usage.ai"), "AI 用量")
+    def test_photo_library_has_a_chinese_name(self):
+        self.assertEqual(labels.kind_zh("photo.library"), "照片資料夾")
 
 
 @unittest.skipIf(NODE is None, "這台沒有 node")

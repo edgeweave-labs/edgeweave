@@ -9,7 +9,7 @@ owner 的兩句話：
 1. 「讓我的 ESP32 們像 ESP-Mosaico 那樣」：說一句話就能做出功能、有模擬器、能在真機上反覆改。本來就想要一個通用轉換層。
 2. 「用我之前那套連線機制（BorrowLink）做智慧聚合」：裝置之間共享各自的數據和接口，做更上層的功能協作。
 
-Mosaico 是「一塊固定規格的板子＋板上跑 agent」。我們的條件相反：板子各不相同（S3 電子紙、C6 觸控 LCD、以後更多），但旁邊有一台很強的 host。所以不照抄它的做法，只對齊它的體驗。
+Mosaico 是「一塊固定規格的板子＋板上跑 agent」。我們的條件相反：板子各不相同（S3 電子紙、C6 觸控 LCD、以後更多），但旁邊有一台很強的 主機。所以不照抄它的做法，只對齊它的體驗。
 
 owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app、聚合應用**。底下是雜的板子；相容層把差異收進能力契約與 BorrowLink；vibe 出來的功能是一個個小專案（app），可以發布、安裝、更新；聚合應用在最上層，透過能力池各取所需，不綁某一塊板子。接手的人先記住這個順序，不要把模擬器、單一 app 或單一塊板子誤當成平台本體。
 
@@ -18,22 +18,22 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 **每個裝置把自己會的事登記成「能力」，全部匯進一個能力池；功能（app）只對能力池寫，不對某一塊板子寫。**
 
 - 通用轉換層＝能力契約（`contract/capabilities.toml`）。板子不同只是「提供哪些能力、規格多少」不同。
-- 智慧聚合＝能力池。app 要的螢幕、溫度、按鈕、麥克風可以來自不同裝置；host 上的服務（LLM、中文排版、語音）也是池子裡的能力。
+- 智慧聚合＝能力池。app 要的螢幕、溫度、按鈕、麥克風可以來自不同裝置；主機上的服務（LLM、中文排版、語音）也是池子裡的能力。
 - 模擬器＝一個假的裝置節點，提供同樣的能力，所以 app 完全不用改。
 - 連線＝BorrowLink。借網路是它原本的用途，這裡把「借」擴大成借任何能力。
 
 ```
             說一句話（assistant／手機助理／電子紙的麥克風）
                             │
-                     agent（在 host）寫 app
+                     agent（在 主機）寫 app
                             │
    ┌────────────────────────▼─────────────────────────┐
-   │ Hub（host）                                       │
+   │ Hub（主機）                                       │
    │  app 執行器（Lua）  能力池目錄  綁定  權限  證據   │
    │  BorrowLink Host：訊息轉送（broker）、RPC 路由     │
    └──────┬──────────────┬──────────────┬─────────────┘
           │BorrowLink    │BorrowLink    │同一套介面
-     S3 電子紙節點    C6 觸控節點     模擬節點／host 服務節點
+     S3 電子紙節點    C6 觸控節點     模擬節點／主機服務節點
      螢幕 按鈕 溫濕度  螢幕 觸控 IMU   （假板子、LLM、中文點陣化）
      麥克風 喇叭
 ```
@@ -44,10 +44,10 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 
 | 既有決定 | 在這裡的角色 |
 | --- | --- |
-| 電子紙 ADR-0014「裝置不呼叫 LLM，聰明的事在 host」 | 裝置是薄的能力提供者；agent 和 app 預設跑在 host |
+| 電子紙 ADR-0014「裝置不呼叫 LLM，聰明的事在 host」 | 裝置是薄的能力提供者；agent 和 app 預設跑在 主機|
 | ADR-0002「宣告式場景＋validator，驗不過整份拒絕」 | 螢幕能力的介面就是場景（`display.scene`），AI 產生的和手寫的走同一條驗證與渲染路徑 |
 | ADR-0003「不用 LVGL，渲染是純函式」 | 同一份 C 渲染器編進裝置和模擬器，模擬畫面與真機逐像素相同 |
-| ADR-0013「中文由 host 點陣化成 1 bpp 遮罩」 | 變成 host 提供的能力 `raster.text`，任何 app 都能借 |
+| ADR-0013「中文由 host 點陣化成 1 bpp 遮罩」 | 變成 主機提供的能力 `raster.text`，任何 app 都能借 |
 | BorrowLink「純 C core、不配置 heap、caller 提供一切、協定文件是唯一事實來源」 | 連線層照用；本專案對線格式的任何需求都回到 BorrowLink repo 改，不在這裡另寫一份 |
 | BorrowLink §13「v1 單跳、不自製 mesh」 | 聚合靠 Host 轉送，不做裝置對裝置的 mesh |
 | Molt（OTA／救援）＋電子紙的 factory 分區 | 節點韌體的更新與救援，等同 Mosaico 的 Vibe Mode |
@@ -60,7 +60,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 
 本專案需要它多兩件事（draft-2 還沒發布、沒有相容承諾；owner 2026-11-16 定案往 draft-3 提，改在 BorrowLink repo，先出提案稿給 owner 看，再改協定本體，不在本專案另寫第二份線格式）：
 
-1. **Stream binding**：GATT 以外再定義一種承載方式（TCP／WebSocket，一個 frame 一則訊息），讓 Wi-Fi 上的裝置、模擬節點和 host 服務用同一套 session 與 profile。BLE GATT 仍是原生承載，手機當 Host 時用它。
+1. **Stream binding**：GATT 以外再定義一種承載方式（TCP／WebSocket，一個 frame 一則訊息），讓 Wi-Fi 上的裝置、模擬節點和 主機服務用同一套 session 與 profile。BLE GATT 仍是原生承載，手機當 Host 時用它。
 2. **保留 topic 區段**：Message profile 的 16-bit topic 切出 0x0001–0x00FF 給聚合層的固定用途（見 4.2），其餘由各裝置的能力宣告分配。
 
 三種共享剛好對應它的三個 profile：
@@ -69,7 +69,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 | --- | --- | --- |
 | 數據 | Message（訂閱／發布；`LATEST` 信箱給會睡覺的裝置） | 溫度、按鈕事件、電量 |
 | 接口 | Message 上的請求／回覆（RPC） | 叫電子紙顯示一個場景、叫喇叭出聲 |
-| 網路 | HTTP（原本的用途） | 沒有 Wi-Fi 設定的裝置借手機或 host 上網 |
+| 網路 | HTTP（原本的用途） | 沒有 Wi-Fi 設定的裝置借手機或 主機上網 |
 | 串流（之後） | Opaque stream | 麥克風聲音 |
 
 ### 4.2 聚合層：能力池
@@ -97,11 +97,10 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 | `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標；`input.touch` 另有觸控校準 `calibration_get`／`calibration_set`／`calibration_reset`（軸的轉換 swap、flip_x、flip_y，節點自己存；touch-bar 的 SET → TOUCH 校準畫面用） |
 | `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
 | `actuator.led`、`audio.tone` | 簡單輸出 |
-| `raster.text`、`ai.llm`、`net.http` | host 提供的能力 |
-| `photo.library` | host 提供：照片（本機資料夾隨機不重複，或網路來源 Wikimedia Commons：選圖打分數、不存成相簿、斷網退回本機；`next` 的 `source`＝local｜web、`query`），依螢幕的尺寸、色盤、實拍色轉成 `image` 元素；相框 app（`apps/photo-frame`）與 `apps/home-panel` 用 |
-| `usage.ai` | host 提供：各個 AI 額度的用量（來源 usage tool，不含帳號資訊；ai-quota 用） |
-| `host.status` | host 提供：主機現在的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀；touch-bar v2 的 HOST 功能用；見 `SPEC-HOST-ACTIONS.md` §9） |
-| `host.actions` | host 提供：主機動作目錄。列出這台主機可以替觸控鍵做的事（鍵、中文標題、即時狀態）、執行其中一個；動作只能由主機設定檔定義（固定 argv、不經 shell），呼叫端只能傳 id（touch-bar 用；見 `SPEC-HOST-ACTIONS.md`） |
+| `raster.text`、`ai.llm`、`net.http` | 主機提供的能力 |
+| `photo.library` | 主機提供：照片（本機資料夾隨機不重複，或網路來源 Wikimedia Commons：選圖打分數、不存成相簿、斷網退回本機；`next` 的 `source`＝local｜web、`query`），依螢幕的尺寸、色盤、實拍色轉成 `image` 元素；範例見 `examples/photo-example` |
+| `host.status` | 主機提供：主機現在的 CPU、記憶體、功耗、溫度與 Hub 已上線多久（讀 /proc 與 hwmon，唯讀） |
+| `host.actions` | 主機提供：主機動作目錄。列出這台主機可以替觸控鍵做的事（鍵、中文標題、即時狀態）、執行其中一個；動作只能由主機設定檔定義（固定 argv、不經 shell），呼叫端只能傳 id（見 `SPEC-HOST-ACTIONS.md`） |
 | `node.sleep` | 通用的「下次什麼時候再來」：方法的選用參數 `next_wake_seconds`（`display.scene.show` 已有）與 `hint`／`status`；節點據此決定睡多久（P3 真機） |
 | `sys` | 時間、睡眠、記錄、小型 key-value |
 
@@ -161,7 +160,7 @@ app 發布契約（第一版）：
 EdgeWeave 自己的程式只做「edgeweave 專屬的語意」；通用的東西住在兩個外部函式庫，各有各的 repo、測試與規矩。**依賴只能由上往下，外部函式庫不認識 edgeweave。**
 
 ```
- ┌─ host（Hub 端，edgeweave）─────────────────────────────────────────────────────┐
+ ┌─ 主機（Hub 端，edgeweave）─────────────────────────────────────────────────────┐
  │  Hub／CLI／app：hub/、cli/、apps/        ← 能力語意在 contract/capabilities.toml │
  │      │ 用                                    （sys.firmware、sys.log 的方法、型別） │
  │      ▼                                                                          │
@@ -217,7 +216,7 @@ Linux 平台層 `firmware/host` 和兼容層同一層：它也是 node_core 的 
 
 | Mosaico | EdgeWeave | 差別 |
 | --- | --- | --- |
-| ChatCoding（板上的 ESP-Claw agent 寫 Lua） | 對 assistant／手機助理／電子紙的麥克風說一句話，host 上的 agent 寫 app | agent 不放在板子上，便宜的晶片也能用 |
+| ChatCoding（板上的 ESP-Claw agent 寫 Lua） | 對 assistant／手機助理／電子紙的麥克風說一句話，主機上的 agent 寫 app | agent 不放在板子上，便宜的晶片也能用 |
 | VibeCoding 工作區（CLI、agent 指引、MCP） | 這個 repo＋`weave` 指令＋MCP server | 一樣 |
 | 模擬器 | 模擬節點：同一份渲染器，無畫面模式輸出 PNG 與事件紀錄給 agent 自己看；之後接 esp32-bench 的 3D 桌面 | 多了多裝置一起模擬 |
 | 擴充模組（熱插拔） | 「借」別的裝置的能力；外接感測器走 `bus.*`＋Lua 驅動 | 沒有實體插槽，用聚合代替 |

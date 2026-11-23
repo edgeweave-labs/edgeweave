@@ -18,7 +18,7 @@ from cli import imageconv
 from link import session as link_session
 from scene.binding import lib as scene_lib
 from tests.support import ROOT, build
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 from tests.support_photos import landscape
 

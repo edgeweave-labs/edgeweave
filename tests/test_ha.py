@@ -585,7 +585,7 @@ class WriteGuardTests(FakeHaCase):
 
 # ---------------------------------------------------------------- 掛在模擬節點上（Hub、RPC、權限、數據點）
 
-# HA weather.get_forecasts（daily）的真實形狀（2026-11-23 用 host 的 HA 讀過）：每天有 condition、datetime、temperature（高溫）、templow、precipitation 等
+# HA weather.get_forecasts（daily）的真實形狀（2026-11-23 用主機的 HA 讀過）：每天有 condition、datetime、temperature（高溫）、templow、precipitation 等
 FORECAST = [{"datetime": "2026-11-23T00:00:00+08:00", "condition": "partlycloudy", "temperature": 26.0, "templow": 19.0, "precipitation": 0.0,
              "humidity": 68, "uv_index": 5.2, "wind_speed": 11.0, "wind_bearing": 90.0},
             {"datetime": "2026-11-24T00:00:00+08:00", "condition": "rainy", "temperature": 20.4, "templow": 16.1, "precipitation": 4.1, "humidity": 90},

@@ -20,7 +20,7 @@ from hub.hub import Hub
 from sim import touchcal
 from sim.node import SimNode
 from tests.support import build
-from tests.support_aiq import TOKEN
+from tests.support_env import TOKEN
 from tests.support_fw import FwNode
 from tests.test_ble_followup import CompiledCase, strip_comments
 

@@ -1,5 +1,5 @@
 # 工作台的「說一句話做出功能」(vibe) 設定。換 agent、換模型、換帳號路線只改這裡，不改程式。
-# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於 repo 根目錄。
+# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於平台 repo 根目錄；小專案本身放在工作區（edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps）。
 
 [agent]
 # 外部指令（argv）。在 Claude Code 2.1.x 的 `claude --help` 與實測確認過的旗標：
@@ -50,13 +50,11 @@ model = "haiku"
 timeout_seconds = 60
 
 [field]
-# 每個小專案自己的模擬場：一個獨立的 Hub＋這些假板子（target 選「全部螢幕」時兩塊都有）＋ host 服務節點
+# 每個小專案自己的模擬場：一個獨立的 Hub＋這些假板子（target 選「全部螢幕」時兩塊都有）＋主機服務節點（本體的 host-services，外掛帶的主機服務板也一起放進來；全用假資料）
 boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
-# 模擬場的 host 服務節點用這份假資料回答 usage.ai（不呼叫真的 usage tool）；它的 now 是 app 唯一能拿到日期時間的來源
-usage_fixture = "apps/ai-quota/fixtures/all-ok.json"
 
 [network]
 # 粗粒度的上網開關，預設關。開了才多放行 WebSearch、WebFetch（不連內網）與
-# `bin/weave fetch <url> -o apps/<自己>/assets/<檔>`；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
+# `bin/weave fetch <url> -o apps/<自己>/assets/<檔>`（apps/ 是工作區裡的 app 資料夾）；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
 enabled = false
 tools = ["WebSearch", "WebFetch"]   # 開著時加進 --tools 的工具

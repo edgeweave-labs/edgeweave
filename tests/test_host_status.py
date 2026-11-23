@@ -77,6 +77,8 @@ class ReadTests(Fake):
 
         async def go():
             r = await self.source(runner).read()
+            self.assertIsInstance(r.pop("now"), int)                                          # 主機的現在與時區（app 算日期用）：照真的時鐘，只驗型別
+            self.assertIsInstance(r.pop("utc_offset_minutes"), int)
             self.assertEqual(r, {"cpu_pct": 67, "mem_used_gb": 83, "mem_total_gb": 121,      # 127386140 kB＝121.5 GiB；已用＝總量−可用＝82.6 GiB
                                  "power_w": 14, "temp_c": 54,                                # amdgpu power1_average 14.33 W；k10temp 54.1 與 amdgpu 50 取高
                                  "hub_up_s": 238})                                           # 171000.0 − 170761.100589
@@ -85,11 +87,11 @@ class ReadTests(Fake):
     def test_missing_sensors_are_omitted_not_zero(self):
         async def go():
             r = await self.source().read()            # 沒有 hwmon 目錄內容、systemctl 回空
-            self.assertEqual(set(r), {"cpu_pct", "mem_used_gb", "mem_total_gb"})
+            self.assertEqual(set(r) - {"now", "utc_offset_minutes"}, {"cpu_pct", "mem_used_gb", "mem_total_gb"})
             self.write("meminfo", "")
             self.write("stat", "")
             r = await self.source().read()
-            self.assertEqual(r, {})                   # 讀不到的全省略；provider 另外把缺必要欄位當成錯誤
+            self.assertEqual(set(r) - {"now", "utc_offset_minutes"}, set())                   # 讀不到的全省略；provider 另外把缺必要欄位當成錯誤
         run(go())
 
     def test_power_source_choice(self):
@@ -175,7 +177,7 @@ class HubUptimeTests(Fake):
 class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_read_over_rpc_and_contract_shape(self, env):
-        n = SimNode("host services", "host", TOKEN, host_status=S.FixedHostStatus(), host_actions=H.Catalog(None))
+        n = SimNode("host-services", "host", TOKEN, host_status=S.FixedHostStatus(), host_actions=H.Catalog(None))
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = Client("tool", "tool", [], TOKEN)
@@ -192,7 +194,7 @@ class OnTheSimNodeTests(unittest.TestCase):
     @asynctest
     async def test_optional_fields_may_be_missing_but_required_may_not(self, env):
         fixed = S.FixedHostStatus({"cpu_pct": 5, "mem_used_gb": 1, "mem_total_gb": 2})
-        n = SimNode("host services", "host", TOKEN, host_status=fixed, host_actions=H.Catalog(None))
+        n = SimNode("host-services", "host", TOKEN, host_status=fixed, host_actions=H.Catalog(None))
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = Client("tool", "tool", [], TOKEN)

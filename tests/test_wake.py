@@ -1,6 +1,6 @@
 """會深度睡眠的節點：「醒了」驅動（node.sleep 的 woke）。Python 模擬節點版；C 節點版在 tests/test_node_fw.py，兩邊用同一組情境。
 
-時間：app 與 usage.ai 用虛擬時鐘（tests/support_aiq.py）；節點「睡多久」是回傳值，測試用 tick() 把虛擬時鐘撥過去，不真的等。
+時間：app 用虛擬時鐘（tests/support_env.py；app 是 tests/apps/wake-ticker）；節點「睡多久」是回傳值，測試用 tick() 把虛擬時鐘撥過去，不真的等。
 只有「沒人理我」的逾時用真實時間（0.3 秒的短窗口）。
 """
 import asyncio
@@ -10,7 +10,7 @@ import unittest
 import contract
 from hub.hub import Hub
 from sim.node import (BACKOFF_BASE, BACKOFF_MAX, DEFAULT_INTERVAL, MAX_HOLD, OFFLINE_AFTER, SimNode)
-from tests.support_aiq import EPAPER, C6, TOKEN, AiqEnv
+from tests.support_env import EPAPER, C6, TICKER, TOKEN, Env
 from tests.support_async import TOKEN as PLAIN_TOKEN, asynctest
 
 
@@ -72,7 +72,7 @@ class WokeDrivenAppTests(unittest.TestCase):
     def test_wake_then_picture_then_sleep_900(self):
         """醒來 → app 收到 woke → 送新畫面（帶 next_wake_seconds）→ 節點睡 900 秒。"""
         async def go():
-            async with AiqEnv("all-ok", deep={"screen0"}) as env:
+            async with Env(deep={"screen0"}, app_dir=TICKER) as env:
                 n = env.nodes["screen0"]
                 spec = next(c["spec"] for c in n.caps if c["kind"] == "node.sleep")
                 self.assertEqual(spec, {"deep": True})
@@ -88,7 +88,7 @@ class WokeDrivenAppTests(unittest.TestCase):
 
     def test_wake_with_unchanged_content_only_gets_a_hint(self):
         async def go():
-            async with AiqEnv("all-ok", deep={"screen0"}) as env:
+            async with Env(deep={"screen0"}, app_dir=TICKER) as env:
                 self.assertEqual((await env.cycle("screen0", "first_boot"))["sleep_seconds"], 900)
                 await env.tick(900)
                 r = await env.cycle("screen0", "timer")
@@ -106,7 +106,7 @@ class WokeDrivenAppTests(unittest.TestCase):
     def test_the_app_keeps_working_after_the_node_went_away_and_came_back(self):
         """睡覺＝斷線：app 看到 lost，節點回來看到 found；同一個 handle 繼續用，沒有任何 app 錯誤。"""
         async def go():
-            async with AiqEnv("all-ok", deep={"screen0"}) as env:
+            async with Env(deep={"screen0"}, app_dir=TICKER) as env:
                 for _ in range(3):
                     r = await env.cycle("screen0", "timer")
                     self.assertTrue(r["answered"], r)
@@ -187,7 +187,7 @@ class MixedScreensTests(unittest.TestCase):
     def test_one_app_serves_a_sleeping_screen_and_a_timer_screen(self):
         """同一份 app：深睡的螢幕等醒來、另一塊（沒有 node.sleep 的 C6）照計時，互不影響。"""
         async def go():
-            async with AiqEnv("all-ok", boards=(EPAPER, C6), deep={"screen0"}) as env:
+            async with Env(boards=(EPAPER, C6), deep={"screen0"}, app_dir=TICKER) as env:
                 self.assertEqual(len(env.shows("screen0")), 0)
                 self.assertEqual(len(env.shows("screen1")), 1)         # 計時的螢幕一開始就畫了
                 await env.tick(900)
@@ -201,7 +201,7 @@ class MixedScreensTests(unittest.TestCase):
     def test_timer_screens_are_unchanged_when_node_sleep_says_not_deep(self):
         """node.sleep 但 deep＝false（原本的模擬板）：維持計時，沒有人發 woke 也照畫。"""
         async def go():
-            async with AiqEnv("all-ok") as env:
+            async with Env(app_dir=TICKER) as env:
                 self.assertEqual(len(env.shows()), 1)
                 self.assertEqual(woke_values(env), [])
         run(go())
@@ -210,7 +210,7 @@ class MixedScreensTests(unittest.TestCase):
 class HoldTests(unittest.TestCase):
     @asynctest
     async def test_hold_validates_and_records(self, env):
-        from tests.support_aiq import FakeClock
+        from tests.support_env import FakeClock
         clock = FakeClock()
         n = SimNode(EPAPER, "d", PLAIN_TOKEN, clock=clock)
         await n.connect("127.0.0.1", env.hub.port)

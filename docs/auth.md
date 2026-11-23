@@ -14,7 +14,7 @@ token 以明文在網路上走、所有節點共用一把，不夠。所以：
 
 ## 區網監聽（預設關）
 
-`bin/weave hub --listen-lan 192.0.2.20:7788`（金鑰從 `~/.config/edgeweave/edgeweave.env` 讀；`--secrets` 可換檔）。
+`bin/weave hub --listen-lan 192.0.2.20:7788`（金鑰從 `~/.config/edgeweave/secrets.env` 讀；`--secrets` 可換檔）。
 
 - 127.0.0.1 上原本的 token 監聽照舊，給本機的工具與 app 用；區網監聽是**另一個 port**，只收 HMAC 認證的節點。
 - 位址一定要寫具體的區網位址；`0.0.0.0`、`::`、空字串一律拒絕（不可預設、也不可輕易聽在所有介面）。
@@ -51,7 +51,7 @@ P_node = HMAC-SHA256(K, "edgeweave-auth-v1:node" ‖ id_n ‖ id_h ‖ Nn ‖ Nh
 
 ## 金鑰放哪
 
-`~/.config/edgeweave/edgeweave.env`（權限 0600；太寬會被拒絕）。欄位與範例：`config/edgeweave.env.example`。
+`~/.config/edgeweave/secrets.env`（權限 0600；太寬會被拒絕）。欄位與範例：`config/edgeweave.env.example`。
 Hub 用 `EDGEWEAVE_NODE_NAME`＋`EDGEWEAVE_NODE_KEY`（和 `EDGEWEAVE_NODE_KEYS=名稱:金鑰,…` 其他節點）；節點韌體建置時（`bin/weave device build`）把自己那一把編進映像。
 
 - **金鑰、Wi-Fi 名稱與密碼不進 repo、不進 log、不進 commit。** trace 與 log 裡沒有金鑰（有測試）。

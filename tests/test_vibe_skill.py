@@ -20,7 +20,7 @@ target_date = "2099-01-01"
 kind  = "display.scene"
 count = "all"
 [needs.clock]
-kind  = "usage.ai"
+kind  = "host.status"
 count = "one"
 '''
 HARNESS = '''
@@ -69,7 +69,7 @@ class SkillRecipeTests(unittest.TestCase):
 
     def test_skill_documents_the_vibe_contract(self):
         for must in ("bin/weave vibe check", "bin/weave vibe designs", "bin/weave vibe needs", "bin/weave vibe choice",
-                     "id` 一定要等於資料夾名稱", "不能 git", "Read 看", "usage.ai"):
+                     "id` 一定要等於資料夾名稱", "不能 git", "Read 看", "host.status"):
             self.assertIn(must, SKILL)
 
 

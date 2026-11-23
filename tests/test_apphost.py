@@ -58,7 +58,7 @@ class AppTomlTests(unittest.TestCase):
                 load_app(Path(d))            # 沒有 app.toml
 
     def test_comfort_declares_what_the_spec_says(self):
-        a = load_app(ROOT / "apps" / "comfort")
+        a = load_app(ROOT / "examples" / "comfort")
         n = a["needs"]
         self.assertEqual((n["screen"]["kind"], n["screen"]["count"], n["screen"]["optional"]), ("display.scene", "all", False))
         self.assertEqual((n["temp"]["kind"], n["temp"]["count"], n["temp"]["optional"]), ("sense.temperature", "one", False))

@@ -225,7 +225,7 @@ bool wifi_up() {
 
 int p_connect(void *) {
   ++g_cycle_no;  // 每輪一次（BLE 或 Wi-Fi 都算）：待命的輪次記帳（結束時間、失敗連續次數）要涵蓋定時 check-in 走 Wi-Fi 的那一輪
-  // BLE 優先：central（host 的 bridge）已經連上並訂閱就走 BLE，Wi-Fi 完全不開。
+  // BLE 優先：central（主機的 bridge）已經連上並訂閱就走 BLE，Wi-Fi 完全不開。
   board::ble_ensure_adv();  // 每輪都確保有廣播（待命回來、suspend 恢復後也能被 bridge 找到）
   if (board::ble_wait_link(kBleWaitMs)) {
     g_ble = true;

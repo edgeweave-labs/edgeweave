@@ -1,9 +1,9 @@
 """節點核心（firmware/node_core）＋ Linux 平台層（build/fw/edgeweave-node-host）當 Hub 的節點，對照 Python 模擬節點。
 
 驗收（SPEC-P3 A 段 1、2）：
-- 用 C 節點取代 Python 的電子紙模擬節點跑 ai-quota（五種 fixture）與 comfort，**節點讀回的畫面像素雜湊完全相同**。
+- 用 C 節點取代 Python 的電子紙模擬節點跑 comfort，**節點讀回的畫面像素雜湊完全相同**。
 - 「醒了」機制：醒來→收到畫面→睡 900 秒；醒來→內容沒變→只收到 hint；沒人理→自己睡回去；連不上→退避。
-  app 與 usage.ai 用虛擬時鐘；節點「睡多久」是它回報的數字，不真的睡。
+  app 用虛擬時鐘；節點「睡多久」是它回報的數字，不真的睡。
 這裡的結果是「Linux 上的 C 節點」，不是真機。
 """
 import asyncio
@@ -18,13 +18,12 @@ from hub.hub import Hub
 from cli import demo
 from sim.node import SimNode
 from tests.support import ROOT, build
-from tests.support_aiq import EPAPER, TOKEN, AiqEnv
+from tests.support_env import EPAPER, TICKER, TOKEN, Env
 from tests.support_fw import FwEnv, FwNode
 
 HOST349 = "build/fw/edgeweave-node-host-349"
 TOUCH349 = "waveshare-esp32-s3-touch-lcd-3.49"
 
-FIXTURES = ["all-ok", "one-95", "six-items", "all-unreadable", "one-unreadable"]
 
 
 def run(coro):
@@ -45,24 +44,6 @@ def woke_values(hub, name):
 
 
 class PixelParity(unittest.TestCase):
-    def test_ai_quota_pixels_are_identical_to_the_python_sim_node(self):
-        async def one(fixture):
-            async with AiqEnv(fixture) as py:
-                sp = await py.shot("screen0")
-            async with FwEnv(fixture) as c:
-                sc = await c.shot("screen0")
-                self.assertEqual(c.app_errors(), [], fixture)
-            self.assertEqual(sc["sha256"], sp["sha256"], fixture)
-            self.assertEqual(sc["pixels"], sp["pixels"], fixture)
-            self.assertEqual(hashlib.sha256(sc["pixels"]).hexdigest(), sc["sha256"])
-            self.assertTrue(any(sc["pixels"]), fixture)           # 真的畫了東西
-            return sc["sha256"]
-
-        async def go():
-            hashes = {f: await one(f) for f in FIXTURES}
-            self.assertGreaterEqual(len(set(hashes.values())), 4)       # 五種情境畫面各不相同，不是全白比出來的相等
-        run(go())
-
     def test_c_node_349_renders_system_colors_and_rounded_rects_like_the_library(self):
         """韌體路徑（CBOR 解 radius → 同一份渲染器）：3.49 節點讀回的畫面和函式庫直接畫的逐像素相同，系統色索引在 palette 裡。"""
         from scene.binding import lib as scene_lib
@@ -107,7 +88,7 @@ class PixelParity(unittest.TestCase):
 
     def test_snapshot_carries_the_live_identity(self):
         async def go():
-            async with FwEnv("all-ok") as c:
+            async with FwEnv(app_dir=TICKER) as c:
                 s = await c.shot("screen0")
                 nid = ids.node_id_for("screen0")
                 self.assertEqual(s["node_id"], nid)
@@ -124,7 +105,7 @@ class PixelParity(unittest.TestCase):
             tool = Client("tool", "cli", [], TOKEN)
             await tool.connect("127.0.0.1", hub.port)
             await tool.watch_directory()
-            app = AppHost(hub, ROOT / "apps" / "comfort")
+            app = AppHost(hub, ROOT / "examples" / "comfort")
             try:
                 await app.start()
                 await demo.settle(hub, quiet=0.4)
@@ -168,7 +149,7 @@ class WakeCycle(unittest.TestCase):
     def test_wake_then_picture_then_sleep_900_then_hint_only(self):
         """醒來→收到畫面→睡 900 秒；醒來→內容沒變→只收到 hint（間隔拉長）；睡覺期間畫面還在（持久的 framebuffer）。"""
         async def go():
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 800}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 800}, app_dir=TICKER) as env:
                 n = env.nodes["screen0"]
                 r1 = await n.read_cycle()
                 self.assertTrue(r1["connected"] and r1["answered"], r1)
@@ -193,7 +174,7 @@ class WakeCycle(unittest.TestCase):
                 self.assertEqual(r2["presented"], 0)                  # 沒有刷新面板
                 self.assertTrue(880 <= r2["sleep_seconds"] <= 900, r2)
                 snap = await grab
-                async with AiqEnv("all-ok") as py:
+                async with Env(app_dir=TICKER) as py:
                     expect = await py.shot("screen0")
                 self.assertEqual(snap["sha256"], expect["sha256"])    # 睡過一覺、framebuffer 從持久資料還原，仍和模擬節點相同
                 self.assertNotEqual(snap["boot_id"], "")
@@ -205,12 +186,12 @@ class WakeCycle(unittest.TestCase):
 
     def test_woke_carries_the_boot_info_the_platform_gives_and_nothing_when_it_gives_none(self):
         async def go():
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100, "reset": "task_wdt", "boot": 12}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 100, "reset": "task_wdt", "boot": 12}, app_dir=TICKER) as env:
                 r = await env.nodes["screen0"].read_cycle()
                 self.assertTrue(r["connected"], r)
                 self.assertEqual(woke_values(env.hub, "screen0"),
                                  [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False, "reset": "task_wdt", "boot": 12}])
-            async with FwEnv("all-ok", deep={"screen0"}, fw_opts={"linger_ms": 100}) as env:
+            async with FwEnv(deep={"screen0"}, fw_opts={"linger_ms": 100}, app_dir=TICKER) as env:
                 await env.nodes["screen0"].read_cycle()
                 self.assertEqual(woke_values(env.hub, "screen0"),
                                  [{"reason": "first_boot", "missed": 0, "failures": 0, "offline": False}])   # 沒有 hook：舊形狀不變
@@ -338,45 +319,6 @@ class Behaviour(unittest.TestCase):
                 st = await tool.rpc(nid, "sleep", "status", {})
                 self.assertEqual(st["next_wake_seconds"], 600)
                 self.assertEqual((await tool.rpc(nid, "sleep", "hold", {"seconds": 601}))["ok"], False)
-            finally:
-                await tool.close()
-                await n.close()
-                await hub.stop()
-        run(go())
-
-
-class TouchTests(unittest.TestCase):
-    def test_c_node_publishes_touch_and_the_touch_bar_app_reacts(self):
-        """C 節點（3.49 標頭建出來的 host）：tap 上報 kind＋座標，touch-bar app 收到（點功能鍵開功能選單，畫面變）。"""
-        async def go():
-            hub = Hub(TOKEN)
-            await hub.start()
-            n = FwNode("bar", hub.port, binary=str(build(HOST349)))
-            tool = Client("tool", "cli", [], TOKEN)
-            try:
-                await n.start()
-                await n.wait_in_pool(hub)
-                self.assertEqual(hub.directory.nodes[ids.node_id_for("bar")]["board"], TOUCH349)
-                await tool.connect("127.0.0.1", hub.port)
-                await tool.watch_directory()
-                app = AppHost(hub, ROOT / "apps" / "touch-bar")
-                try:
-                    await app.start()
-                    await demo.settle(hub, quiet=0.4)
-                    nid = ids.node_id_for("bar")
-                    before = await tool.rpc(nid, "screen", "snapshot", {})
-                    self.assertEqual((before["width"], before["height"]), (640, 172))
-                    await n.touch("tap", 44, 87)           # 功能鍵（x 6–82）：開功能選單
-                    await demo.settle(hub, quiet=0.4)
-                    evs = [e["value"] for e in hub.trace.events
-                           if e["ev"] == "publish" and e.get("data") == "event"]
-                    self.assertIn({"kind": "tap", "x": 44, "y": 87}, evs)
-                    after = await tool.rpc(nid, "screen", "snapshot", {})
-                    self.assertNotEqual(before["sha256"], after["sha256"])     # 整條變成功能選單，畫面變了
-                    self.assertEqual(hub.trace.find("app_error"), [])
-                finally:
-                    await app.stop()
-                self.assertEqual(hub.trace.find("app_error"), [])
             finally:
                 await tool.close()
                 await n.close()

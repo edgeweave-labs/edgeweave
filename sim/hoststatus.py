@@ -210,13 +210,22 @@ class HostStatusSource:
         for k, v in (("power_w", self._power()), ("temp_c", self._temp()), ("hub_up_s", await self._hub_up())):
             if v is not None:
                 out[k] = v
+        out.update(wall_clock())
         return out
 
 
-class FixedHostStatus:
-    """模擬場、小專案上線前的模擬檢查、vibe 用：固定的假數字，不碰主機（這些場合跑的是還沒驗證過的 app）。"""
+def wall_clock():
+    """主機的現在（epoch 秒）與本地時區（分鐘）：host.status.read 的 now、utc_offset_minutes。"""
+    t = time.time()
+    return {"now": int(t), "utc_offset_minutes": int(time.localtime(t).tm_gmtoff // 60)}
 
-    def __init__(self, values=None):
+
+class FixedHostStatus:
+    """模擬場、小專案上線前的模擬檢查、vibe 用：固定的假數字，不碰主機（這些場合跑的是還沒驗證過的 app）。
+    with_time＝True（沙箱）時 now、utc_offset_minutes 是真的現在：app 要算日期，數字是假的、日期不是。"""
+
+    def __init__(self, values=None, with_time=False):
+        self.with_time = with_time
         self.values = dict(values or {"cpu_pct": 12, "mem_used_gb": 24, "mem_total_gb": 121, "power_w": 18, "temp_c": 52,
                                       "hub_up_s": 3600})
 
@@ -224,7 +233,7 @@ class FixedHostStatus:
         pass
 
     async def read(self):
-        return dict(self.values)
+        return {**self.values, **(wall_clock() if self.with_time else {})}
 
     async def close(self):
         pass
@@ -235,4 +244,4 @@ def from_environment():
 
 
 def sandbox_source():
-    return FixedHostStatus()
+    return FixedHostStatus(with_time=True)

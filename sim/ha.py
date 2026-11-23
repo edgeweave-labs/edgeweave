@@ -1,7 +1,7 @@
 """ha.entity（唯讀：get／subscribe／forecast）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
 
 規矩（SPEC-E1002.md C 塊）：
-- 憑證（HA_URL、HA_TOKEN）只讀 ~/.config/edgeweave/edgeweave-ha.env（EDGEWEAVE_HA_ENV 可覆寫）。token 只放在 Authorization 標頭與 WebSocket 的 auth 訊息裡：
+- 憑證（HA_URL、HA_TOKEN）只讀 ~/.config/edgeweave/ha.env（EDGEWEAVE_HA_ENV 或 edgeweave.toml 的 ha_secrets 可覆寫）。token 只放在 Authorization 標頭與 WebSocket 的 auth 訊息裡：
   不進 log、不進例外與錯誤訊息、不進 repr、不回給呼叫端；HA 回的錯誤內容也不原樣傳出（只傳固定的白話與代碼）。
 - 設定（~/.config/edgeweave/ha.toml，EDGEWEAVE_HA_CONFIG 可覆寫；範例 config/ha.example.toml）整份驗證，不過就整份拒絕（ConfigError）：
     [call] allow  ＝ 允許 call 的 entity_id（精確比對）。不在名單裡一律拒絕，沒有設定就是一個都不能 call。
@@ -86,7 +86,10 @@ def default_config_path():
 
 def default_env_path():
     env = os.environ.get("EDGEWEAVE_HA_ENV")
-    return Path(env) if env else Path.home() / ".config" / "edgeweave" / "edgeweave-ha.env"
+    if env:
+        return Path(env)
+    import plugins
+    return plugins.secrets_file("ha_secrets", "ha.env")
 
 
 def load_config_file(path=None):

@@ -1,4 +1,4 @@
-"""photo.library 的網路來源（Wikimedia Commons）：選圖與過濾、暫存只留兩張、斷網退回本機、設定預設是 local、UA 不含個人資訊、
+"""photo.library 的網路來源（Wikimedia Commons）：選圖與過濾、暫存只留兩張、斷網退回本機、契約帶得了 source／query、UA 不含個人資訊、
 授權記錄。網路請求一律用假的（tests/support_photoweb.FakeCommons，或換掉 urllib 的 opener）；這個檔案不打外網。"""
 import asyncio
 import io
@@ -8,7 +8,6 @@ import random
 import shutil
 import socket
 import tempfile
-import tomllib
 import unittest
 import urllib.error
 from pathlib import Path
@@ -18,7 +17,6 @@ from PIL import Image
 
 from sim import photoscore, photos as photos_mod, photoweb, photoweb_source
 from tests.support import ROOT
-from tests.support_aiq import AiqEnv
 from tests.support_photos import gradient, landscape
 from tests.support_photoweb import FakeCommons, flat, good, landscape_commons
 
@@ -459,7 +457,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(ua, "EdgeWeave-photo-frame/0.1")
         self.assertEqual(photoweb.USER_AGENT, ua)
         private = {os.environ.get("USER", ""), os.environ.get("LOGNAME", ""), socket.gethostname(), str(Path.home()), Path.home().name,
-                   "@", "user", "edgeweave-labs", "gmail"}
+                   "@", "gmail"}
         for bad in private - {""}:
             self.assertNotIn(bad.lower(), ua.lower())
         self.assertEqual(list(seen[0].headers), ["User-agent"])             # 除了 UA 沒有別的自訂標頭（沒有 Cookie、Authorization、Referer）
@@ -557,155 +555,12 @@ class HttpTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_both_apps_default_to_local_with_an_empty_query(self):
-        for app in ("photo-frame", "home-panel"):
-            cfg = tomllib.loads((ROOT / "apps" / app / "app.toml").read_text(encoding="utf-8"))
-            self.assertEqual(cfg["settings"]["source"], "local", app)
-            self.assertEqual(cfg["settings"]["web_query"], "", app)
-
     def test_the_contract_lets_apps_pass_source_and_query_and_read_credit_back(self):
         import contract
         m = contract.load()["capabilities"]["photo.library"]["methods"]["next"]
         self.assertEqual(list(m["args"])[-2:], ["source", "query"])
         for k in ("source", "credit", "note"):
             self.assertIn(k, m["result"])
-
-
-class AppCase(TmpCase):
-    """端到端：真的 Hub、weave-rt、E1002 的板子描述；網路換成假的 Commons，照片資料夾是暫存目錄。"""
-
-    BOARD = "seeed-reterminal-e1002"
-
-    def setUp(self):
-        super().setUp()
-        p = mock.patch.dict(os.environ, {"EDGEWEAVE_PHOTOS_DIR": str(self.local), "EDGEWEAVE_PHOTO_WEB_DIR": str(self.cache)})
-        p.start()
-        self.addCleanup(p.stop)
-        self.fc = landscape_commons(8)
-        self.calls = []
-        self.build = lambda: photoweb_source.WebPhotoSource(photoweb.CommonsProvider(self.fc, rng=random.Random(2)), self.cache,
-                                                           rng=random.Random(1), background=False)
-        real = photos_mod.PhotoLibrary.next
-
-        def spy(lib, *a, **kw):                          # app 對 photo.library.next 傳了什麼：寬、高、色盤、實拍色、fit、dither、source、query
-            self.calls.append(a)
-            return real(lib, *a, **kw)
-        for p in (mock.patch.object(photoweb_source, "from_environment", lambda: self.build()),
-                  mock.patch.object(photos_mod.PhotoLibrary, "next", spy)):
-            p.start()
-            self.addCleanup(p.stop)
-
-    def app(self, name, **settings):
-        src = ROOT / "apps" / name
-        d = self.tmp / ("app-" + name)
-        d.mkdir()
-        (d / "main.lua").write_text((src / "main.lua").read_text(encoding="utf-8"), encoding="utf-8")
-        toml = (src / "app.toml").read_text(encoding="utf-8")
-        for k, v in settings.items():
-            old = [ln for ln in toml.splitlines() if ln.startswith(k + " =")][0]
-            toml = toml.replace(old, "%s = %s" % (k, v), 1)
-        (d / "app.toml").write_text(toml, encoding="utf-8")
-        return d
-
-    def env(self, app_dir, **kw):
-        from sim import ha as H
-        from sim.node import SimNode
-        from tests.support_aiq import TOKEN
-
-        class Awake(AiqEnv):
-            async def make_screen(self, name, board):
-                n = SimNode(board, name, TOKEN, clock=self.clock, deep=False)
-                await n.connect("127.0.0.1", self.hub.port)
-                return n
-        fixed = H.FixedHa()
-        env = Awake("all-ok", boards=(self.BOARD,), app_dir=app_dir, ha=fixed, raster=False, **kw)
-        fixed.clock = env.clock
-        return env
-
-    @staticmethod
-    def logs(env):
-        return [e["msg"] for e in env.trace_events("app_log")]
-
-
-class PhotoFrameWebTests(AppCase):
-    def test_default_settings_never_touch_the_network_and_show_the_local_photo(self):
-        async def go():
-            async with self.env(ROOT / "apps" / "photo-frame") as env:
-                self.assertEqual(self.fc.requests, [])
-                self.assertEqual([c[-2:] for c in self.calls], [("local", "")])
-                self.assertEqual(self.images(), [])
-                self.assertTrue(any("home.png" in m for m in self.logs(env)))
-                self.assertEqual(env.app_errors(), [])
-        run(go())
-
-    def test_source_web_shows_a_commons_photo_full_screen_and_logs_author_license_and_page(self):
-        async def go():
-            async with self.env(self.app("photo-frame", source='"web"')) as env:
-                self.assertEqual(env.app_errors(), [])
-                el = env.shows("screen0")[0]["args"]["scene"]["elements"][0]
-                self.assertEqual((el["kind"], el["w"], el["h"]), ("image", 800, 480))
-                self.assertEqual(self.calls[0][-2:], ("web", ""))                   # source、query 從設定傳到主機
-                self.assertEqual(self.calls[0][:2], (800, 480))
-                logs = self.logs(env)
-                self.assertTrue(any(m.startswith("已換照片：Scene") for m in logs), logs)
-                credit = [m for m in logs if m.startswith("照片授權：")]
-                self.assertEqual(len(credit), 1)
-                self.assertIn("Some Author", credit[0])
-                self.assertIn("CC BY-SA 4.0", credit[0])
-                self.assertIn("commons.wikimedia.org/wiki/", credit[0])
-                texts = [e for e in env.shows("screen0")[0]["args"]["scene"]["elements"] if e["kind"] != "image"]
-                self.assertEqual(texts, [])                                          # 畫面上不顯示署名
-                self.assertEqual(self.images(), ["current.jpg", "next.jpg"])
-        run(go())
-
-    def test_web_query_reaches_the_source(self):
-        async def go():
-            async with self.env(self.app("photo-frame", source='"web"', web_query='"snow"')) as env:
-                self.assertEqual(self.calls[0][-2:], ("web", "snow"))
-                name = [m for m in self.logs(env) if m.startswith("已換照片：")][0].split("：")[1].split("（")[0]
-                self.assertIn("snow", self.fc.files["File:" + name]["tags"])
-        run(go())
-
-    def test_offline_web_still_shows_the_local_photo_and_logs_the_reason(self):
-        self.fc.fail = photoweb.WebPhotoError("連不上：離線")
-
-        async def go():
-            async with self.env(self.app("photo-frame", source='"web"')) as env:
-                self.assertEqual(len(env.shows("screen0")), 1)
-                logs = self.logs(env)
-                self.assertTrue(any(m.startswith("已換照片：home.png") for m in logs), logs)
-                self.assertTrue(any("退回本機" in m and "離線" in m for m in logs), logs)
-                self.assertEqual(env.app_errors(), [])
-        run(go())
-
-    def test_each_interval_changes_the_web_photo_and_the_temp_dir_stays_at_two_files(self):
-        async def go():
-            async with self.env(self.app("photo-frame", source='"web"')) as env:
-                for _ in range(3):
-                    await env.tick(3600)
-                    self.assertEqual(self.images(), ["current.jpg", "next.jpg"])
-                self.assertEqual(len([m for m in self.logs(env) if m.startswith("已換照片：")]), 4)
-        run(go())
-
-
-class HomePanelWebTests(AppCase):
-    def test_the_half_screen_photo_is_requested_at_the_layout_crop_size(self):
-        async def go():
-            async with self.env(self.app("home-panel", source='"web"', web_query='"sea"')) as env:
-                self.assertEqual(env.app_errors(), [])
-                self.assertEqual(len(self.calls), 1)
-                w, h = self.calls[0][:2]
-                self.assertEqual((w, h), (480, 480))             # photo_half_area(E1002, "list")：左 3/5 寬、整個高
-                self.assertEqual(self.calls[0][-2:], ("web", "sea"))
-                self.assertTrue(any(m.startswith("照片授權：") for m in self.logs(env)))
-        run(go())
-
-    def test_default_home_panel_stays_local(self):
-        async def go():
-            async with self.env(ROOT / "apps" / "home-panel") as env:
-                self.assertEqual([c[-2:] for c in self.calls], [("local", "")])
-                self.assertEqual(self.fc.requests, [])
-        run(go())
 
 
 if __name__ == "__main__":

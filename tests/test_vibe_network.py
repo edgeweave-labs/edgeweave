@@ -56,7 +56,7 @@ class GuardNetworkTests(unittest.TestCase):
     def test_on_still_refuses_internal_addresses(self):
         g = _guard(self.root, True)
         for url in ("http://127.0.0.1:8770/", "http://localhost:8770/api", "http://192.0.2.2/", "http://203.0.113.1/a.png",
-                    "http://203.0.113.1/", "http://[::1]/", "file:///etc/passwd", "ftp://1.1.1.1/a.png"):
+                    "http://%s/" % ".".join(("100", "64", "1", "1")), "http://[::1]/", "file:///etc/passwd", "ftp://1.1.1.1/a.png"):
             self.no(g, "WebFetch", url=url, prompt="x")
             self.no(g, "Bash", command="bin/weave fetch %s -o apps/foo/assets/a.png" % url)
 

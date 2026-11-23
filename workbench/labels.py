@@ -4,11 +4,11 @@
 KIND_ZH = {
     "display.scene": "螢幕", "display.backlight": "背光", "input.button": "按鈕", "input.touch": "觸控", "sense.temperature": "溫度計",
     "sense.humidity": "濕度計", "sense.battery": "電量", "actuator.led": "LED", "audio.tone": "蜂鳴器",
-    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "usage.ai": "AI 用量", "photo.library": "照片資料夾", "host.actions": "主機動作", "ha.entity": "Home Assistant", "ha.control": "Home Assistant 控制", "sim.control": "模擬控制",
+    "raster.text": "中文點陣化", "ai.llm": "AI 語言模型", "net.http": "網路代理", "photo.library": "照片資料夾", "host.actions": "主機動作", "ha.entity": "Home Assistant", "ha.control": "Home Assistant 控制", "sim.control": "模擬控制",
 }
 
 KIND_ORDER = ["display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "sense.humidity",
-              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "usage.ai", "photo.library", "host.actions", "sim.control"]
+              "sense.battery", "actuator.led", "audio.tone", "raster.text", "ai.llm", "net.http", "photo.library", "host.actions", "sim.control"]
 
 SENSOR_ZH = {"sense.temperature": "溫度", "sense.humidity": "濕度", "sense.battery": "電量"}
 
@@ -45,7 +45,13 @@ STATE_ZH = {"running": "執行中", "waiting": "等能力上線", "stopped": "�
 
 
 def kind_zh(kind):
-    return KIND_ZH.get(kind, kind)
+    if kind in KIND_ZH:
+        return KIND_ZH[kind]
+    try:
+        import contract
+        return contract.load()["capabilities"].get(kind, {}).get("label") or kind      # 外掛的能力在 contract.toml 自己寫 label
+    except Exception:  # noqa: BLE001
+        return kind
 
 
 def rule_zh(code):
