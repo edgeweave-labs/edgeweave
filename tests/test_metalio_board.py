@@ -100,7 +100,7 @@ class BoardData(unittest.TestCase):
             [("screen", "display.scene"), ("touch", "input.touch"),
              ("home", "input.button"), ("prev", "input.button"), ("next", "input.button"),
              ("vol_up", "input.button"), ("vol_down", "input.button"), ("side", "input.button"),
-             ("battery", "sense.battery"), ("sleep", "node.sleep"), ("fw", "sys.firmware"), ("log", "sys.log")])
+             ("battery", "sense.battery"), ("sleep", "node.sleep"), ("fw", "sys.firmware"), ("log", "sys.log"), ("clock", "sys.clock")])
         s = caps["screen"]["spec"]
         self.assertEqual((s["width"], s["height"]), (480, 800))
         self.assertEqual(s["palette"], ["white", "black"])

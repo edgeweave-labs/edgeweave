@@ -4,11 +4,20 @@
 接線與順序（關機序列、喚醒腳、觸控中斷、VBUS 暫存器）用原始碼釘住，並對照原廠 [CZ]（SOURCE.md 逐條記錄偏差）。
 """
 import ctypes
+import json
 import re
+import subprocess
+import time
 import unittest
 from pathlib import Path
 
+import contract
+from contract import cbor
+from hub.client import Client
+from sim import clock as sim_clock
+from sim.node import SimNode
 from tests.support import ROOT, build
+from tests.support_async import TOKEN, asynctest
 
 IDF = ROOT / "firmware" / "idf" / "metalio"
 BOARD = IDF / "components" / "metalio_board"
@@ -245,6 +254,84 @@ class PowerPolicy(unittest.TestCase):
             for bad in (r"esp_", r"freertos", r"FreeRTOS", r"molt", r"driver/", r"\bgpio_", r"#include\s+<(?!stdint)"):
                 self.assertIsNone(re.search(bad, c), (name, bad))
             self.assertIsNone(re.search(r"(?m)^static\s+(?!const)[^(]*;", c), name)   # 沒有可變的檔案層級狀態：輸入全由呼叫端給
+
+
+CLOCK_FIELDS = ["epoch", "tz_offset_min", "y", "mo", "d", "h", "mi", "s", "wday", "source"]
+
+
+def clock_run(mode):
+    exe = build("build/fw/node-clock-test")
+    out = subprocess.run([str(exe), mode], capture_output=True, text=True, timeout=20, check=True).stdout
+    r = json.loads(out)
+    return r["rc"], cbor.loads(bytes.fromhex(r["result"]))
+
+
+class SysClockContract(unittest.TestCase):
+    def test_contract_declares_sys_clock_as_read_only_with_the_planned_fields(self):
+        c = contract.load()
+        cap = c["capabilities"]["sys.clock"]
+        self.assertEqual(cap["permission"], "read")
+        self.assertEqual(list(cap["methods"]["now"]["result"]), CLOCK_FIELDS)
+        self.assertEqual(cap["methods"]["now"]["args"], {})
+        self.assertEqual(c["version"], 0)                                      # contract_version 不動（只是新種類）
+
+    def test_both_boards_declare_it(self):
+        for board in ("metalio-e-ink4", "host-services"):
+            b = SimNode(board, board, TOKEN).board
+            self.assertIn("sys.clock", [d["kind"] for d in b["capability"]], board)
+
+    def test_the_firmware_generator_knows_the_method(self):
+        t = (ROOT / "firmware" / "tools" / "gen_board.py").read_text(encoding="utf-8")
+        self.assertRegex(t, r'"sys\.clock": \["now"\]')
+
+
+class DeviceClock(unittest.TestCase):
+    """node_core 的 sys.clock.now（經 node_local_call）：形狀符合契約，沒有時間或讀失敗不當機。"""
+
+    def test_reply_has_exactly_the_contract_fields(self):
+        rc, res = clock_run("fixed")
+        self.assertEqual(rc, 0)
+        self.assertEqual(list(res), CLOCK_FIELDS)
+        contract.checker().fields(contract.load()["capabilities"]["sys.clock"]["methods"]["now"]["result"], res, "result")
+        self.assertEqual((res["y"], res["mo"], res["d"], res["h"], res["mi"], res["s"], res["wday"]), (2026, 11, 24, 3, 4, 5, 2))
+        self.assertEqual((res["tz_offset_min"], res["source"]), (480, "rtc"))
+        self.assertEqual(res["epoch"], sim_clock.fields(res["epoch"], 480)["epoch"])
+        self.assertEqual(sim_clock.fields(res["epoch"], 480), dict(res, source="host"))    # Hub 與裝置換算出同一組欄位
+
+    def test_no_trusted_time_is_source_none_with_zeros(self):
+        rc, res = clock_run("none")
+        self.assertEqual(res["source"], "none")
+        self.assertEqual([res[k] for k in CLOCK_FIELDS[:9]], [0] * 9)
+
+    def test_failure_and_missing_hook_are_error_replies_not_crashes(self):
+        for mode, word in (("fail", "clock_failed"), ("nohook", "no_clock")):
+            rc, res = clock_run(mode)
+            self.assertFalse(res["ok"], mode)
+            self.assertTrue(res["error"].startswith(word), mode)
+
+
+class HubClock(unittest.TestCase):
+    def test_fields_for_taipei_time(self):
+        f = sim_clock.fields(1795460645, 480)
+        self.assertEqual((f["y"], f["mo"], f["d"], f["h"], f["mi"], f["s"], f["wday"]), (2026, 11, 24, 3, 4, 5, 2))
+        sunday = sim_clock.fields(1795460645 - 2 * 86400, 480)       # 11-22 是星期日
+        self.assertEqual(sunday["wday"], 0)
+
+    @asynctest
+    async def test_the_hub_side_provider_answers_with_the_same_fields(self, env):
+        n = SimNode("host-services", "host", TOKEN, wall=lambda: 1795460645.7)
+        await n.connect("127.0.0.1", env.hub.port)
+        env.clients.append(n.client)
+        t = Client("tool", "tool", [], TOKEN)
+        await t.connect("127.0.0.1", env.hub.port)
+        env.clients.append(t)
+        await t.watch_directory()
+        cap = next(c for c in env.hub.directory.nodes[n.client.node_id]["caps"] if c["kind"] == "sys.clock")
+        self.assertEqual(cap["methods"], ["now"])
+        r = await t.rpc(n.client.node_id, cap["id"], "now", {})
+        self.assertEqual(list(r), CLOCK_FIELDS)
+        self.assertEqual((r["epoch"], r["source"]), (1795460645, "host"))
+        self.assertEqual(r["tz_offset_min"], time.localtime(1795460645).tm_gmtoff // 60)
 
 
 if __name__ == "__main__":
