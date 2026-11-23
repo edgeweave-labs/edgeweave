@@ -88,10 +88,11 @@ kind = "display.scene"
   max_mask_bytes = 48000    # 滿版 800×480 的 1 bpp 遮罩
   max_image_bytes = 192000  # 滿版 800×480 的 4 bpp 圖；節點一則請求收得下（NODE_RPC_MAX ＝ 256 KiB，見 node_limits.h；接收緩衝放 PSRAM）
   refresh = "slow"          # 沒有快速波形，一次刷新約 15–20 秒（局部刷新也不會比較快）[ZEP display_ed2208_gca.c REFRESH_TIMEOUT 40 秒]
-  partial_max = 0           # 局部刷新關閉（程式碼保留）：2026-11-23 owner 真機目視，局部刷新（指令 0x83 只驅動一個視窗）造成畫面漸層偏藍。0＝節點一律整頁、內容沒變仍然不刷
-                            # （node_refresh_decide 第 3、4 條）；Hub 夜間洗白也只對 partial_max>0 的螢幕做，所以這塊不再需要。
-                            # 要再試局部刷新：改回 3–5（owner 2026-11-23 當時指定的範圍，先用 4），並先在真機確認偏藍問題已解。局部指令 0x83 的出處是 GxEPD2（Seeed_GFX 對 ED2208 沒有視窗指令、
-                            # Zephyr 明寫不支援），見 firmware/idf/e1002/components/e1002_board/SOURCE.md。
+  partial_max = 1           # 局部和整頁交替（owner 2026-11-23）：局部刷新（指令 0x83 只驅動一個視窗）會讓畫面漸層偏藍，所以連續最多一次局部，下一次變動一定整頁（node_refresh_decide 第 7 條）。
+                            # 節點每 30 分鐘醒來一次：這次局部、下次整頁，偏藍最多停留一輪。要完全關掉局部刷新：改回 0（一律整頁）。
+                            # 局部指令 0x83 的出處是 GxEPD2（Seeed_GFX 對 ED2208 沒有視窗指令、Zephyr 明寫不支援），見 firmware/idf/e1002/components/e1002_board/SOURCE.md。
+  partial_clean = true      # 局部之後的下一次醒來，內容沒變也整頁刷一次洗掉殘色（why＝clean，連續局部次數歸零），再下一次沒變才跳過；不然沒變時偏藍會一直留著直到下次內容變動或夜間洗白。
+                            # 通用選項（契約 display.scene.spec.partial_clean），不是 E1002 專屬；沒宣告的板子沒變仍然跳過。Hub 夜間洗白對 partial_max>0 的螢幕做，所以這塊回到名單裡，這樣是對的。
   sleepy = true             # 電池供電、深睡，醒來才顯示（SPEC-E1002 A1）
   [capability.spec.panel_rgb]   # 面板實拍色 [ZEP dts color-palette]：黑 0,0,0／白 245,245,240／黃 230,200,40／紅 196,50,58／藍 40,85,180／綠 60,140,75；轉圖時當抖動目標
   white  = "#f5f5f0"

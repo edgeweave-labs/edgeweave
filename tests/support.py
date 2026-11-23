@@ -16,13 +16,15 @@ def build(target):
 _PARTIAL_BOARD = {}
 
 
-def e1002_partial_board(partial_max=4):
-    """E1002 的板子描述，但 partial_max 改成 partial_max（回傳暫存的 toml 路徑，給 SimNode 用；結束時自己清掉）。
+def e1002_partial_board(partial_max=4, partial_clean=False):
+    """E1002 的板子描述，但 partial_max、partial_clean 改成指定的值（回傳暫存的 toml 路徑，給 SimNode 用；結束時自己清掉）。
 
-    boards/seeed-reterminal-e1002.toml 的 partial_max 是 0（2026-11-23 owner 真機目視：局部刷新漸層偏藍，先關掉、程式碼保留），
-    但局部刷新的機制（node_refresh、模擬節點、Hub 夜間洗白）仍要有測試守住：這些測試用這份改過的副本。C 節點對應的是 --partial-max。
+    boards/seeed-reterminal-e1002.toml 現在是 partial_max＝1、partial_clean＝true（局部和整頁交替，2026-11-23 owner），
+    但局部刷新的機制（node_refresh、模擬節點、Hub 夜間洗白）要用比較長的連續局部（例如 4）、而且不洗白（partial_clean＝false）才測得到各條規則：
+    這些測試用這份改過的副本。C 節點對應的是 --partial-max 與 --partial-clean。
     """
-    if partial_max not in _PARTIAL_BOARD:
+    key = (partial_max, bool(partial_clean))
+    if key not in _PARTIAL_BOARD:
         import atexit
         import re
         import shutil
@@ -31,9 +33,12 @@ def e1002_partial_board(partial_max=4):
         text, n = re.subn(r"(?m)^(\s*partial_max\s*=\s*)\d+", lambda m: m.group(1) + str(partial_max), src)
         if n != 1:
             raise RuntimeError("seeed-reterminal-e1002.toml 裡找不到唯一的 partial_max")
+        text, n = re.subn(r"(?m)^(\s*partial_clean\s*=\s*)(?:true|false)", lambda m: m.group(1) + ("true" if partial_clean else "false"), text)
+        if n != 1:
+            raise RuntimeError("seeed-reterminal-e1002.toml 裡找不到唯一的 partial_clean")
         d = tempfile.mkdtemp(prefix="edgeweave-board-", dir="/var/tmp")
         atexit.register(shutil.rmtree, d, True)
-        p = Path(d) / ("seeed-reterminal-e1002-partial%d.toml" % partial_max)
+        p = Path(d) / ("seeed-reterminal-e1002-partial%d-clean%d.toml" % (partial_max, int(bool(partial_clean))))
         p.write_text(text, encoding="utf-8")
-        _PARTIAL_BOARD[partial_max] = p
-    return _PARTIAL_BOARD[partial_max]
+        _PARTIAL_BOARD[key] = p
+    return _PARTIAL_BOARD[key]

@@ -28,7 +28,7 @@ HOST_E1002 = "build/fw/edgeweave-node-host-e1002"
 HOST_EPD = "build/fw/edgeweave-node-host"
 HOST_LCD = "build/fw/edgeweave-node-host-349"
 W, H = 800, 480
-CAP = 4                                      # 局部刷新機制的測試用的 partial_max：板子 toml 現在是 0（局部刷新關閉），這裡用副本／--partial-max 打開
+CAP = 4                                      # 局部刷新機制的測試用的 partial_max：板子 toml 現在是 1（局部和整頁交替）並開了 partial_clean，這裡用副本／--partial-max／--partial-clean 換成 4、不洗白
 
 
 def run(coro):
@@ -53,8 +53,8 @@ NONE = (0, 0, 0, 0)
 class Decide(unittest.TestCase):
     """node_refresh_decide 的每一條規則（依序，第一條成立就停）。"""
 
-    def d(self, req="auto", base=True, changed=(100, 100, 20, 20), pmax=4, n=0):
-        return R.decide(req, base, changed, W, H, pmax, n)
+    def d(self, req="auto", base=True, changed=(100, 100, 20, 20), pmax=4, n=0, clean=False):
+        return R.decide(req, base, changed, W, H, pmax, n, clean)
 
     def test_full_always_wins_even_when_nothing_changed(self):
         p = self.d("full", changed=NONE, n=3)
@@ -69,6 +69,25 @@ class Decide(unittest.TestCase):
         p = self.d(changed=NONE, n=3)
         self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"]), ("skip", NONE, 3, "unchanged"))
         self.assertEqual(self.d("partial", changed=NONE, n=2)["mode"], "skip")
+
+    def test_partial_clean_washes_once_after_a_partial_refresh_even_when_nothing_changed(self):
+        """上一次是局部（n > 0）、這次沒變：整頁一次、why＝clean、歸零；洗完（n＝0）再沒變就跳過。"""
+        p = self.d(changed=NONE, n=1, pmax=1, clean=True)
+        self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"]), ("full", FULL, 0, "clean"))
+        self.assertEqual(self.d(changed=NONE, n=3, clean=True)["why"], "clean")
+        p = self.d(changed=NONE, n=0, pmax=1, clean=True)
+        self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"]), ("skip", NONE, 0, "unchanged"))
+
+    def test_a_board_without_partial_clean_still_skips_unchanged_pictures_after_a_partial_one(self):
+        p = self.d(changed=NONE, n=1, pmax=1, clean=False)
+        self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"]), ("skip", NONE, 1, "unchanged"))
+
+    def test_partial_clean_does_not_change_the_other_rules(self):
+        self.assertEqual(self.d("full", changed=NONE, n=1, clean=True)["why"], "forced_full")           # 第 1 條在前
+        self.assertEqual(self.d(base=False, changed=NONE, n=1, clean=True)["why"], "no_baseline")       # 第 2 條在前：沒舊畫面不能說「沒變」
+        self.assertEqual(self.d(changed=(10, 20, 30, 40), n=0, pmax=1, clean=True)["why"], "partial")   # 有變動照舊：第一次局部
+        self.assertEqual(self.d(changed=(10, 20, 30, 40), n=1, pmax=1, clean=True)["why"], "cap")       # partial_max＝1：第二次變動一定整頁
+        self.assertEqual(self.d(changed=(0, 0, W, H // 2 + 1), n=0, pmax=1, clean=True)["why"], "over_half")
 
     def test_a_board_without_partial_support_always_refreshes_the_whole_page(self):
         for pmax in (0, None):
@@ -159,18 +178,25 @@ class Rig:
     async def stop_hub(self):
         await self.hub.stop()
 
+    async def wait_awake(self):
+        for _ in range(800):
+            if self.hub.directory.nodes.get(self.nid) is not None and self.hub.directory.nodes[self.nid]["boot_id"] != self.before:
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("節點沒有醒來")
+
     async def show(self, scene, refresh=None):
         args = {"scene": scene, "next_wake_seconds": 600}
         if refresh is not None:
             args["refresh"] = refresh
-        for _ in range(800):
-            if self.hub.directory.nodes.get(self.nid) is not None and self.hub.directory.nodes[self.nid]["boot_id"] != self.before:
-                break
-            await asyncio.sleep(0.02)
-        else:
-            raise AssertionError("節點沒有醒來")
+        await self.wait_awake()
         r = await self.tool.rpc(self.nid, "screen", "show", args)
         assert r["ok"], r
+
+    async def hint(self):
+        """這一輪 app 只回 hint（告訴節點下次什麼時候來），沒有 show：節點算「有人理」，但沒有新場景。"""
+        await self.wait_awake()
+        assert (await self.tool.rpc(self.nid, "sleep", "hint", {"next_wake_seconds": 600}))["ok"]
 
     def boot(self):
         return self.hub.directory.nodes.get(ids.node_id_for("e1002"), {}).get("boot_id")
@@ -181,33 +207,36 @@ class SimRig(Rig):
         self.node = SimNode(self.board(), "e1002", TOKEN, deep=True)
         self.first = True
 
-    def __init__(self, partial_max=CAP, **kw):
+    def __init__(self, partial_max=CAP, partial_clean=False, **kw):
         super().__init__(**kw)
-        self.partial_max = partial_max
+        self.partial_max, self.partial_clean = partial_max, partial_clean
 
     def board(self):
-        return e1002_partial_board(self.partial_max) if self.partial_max else E1002      # None／0＝板子 toml 原樣（現在是 0）
+        return e1002_partial_board(self.partial_max, self.partial_clean) if self.partial_max else E1002      # None／0＝板子 toml 原樣（現在是 partial_max＝1、partial_clean＝true）
 
     async def close(self):
         await self.node.close()
 
-    async def cycle(self, scene=None, refresh=None):
-        """醒來一輪：scene 給了就在這一輪 show；回傳這一輪面板怎麼處理。"""
+    async def cycle(self, scene=None, refresh=None, hint=False):
+        """醒來一輪：scene 給了就在這一輪 show（hint＝只回 hint、不 show）；回傳這一輪面板怎麼處理。"""
         self.before = self.boot()
-        fut = asyncio.ensure_future(self.node.cycle("127.0.0.1", self.port, "first_boot" if self.first else "timer", wait=10 if scene else 0.3))
+        fut = asyncio.ensure_future(self.node.cycle("127.0.0.1", self.port, "first_boot" if self.first else "timer",
+                                                    wait=10 if scene or hint else 0.3))
         self.first = False
         if scene is not None:
             await self.show(scene, refresh)
+        elif hint:
+            await self.hint()
         r = await fut
         return r
 
 
 class CRig(Rig):
-    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), partial_max=CAP, **kw):
+    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), partial_max=CAP, partial_clean=False, **kw):
         super().__init__(**kw)
         self.binary, self.state_dir, self.extra = binary, state_dir, list(extra)
-        if partial_max is not None:                      # None＝照板子 toml 宣告的（現在是 0）
-            self.extra += ["--partial-max", str(partial_max)]
+        if partial_max is not None:                      # None＝照板子 toml 宣告的（現在是 partial_max＝1、partial_clean＝true）
+            self.extra += ["--partial-max", str(partial_max), "--partial-clean", "1" if partial_clean else "0"]
 
     async def open(self):
         self.node = FwNode("e1002", self.port, binary=str(build(self.binary)), deep=True, wait_ms=3000, linger_ms=100, state_dir=self.state_dir,
@@ -221,16 +250,20 @@ class CRig(Rig):
     async def close(self):
         await self.node.close()
 
-    async def cycle(self, scene=None, refresh=None):
+    async def cycle(self, scene=None, refresh=None, hint=False):
         if self.first:
             self.first = False
             if scene is not None:
                 await self.show(scene, refresh)
+            elif hint:
+                await self.hint()
             return await self.node.read_cycle()
         self.before = self.boot()
         fut = asyncio.ensure_future(self.node.cycle("timer"))
         if scene is not None:
             await self.show(scene, refresh)
+        elif hint:
+            await self.hint()
         return await fut
 
     async def log_lines(self):
@@ -252,7 +285,7 @@ def brief(r):
     return (r["present"], tuple(r["rect"]), r["partial_n"])
 
 
-# 一串 show：(scene, refresh) → 期望 (模式, 外框, 這次之後的連續局部次數)。局部刷新機制用 partial_max＝4 測（板子 toml 現在是 0）。
+# 一串 show：(scene, refresh) → 期望 (模式, 外框, 這次之後的連續局部次數)。局部刷新機制用 partial_max＝4、不洗白測（板子 toml 現在是 1 加洗白，下面另有一組）。
 STEPS = [
     ((scene_k(1), None), ("full", FULL, 0)),                       # 第一張：沒有舊畫面可比
     ((scene_k(1), None), ("skip", NONE, 0)),                       # 一模一樣：不刷新
@@ -399,30 +432,120 @@ class Sequence(unittest.TestCase):
         self.assertEqual([g[0] for g in run(go())], ["full", "full", "full"])
 
 
-# E1002 現在照板子 toml 的宣告（partial_max＝0，局部刷新關閉：2026-11-23 owner 真機目視漸層偏藍）：一律整頁，內容沒變仍然不刷。
-OFF_STEPS = [
+# E1002 現在照板子 toml 的宣告（2026-11-23 owner：局部和整頁交替；partial_max＝1、partial_clean＝true）。
+# 每次醒來一輪：(場景, refresh, 期望 (模式, 外框, 這次之後的連續局部次數))。
+ALT_STEPS = [
     (scene_k(1), None, ("full", FULL, 0)),                         # 第一張：沒有舊畫面可比
-    (scene_k(1), None, ("skip", NONE, 0)),                         # 一模一樣：不刷
-    (scene_k(2), None, ("full", FULL, 0)),                         # 只多一個小方塊：開局部的話這會是局部，現在整頁
-    (scene_k(3), None, ("full", FULL, 0)),
-    (scene_k(3), None, ("skip", NONE, 0)),
-    (scene_k(4), "partial", ("full", FULL, 0)),                    # 連 app 強制局部也不行：這塊板子不支援
-    (scene_k(4), "full", ("full", FULL, 0)),                       # full：沒變也整頁（照舊）
+    (scene_k(1), None, ("skip", NONE, 0)),                         # 一模一樣、前一次不是局部：跳過
+    (scene_k(2), None, ("partial", rect_k(1), 1)),                 # 第一次變動：局部
+    (scene_k(2), None, ("full", FULL, 0)),                         # 局部之後的下一次醒來，內容沒變：整頁洗白（why＝clean）、歸零
+    (scene_k(2), None, ("skip", NONE, 0)),                         # 再下一次沒變：跳過
+    (scene_k(3), None, ("partial", rect_k(2), 1)),                 # 又變動：局部
+    (scene_k(4), None, ("full", FULL, 0)),                         # partial_max＝1：第二次變動（局部之後又變）一定整頁
+    (scene_k(5), None, ("partial", rect_k(4), 1)),
+    (scene_k(5), "full", ("full", FULL, 0)),                       # full：照舊（夜間洗白）
+    (scene_k(6), "partial", ("partial", rect_k(5), 1)),            # 強制局部：照舊不看上限
+    (scene_k(6), "partial", ("full", FULL, 0)),                    # 強制局部但沒變：上一次是局部，所以先洗白
+]
+
+# 同一塊板子關掉 partial_clean（partial_max＝1）：局部之後沒變仍然跳過，髒的局部次數留著，下一次變動才整頁。
+NOCLEAN_STEPS = [
+    (scene_k(1), None, ("full", FULL, 0)),
+    (scene_k(2), None, ("partial", rect_k(1), 1)),
+    (scene_k(2), None, ("skip", NONE, 1)),                         # 沒開 partial_clean：沒變就跳過，行為和以前完全一樣
+    (scene_k(2), None, ("skip", NONE, 1)),
+    (scene_k(3), None, ("full", FULL, 0)),                         # 第二次變動：到上限，整頁
 ]
 
 
-class PartialOff(unittest.TestCase):
-    def test_the_board_as_declared_never_refreshes_a_partial_window_and_still_skips_unchanged_pictures(self):
+class AlternatePartialAndFull(unittest.TestCase):
+    def test_the_board_as_declared_alternates_partial_and_full_and_washes_once_after_a_partial_one(self):
         async def go():
             async with CRig(partial_max=None) as c:
-                got_c = [brief(await c.cycle(s, r)) for s, r, _ in OFF_STEPS]
-            async with SimRig(partial_max=None) as a:                     # 板子 toml 原樣（partial_max＝0）
-                got_s = [brief(await a.cycle(s, r)) for s, r, _ in OFF_STEPS]
+                got_c = [brief(await c.cycle(s, r)) for s, r, _ in ALT_STEPS]
+            async with SimRig(partial_max=None) as a:                     # 板子 toml 原樣（partial_max＝1、partial_clean＝true）
+                got_s = [brief(await a.cycle(s, r)) for s, r, _ in ALT_STEPS]
             return got_c, got_s
         got_c, got_s = run(go())
-        want = [w for _, _, w in OFF_STEPS]
+        want = [w for _, _, w in ALT_STEPS]
         self.assertEqual(got_c, want)
         self.assertEqual(got_s, want)
+
+    def test_the_second_change_in_a_row_is_always_a_full_refresh_with_partial_max_1(self):
+        async def go():
+            async with CRig(partial_max=1, partial_clean=False) as c:
+                got_c = [brief(await c.cycle(scene_k(k))) for k in (1, 2, 3, 4)]
+            async with SimRig(partial_max=1, partial_clean=False) as a:
+                got_s = [brief(await a.cycle(scene_k(k))) for k in (1, 2, 3, 4)]
+            return got_c, got_s
+        got_c, got_s = run(go())
+        want = [("full", FULL, 0), ("partial", rect_k(1), 1), ("full", FULL, 0), ("partial", rect_k(3), 1)]
+        self.assertEqual(got_c, want)
+        self.assertEqual(got_s, want)
+
+    def test_without_partial_clean_an_unchanged_picture_after_a_partial_one_is_still_skipped(self):
+        async def go():
+            async with CRig(partial_max=1, partial_clean=False) as c:
+                got_c = [brief(await c.cycle(s, r)) for s, r, _ in NOCLEAN_STEPS]
+            async with SimRig(partial_max=1, partial_clean=False) as a:
+                got_s = [brief(await a.cycle(s, r)) for s, r, _ in NOCLEAN_STEPS]
+            return got_c, got_s
+        got_c, got_s = run(go())
+        want = [w for _, _, w in NOCLEAN_STEPS]
+        self.assertEqual(got_c, want)
+        self.assertEqual(got_s, want)
+
+    def test_the_wash_is_logged_as_clean(self):
+        async def go():
+            async with CRig(partial_max=None) as rig:
+                await rig.cycle(scene_k(1))
+                await rig.cycle(scene_k(2))
+                self.assertEqual(brief(await rig.cycle(scene_k(2))), ("full", FULL, 0))
+                return await rig.log_lines()
+        tail = run(go())
+        self.assertTrue(any(t.startswith("epd plan mode=full why=clean rect=0,0,800,480 n=0") for t in tail), tail)
+
+    def test_the_wash_also_happens_when_the_app_only_answers_with_a_hint_and_shows_nothing(self):
+        """這一輪 app 沒有 show（只回 hint）也算「醒來」：上一次是局部，就整頁洗一次；洗完之後再只回 hint 就不動面板。"""
+        async def go():
+            async with CRig(partial_max=None) as c:
+                await c.cycle(scene_k(1))
+                await c.cycle(scene_k(2))                                       # 局部 n=1
+                got_c = [brief(await c.cycle(hint=True)), brief(await c.cycle(hint=True))]
+            async with SimRig(partial_max=None) as a:
+                await a.cycle(scene_k(1))
+                await a.cycle(scene_k(2))
+                got_s = [brief(await a.cycle(hint=True)), brief(await a.cycle(hint=True))]
+            return got_c, got_s
+        got_c, got_s = run(go())
+        self.assertEqual(got_c, [("full", FULL, 0), ("none", NONE, 0)])
+        self.assertEqual(got_s, [("full", FULL, 0), ("none", NONE, 0)])
+
+    def test_a_cycle_nobody_answers_never_washes(self):
+        async def go():
+            async with CRig(partial_max=None) as c:
+                await c.cycle(scene_k(1))
+                await c.cycle(scene_k(2))
+                r = await c.cycle()                                              # 沒人理：不動面板，局部次數留著
+                return brief(r), r["presented"]
+        self.assertEqual(run(go()), (("none", NONE, 0), 0))
+
+    def test_the_partial_count_and_the_wash_survive_a_power_loss(self):
+        import shutil
+        import tempfile
+        d = tempfile.mkdtemp(prefix="edgeweave-epd-", dir="/var/tmp")
+
+        async def go():
+            async with CRig(state_dir=d, partial_max=None) as rig:
+                await rig.cycle(scene_k(1))
+                self.assertEqual(brief(await rig.cycle(scene_k(2))), ("partial", rect_k(1), 1))
+            async with CRig(state_dir=d, partial_max=None) as rig:             # 斷電重開：計數在 NVS
+                self.assertEqual(brief(await rig.cycle(scene_k(2))), ("full", FULL, 0))
+                self.assertEqual(brief(await rig.cycle(scene_k(2)))[0], "skip")
+        try:
+            run(go())
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     def test_a_skipped_picture_is_neither_redrawn_nor_saved_again(self):
         async def go():

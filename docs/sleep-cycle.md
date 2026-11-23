@@ -129,7 +129,7 @@ OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 
 一輪結束（有人答覆了 `show`）時，核心不是直接刷新面板，而是先決定「要不要動、怎麼動」（`firmware/node_core/node_refresh.c`，模擬節點 `sim/node.py` 經 `build/libnode_refresh.so` 用同一份）：
 
 1. 拿新畫面和**存檔裡的舊畫面**（`fbstore`，醒來時還原的那一份）逐像素比，算出差異的外框。
-2. 規則（第一條成立就停；E1002 的 `partial_max` 自 2026-11-23 起是 0＝局部刷新關閉，見下）：`refresh=full`→整頁（歸零，畫面沒變也刷）；沒有可信的舊畫面（沒存過、讀不回來、上次刷新失敗）→整頁；**完全沒變→跳過：不刷新、也不重寫存檔**（log 印 `epd skip unchanged`）；
+2. 規則（第一條成立就停；E1002 自 2026-11-23 起 `partial_max＝1`、`partial_clean＝true`＝局部和整頁交替，見下）：`refresh=full`→整頁（歸零，畫面沒變也刷）；沒有可信的舊畫面（沒存過、讀不回來、上次刷新失敗）→整頁；**完全沒變→跳過：不刷新、也不重寫存檔**（log 印 `epd skip unchanged`；例外：板子宣告 `partial_clean` 且上一次刷新是局部，見第 8 點）；
    板子沒宣告 `partial_max`→整頁；`refresh=partial`→局部（不看上限與面積，實驗用）；改變外框的面積超過整頁一半→整頁（歸零）；連續局部次數已到 `partial_max`→整頁（歸零）；其他→局部（次數加一）。
 3. 連續局部次數放在 NVS 的 `state`（第 11 個 byte），不放 RTC：深睡、重開機、斷電（面板內容還在）都接著數，不會因為斷電歸零而多做幾次局部。
    第 12 個 byte 是「面板上是什麼不確定」（上次刷新失敗、或畫了離線標記但存檔沒跟上）：下一次一定整頁，並且不拿存檔當舊畫面。
@@ -145,6 +145,14 @@ OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 
    - 刷新期間的按鍵：板子層在等 BUSY 的時候繼續取樣（`ed2208_set_idle_hook` → `board::keys_sample`），事件排進佇列，刷完核心照順序補送，Hub 照順序翻頁、最後一頁留在面板上。
    - Hub 端：節點在刷新時不回請求，所以 Hub 對「宣告了 `refresh="slow"` 又 `sleepy`」的節點，每個請求的逾時都不低於 `SLOW_PANEL_RPC_TIMEOUT`（45 秒，`hub/hub.py`）；`hub-deploy` 自己的等待時間再多 2 秒。BorrowLink 本身沒有 keepalive 或閒置逾時（只有連線建立時的握手逾時），不會因為阻塞 20 秒斷線。
    - 刷新期間 Wi-Fi 是開著的（收尾時刷的話，核心先關線、`p_net_close` 會關 Wi-Fi）：電池模式下刷新電流加上 Wi-Fi 的尖峰會不會造成電壓下陷，**沒在真機驗**。
+
+8. **局部和整頁交替（2026-11-23 owner，E1002）**：局部刷新（指令 `0x83` 只驅動一個視窗）會讓畫面漸層偏藍。E1002 的 `partial_max＝1`：連續最多一次局部，下一次變動一定整頁（`why=cap`）。
+   通用的板子選項 `partial_clean`（契約 `display.scene.spec.partial_clean`，`boards/*.toml` → `firmware/tools/gen_board.py` → `node_board.partial_clean` → `node_refresh_decide`；模擬節點讀同一個 spec 欄位）：
+   上一次刷新是局部（`partial_n > 0`），這次醒來就算內容沒變（或這一輪 app 只回 hint、沒有 show）也整頁刷一次（`why=clean`，log 印 `epd plan mode=full why=clean …`），連續局部次數歸零；洗完再沒變就照常跳過。
+   節點每 30 分鐘醒來一次時：這次局部、下次整頁（內容變動或洗白），偏藍最多停留一輪。沒宣告 `partial_clean` 的板子行為完全不變。
+   - 洗白只在「下一次醒來」做：同一輪裡已經刷過面板（hold 中提早上屏的局部）時不會馬上又整頁；沒人答覆的一輪（連不上、逾時）不動面板，局部次數留著。
+   - 離線標記本身是局部，不在那一刻洗白（洗白留給下一次有答覆的醒來）。
+   - 夜間洗白（第 6 點）：E1002 現在 `partial_max>0`，回到 Hub 的洗白名單裡。
 
 每一輪的結果在 `node_result`（`present_mode`＝none／skip／full／partial、`present_rect`、`partial_n`），Linux 版 C 節點的 `cycle` 那一行和模擬節點的 `cycle()` 回傳同樣的欄位（`present`、`rect`、`partial_n`），測試用它們逐輪對照（`tests/test_epd_refresh.py`）。
 

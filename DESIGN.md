@@ -93,7 +93,7 @@ owner 2026-11-16 把核心再收斂成一句：**硬體、相容層、vibe app�
 
 | 能力 | 內容 |
 | --- | --- |
-| `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩、索引像素的圖片（`image`，1／2／4 bpp，螢幕要宣告 `max_image_bytes` 才收）。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁），選用的面板實拍色 `panel_rgb`（轉圖抖動的目標）；電子紙的選用欄位 `partial_max`（連續局部刷新幾次後整頁一次；省略或 0＝不支援局部）。`show` 的選用參數 `refresh`＝`auto`／`full`／`partial`：節點核心在一輪結束時拿新畫面比存檔的舊畫面，**沒變就不刷新、不重存**，改變的外框小就只刷那一塊；Hub 每天夜間（預設 03:00–05:00）對支援局部的螢幕送一次 `full` 洗掉局部刷新累積的偏色（見 `docs/sleep-cycle.md`） |
+| `display.scene` | 宣告式場景：文字、矩形、折線、1 bpp 遮罩、索引像素的圖片（`image`，1／2／4 bpp，螢幕要宣告 `max_image_bytes` 才收）。規格含寬高、調色盤（列舉，不是 RGB）、字級、元素上限、刷新特性（快／慢／只能整頁），選用的面板實拍色 `panel_rgb`（轉圖抖動的目標）；電子紙的選用欄位 `partial_max`（連續局部刷新幾次後整頁一次；省略或 0＝不支援局部）、`partial_clean`（true＝上一次是局部時，下一次醒來內容沒變也整頁一次洗掉殘色）。`show` 的選用參數 `refresh`＝`auto`／`full`／`partial`：節點核心在一輪結束時拿新畫面比存檔的舊畫面，**沒變就不刷新、不重存**，改變的外框小就只刷那一塊；Hub 每天夜間（預設 03:00–05:00）對支援局部的螢幕送一次 `full` 洗掉局部刷新累積的偏色（見 `docs/sleep-cycle.md`） |
 | `input.button`、`input.touch` | 事件：按下、放開、長按、點擊座標；`input.touch` 另有觸控校準 `calibration_get`／`calibration_set`／`calibration_reset`（軸的轉換 swap、flip_x、flip_y，節點自己存；touch-bar 的 SET → TOUCH 校準畫面用） |
 | `sense.temperature`、`sense.humidity`、`sense.battery` | 數據點 |
 | `actuator.led`、`audio.tone` | 簡單輸出 |

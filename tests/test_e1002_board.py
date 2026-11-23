@@ -669,16 +669,28 @@ class BoardDeclaration(unittest.TestCase):
         self.assertEqual(caps["sleep"]["spec"], {"deep": True})
         self.assertEqual(caps["led"]["spec"]["colors"], ["green"])
 
-    def test_partial_refresh_is_switched_off_in_the_board_description(self):
-        """2026-11-23 owner 真機目視：局部刷新漸層偏藍，所以 partial_max＝0（程式碼保留）；要打開得是有人在真機確認過偏藍解決了才改回來。"""
+    def test_partial_and_full_refresh_alternate_in_the_board_description(self):
+        """2026-11-23 owner：局部和整頁交替（局部會漸層偏藍，所以連續最多一次局部）；局部之後沒變也整頁洗一次（partial_clean，通用選項）。"""
         s = next(c["spec"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
-        self.assertEqual(s["partial_max"], 0)
+        self.assertEqual(s["partial_max"], 1)
+        self.assertIs(s["partial_clean"], True)
         text = TOML.read_text(encoding="utf-8")
-        self.assertRegex(text, r"partial_max\s*=\s*0[^\n]*局部刷新關閉[^\n]*2026-11-23[^\n]*偏藍")       # 註解寫明原因
+        self.assertRegex(text, r"partial_max\s*=\s*1[^\n]*交替[^\n]*2026-11-23")                  # 註解寫明決定與日期
+        self.assertRegex(text, r"partial_max\s*=\s*1[^\n]*\n[^\n]*偏藍")                           # 原因：局部會偏藍
+        self.assertRegex(text, r"partial_clean\s*=\s*true[^\n]*整頁")
         import sys
         sys.path.insert(0, str(ROOT))
         from firmware.tools import gen_board
-        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*0\n\};", "生成的板子描述最後一欄就是 partial_max")
+        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*1,\n\s*1\n\};", "生成的板子描述最後兩欄是 partial_max、partial_clean")
+
+    def test_partial_clean_is_a_generic_board_option_not_an_e1002_special_case(self):
+        """沒宣告 partial_clean 的板子產生 0；node_core 與模擬節點只認這個欄位，不認板子名字。"""
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from firmware.tools import gen_board
+        self.assertRegex(gen_board.generate("waveshare-esp32-s3-epaper-1.54g"), r"\n\s*0\n\};")
+        for f in ("firmware/node_core/node_refresh.c", "firmware/node_core/node_refresh.h", "sim/refresh.py", "sim/node.py"):
+            self.assertNotIn("e1002", (ROOT / f).read_text(encoding="utf-8").lower(), f)
 
     def test_the_firmware_header_can_be_generated_from_it(self):
         import sys
