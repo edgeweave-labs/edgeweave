@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test
 
 gen:
 	$(PY) contract/gen.py
@@ -37,6 +37,11 @@ build/libmolt_logring.so: $(MOLT_LOGRING) deps/molt/include/molt/logring.h
 build/libnode_refresh.so: firmware/node_core/node_refresh.c firmware/node_core/node_refresh.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/node_core $< -o $@
+
+# ---- 離線中文：點陣字型檔的解析、斷行與點陣化（firmware/ew_font，可攜 C；韌體與這裡的測試同一份原始碼）
+build/libew_font.so: firmware/ew_font/ew_font.c firmware/ew_font/ew_font.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_font $< -o $@
 
 # ---- 場景（C）：同一份原始碼之後編進韌體；這裡編成 .so 給 Python 與模擬器
 SCENE_SRC = scene/weave_scene.c scene/font_data.c
