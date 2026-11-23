@@ -193,14 +193,15 @@ class LightSleepWakePlan(unittest.TestCase):
 class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("power_click", ctypes.c_int)]
+                ("in_standby", ctypes.c_int), ("power_click", ctypes.c_int),
+                ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
 
 
 class PowerDecision(ctypes.Structure):
     _fields_ = [("action", ctypes.c_int), ("timer_s", ctypes.c_uint32)]
 
 
-STAY, ENTER_STANDBY, LIGHT_SLEEP = 0, 1, 2
+STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP = 0, 1, 2, 3
 NEVER = 0xFFFFFFFF
 
 
@@ -208,7 +209,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, power_click=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, power_click=0, standby_ms=0, deep_sleep_min=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_s
@@ -261,6 +262,81 @@ class PowerPolicy(unittest.TestCase):
             for bad in (r"esp_", r"freertos", r"FreeRTOS", r"molt", r"driver/", r"\bgpio_", r"#include\s+<(?!stdint)"):
                 self.assertIsNone(re.search(bad, c), (name, bad))
             self.assertIsNone(re.search(r"(?m)^static\s+(?!const)[^(]*;", c), name)   # 沒有可變的檔案層級狀態：輸入全由呼叫端給
+
+
+class DeepSleepPolicy(unittest.TestCase):
+    """T10：電池、待機之後再閒置 30 分鐘 → 深睡（SPEC §4.2）。原廠沒有深睡（待機 30 分鐘直接關機，[CZ] power_policy_priv.h:28-33）。"""
+
+    def test_deep_sleep_after_30_min_on_battery_only(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1)[0], LIGHT_SLEEP)       # 還沒滿 30 分鐘：照舊 light sleep
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN)[0], DEEP_SLEEP)
+        self.assertEqual(policy(in_standby=1, standby_ms=31 * MIN, since_wake_ms=0)[0], DEEP_SLEEP)   # 剛醒來的 45 秒保護不擋深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=10 * MIN, deep_sleep_min=10)[0], DEEP_SLEEP)  # 設定值
+        self.assertEqual(policy(in_standby=1, standby_ms=999 * MIN, deep_sleep_min=NEVER)[0], LIGHT_SLEEP)  # 設定成不深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=2000 * MIN, deep_sleep_min=100000)[0], DEEP_SLEEP)  # 離譜的設定值被夾住
+
+    def test_usb_never_deep_sleeps(self):
+        for standby in (0, 30 * MIN, 600 * MIN):
+            self.assertEqual(policy(in_standby=1, on_usb=1, standby_ms=standby)[0], STAY, standby)
+
+    def test_ota_and_keep_awake_block_deep_sleep(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, ota_active=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, keep_awake=1)[0], STAY)
+
+    def test_not_in_standby_never_deep_sleeps(self):
+        self.assertEqual(policy(in_standby=0, idle_ms=99 * MIN, standby_ms=99 * MIN)[0], ENTER_STANDBY)
+
+    def test_the_last_light_sleep_ends_at_the_deep_sleep_boundary(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=0), (LIGHT_SLEEP, 600))
+        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN), (LIGHT_SLEEP, 300))       # 離 30 分鐘只剩 5 分鐘：睡 5 分鐘就醒來深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1500), (LIGHT_SLEEP, 2))  # 進位，至少 1 秒
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1), (LIGHT_SLEEP, 1))
+        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN, deep_sleep_min=NEVER), (LIGHT_SLEEP, 600))
+
+    def test_the_boundary_is_reached_even_if_every_wake_is_a_timer_wake(self):
+        """從進待機起算：第一次睡 600 秒、之後每次醒來至少醒 45 秒再睡，最後一次被截短；累計不會超過 30 分鐘太多。"""
+        standby_ms, wakes = 0, 0
+        for _ in range(20):
+            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 45000)
+            if act == DEEP_SLEEP:
+                break
+            self.assertEqual(act, LIGHT_SLEEP)
+            standby_ms += timer * 1000 + 45000
+            wakes += 1
+        self.assertEqual(act, DEEP_SLEEP)
+        self.assertLess(standby_ms, 30 * MIN + 10 * MIN)
+
+
+class LowBatteryRule(unittest.TestCase):
+    """[CZ] battery_uv_shutdown.cc:21-24,86-104：VBAT 在 2500–3200 mV（含 2500、不含 3200）且沒有在充電（電流 ≤ 5 mA；讀不到電流當沒在充）→ 低電量關機。"""
+
+    def L(self):
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_low_battery.restype = ctypes.c_int
+        L.ew_power_low_battery.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
+        return L
+
+    def test_low_battery_rule_matches_factory_thresholds(self):
+        f = self.L().ew_power_low_battery
+        self.assertEqual(f(3199, 1, 0), 1)
+        self.assertEqual(f(3200, 1, 0), 0)                # 門檻 kShutdownThresholdMv＝3200：不含
+        self.assertEqual(f(2500, 1, 0), 1)                # kValidVbatMinMv＝2500：含
+        self.assertEqual(f(2499, 1, 0), 0)                # 低於它當成讀壞了
+        self.assertEqual(f(0, 1, 0), 0)                   # 讀不到電壓（board::battery_millivolts 回 0）
+        self.assertEqual(f(4000, 1, -300), 0)
+
+    def test_charging_current_above_5_ma_blocks_it(self):
+        f = self.L().ew_power_low_battery
+        self.assertEqual(f(3100, 1, 5), 1)                # kChargingCurrentMa＝5：要「大於」才算在充
+        self.assertEqual(f(3100, 1, 6), 0)
+        self.assertEqual(f(3100, 1, -200), 1)             # 放電中
+        self.assertEqual(f(3100, 0, 0), 1)                # 讀不到電流：原廠 IsCharging 回 false
+
+    def test_the_constants_are_the_factory_numbers(self):
+        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h")
+        for name, val in (("EW_BATT_SHUTDOWN_MV", "3200u"), ("EW_BATT_VALID_MIN_MV", "2500u"), ("EW_BATT_CHARGING_MA", "5"),
+                          ("EW_BATT_NOTICE_MS", "2000u"), ("EW_BATT_CHECK_MS", "1000u")):
+            self.assertRegex(h, r"#define %s\s+%s" % (name, val))
 
 
 CLOCK_FIELDS = ["epoch", "tz_offset_min", "y", "mo", "d", "h", "mi", "s", "wday", "source"]
