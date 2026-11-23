@@ -55,6 +55,7 @@
 | 18 | 這一波不做的周邊 | PCF8563（開機把 RTC 時間套到系統）、SC7A20H、藍牙音訊 UART2（預設模式 1）、microSD 掛載與 USB 隨身碟、4G NT26、麥克風／喇叭／PA 政策、UVC 鏡頭、`PowerPolicy`（閒置待機、浅睡、LP 關機、欠壓鎖定）、Wi-Fi 配網、雲端 | 都沒有。腳位保持開機預設；SD DAT3（GPIO46）仍設輸入＋上拉保持高；PA 與 PA_SWITCH 開機為低 | SPEC-METALIO 第一波只做開機、顯示、觸控、按鍵、電量、OTA。時間靠 Hub，沒有 RTC |
 | 19 | console 與電源管理設定 | `CONFIG_ESP_CONSOLE_NONE`＋次要 USB-Serial/JTAG；`CONFIG_PM_ENABLE`、浅睡、CPU 動態調頻 | console 走 USB-Serial/JTAG（主要）；沒有 PM、不浅睡、CPU 固定 240 MHz | log 要能經 USB 讀；電源三段是之後的計畫 |
 | 20 | 分區表 | `ota_0`／`ota_1` 各 5 MB（0x80000、0x580000）、`otadata` 在 0xd000，另有 `model`、`resources`、`font_data` | 計畫的新表：`factory` 3 MB（0x20000）、`ota_0／ota_1` 各 3.5 MB、`fbstore`、`sys`（FAT，這一波不掛載）、`coredump`；`otadata` 在 0x10000 | 有 factory 救援槽與 Molt OTA；原廠整份 flash 已備份（`factory-flash-16MB.bin`），可整份還原 |
+| 21 | I2C 單次逾時（電量計） | `bq27220_gauge.cc`：讀暫存器逾時 50 ms（`kI2cTimeoutMs`），失敗就當這一次沒讀到、不重試；連續失敗每 10 次記一次 W（`++consecutive_err_ % 10 == 1`）。原廠沒有處理「flash 寫入期間」這件事（沒有 OTA 寫入同時讀電量的路徑） | 逾時（ESP_ERR_TIMEOUT）重試**一次**（`ml_i2c_should_retry`，上限 `ML_I2C_RETRY_MAX＝1`）才算一次失敗；NACK 與其他錯誤不重試；重試成功不記 W、不累計匯流排恢復計數；逾時值維持 50 ms（和原廠同值，TCA9555 等其他晶片維持 100 ms）。整次讀取最多 100 ms，在電量計鎖之內 | 真機資料（v0.2.0，2026-11-24）：OTA 開始寫入後約 2 秒出現 `BQ27220 read reg 0x0c failed: ESP_ERR_TIMEOUT (consecutive 1)`，下一次讀就好。flash 擦寫時 cache 關閉，I2C 驅動的等待來不及醒來，逾時是這個時段的預期現象，不是晶片或匯流排壞了（**這個成因是推論，沒有在真機量到，見「還沒在真機驗過」15**）。不拉長逾時：電量計鎖同時被充電維護任務與主迴圈用，逾時拉長只會讓它們一起等，而且 4 KB 擦除（約 45 ms）到 64 KB 區塊擦除（約數百 ms）怎麼拉都蓋不完；單次逾時算失敗又會把連續失敗計數推向 5 次的匯流排重設（對一條其實健康的匯流排做 `i2c_master_bus_reset`，風險比一次漏讀大） |
 
 ## 還沒在真機驗過
 
@@ -74,3 +75,4 @@
 12. Wi-Fi 連線、Hub 認證、能力宣告、`weave shot` 讀回 framebuffer、Molt OTA（v0.1.0→v0.1.1）與 mark_valid、回滾。
 13. 周邊缺席路徑：拔掉／讀不到觸控 IC 或電量計時，能力不宣告且照常開機——只有原始碼與主機測試，沒有故意製造過。
 14. 開機到可操作的時間、`display_present` 整頁與局刷的實際秒數。
+15. **I2C 逾時是不是 OTA 寫 flash 造成的**（偏差 21 的成因是推論）：OTA 時 `weave device log` 對照 `ota: begin／chunk` 的時間，看電量計（0x55）與觸控（0x15）的 `ESP_ERR_TIMEOUT` 是否都落在 flash 擦寫的時段；有重試之後單次逾時應該不再出現 W，若仍有連續失敗（`consecutive 10`）就是真的匯流排問題。

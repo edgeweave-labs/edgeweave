@@ -133,6 +133,35 @@ typedef struct {
 void ml_key_init(ml_key *k);
 /* 餵一次取樣（pressed＝1 按著）。事件依序寫進 out（最多 3 個），回傳個數。 */
 int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3]);
+/* 同上，但長按門檻 long_ms 由呼叫端給（電源鍵用 ML_PWR_LONG_MS；ml_key_step 用 ML_KEY_LONG_MS）。 */
+int ml_key_step_ex(ml_key *k, int pressed, uint32_t now_ms, uint32_t long_ms, uint8_t out[3]);
+
+/* ---- 電源鍵（GPIO3，系統專用：不送給 node_core）[CZ power_policy.h:23 kPowerLongPressMs＝3000；input/metalio_buttons.cc:67,115-121]
+ * 事件和一般鍵相同（1 down、2 up、3 click、4 long），長按在按住滿 ML_PWR_LONG_MS 的那一刻就發、不等放開。
+ * 開機時已經按著（held_at_boot）：從按下到放開的所有事件（包含放開那一下與它帶來的 click）都吞掉，放開之後才開始認（原廠 power_key.suppress／swallow_click）。
+ * 被電源鍵叫醒（light sleep）：ml_pwrkey_wake 之後，這一次按壓的 click 吞掉（它只是叫醒，不再當成「進待機」），long 照常（待機中長按照樣關機）。 */
+#define ML_PWR_LONG_MS 3000u
+typedef struct {
+    ml_key k;
+    uint8_t suppress;   /* 開機時按著：到放開為止全部吞掉 */
+    uint8_t swallow;    /* 叫醒的那次按壓：吞掉 click，放開（或根本沒按成）就解除 */
+} ml_pwrkey;
+void ml_pwrkey_init(ml_pwrkey *p, int held_at_boot);
+void ml_pwrkey_wake(ml_pwrkey *p, int held_now);
+int ml_pwrkey_step(ml_pwrkey *p, int pressed, uint32_t now_ms, uint8_t out[3]);
+
+/* ---- I2C 單次逾時的處理（SOURCE.md 偏差 21）：原廠讀電量計逾時 50 ms、不重試、失敗一次就當這次沒讀到。
+ * 我們的差別：逾時（不是 NACK）才重試，最多 ML_I2C_RETRY_MAX 次；重試成功不算失敗（不累計匯流排恢復計數、不記 W）。
+ * is_timeout＝錯誤碼是 ESP_ERR_TIMEOUT；attempts_done＝這一次讀取已經做過幾次（第一次失敗時是 1）。 */
+#define ML_I2C_RETRY_MAX 1u
+int ml_i2c_should_retry(int is_timeout, unsigned attempts_done);
+
+/* ---- light sleep 的喚醒來源（SPEC §4.2）[CZ power_hw.cc:402-456；偏差見 SOURCE.md 22]
+ * bit：POWER（GPIO3）、TOUCH（GPIO1，CST816S INT）、EXP（GPIO2，TCA9555 INT：音量鍵）、SIDE（GPIO0）。全部低電位叫醒。
+ * want＝想開的來源，low_now＝現在已經是低電位的腳。回 1＝這一次不睡（電源鍵或側鍵正被按著：那是一個還沒處理完的輸入，睡下去會立刻被它叫醒）。
+ * 回 0＝可以睡：*enable＝實際要開的來源（現在已經低的不開，不然一睡就醒）；*stuck＝想開、但現在就是低電位而被擋掉的（觸控 INT 或 TCA9555 INT 卡住，要記 log）。 */
+enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8 };
+int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck);
 
 /* ---- 觸控事件流：把「有沒有接觸＋座標」整理成 down、move（節流）、up、tap（和契約 TouchKind 同數字）。
  * 規則（同 lcd349 的 touch_stream.h，簡化）：每次接觸依序送 down、0 或多個 move、up；up 之前要連續 ML_TS_RELEASE_MS 沒有接觸才算放開

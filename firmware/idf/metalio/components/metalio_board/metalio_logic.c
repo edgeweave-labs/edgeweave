@@ -186,6 +186,11 @@ void ml_key_init(ml_key *k) { memset(k, 0, sizeof(*k)); }
 
 int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3])
 {
+    return ml_key_step_ex(k, pressed, now_ms, ML_KEY_LONG_MS, out);
+}
+
+int ml_key_step_ex(ml_key *k, int pressed, uint32_t now_ms, uint32_t long_ms, uint8_t out[3])
+{
     int n = 0;
     const uint8_t p = pressed ? 1u : 0u;
 
@@ -205,11 +210,73 @@ int ml_key_step(ml_key *k, int pressed, uint32_t now_ms, uint8_t out[3])
             }
         }
     }
-    if (k->stable && !k->long_sent && (uint32_t)(now_ms - k->down_ms) >= ML_KEY_LONG_MS) {
+    if (k->stable && !k->long_sent && (uint32_t)(now_ms - k->down_ms) >= long_ms) {
         k->long_sent = 1;
         out[n++] = ML_KEY_EV_LONG;
     }
     return n;
+}
+
+/* ---- 電源鍵 */
+
+void ml_pwrkey_init(ml_pwrkey *p, int held_at_boot)
+{
+    memset(p, 0, sizeof(*p));
+    p->suppress = held_at_boot ? 1u : 0u;
+}
+
+void ml_pwrkey_wake(ml_pwrkey *p, int held_now)
+{
+    p->swallow = held_now ? 1u : 0u;
+}
+
+int ml_pwrkey_step(ml_pwrkey *p, int pressed, uint32_t now_ms, uint8_t out[3])
+{
+    uint8_t raw[3];
+    const int n = ml_key_step_ex(&p->k, pressed, now_ms, ML_PWR_LONG_MS, raw);
+    int i, m = 0, saw_up = 0;
+
+    for (i = 0; i < n; ++i) {
+        if (raw[i] == ML_KEY_EV_UP) {
+            saw_up = 1;
+        }
+    }
+    if (p->suppress) {
+        if (saw_up) {
+            p->suppress = 0;     /* 放開了：從下一次按壓開始認；這一批（含放開帶來的 click）全吞掉 */
+        }
+        return 0;
+    }
+    for (i = 0; i < n; ++i) {
+        if (p->swallow && raw[i] == ML_KEY_EV_CLICK) {
+            continue;
+        }
+        out[m++] = raw[i];
+    }
+    if (p->swallow && (saw_up || (!pressed && !p->k.stable))) {
+        p->swallow = 0;          /* 叫醒的那次按壓結束（或還沒過去彈跳就放開了）：之後的 click 照常 */
+    }
+    return m;
+}
+
+/* ---- I2C 逾時重試、light sleep 喚醒來源 */
+
+int ml_i2c_should_retry(int is_timeout, unsigned attempts_done)
+{
+    return is_timeout && attempts_done <= ML_I2C_RETRY_MAX;
+}
+
+int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck)
+{
+    const uint32_t keys = ML_WAKE_POWER | ML_WAKE_SIDE;
+    *enable = 0;
+    *stuck = 0;
+    if (want & low_now & keys) {
+        return 1;
+    }
+    *stuck = want & low_now & (ML_WAKE_TOUCH | ML_WAKE_EXP);
+    *enable = want & ~low_now;
+    return 0;
 }
 
 /* ---- 觸控事件流 */

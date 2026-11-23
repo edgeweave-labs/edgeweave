@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "metalio_logic.h"
 #include "metalio_pins.h"
 #include "sdkconfig.h"
 #include "tca9555.hpp"
@@ -69,6 +70,9 @@ bool gauge_begin() {
   return true;
 }
 
+// 讀一個 16 位元暫存器。逾時（ESP_ERR_TIMEOUT）重試一次再算失敗（SOURCE.md 偏差 21）：真機看到 OTA 寫 flash 的那一刻讀取逾時一次、下一次就好
+// （flash 操作期間 cache 關閉，I2C 的等待來不及醒來）。重試成功不記錄、不累計匯流排恢復計數；其他錯誤（NACK 等）不重試。
+// 整次讀取最多 (1＋ML_I2C_RETRY_MAX)×kGaugeTimeoutMs＝100 ms，而且在 g_gauge_lock 之內，不會無限等。
 bool gauge_read_u16(uint8_t reg, uint16_t *out) {
   if (g_gauge_lock != nullptr) {
     xSemaphoreTake(g_gauge_lock, portMAX_DELAY);
@@ -76,7 +80,14 @@ bool gauge_read_u16(uint8_t reg, uint16_t *out) {
   bool ok = false;
   if (g_gauge != nullptr || ((esp_timer_get_time() - g_gauge_try_us) >= kGaugeRetryUs && gauge_begin())) {
     uint8_t buf[2] = {0, 0};
-    const esp_err_t e = i2c_note(i2c_master_transmit_receive(g_gauge, &reg, 1, buf, sizeof(buf), kGaugeTimeoutMs));
+    esp_err_t e = ESP_FAIL;
+    for (unsigned attempt = 1;; ++attempt) {
+      e = i2c_master_transmit_receive(g_gauge, &reg, 1, buf, sizeof(buf), kGaugeTimeoutMs);
+      if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
+        break;
+      }
+    }
+    i2c_note(e);  // 只把最後的結果報給匯流排恢復計數
     if (e != ESP_OK) {
       if (++g_gauge_errs % 10 == 1) {
         ESP_LOGW(kTag, "BQ27220 read reg 0x%02x failed: %s (consecutive %u)", reg, esp_err_to_name(e), g_gauge_errs);
