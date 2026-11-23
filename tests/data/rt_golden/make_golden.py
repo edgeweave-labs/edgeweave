@@ -1,7 +1,7 @@
 """錄對照輸出：用「拆分前」的 build/weave-rt 把每個情境的 stdout 存成 *.out。
 
 只在行為「刻意」改變時才重錄（用法：make build/weave-rt && /usr/bin/python3 tests/data/rt_golden/make_golden.py）。
-拆分 weave_rt 那次是在動手之前用舊的 binary 錄的。
+拆分 weave_rt 那次是用拆分前的 runtime/weave_rt.c（git d83638e）編出來的 binary 錄的。
 """
 import sys
 from pathlib import Path
