@@ -63,7 +63,7 @@ class DesignDocument(unittest.TestCase):
 
 
 class BoardLayerStaysOutOfOta(unittest.TestCase):
-    FORBIDDEN = [r"\besp_ota_\w*", r"\bota::", r"\bremote_log::", r"molt/", r"\besp_app_format\b", r"esp_https_ota",
+    FORBIDDEN = [r"\besp_ota_\w*", r"\bota::", r"\bremote_log::", r"molt/", r"\besp_app_format\b", r"esp_https_ota", r"\bboot_factory\b",
                  r"\besp_log_set_vprintf\b", r"\bplat(?:form)?\.(?:ota_\w+|restart|log_tail)\b", r"\bplat->(?:ota_\w+|restart|log_tail)\b"]
 
     def test_no_board_source_touches_ota_molt_or_the_log_hook(self):
@@ -146,7 +146,7 @@ class CompatLayerIsThinGlue(unittest.TestCase):
         c = code(COMPAT / "ew_compat.cpp")
         for pat in (r"\bfor\s*\(", r"\bwhile\s*\(", r"\bswitch\s*\(", r"\btry\b", r"\bif\s*\("):
             self.assertIsNone(re.search(pat, c), pat)
-        self.assertLess(len(c.splitlines()), 80)
+        self.assertLess(len(c.splitlines()), 90)   # 每多一個 hook 對應多幾行（ota_boot_factory：2026-11-24 加）；真正的守衛是上面「沒有控制流程」
 
     def test_ota_hooks_map_one_to_one_onto_pushupdate(self):
         c = code(COMPAT / "ew_compat.cpp")
@@ -164,6 +164,47 @@ class CompatLayerIsThinGlue(unittest.TestCase):
             if re.search(r"ota::PushUpdate::confirm\(\)|esp_ota_mark_app_valid|ota::mark_valid", code(p)):
                 hits.append(str(p.relative_to(ROOT)))
         self.assertEqual(sorted(set(hits)), ["firmware/idf/common/ew_compat/ew_compat.cpp"])
+
+
+class FactoryRescue(unittest.TestCase):
+    """sys.firmware.rescue（M7 演練情境 4）：切 factory 是 Molt 的事（ota::boot_factory），兼容層一行對應，node_core 只經 hook、而且在回覆送出之後才呼叫。"""
+
+    def test_ota_boot_factory_hook_is_one_line_in_the_compat_layer(self):
+        c = code(COMPAT / "ew_compat.cpp")
+        self.assertIn("plat->ota_boot_factory = ota_boot_factory;", c)
+        self.assertEqual(c.count("ota::boot_factory()"), 1)
+        fn = [l for l in c.splitlines() if l.startswith("int ota_boot_factory(")]
+        self.assertEqual(len(fn), 1)
+        self.assertIn("ota::boot_factory() == ESP_OK ? 0 : -1", fn[0])           # 一行：沒有判斷、重試、狀態
+        self.assertRegex(c, r"#include \"molt/ota\.hpp\"")
+
+    def test_no_board_source_names_boot_factory(self):
+        for p in board_layer_files():
+            self.assertNotRegex(code(p), r"\bboot_factory\b", p.name)
+
+    def test_node_core_switches_only_after_the_reply_and_only_through_the_hook(self):
+        c = code(ROOT / "firmware" / "node_core" / "node_core.c")
+        rpc = c[c.index("static int rpc_fw_rescue("):]
+        rpc = rpc[:rpc.index("\n}\n")]
+        self.assertNotIn("ota_boot_factory(", rpc)                                # RPC 處理裡只設旗子、回覆
+        self.assertIn("reply_ota(n, q->id, 1, NULL, 0)", rpc)
+        self.assertEqual(len(re.findall(r"plat\.ota_boot_factory\(", c)), 1)
+        cyc = c[c.index("if (n->ota_restart) {\n        int go = 1;"):]
+        self.assertLess(cyc.index("close_session(n)"), cyc.index("plat.ota_boot_factory("))
+        self.assertLess(cyc.index("plat.ota_boot_factory("), cyc.index("plat.restart("))   # 順序：回覆（早就送了）→ 切 factory → 重開機
+
+    def test_molts_boot_factory_only_points_the_bootloader_and_never_writes_factory(self):
+        c = code(MOLT / "src" / "ota.cpp")
+        fn = c[c.index("esp_err_t boot_factory()"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("esp_ota_set_boot_partition(factory)", fn)
+        self.assertNotRegex(fn, r"esp_partition_write|esp_partition_erase|esp_ota_begin|esp_restart")   # 只切不寫、不重開機（呼叫者決定）
+
+    def test_the_contract_declares_rescue_as_a_new_method_of_sys_firmware(self):
+        import contract
+        c = contract.load()
+        self.assertIn("rescue", c["capabilities"]["sys.firmware"]["methods"])
+        self.assertIn('"rescue"', (ROOT / "firmware" / "tools" / "gen_board.py").read_text())
 
 
 class BootDiagnostics(unittest.TestCase):
