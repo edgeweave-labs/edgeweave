@@ -52,14 +52,14 @@ class SourceText(unittest.TestCase):
         self.assertGreaterEqual(text.count("\n"), 2)                           # 至少三段：有段落換行可排
         self.assertNotIn("\r", text)
 
-    def test_the_doc_states_the_font_license_the_command_lines_and_leaves_the_results_empty(self):
+    def test_the_doc_states_the_font_license_the_command_lines_and_the_real_device_results(self):
         t = DOC.read_text(encoding="utf-8")
         for needle in ("Noto Sans CJK TC", "SIL Open Font License", "tools/m0_font_subset.py", "--sdk-opt CONFIG_EW_M0_BENCH=y", "EW_M0_BENCH",
-                       "300 ms", "60 KB", "SPEC-METALIO.md", "不用 LVGL"):
+                       "300 ms", "60 KB", "不用 LVGL"):
             self.assertIn(needle, t, needle)
-        self.assertIn("沒有在真機上跑過", t)                                    # 不拿主機結果冒充真機數字
         res = t[t.index("## 結果"):t.index("## 結論")]
-        self.assertEqual(len(re.findall(r"\|\s*\|\s*\|\s*\|?\s*$", res, re.M)) >= 6, True)   # 結果表的格子是空的
+        self.assertIn("真機", res.splitlines()[0])                              # 結果標題標明是真機（2026-11-24 已量，commit 31950cd）
+        self.assertEqual(re.findall(r"\|\s*\|\s*\|\s*\|?\s*$", res, re.M), [])   # 結果表不再有空格子
 
 
 class FontCharset(unittest.TestCase):

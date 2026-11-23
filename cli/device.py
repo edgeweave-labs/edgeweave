@@ -61,8 +61,30 @@ BOARDS = {
         "flash_bytes": 0x1000000,           # 16MB（2026-11-23 esptool 唯讀：ESP32-S3 QFN56 rev v0.2、flash 16MB、PSRAM 8MB）
         "mac_prefix": "10:20:ba",           # 2026-11-23 esptool 唯讀量到。USB 是晶片內建 USB-Serial/JTAG（303a:1001），/dev/serial/by-id 名字帶 MAC，和 epd154g／lcd349 一樣不需要 usb_by_id
         "env": "edgeweave-metalio-1.env",
+        # 2026-11-24 真機：內建 USB-Serial/JTAG 在 esptool --after hard_reset 之後會停在 ROM 下載模式（boot:0x3）；
+        # 只有 watchdog_reset 會正常開機。別的板子沒有這個欄位，維持 hard_reset。
+        "reset_after": "watchdog_reset",
     },
 }
+DEFAULT_RESET_AFTER = "hard_reset"
+
+
+def reset_after(info):
+    """燒完／備份完要回到 app 時，esptool 最後一步用的 --after 值：板子表有 reset_after 就用它，否則 hard_reset。"""
+    return info.get("reset_after", DEFAULT_RESET_AFTER)
+
+
+def reboot_title(info, what):
+    """最後一步（重開機）的標題：照實說這塊板子用哪種 reset，不再一律宣稱 hard reset 已驗證。"""
+    mode = reset_after(info)
+    if mode == DEFAULT_RESET_AFTER:
+        return "%s（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）" % what
+    return "%s（免按鍵；這塊板子真機驗證過 hard_reset 會停在 ROM 下載模式，所以改用 %s 才會正常開機）" % (what, mode)
+
+
+def same_port(a, b):
+    """兩條路徑是不是同一個序列埠：--port 常給 /dev/serial/by-id/... 符號連結，list_ports() 回的是真實路徑，所以比真實路徑。"""
+    return os.path.realpath(a) == os.path.realpath(b)
 
 
 def board_names():
@@ -356,7 +378,7 @@ def list_ports():
 # 實測（2026-11-16，真機）：這塊板子平常在深睡USB 不會出現；醒來約 15–30 分鐘一次、
 # USB 出現約半分鐘。esptool 的標準 RTS/DTR 自動 reset 在它身上有效：醒著時連上
 # 就直接進 ROM 下載模式不用按 BOOT／RESET。所以以後燒錄／備份一律走這條路，
-# BOOT＋RESET 只留給變磚救援。燒完用 --after hard_reset 重開機（不斷電已驗證）。
+# BOOT＋RESET 只留給變磚救援。燒完用 --after 重開機（預設 hard_reset，不斷電已驗證；metalio 用 watchdog_reset，見 BOARDS reset_after）。
 
 def pick_port(ports, mac_prefix, by_id_hint=None):
     """從 list_ports() 的結果挑板子：by_id 含 MAC 前綴的優先（ESP32-S3 原生 USB 的序號就是 MAC）；
@@ -398,13 +420,14 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
         ports = list_ports()
         present = {p["path"] for p in ports}
         tried.intersection_update(present)        # 消失過的埠（睡著了）下次出現再試
-        cand = None
+        cand = real = None
         if want:
-            if want in present:
+            real = os.path.realpath(want)          # --port 可能是 by-id 符號連結：用真實路徑比對，交給 esptool 的仍是使用者給的路徑
+            if real in present:
                 cand = want
         else:
-            cand = pick_port(ports, mac_prefix, info.get("usb_by_id"))
-        if cand is not None and cand not in tried:
+            cand = real = pick_port(ports, mac_prefix, info.get("usb_by_id"))
+        if cand is not None and real not in tried:
             say("看到序列埠 %s，試著連進下載模式…" % cand)
             mac = read_mac_via_esptool(info, cand, log_path)
             if mac is not None and mac.startswith(mac_prefix.lower()):
@@ -412,7 +435,7 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
                 return cand
             if mac is not None:
                 raise DeviceError("抓到的是別的板子（MAC %s，前綴不是 %s），不敢動：換 --port 指明" % (mac, mac_prefix))
-            tried.add(cand)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
+            tried.add(real)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
         now = time.monotonic()
         if now >= deadline:
             raise DeviceError("等了 %.0f 秒沒看到板子：USB 線接著嗎（充電線不行要有傳輸）？板子在深睡約 15–30 分鐘醒一次" % timeout_s)
@@ -453,8 +476,8 @@ def backup_plan(key, port, out_dir):
         ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
         ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
         ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
-        ("重開機回到 app（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機回到 app"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, a
 
@@ -500,8 +523,8 @@ def flash_plan(key, port, backup):
         ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
          esptool(info, port, "write_flash", "@flash_args")),
         ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
-        ("重開機進新韌體（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機進新韌體"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
 
@@ -521,8 +544,8 @@ def restore_plan(key, port, backup):
         ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
         ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
-        ("重開機（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）",
-         esptool(info, port, "chip_id", after="hard_reset")),
+        (reboot_title(info, "重開機"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
 
@@ -645,7 +668,7 @@ def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
     while True:
         ports = list_ports()
         if port_arg:
-            if any(p["path"] == port_arg for p in ports):
+            if any(same_port(p["path"], port_arg) for p in ports):
                 port = port_arg
         else:
             try:

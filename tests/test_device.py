@@ -405,6 +405,70 @@ class MetalioBoard(Tmp):
         ports = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00"}]
         self.assertEqual(device.pick_port(ports, device.BOARDS["metalio"]["mac_prefix"]), "/dev/ttyACM0")
 
+    def test_metalio_reboots_with_watchdog_reset_because_hard_reset_leaves_it_in_rom_download(self):
+        """2026-11-24 真機：hard_reset 會停在 ROM 下載模式（boot:0x3），只有 watchdog_reset 正常開機。其他板子維持 hard_reset。"""
+        self.assertEqual(device.BOARDS["metalio"]["reset_after"], "watchdog_reset")
+        for k, v in device.BOARDS.items():
+            if k != "metalio":
+                self.assertNotIn("reset_after", v)                                             # 別的板子不動
+        backup = self.dir / "m.bin"
+        for k in device.BOARDS:
+            want = "watchdog_reset" if k == "metalio" else "hard_reset"
+            plans = [device.backup_plan(k, "/dev/ttyACM0", self.dir)[0],
+                     device.flash_plan(k, "/dev/ttyACM0", backup)[0],
+                     device.restore_plan(k, "/dev/ttyACM0", backup)[0]]
+            for steps in plans:
+                title, last = steps[-1]
+                self.assertEqual(last[last.index("--after") + 1], want, k)
+                for _, c in steps[:-1]:
+                    if c:
+                        self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 中間步驟仍不斷電
+                if k == "metalio":
+                    self.assertNotIn("已在真機驗證 hard reset 會正常開機", title)              # 標題不能再說謊
+                    self.assertIn("watchdog_reset", title)
+
+
+class PortSymlink(unittest.TestCase):
+    """--port 常給 /dev/serial/by-id/... 的符號連結，list_ports() 回的是真實路徑（/dev/ttyACM0）：要比對真實路徑。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.real = os.path.join(self.tmp, "ttyACM0")
+        Path(self.real).write_text("")
+        self.link = os.path.join(self.tmp, "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00")
+        os.symlink(self.real, self.link)
+        self.ports = [{"path": self.real, "by_id": "x"}]
+
+    def test_wait_accepts_a_by_id_symlink_and_keeps_the_users_path_for_esptool(self):
+        said = []
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:01"):
+            got = device.wait_and_enter_download({"chip": "esp32s3"}, self.link, "10:20:ba", 0, "/tmp/x.log",
+                                                 said.append, poll_s=0)
+        self.assertEqual(got, self.link)                                                       # 沒有等到逾時就找到了
+
+    def test_wait_does_not_hammer_a_symlinked_port_that_fails_to_connect(self):
+        calls = {"n": 0}
+
+        def fake_mac(*a):
+            calls["n"] += 1
+            return None
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "read_mac_via_esptool", side_effect=fake_mac):
+            with self.assertRaises(device.DeviceError):
+                device.wait_and_enter_download({"chip": "esp32s3"}, self.link, "10:20:ba", 0.3, "/tmp/x.log",
+                                               lambda m: None, poll_s=0.01)
+        self.assertEqual(calls["n"], 1)                                                        # 試過沒連上就等下次醒來，不是每輪重試
+
+    def test_wake_accepts_a_by_id_symlink(self):
+        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+                mock.patch.object(device, "send_wake") as sw, \
+                mock.patch.object(device, "_wake_verify", new=mock.Mock(return_value=None)), \
+                mock.patch("asyncio.run", return_value={"ok": True}):
+            device.wake("metalio", self.link, 0, 1, None, lambda m: None)
+        sw.assert_called_once_with(self.link)
+
 
 if __name__ == "__main__":
     unittest.main()
