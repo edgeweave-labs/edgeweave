@@ -24,7 +24,7 @@ namespace {
 
 constexpr const char *kTag = "power";
 constexpr int kTickMs = 250;
-constexpr int kStackBytes = 4096;
+constexpr int kStackBytes = 8192;   // 關機時在這個 task 裡跑場景渲染器
 constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核心結束這一輪的時間（有上限）
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）

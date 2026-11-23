@@ -496,7 +496,7 @@ class LightSleep(unittest.TestCase):
         for s in ("display_acquire(", "tca_read_fresh(", "i2c_quiesce(", "charger_suspend_for_sleep()", "touch_before_sleep()"):
             self.assertLess(body.index(s), start, s)
         after = body[start:]
-        for s in ("charger_resume_after_sleep()", "i2c_resume()", "input_after_wake(", "display_release()"):
+        for s in ("charger_resume_after_sleep()", "i2c_resume()", "input_after_wake(", "touch_after_wake(false)", "display_release()"):
             self.assertIn(s, after, s)
         # 取了幾次、放了幾次要相等（含「電源鍵按著所以不睡」的提早離開路徑）
         self.assertEqual(body.count("display_acquire("), 1)
@@ -508,6 +508,17 @@ class LightSleep(unittest.TestCase):
         mid = body[body.index("i2c_quiesce("):body.index("i2c_resume()", body.index("esp_light_sleep_start()"))]
         for bad in ("tca_", "gauge_", "i2c_tx", "i2c_txrx", "battery_"):
             self.assertNotIn(bad, mid.replace("i2c_quiesce(", ""), bad)
+
+    def test_a_timer_wake_is_not_user_activity(self):
+        body = self.body()
+        i = body.index("if (gpio_wake) {")
+        self.assertIn("input_after_wake();", body[i:i + 120])
+        self.assertIn("touch_after_wake(false);", body[i:i + 300])       # 計時器叫醒：只恢復觸控中斷的邊緣設定，不記活動、不吃輸入
+
+    def test_clock_does_not_touch_esp_netif_before_wifi_is_initialised(self):
+        c = read(MAIN / "clock_main.cpp")
+        h = func_body(c, "bool have_ip()")
+        self.assertLess(h.index("esp_wifi_get_mode("), h.index("esp_netif_get_handle_from_ifkey("))
 
     def test_the_sleep_does_not_turn_the_rails_off_or_touch_usb_mux(self):
         body = self.body()

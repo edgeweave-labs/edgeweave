@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,6 +35,11 @@ bool g_sntp_started = false;
 const char *source_name(int s) { return s == kSntp ? "sntp" : s == kRtc ? "rtc" : "none"; }
 
 bool have_ip() {
+  // esp_netif 的清單鎖在 esp_netif_init 才建立（app_main 第一次連線時）；Wi-Fi 初始化了就代表 netif 已經就緒，之前呼叫它會對一個還不存在的鎖取鎖而 assert
+  wifi_mode_t mode;
+  if (esp_wifi_get_mode(&mode) != ESP_OK) {
+    return false;
+  }
   esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
   esp_netif_ip_info_t ip;
   return sta != nullptr && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;

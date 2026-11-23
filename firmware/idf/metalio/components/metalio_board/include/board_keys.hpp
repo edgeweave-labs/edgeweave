@@ -30,8 +30,8 @@ bool power_key_down();
 // 最近一次任何輸入（觸控、任何一顆鍵含電源鍵）的時間，毫秒、單調時鐘；開機時是開機那一刻。
 uint32_t input_last_activity_ms();
 
-// light sleep 醒來之後呼叫：把「叫醒的那一下」吃掉——醒來當下還按著的鍵，放開之前不送給 node_core；電源鍵的那次按壓不產生 click（long 照常，待機中長按照樣關機）；
-// 同時把這一刻記成輸入活動。touch_swallow＝觸控 INT 是低電位（手指還壓著）。
-void input_after_wake(bool touch_swallow);
+// 被輸入（任何 GPIO 喚醒源）叫醒之後呼叫（計時器叫醒不要呼叫：那不是使用者在動）：把「叫醒的那一下」吃掉——醒來當下還按著的鍵，放開之前不送給 node_core；
+// 電源鍵的那次按壓不產生 click（long 照常，待機中長按照樣關機）；手指還壓著的觸控同樣放開之前不送（最多 3 秒）；同時把這一刻記成輸入活動。
+void input_after_wake();
 
 }  // namespace board

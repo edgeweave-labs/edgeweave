@@ -358,7 +358,11 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
   }
   charger_resume_after_sleep();
   i2c_resume();
-  input_after_wake(gpio_wake);   // 任何 GPIO 叫醒都先假設手指可能還壓著：觸控 task 讀一次，沒有接觸就立刻解除，不會吃掉之後的觸控
+  if (gpio_wake) {
+    input_after_wake();   // 人叫醒的：吃掉叫醒的那一下，並記成輸入活動
+  } else {
+    touch_after_wake(false);   // 計時器叫醒：不是使用者在動，只把觸控中斷恢復成下降沿
+  }
   display_release();
   *woke_by = by;
   ESP_LOGI(kTag, "light sleep exit: %s cause=%d by=0x%x slept_ms=%lld", esp_err_to_name(err), static_cast<int>(cause), static_cast<unsigned>(by), static_cast<long long>(slept_ms));
