@@ -39,15 +39,24 @@
 #include <new>
 
 #include "edgeweave_config.h" /* Wi-Fi、Hub 位址、節點名稱與金鑰：bin/weave device build 產生，不在 repo 裡 */
+#include "drill_main.h"
 #include "ew_compat.h"
 #include "fbstore.h"
 #include "rt_selftest.h" /* 裝置端 Lua runtime 的開機自我測試（EW_RT_SELFTEST） */
 
 extern "C" {
 #include "node_core.h"
+#if !CONFIG_EW_RESCUE_IMAGE /* 救援映像不帶字型與 runtime */
+#include "font_card.h" /* 開機測試圖的離線中文（16／28 px 與大數字） */
+#endif
 #include "weave_contract.h" /* WEAVE_ELEM_*（測試圖用場景渲染器畫） */
 }
 #include "board_metalio.h" /* 由 firmware/tools/gen_board.py 從 boards/metalio-e-ink4.toml 產生 */
+#if CONFIG_EW_RESCUE_IMAGE
+extern "C" {
+#include "rescue_main.h" /* factory 救援映像：只宣告 screen／sleep／fw／log，畫面是「救援模式」；見 rescue_main.h */
+}
+#endif
 #if CONFIG_EW_M0_BENCH
 extern "C" {
 #include "m0_bench.h" /* 排版試驗（SPEC-METALIO §11-2）：只在 Kconfig EW_M0_BENCH 打開時編進來 */
@@ -107,6 +116,11 @@ void build_board() {
   int buttons = 0;
   for (unsigned i = 0; i < EDGEWEAVE_BOARD.ncaps; ++i) {
     const node_cap_desc &c = EDGEWEAVE_CAPS[i];
+#if CONFIG_EW_RESCUE_IMAGE
+    if (!rescue_cap_wanted(c.id)) {
+      continue;  // 救援映像不宣告觸控、按鍵、電量：救援用不到，也不讓它們出問題影響救援
+    }
+#endif
     if (!cap_present(c.id)) {
       ESP_LOGW(TAG, "capability '%s' not declared: its hardware did not answer at boot", c.id);
       continue;
@@ -171,11 +185,18 @@ bool wifi_up() {
 
 // ---- 平台函式表
 
+#if CONFIG_EW_RESCUE_IMAGE
+void rescue_note_ip();
+#endif
+
 int p_connect(void *) {
   if (!wifi_up()) {
     ESP_LOGW(TAG, "wi-fi is not up");
     return -1;
   }
+#if CONFIG_EW_RESCUE_IMAGE
+  rescue_note_ip();  // 救援畫面上的 IP（只畫一次）
+#endif
   struct addrinfo hints = {};
   struct addrinfo *res = nullptr;
   char service[8];
@@ -343,11 +364,41 @@ int p_wired_wait(void *, int timeout_ms) {
 
 void p_log(void *, const char *line) { ESP_LOGI(TAG, "%s", line); }
 
+#if CONFIG_EW_RESCUE_IMAGE
+// 救援畫面（rescue_main.c 畫進 framebuffer，這裡整頁刷一次）。ip 為 nullptr＝還沒有 IP。
+void show_rescue(const char *ip) {
+  const int rc = rescue_render(&g_board.scene, g_fb, static_cast<size_t>(g_board.scene.width) * static_cast<size_t>(g_board.scene.height), EW_FW_VERSION,
+                               EW_NODE_NAME, ip);
+  if (rc != 0) {
+    ESP_LOGW(TAG, "rescue screen rejected by the scene renderer (code %d)", rc);
+    return;
+  }
+  board::Present p;
+  p.w = g_board.scene.width;
+  p.h = g_board.scene.height;
+  board::display_present(g_fb, p.w, p.h, g_board.scene.palette, g_board.scene.palette_count, &p);
+}
+
+// Wi-Fi 拿到 IP 之後把它畫上去（只畫一次；之後 IP 變了不重畫，要看新的重開機）。
+void rescue_note_ip() {
+  static bool shown = false;
+  esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  esp_netif_ip_info_t info;
+  if (shown || sta == nullptr || esp_netif_get_ip_info(sta, &info) != ESP_OK) {
+    return;
+  }
+  shown = true;
+  char ip[16];
+  snprintf(ip, sizeof(ip), IPSTR, IP2STR(&info.ip));
+  show_rescue(ip);
+}
+#endif
+
 #if CONFIG_METALIO_BOOT_TESTCARD
 // 開機測試圖：四個角各一個 L 形（臂長不同：左上最長還有實心方塊）、角落標籤、TOP、中間大字。用場景渲染器畫進 framebuffer，整頁刷一次。
 // 人眼一眼看得出面板有沒有動、直向 480×800 有沒有鏡像或轉錯。
 void draw_testcard() {
-  static weave_element els[24];
+  static weave_element els[32];
   unsigned n = 0;
   auto rect = [&](int x, int y, int w, int h) {
     weave_element &e = els[n++];
@@ -385,6 +436,9 @@ void draw_testcard() {
   text(W / 2 - 21, 24, "TOP", "medium");
   text((W - 9 * 28) / 2, (H - 48) / 2, "EdgeWeave", "large");
   text((W - 7 * 14) / 2, (H - 48) / 2 + 64, "480x800", "medium");
+#if !CONFIG_EW_RESCUE_IMAGE
+  n = font_card_add(els, n, 32, W, H);
+#endif
   weave_scene sc = {"white", els, n};
   const weave_status st = weave_render(&g_board.scene, &sc, g_fb, static_cast<size_t>(g_board.scene.width) * static_cast<size_t>(g_board.scene.height));
   if (st.code != WEAVE_OK) {
@@ -419,10 +473,13 @@ int m0_present(void *, int partial, m0_present_stats *out) {
 
 extern "C" void app_main(void) {
   ew_compat_init();  // 先於任何 log：遠端 log 緩衝掛上 ESP_LOG，並報告 OTA 分區（兼容層→Molt）
+  drill_panic_at_boot();  // OTA 演練情境 3（Kconfig EW_DRILL_PANIC_AT_BOOT，預設關）：開機就 panic，驗證新映像開不起來會自動退回
   board::power_init();  // 最前面：TCA9555（USB_MUX_SEL 高）、電源腳、觸控重置、電量計、充電
   board::display_init();
-  board::touch_init();
+#if !CONFIG_EW_RESCUE_IMAGE
+  board::touch_init();  // 救援映像不要觸控與按鍵（沒登記，壞了也不影響救援）；沒初始化時 touch_present() 為 false、keys_poll() 回 false
   board::keys_init();
+#endif
   board::vibe_pulse(0);  // 開機短震一次（原廠預設 35 ms）：證明馬達接上了
   esp_err_t e = nvs_flash_init();
   if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -439,7 +496,9 @@ extern "C" void app_main(void) {
       vTaskDelay(pdMS_TO_TICKS(3600 * 1000));  // 沒有記憶體就不當機重開（重開也一樣）：停在這裡，USB 仍可燒錄
     }
   }
-#if CONFIG_METALIO_BOOT_TESTCARD
+#if CONFIG_EW_RESCUE_IMAGE
+  show_rescue(nullptr);  // 救援畫面（還沒有 IP）；連上 Wi-Fi 之後 p_connect 會再畫一次帶 IP 的
+#elif CONFIG_METALIO_BOOT_TESTCARD
   draw_testcard();
 #endif
   rt_selftest_run();  // 裝置端 Lua runtime 自我測試：只記 log，不影響開機

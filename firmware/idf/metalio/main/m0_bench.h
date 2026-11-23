@@ -8,7 +8,7 @@
 
 #include <weave_scene.h>
 
-#include "m0_font.h"
+#include "ew_font.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +19,7 @@ extern "C" {
 #define M0_PAGE_H 800
 #define M0_MARGIN_X 20  /* 左右各留 20：一行 22 個全形字；標點可以掛在右邊界外一格（避頭點） */
 #define M0_MARGIN_Y 16
-#define M0_LINE_H 25    /* 20 px 的字、行距 5 */
+#define M0_LINE_H 25    /* 20 px 的字、行距 5（試驗用 20 px 字型，見 docs/metalio-m0-bench.md） */
 #define M0_MAX_ELEMENTS 1024
 
 typedef struct {
@@ -33,8 +33,8 @@ typedef struct {
     unsigned bottom_px;    /* 最下面的像素 y（含）＋1 */
 } m0_layout_stats;
 
-/* 二分搜尋字表；找不到回 NULL。 */
-const m0_glyph *m0_find_glyph(uint32_t cp);
+/* 這一頁的原文（UTF-8，段落之間 '\n'）：tools/ewfont.py m0-text 從 docs/metalio-m0-bench.md 產生（/var/tmp/m0_text.c，不進 git）。 */
+extern const char m0_text[];
 
 /* UTF-8 的下一個碼點；回傳用了幾個位元組，壞掉的序列回 0。 */
 unsigned m0_utf8_next(const uint8_t *s, size_t n, uint32_t *cp);
@@ -42,8 +42,9 @@ unsigned m0_utf8_next(const uint8_t *s, size_t n, uint32_t *cp);
 /* 這個碼點不能出現在行首（逗號、句號、頓號、分號、冒號、驚嘆號、問號、右括號與右引號）。 */
 int m0_no_line_start(uint32_t cp);
 
-/* 把 text（UTF-8，'\n' 換段）從第 skip 個字元（不含換行）起排成一頁，寫進 els（最多 cap 個），回傳版面統計。 */
-m0_layout_stats m0_layout(const char *text, unsigned skip, weave_element *els, unsigned cap);
+/* 用字型 f 把 text（UTF-8，'\n' 換段）從第 skip 個字元起排成一頁，寫進 els（最多 cap 個），回傳版面統計。
+ * 每個字一個 mask 元素（點陣是 ew_font 的外框，位置＝筆位置＋x_off／y_off）。 */
+m0_layout_stats m0_layout(const ew_font *f, const char *text, unsigned skip, weave_element *els, unsigned cap);
 
 /* ---- 在裝置上跑（ESP-IDF 才有；主機測試用 M0_HOST 把它排除） */
 typedef struct {

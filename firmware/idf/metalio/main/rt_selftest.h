@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#if CONFIG_EW_RT_SELFTEST
+#if CONFIG_EW_RT_SELFTEST && !CONFIG_EW_RESCUE_IMAGE  // 救援映像不帶 runtime：自我測試不編、不呼叫
 void rt_selftest_run(void);
 #else
 static inline void rt_selftest_run(void) {}

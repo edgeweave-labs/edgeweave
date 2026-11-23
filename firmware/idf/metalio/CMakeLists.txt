@@ -10,11 +10,14 @@ endif()
 get_filename_component(EW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/borrowlink")
 list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/deps/molt")
-list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/firmware/idf/common")   # 兼容層（node_core ↔ Molt）與 fbstore，所有板子共用；見 DESIGN.md「韌體分層」
+list(APPEND EXTRA_COMPONENT_DIRS "${EW_ROOT}/firmware/idf/common")   # 兼容層（node_core ↔ Molt）、fbstore、離線中文字型（ew_font／ew_fonts），所有板子共用；見 DESIGN.md「韌體分層」
 
 # 只編用得到的元件（預設會編幾乎整個框架）
-set(COMPONENTS main edgeweave_node metalio_board ew_compat ew_fbstore ew_runtime borrowlink esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
+set(COMPONENTS main edgeweave_node metalio_board ew_compat ew_fbstore ew_runtime ew_font ew_fonts borrowlink esptool_py nvs_flash esp_wifi esp_netif esp_event lwip
                esp_timer driver esp_driver_gpio esp_driver_spi esp_driver_i2c esp_lcd esp_rom heap esp_partition esp_psram)
+
+# 產生內嵌字型（tools/ewfont.py）要 Pillow：用主機的 python3，不是 ESP-IDF 自己的 python 環境（那裡沒有 Pillow）
+set(EW_HOST_PYTHON "/usr/bin/python3" CACHE FILEPATH "有 Pillow 的主機 python（產生字型用）")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # 節點核心的容量（接收緩衝 128 KiB、framebuffer 384,000 bytes、128 個元素）：所有元件（node_core 與 app_main）都要看到同一組值，

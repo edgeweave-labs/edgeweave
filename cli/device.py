@@ -67,9 +67,15 @@ BOARDS = {
         # 2026-11-24 真機：內建 USB-Serial/JTAG 在 esptool --after hard_reset 之後會停在 ROM 下載模式（boot:0x3）；
         # 只有 watchdog_reset 會正常開機。別的板子沒有這個欄位，維持 hard_reset。
         "reset_after": "watchdog_reset",
+        # 有 factory 分區的救援映像（EW_RESCUE_IMAGE）：build --rescue、flash --rescue、rescue 指令只認這個欄位
+        "rescue": True,
     },
 }
 DEFAULT_RESET_AFTER = "hard_reset"
+RESCUE_MAX_BYTES = 0x300000          # factory 分區的大小（firmware/idf/metalio/partitions.csv）：救援映像一定要放得進去
+FACTORY_OFFSET = 0x20000             # 同一份分區表：factory 的起點
+OTADATA_OFFSET, OTADATA_SIZE = 0x10000, 0x2000
+DRILL_VERSION = re.compile(r"drill-[A-Za-z0-9._-]{1,34}")
 
 
 def reset_after(info):
@@ -125,8 +131,15 @@ def idf_dir():
     return main_checkout.parent / ".tools" / ("esp-idf-" + IDF_VERSION)
 
 
-def build_dir(key):
-    return ROOT / "build" / "fw" / ("idf-" + key)
+def build_dir(key, rescue=False):
+    """建置目錄。救援映像自己一個目錄（idf-<板子>-rescue）：公告與一般燒錄預設都看一般那個，不會誤拿救援映像。"""
+    return ROOT / "build" / "fw" / ("idf-" + key + ("-rescue" if rescue else ""))
+
+
+def check_rescue_size(app_bytes):
+    """救援映像要放得進 factory（RESCUE_MAX_BYTES）；超過就是建置有問題（不該把系統層或字型帶進來）。"""
+    if app_bytes > RESCUE_MAX_BYTES:
+        raise DeviceError("救援映像 %d bytes，放不進 factory 分區（上限 %d bytes）：救援映像不該帶 runtime、字型、系統層" % (app_bytes, RESCUE_MAX_BYTES))
 
 
 def idf_run(args, cwd, log, timeout=1800):
@@ -238,24 +251,31 @@ def check_sdk_opts(opts):
     return list(opts)
 
 
-def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_opts=()):
+def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_opts=(), rescue=False):
     """回傳 dict（ok、size、free…）。完整輸出在 log 檔。sdk_opts：額外的 sdkconfig 選項（例如 CONFIG_EW_M0_BENCH=y，試驗用的程式），
-    寫進建置目錄的 sdkconfig.overlay 疊在專案的 sdkconfig.defaults 之後；用了它的映像在 build-info.json 標出 sdk_opts。"""
-    sdk_opts = check_sdk_opts(sdk_opts)
+    寫進建置目錄的 sdkconfig.overlay 疊在專案的 sdkconfig.defaults 之後；用了它的映像在 build-info.json 標出 sdk_opts。
+    rescue：建 factory 救援映像（CONFIG_EW_RESCUE_IMAGE=y，建置目錄另一個，build-info.json 標 role: rescue，大小要放得進 factory；
+    預設版號 v0.0.0-rescue：比任何正式版都舊，Hub 才會把公告的版本推給它）。"""
     key, info = board_info(board)
+    if rescue:
+        if not info.get("rescue"):
+            raise DeviceError("板子 %s 沒有救援映像（只有有 factory 分區並做了救援畫面的板子：metalio）" % key)
+        sdk_opts = list(sdk_opts) + ["CONFIG_EW_RESCUE_IMAGE=y"]
+        fw_version = fw_version or "v0.0.0-rescue"
+    sdk_opts = check_sdk_opts(sdk_opts)
     v = load_values(test_values, env_path or (None if test_values else default_env(key)))   # --test-values 不需要 secrets 檔（這塊板子還沒有自己的 secrets 檔）
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
         raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
     if not idf_dir().joinpath("export.sh").exists():
         raise DeviceError("找不到 ESP-IDF %s（%s）。執行電子紙專案的 scripts/bootstrap-idf.sh 安裝（會下載數 GB）。" % (IDF_VERSION, idf_dir()))
-    out = build_dir(key)
+    out = build_dir(key, rescue)
     (out / "config").mkdir(parents=True, exist_ok=True)
     cfg = out / "config" / "edgeweave_config.h"
     fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(config_header(v, fw_version))
-    log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s-%s.log" % (key, time.strftime("%Y%m%d-%H%M%S")))
+    log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s%s-%s.log" % (key, "-rescue" if rescue else "", time.strftime("%Y%m%d-%H%M%S")))
     log.parent.mkdir(parents=True, exist_ok=True)
     gen = ROOT / "build" / "gen"
     r = subprocess.run(["make", "-s", "gen"], cwd=ROOT, capture_output=True, text=True)
@@ -280,7 +300,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     rc = idf_run(args, ROOT / info["project"], log)
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
-           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts}
+           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts, "role": "rescue" if rescue else "main"}
     m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
     if rc == 0 and m:
         res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
@@ -289,7 +309,13 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     if rc == 0:
         app = next(iter(sorted(out.glob("edgeweave_*.bin"))), None)
         res["app_image"] = str(app) if app else None
+        if rescue and app is not None:
+            try:
+                check_rescue_size(app.stat().st_size)
+            except DeviceError as e:
+                res["ok"], res["errors"] = False, [str(e)]
         meta = {"board": info["board"], "values": res["values"], "fw_version": fw_version, "node_name": v["env"]["EDGEWEAVE_NODE_NAME"],
+                "role": res["role"],
                 "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION, "sdk_opts": sdk_opts,
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
@@ -497,9 +523,13 @@ def verify_backup_manifest(path):
     return meta
 
 
-def flash_plan(key, port, backup):
-    """回傳 (步驟, 附帶資訊, 現在不能執行的原因清單)。原因清單不空時 --execute 會拒絕；只看計畫的人仍看得到會執行什麼。"""
+def flash_plan(key, port, backup, rescue=False):
+    """回傳 (步驟, 附帶資訊, 現在不能執行的原因清單)。原因清單不空時 --execute 會拒絕；只看計畫的人仍看得到會執行什麼。
+    rescue：把救援映像（build --rescue）寫進 factory、清 otadata（讓 bootloader 開 factory，證明救援映像開得起來；
+    Hub 再把公告的版本推進 OTA 槽）。這是 factory 唯一一次不經 OTA 的寫入：不碰 bootloader、分區表、nvs、OTA 槽的內容。"""
     info = BOARDS[key]
+    if rescue:
+        return rescue_flash_plan(key, port, backup)
     bd = build_dir(key)
     bi = bd / "build-info.json"
     problems, extra = [], {}
@@ -527,6 +557,50 @@ def flash_plan(key, port, backup):
          esptool(info, port, "write_flash", "@flash_args")),
         ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
         (reboot_title(info, "重開機進新韌體"),
+         esptool(info, port, "chip_id", after=reset_after(info))),
+    ]
+    return steps, extra, problems
+
+
+def rescue_flash_plan(key, port, backup):
+    """flash_plan(rescue=True)：factory ← 救援映像、清 otadata、驗證、重開機（最後一步 reset_after）。"""
+    info = BOARDS[key]
+    if not info.get("rescue"):
+        raise DeviceError("板子 %s 沒有救援映像" % key)
+    bd = build_dir(key, rescue=True)
+    bi = bd / "build-info.json"
+    problems, extra = [], {}
+    app = next(iter(sorted(bd.glob("edgeweave_*.bin"))), None)
+    if not bi.exists() or app is None:
+        problems.append("還沒有建置救援映像：先 `weave device build %s --rescue`（要用真的 secrets 檔，救援映像也要連 Wi-Fi 與 Hub）" % key)
+    else:
+        meta = json.loads(bi.read_text())
+        extra.update(image_values=meta["values"], app_sha256=meta["app_sha256"], image_role=meta.get("role"))
+        if meta.get("role") != "rescue":
+            problems.append("%s 不是救援映像（build-info.json 的 role 不是 rescue）" % bd)
+        if meta["values"] != "real":
+            problems.append("救援映像是 --test-values 的假值建置（Wi-Fi 與金鑰是假的），不能燒；用真的 secrets 檔重新 `weave device build %s --rescue`" % key)
+        if meta.get("app_sha256") != sha256_file(app):
+            problems.append("救援映像檔和 build-info.json 的 sha256 對不上（建置之後被動過）")
+        if app.stat().st_size > RESCUE_MAX_BYTES:
+            problems.append("救援映像 %d bytes 放不進 factory（上限 %d bytes）" % (app.stat().st_size, RESCUE_MAX_BYTES))
+    try:
+        extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
+    except DeviceError as e:
+        problems.append(str(e))
+    img = str(app) if app else "<救援映像>"
+    size = "0x%x" % info["flash_bytes"]
+    factory, otadata = "0x%x" % FACTORY_OFFSET, ("0x%x" % OTADATA_OFFSET, "0x%x" % OTADATA_SIZE)
+    steps = [
+        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
+        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+         esptool(info, port, "flash_id")),
+        ("把救援映像寫進 factory（%s）；esptool 寫完會用 MD5 驗證；不碰 bootloader、分區表、nvs、OTA 槽" % factory,
+         esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", factory, img)),
+        ("清掉 otadata（%s 起 %s bytes）：bootloader 在 otadata 空白時開 factory，這樣第一次開機就是救援映像；之後 Hub 推的版本寫進 OTA 槽" % (otadata[0], otadata[1]),
+         esptool(info, port, "erase_region", *otadata)),
+        ("再驗一次：factory 內容和救援映像逐位元組比對", esptool(info, port, "verify_flash", factory, img)),
+        (reboot_title(info, "重開機進救援映像（畫面應該是「救援模式」）"),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
@@ -708,12 +782,24 @@ def project_name_for(key):
     return m.group(1)
 
 
-def ota_publish(image, version, state_dir, key="epd154g"):
+def _guard_build_of(src, bi, drill):
+    """映像的建置資訊（build-info.json）說它不是一般版本時的拒絕條件：救援映像永遠不公告成 OTA 更新；帶 --sdk-opt 的試驗建置只准 --drill。"""
+    if bi.get("role") == "rescue":
+        raise DeviceError("%s 是救援映像（role: rescue），只能用 `weave device flash <板子> --rescue` 燒進 factory，不能公告成 OTA 更新" % src)
+    if bi.get("sdk_opts") and not drill:
+        raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA；演練用的映像加 --drill（版號 drill-…）" % "、".join(bi["sdk_opts"]))
+
+
+def ota_publish(image, version, state_dir, key="epd154g", drill=False):
     """把映像公告到 <state>/firmware/latest-<board id>.json（一種板子一份）。預設映像取最近一次真值建置；假值建置拒絕公告。
-    映像的 IDF 專案名要和這塊板子的專案相符，否則拒絕（不把 A 板的映像公告成 B 板的）。"""
+    映像的 IDF 專案名要和這塊板子的專案相符，否則拒絕（不把 A 板的映像公告成 B 板的）。
+    drill：演練公告（docs/metalio-ota-drill.md）——只有它能公告 tools/ota_drill.py 做的壞映像和帶 sdk_opts 的建置；版號必須是 drill-…，
+    公告檔標 drill:true（Hub 看這個欄位才推演練版號，每個節點同一版號只推一次）；專案名不符也放行（情境 2 就是要讓節點拒絕它）。
+    救援映像永遠不能公告。正式公告（沒有 drill）的規則不變。"""
     from hub.molt_release import MoltReleaseError, app_image_info, write_latest
     key, info = board_info(key)
     sd = state_dir_for(state_dir)
+    bi = {}
     if image is None or version is None:
         bi_path = build_dir(key) / "build-info.json"
         if not bi_path.exists():
@@ -721,8 +807,7 @@ def ota_publish(image, version, state_dir, key="epd154g"):
         bi = json.loads(bi_path.read_text())
         if bi.get("values") != "real":
             raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
-        if bi.get("sdk_opts"):
-            raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA" % "、".join(bi["sdk_opts"]))
+        _guard_build_of("最近一次建置", bi, drill)
         version = version or bi.get("fw_version")
         if image is None:
             apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
@@ -733,18 +818,33 @@ def ota_publish(image, version, state_dir, key="epd154g"):
         raise DeviceError("不知道版本：用 --version 或先建置")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version):
         raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
+    if drill and not DRILL_VERSION.fullmatch(version):
+        raise DeviceError("--drill 的版號必須以 drill- 開頭（例如 drill-bad-1）：演練映像不能占用正式版號")
+    if not drill and version.startswith("drill-"):
+        raise DeviceError("版號 drill-… 是演練專用，要加 --drill 才能公告")
     src = Path(image)
     if not src.exists():
         raise DeviceError("映像不存在：%s" % src)
     data = src.read_bytes()
+    if not bi:                       # 明確給了映像路徑：看映像旁邊的建置資訊（對得上 sha256 才算它的）
+        side = src.parent / "build-info.json"
+        if side.exists():
+            try:
+                cand = json.loads(side.read_text())
+            except ValueError:
+                cand = {}
+            if cand.get("app_sha256") == hashlib.sha256(data).hexdigest():
+                _guard_build_of(src, cand, drill)
+    if Path(str(src) + ".drill.json").exists() and not drill:
+        raise DeviceError("%s 是 tools/ota_drill.py 做的演練映像：要加 --drill（版號 drill-…）才能公告，不能當正式版推出去" % src)
     try:
         got, built = app_image_info(data)
     except MoltReleaseError as e:
         raise DeviceError("%s：%s" % (src, e)) from None
     want = project_name_for(key)
-    if got != want:
+    if got != want and not drill:
         raise DeviceError("映像是專案「%s」，板子 %s 要的是「%s」：不公告" % (got, key, want))
-    meta = write_latest(sd / "firmware", version, data, info["board"])
+    meta = write_latest(sd / "firmware", version, data, info["board"], drill=drill)
     meta["project"] = got
     return meta
 
@@ -942,9 +1042,9 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
             await c.close()
 
 
-async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
-    """經 Hub 呼叫節點的 sys.firmware.status：目前在哪個槽、發行版號、映像自己的版本字串、有沒有待確認、有沒有被回滾過。
-    wait_s > 0：節點不在能力池就等它出現，一出現先 hold 住再問（深睡節點一輪只醒一下）。"""
+async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECONDS):
+    """經 Hub 呼叫節點的 sys.firmware 方法（status、rescue…，都不帶參數）；回覆多帶 node、node_id、boot_id。
+    wait_s > 0：節點不在能力池就等它出現，一出現先 hold 住再呼叫（深睡節點一輪只醒一下）。"""
     from cli import hubfile
     from hub.client import RpcError
     info = hubfile.read(hub_file)
@@ -961,9 +1061,9 @@ async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECON
         if holder is not None:
             await holder.ensure(node)
         try:
-            r = await c.rpc(node["node_id"], caps[0]["id"], "status", {}, timeout=15.0)
+            r = await c.rpc(node["node_id"], caps[0]["id"], method, {}, timeout=15.0)
         except RpcError as e:
-            raise DeviceError("讀不到 %s 的韌體狀態：%s" % (node_ref, e)) from None
+            raise DeviceError("節點 %s 的韌體方法 %s 失敗：%s" % (node_ref, method, e)) from None
         r = dict(r)
         r.update(node=node["name"], node_id=node["node_id"], boot_id=node.get("boot_id"))
         return r
@@ -973,6 +1073,20 @@ async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECON
                 await holder.release(node_ref)
         finally:
             await c.close()
+
+
+async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
+    """經 Hub 呼叫節點的 sys.firmware.status：目前在哪個槽、發行版號、映像自己的版本字串、有沒有待確認、有沒有被回滾過。"""
+    return await call_firmware(hub_file, node_ref, "status", wait_s, hold_s)
+
+
+async def request_rescue(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
+    """經 Hub 對節點呼叫 sys.firmware.rescue：節點先回覆，再把開機分區指到 factory（救援映像）並重開機。
+    回覆 ok=false 就是節點拒絕（沒有 factory 映像），不重開機。"""
+    r = await call_firmware(hub_file, node_ref, "rescue", wait_s, hold_s)
+    if not r.get("ok"):
+        raise DeviceError("節點 %s 拒絕救援：%s" % (node_ref, r.get("error", "沒有說明")))
+    return r
 
 
 def format_firmware_identity(r):
@@ -1004,6 +1118,8 @@ def add_parser(sub):
     q.add_argument("--fw-version", default=None, help="韌體版本（OTA 比對用；預設 git-<短版號>）")
     q.add_argument("--sdk-opt", action="append", default=[], metavar="CONFIG_X=y",
                    help="額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_M0_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts")
+    q.add_argument("--rescue", action="store_true",
+                   help="建 factory 救援映像（CONFIG_EW_RESCUE_IMAGE=y；建置目錄 idf-<板子>-rescue；預設版號 v0.0.0-rescue；大小要放得進 factory）")
     q = mk("wake", "有線主動喚醒：送序列魔術字，等節點在 Hub 上線並 hold（A）")
     q.add_argument("board", help="板子（%s）" % board_names())
     q.add_argument("--port", default=None, help="序列埠（可省略：自動挑）")
@@ -1017,6 +1133,9 @@ def add_parser(sub):
     qq.add_argument("--board", default="epd154g", help="映像是哪種板子的（%s）：Hub 只推給同一種板子的節點，映像的專案名也要相符" % board_names())
     qq.add_argument("--image", default=None, help="映像路徑（預設最近一次真值建置；和 --from-github 二選一）")
     qq.add_argument("--version", default=None, help="版本（預設建置的 fw_version）")
+    qq.add_argument("--drill", action="store_true",
+                    help="演練公告（docs/metalio-ota-drill.md）：才能公告 tools/ota_drill.py 做的壞映像與帶 --sdk-opt 的建置；版號必須是 drill-…；"
+                         "Hub 對每個節點同一個演練版號只推一次。救援映像不能公告")
     qq.add_argument("--from-github", default=None, metavar="OWNER/REPO",
                     help="從 GitHub release 抓映像公告（版號只認 release tag，不做 hub 託管）")
     qq.add_argument("--tag", default=None, help="指定 release tag（預設 latest）")
@@ -1045,6 +1164,10 @@ def add_parser(sub):
     q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
     q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再問")
     q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
+    q = mk("rescue", "經 Hub 叫節點回 factory 救援映像（sys.firmware.rescue；節點先回覆再切換並重開機；不碰序列埠）")
+    q.add_argument("node", help="節點名稱（weave pool 看得到的名字）")
+    q.add_argument("--wait", type=float, default=0, metavar="秒", help="節點不在能力池就等它出現（最多這麼多秒）；一出現先 hold 再叫")
+    q.add_argument("--hub-file", default=None, help="Hub 連線檔（預設正式場的 hub.json）")
     mk("doctor", "環境檢查（IDF 版本、工具鏈、序列埠權限、secrets 檔）")
     mk("ports", "列出序列埠（不開啟）")
     for name, h in (("backup", "備份整顆 flash 並驗證（B 段第一步）"), ("flash", "燒錄節點韌體（需要已驗證的備份）"),
@@ -1054,6 +1177,9 @@ def add_parser(sub):
         q.add_argument("--port", default=None, help="序列埠（可省略：自動等板子醒來出現再挑）")
         q.add_argument("--wait", type=int, default=1800, help="等板子醒來出現序列埠最多幾秒（深睡約 15–30 分鐘醒一次；0＝不等）")
         q.add_argument("--execute", action="store_true", help="真的執行；不加只印計畫")
+        if name == "flash":
+            q.add_argument("--rescue", action="store_true",
+                           help="把救援映像（build --rescue）寫進 factory 並清 otadata（唯一一次不經 OTA 的 factory 寫入；之後 factory 永不再寫）")
         if name != "backup":
             q.add_argument("--backup", required=True, help="已驗證的備份檔（旁邊要有 .json）")
         else:
@@ -1108,6 +1234,18 @@ def run(a):
             rep.data.update(r)
             rep.say(format_firmware_identity(r))
             return rep.finish()
+        if a.dev_cmd == "rescue":
+            import asyncio
+            try:
+                r = asyncio.run(request_rescue(hub_file_for(a.hub_file), a.node, wait_s=a.wait))
+            except Exception as e:  # noqa: BLE001 NoHub 之類
+                if isinstance(e, DeviceError):
+                    raise
+                raise DeviceError(str(e)) from None
+            rep.data.update(r)
+            rep.say("節點 %s 收到救援指令：它會回到 factory 救援映像（畫面「救援模式」）。" % r["node"])
+            rep.say("下一步：`weave device fw %s --wait 120` 看 slot 是不是 factory；公告過比 v0.0.0 新的版本時 Hub 會自動把它推回 OTA 槽。" % r["node"])
+            return rep.finish()
         if a.dev_cmd == "ota":
             if a.ota_cmd == "publish":
                 if a.from_github:
@@ -1116,8 +1254,10 @@ def run(a):
                     r = publish_from_github(a.from_github, a.state_dir, binfo["board"], tag=a.tag,
                                             asset_suffix=a.asset_suffix, project=project_name_for(bkey))
                 else:
-                    r = ota_publish(a.image, a.version, a.state_dir, a.board)
+                    r = ota_publish(a.image, a.version, a.state_dir, a.board, drill=a.drill)
                 rep.data.update(r)
+                if r.get("drill"):
+                    rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
                 rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：該板子的節點下次醒來（連上 Hub 宣告後）自動檢查更新" % (
                     r["version"], r["board"], r["size"], r["sha256"][:16]))
             else:
@@ -1134,10 +1274,10 @@ def run(a):
                                                              n.get("received"), n.get("total"), n.get("error", "")))
             return rep.finish()
         if a.dev_cmd == "build":
-            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt)
+            r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt, rescue=a.rescue)
             rep.data.update(r)
             if r["ok"]:
-                rep.say("建置成功（%s，值＝%s）" % (r["board"], r["values"]))
+                rep.say("建置成功（%s%s，值＝%s）" % (r["board"], " 救援映像" if a.rescue else "", r["values"]))
                 rep.say("app %d bytes；%d bytes 的 app 槽還剩 %d bytes（%d%%）" % (r["app_bytes"], r["slot_bytes"], r["free_bytes"], r["free_percent"]))
                 rep.say("映像：%s（含 Wi-Fi 與金鑰，視為機密，不要外傳）" % r["build_dir"])
                 if r["values"] == "test":
@@ -1171,7 +1311,7 @@ def run(a):
                 s, first = backup_plan(key, planned_port, a.out)
                 return s, {}, [], first
             if a.dev_cmd == "flash":
-                s, extra, problems = flash_plan(key, planned_port, a.backup)
+                s, extra, problems = flash_plan(key, planned_port, a.backup, rescue=getattr(a, "rescue", False))
                 return s, extra, problems, None
             s, extra, problems = restore_plan(key, planned_port, a.backup)
             return s, extra, problems, None
@@ -1204,7 +1344,7 @@ def run(a):
             rep.fail("--execute 被拒絕（重建步驟時條件變了），沒有做任何事。")
             return rep.finish()
         Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
-        cwd = build_dir(key) if a.dev_cmd == "flash" else ROOT
+        cwd = build_dir(key, rescue=getattr(a, "rescue", False)) if a.dev_cmd == "flash" else ROOT
         res = run_steps(steps, cwd, rep.log_path.with_suffix(".esptool.log"), info["mac_prefix"], info["flash_bytes"])
         rep.data["executed"] = True
         rep.data["results"] = [{"step": t, "result": r} for t, r in res]

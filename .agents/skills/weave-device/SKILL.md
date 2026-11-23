@@ -38,6 +38,10 @@ bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.
 bin/weave device log <節點名> --wait 600 [--follow] # 節點不在能力池就等它下一次出現；一出現先 node.sleep.hold 再讀
 bin/weave device timeline <節點名> [--since 3h] [--until 時間]  # 讀 Hub 的 trace 檔：每次 check-in 的時間、醒來原因、開機原因（reset／boot）、電池 mV、在線多久，超過預期間隔 2 倍標空窗（含 Hub 自己沒在記錄的時間）；只讀檔
 bin/weave device fw <節點名> [--wait 秒]           # 節點現在跑的韌體：槽（factory／ota_0／ota_1）、version、image、pending、rejected
+bin/weave device build metalio --rescue            # factory 救援映像（另一個建置目錄；版號 v0.0.0-rescue；超過 0x300000 建置失敗）
+bin/weave device flash metalio --rescue --backup <備份檔> [--execute]  # 救援映像寫進 factory、清 otadata（唯一一次不經 OTA 的 factory 寫入）
+bin/weave device rescue <節點名>                    # 經 Hub 叫節點回 factory 救援映像（先回覆再切換重開機）；Hub 會把公告版推回 OTA 槽
+bin/weave device ota publish --board metalio --image <壞映像> --version drill-bad-1 --drill   # 演練公告（tools/ota_drill.py 的壞映像、帶 --sdk-opt 的建置；版號只能 drill-…）；四個情境見 docs/metalio-ota-drill.md
 ```
 
 **怎麼確認 OTA 真的生效**：`weave device fw` 看 `slot` 換了、`version` 是新版號、`pending` 在新版連上 Hub 後變否；`rejected` 為「是」＝有一個槽被 bootloader 判定過壞（更新曾被回滾）。

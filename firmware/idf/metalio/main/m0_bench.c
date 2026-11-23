@@ -14,24 +14,6 @@
 
 /* ---- 版面 */
 
-const m0_glyph *m0_find_glyph(uint32_t cp)
-{
-    unsigned lo = 0, hi = m0_font_glyph_count;
-
-    while (lo < hi) {
-        const unsigned mid = (lo + hi) / 2u;
-        if (m0_font_glyphs[mid].cp == cp) {
-            return &m0_font_glyphs[mid];
-        }
-        if (m0_font_glyphs[mid].cp < cp) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
-    }
-    return NULL;
-}
-
 unsigned m0_utf8_next(const uint8_t *s, size_t n, uint32_t *cp)
 {
     unsigned len, i;
@@ -83,20 +65,8 @@ int m0_no_line_start(uint32_t cp)
     return 0;
 }
 
-static int glyph_has_ink(const m0_glyph *g)
-{
-    const unsigned n = ((g->w + 7u) / 8u) * g->h;
-    unsigned i;
-
-    for (i = 0; i < n; i++) {
-        if (m0_font_bitmaps[g->off + i] != 0u) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 typedef struct {
+    const ew_font *f;
     unsigned x, y;
     int line_has_char;
     weave_element *els;
@@ -110,7 +80,7 @@ static int lay_newline(lay *l)   /* 換行；頁面放不下回 1 */
     l->y += M0_LINE_H;
     l->st.lines++;
     l->line_has_char = 0;
-    if (l->y + m0_font_px > M0_PAGE_H - M0_MARGIN_Y) {
+    if (l->y + l->f->px > M0_PAGE_H - M0_MARGIN_Y) {
         l->st.truncated = 1;
         return 1;
     }
@@ -119,8 +89,10 @@ static int lay_newline(lay *l)   /* 換行；頁面放不下回 1 */
 
 static int lay_put(lay *l, uint32_t cp)   /* 放一個字；頁面放不下回 1 */
 {
-    const m0_glyph *g = m0_find_glyph(cp);
-    const unsigned adv = g != NULL ? g->adv : m0_font_px;
+    ew_glyph gl;
+    const int found = ew_font_find(l->f, cp, &gl);
+    const ew_glyph *g = found ? &gl : NULL;
+    const unsigned adv = g != NULL ? g->adv : l->f->px;
 
     if (l->x + adv > M0_PAGE_W - M0_MARGIN_X && l->line_has_char) {
         if (m0_no_line_start(cp) && l->x + adv <= M0_PAGE_W) {
@@ -132,18 +104,18 @@ static int lay_put(lay *l, uint32_t cp)   /* 放一個字；頁面放不下回 1
     l->st.chars++;
     if (g == NULL) {
         l->st.missing++;
-    } else if (glyph_has_ink(g)) {
+    } else if (g->bits != NULL) {
         if (l->st.elements < l->cap) {
             weave_element *e = &l->els[l->st.elements];
             memset(e, 0, sizeof(*e));
             e->kind = WEAVE_ELEM_MASK;
             e->has = WEAVE_HAS_X | WEAVE_HAS_Y | WEAVE_HAS_W | WEAVE_HAS_H;
-            e->x = (int32_t)l->x;
-            e->y = (int32_t)l->y;
+            e->x = (int32_t)l->x + g->x_off;
+            e->y = (int32_t)l->y + g->y_off;
             e->w = g->w;
             e->h = g->h;
             e->color = "black";
-            e->bits = &m0_font_bitmaps[g->off];
+            e->bits = g->bits;
             e->bits_len = ((g->w + 7u) / 8u) * g->h;
         }
         l->st.elements++;
@@ -153,8 +125,8 @@ static int lay_put(lay *l, uint32_t cp)   /* 放一個字；頁面放不下回 1
     if (l->x > l->st.max_right_px) {
         l->st.max_right_px = l->x;
     }
-    if (l->y + m0_font_px > l->st.bottom_px) {
-        l->st.bottom_px = l->y + m0_font_px;
+    if (l->y + l->f->px > l->st.bottom_px) {
+        l->st.bottom_px = l->y + l->f->px;
     }
     return 0;
 }
@@ -184,7 +156,7 @@ static int lay_feed(lay *l, const uint8_t *s, size_t from, size_t to)
     return 0;
 }
 
-m0_layout_stats m0_layout(const char *text, unsigned skip, weave_element *els, unsigned cap)
+m0_layout_stats m0_layout(const ew_font *f, const char *text, unsigned skip, weave_element *els, unsigned cap)
 {
     lay l;
     const uint8_t *s = (const uint8_t *)text;
@@ -193,6 +165,7 @@ m0_layout_stats m0_layout(const char *text, unsigned skip, weave_element *els, u
     unsigned k;
 
     memset(&l, 0, sizeof(l));
+    l.f = f;
     l.x = M0_MARGIN_X;
     l.y = M0_MARGIN_Y;
     l.els = els;
@@ -216,6 +189,10 @@ m0_layout_stats m0_layout(const char *text, unsigned skip, weave_element *els, u
 
 static const char *TAG = "m0";
 
+/* 試驗用的點陣字型檔（EWF1，20 px，3,000 字）：建置時由 tools/ewfont.py build --set m0 產生並嵌進映像（main/CMakeLists.txt）。 */
+extern const uint8_t m0_font_ewf_start[] asm("_binary_m0_font_ewf_start");
+extern const uint8_t m0_font_ewf_end[] asm("_binary_m0_font_ewf_end");
+
 static void heap_line(const char *what, unsigned *free_i, unsigned *free_p)
 {
     *free_i = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -225,11 +202,11 @@ static void heap_line(const char *what, unsigned *free_i, unsigned *free_p)
 }
 
 /* 排一頁、渲染、送面板；回 0 成功 */
-static int one_page(const m0_bench_env *env, const weave_spec *spec, weave_element *els, unsigned skip, int partial, const char *tag)
+static int one_page(const ew_font *font, const m0_bench_env *env, const weave_spec *spec, weave_element *els, unsigned skip, int partial, const char *tag)
 {
     m0_present_stats ps = {0, 0, 0, 0};
     const int64_t t0 = esp_timer_get_time();
-    const m0_layout_stats st = m0_layout(m0_text, skip, els, M0_MAX_ELEMENTS);
+    const m0_layout_stats st = m0_layout(font, m0_text, skip, els, M0_MAX_ELEMENTS);
     const int64_t t1 = esp_timer_get_time();
     weave_scene sc = {"white", els, st.elements};
     const weave_status w = weave_render(spec, &sc, env->fb, (size_t)spec->width * (size_t)spec->height);
@@ -252,18 +229,23 @@ void m0_bench_run(const m0_bench_env *env)
 {
     weave_spec spec = *env->spec;
     weave_element *els;
+    ew_font font;
     unsigned in0, ip0, in1, ip1;
 
     spec.max_elements = M0_MAX_ELEMENTS;
-    ESP_LOGI(TAG, "M0 bench start: glyphs=%u font_px=%u bitmap_bytes=%u", m0_font_glyph_count, m0_font_px, m0_font_bitmap_bytes);
+    if (ew_font_open(&font, m0_font_ewf_start, (size_t)(m0_font_ewf_end - m0_font_ewf_start)) != EW_FONT_OK) {
+        ESP_LOGE(TAG, "the embedded font file is bad");
+        return;
+    }
+    ESP_LOGI(TAG, "M0 bench start: glyphs=%u font_px=%u font_bytes=%u", (unsigned)font.n, (unsigned)font.px, (unsigned)(m0_font_ewf_end - m0_font_ewf_start));
     heap_line("before", &in0, &ip0);
     els = heap_caps_malloc(sizeof(weave_element) * M0_MAX_ELEMENTS, MALLOC_CAP_SPIRAM);
     if (els == NULL) {
         ESP_LOGE(TAG, "no PSRAM for the element array");
         return;
     }
-    if (one_page(env, &spec, els, 0, 0, "page1") == 0) {
-        (void)one_page(env, &spec, els, 6, 1, "page2");
+    if (one_page(&font, env, &spec, els, 0, 0, "page1") == 0) {
+        (void)one_page(&font, env, &spec, els, 6, 1, "page2");
     }
     heap_line("after", &in1, &ip1);
     ESP_LOGI(TAG, "heap_internal_free_before=%u after=%u psram_free_before=%u after=%u", in0, in1, ip0, ip1);
