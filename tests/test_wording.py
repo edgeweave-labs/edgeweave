@@ -71,7 +71,7 @@ class RetiredWordsTests(unittest.TestCase):
                 self.assertFalse(w in text, "%s: %s" % (p.name, w))
             self.assertIsNone(re.search(RETIRED_ZH_RE, text), "%s: 上一版" % p.name)
         for p in (ROOT / "i18n" / "en").glob("*.json"):
-            text = p.read_text(encoding="utf-8").lower()
+            text = re.sub(r"\{\w+\}", "", p.read_text(encoding="utf-8").lower())          # {placeholders} are code, not words
             for pat in RETIRED_EN:
                 found = re.search(pat, text)
                 self.assertIsNone(found, "%s: %s" % (p.name, found and found.group(0)))
