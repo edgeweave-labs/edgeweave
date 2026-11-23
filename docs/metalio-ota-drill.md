@@ -111,13 +111,16 @@ bin/weave device ota publish --board metalio --image /var/tmp/drill-<種類>.bin
 
 | 日期 | 情境 | 映像／版號 | 預期 | 實際（log、`weave device fw` 的輸出） | 過／不過 |
 | --- | --- | --- | --- | --- | --- |
-| | 0 救援映像寫進 factory、清 otadata、Hub 推回 OTA 槽 | rescue／v0.0.0-rescue → v0.2.4 | | | |
-| | 1 正常更新 | v0.2.4 → v0.2.5 | | | |
-| | 2a 壞映像：wrong-project | drill-bad-1 | | | |
-| | 2b 壞映像：corrupt | drill-bad-2 | | | |
-| | 2c 壞映像：truncated | drill-bad-3 | | | |
-| | 3 開不起來自動退回 | drill-panic-1 | | | |
-| | 4 從 factory 救回 | v0.0.0-rescue → 公告版 | | | |
+| 11-24 | 0 救援映像寫進 factory、清 otadata、Hub 推回 OTA 槽 | rescue／v0.0.0-rescue → v0.2.1 | 開救援映像，Hub 推公告版 | `ota_status` from=v0.0.0-rescue to=v0.2.1 下載→rebooting→up_to_date；fw：ota_0、v0.2.1、pending 否 | 過 |
+| 11-24 | 1 正常更新 | v0.2.1 → v0.2.2 | 換槽、確認 | fw：ota_1、v0.2.2、pending 否、rejected 否 | 過 |
+| 11-24 | 2a 壞映像：wrong-project | drill-bad-1 | 第一塊被拒 | ota-status failed `ota_write_failed`；fw 仍 ota_1、v0.2.2、rejected 否 | 過 |
+| 11-24 | 2b 壞映像：corrupt | drill-bad-2 | finish 驗證拒絕 | failed `ota_finish_failed: boot partition not switched`；槽與版本不變 | 過 |
+| 11-24 | 2c 壞映像：truncated | drill-bad-3 | finish 驗證拒絕 | 同 2b | 過 |
+| 11-24 | 3 開不起來自動退回 | drill-panic-1 | panic → bootloader 退回 | ota-status `drill_done`；fw：ota_1、v0.2.2、rejected 是、pending 否；`weave device health` 記到 1 次 panic | 過 |
+| 11-24 | 4 從 factory 救回 | v0.0.0-rescue → v0.2.3 | `weave device rescue` → factory；公告新版後推回 | rescue 後 fw：factory、v0.0.0-rescue；公告 v0.2.3 後 fw：ota_0、v0.2.3、pending 否 | 過 |
+
+另外：不帶 `--drill` 公告演練映像被拒（錯誤訊息要求 `--drill`）——過。
+已知小瑕疵：`weave device health` 記錄 panic 時寫的「當時的韌體」是退回後讀到的版本（v0.2.2／ota_1），不是當掉的演練映像（記錄時節點已回到舊槽）。
 
 全部過了之後，把 `DESIGN.md` 開頭狀態裡「Molt 救援演練」那句改成「已在真機演練（日期、結果見本文件）」。
 
