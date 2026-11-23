@@ -20,6 +20,25 @@ uint32_t battery_millivolts();
 // 電池電流（mA，正＝充電）；讀不到回 false。
 bool battery_current_ma(int16_t *ma);
 
+// 有沒有外部供電（USB 或充電器）：CX25601N REG 0x1E bits[2:0]（VBUS_STAT）≠ 0（原廠 cx25601n.cc:724-741）。
+// 結果快取 1 秒；讀不到時沿用上一次的值，從沒讀到過（晶片沒掛上）當作「有」——寧可不睡，也不要在不確定時把 USB 序列埠睡斷。
+bool usb_present();
+
+// light sleep（SPEC-METALIO §4.2；偏差見 SOURCE.md 22）。wake_mask 是 ML_WAKE_* 的組合（電源鍵 GPIO3、觸控 INT GPIO1、TCA9555 INT GPIO2、側鍵 GPIO0，全部低電位叫醒），
+// timer_s 是計時器叫醒（1–3600 秒，超出會被夾住）。
+// 睡前（照原廠 power_hw.cc:402-456）：面板鎖拿住（沒有刷新進行中、睡著時也沒人能刷）、I2C 閘門拿住（沒有交易做到一半）、先讀一次 TCA9555 輸入把 INT 放開、
+// 充電維護任務暫停、EPD_RST 鎖在高電位（gpio_hold_en）、等序列輸出送完。醒來後（反順序）：放開鎖定、恢復充電任務、讀 TCA9555 清 INT、
+// 把「叫醒的那一下」吃掉（board::input_after_wake）、觸控中斷恢復下降沿。MAIN_PWR 不關、TCA9555 輸出一個都不動（USB_MUX_SEL 保持高）。
+// 回傳：0＝睡過（或因為電源鍵／側鍵正被按著而沒睡：那種情況 *woke_by 是被按著的那幾顆）；-1＝進不了 light sleep（鎖拿不到、被拒絕），沒睡。
+// *woke_by＝ML_WAKE_* 的位元（哪個來源叫醒的）；0＝計時器。
+int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by);
+
+// 關機（SOURCE.md 偏差 24、25）。照原廠順序：BeginPowerOffLocked（觸控晶片先睡）→ PrepareForPowerOff（PA 關、MAIN_PWR 與 SCREEN_SOCKET_PWR 保持高）→ 關機畫面（呼叫者畫）→ PWR_KEY_PULSE。
+// power_off_prepare 是前兩步（可重複呼叫）；畫面由呼叫者在它之後畫好、display_freeze；power_off_now 再做一次 prepare（已做過就跳過）然後送脈衝：高 100 ms／低 100 ms 反覆，
+// 斷電就結束。**偏差**：脈衝反覆 10 秒還活著（USB 供電切不掉）就停脈衝、PWR_KEY 回到空閒高，只留 GPIO3 低電位喚醒進深睡（醒來＝開機）。永遠不寫低 TCA9555 P0.0（USB_MUX_SEL）。
+void power_off_prepare();
+[[noreturn]] void power_off_now();
+
 // 震動馬達（GPIO44，高有效）：短震 ms 毫秒；ms 為 0 用原廠預設 35 ms。非阻塞。
 void vibe_pulse(int ms);
 

@@ -160,8 +160,22 @@ int ml_i2c_should_retry(int is_timeout, unsigned attempts_done);
  * bit：POWER（GPIO3）、TOUCH（GPIO1，CST816S INT）、EXP（GPIO2，TCA9555 INT：音量鍵）、SIDE（GPIO0）。全部低電位叫醒。
  * want＝想開的來源，low_now＝現在已經是低電位的腳。回 1＝這一次不睡（電源鍵或側鍵正被按著：那是一個還沒處理完的輸入，睡下去會立刻被它叫醒）。
  * 回 0＝可以睡：*enable＝實際要開的來源（現在已經低的不開，不然一睡就醒）；*stuck＝想開、但現在就是低電位而被擋掉的（觸控 INT 或 TCA9555 INT 卡住，要記 log）。 */
-enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8 };
+enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8, ML_WAKE_UNKNOWN = 16 /* GPIO 叫醒、但醒來讀的時候已經放開，不知道是哪一腳（S3 沒有狀態暫存器） */ };
 int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck);
+
+/* ---- PCF8563 時間暫存器（7 個位元組，從 0x02 起）[CZ main/boards/common/sensor/pcf8563.cc GetTime／SetTime]
+ * 秒（bit7＝VL，1＝晶片曾斷電、時間不可信）、分、時、日、星期（0＝日）、月（bit7＝世紀）、年（2000＋yy，BCD）。存的是本地時間。 */
+typedef struct {
+    int year;   /* 2000–2099 */
+    int mon;    /* 1–12 */
+    int day;    /* 1–31 */
+    int wday;   /* 0–6，0＝星期日 */
+    int hour, min, sec;
+} ml_datetime;
+/* 解碼：0＝可信；1＝VL 為 1（仍然解出內容，但時間不可信）；-1＝不是合法的日期（BCD 錯、超出範圍；不看星期，原廠也不看）。 */
+int ml_pcf8563_decode(const uint8_t raw[7], ml_datetime *out);
+/* 編碼：0＝成功（秒的 bit7 寫 0＝清掉 VL）；-1＝年份不在 2000–2099 或欄位超出範圍。星期用 wday％7（原廠 SetTime）。 */
+int ml_pcf8563_encode(const ml_datetime *in, uint8_t raw[7]);
 
 /* ---- 觸控事件流：把「有沒有接觸＋座標」整理成 down、move（節流）、up、tap（和契約 TouchKind 同數字）。
  * 規則（同 lcd349 的 touch_stream.h，簡化）：每次接觸依序送 down、0 或多個 move、up；up 之前要連續 ML_TS_RELEASE_MS 沒有接觸才算放開

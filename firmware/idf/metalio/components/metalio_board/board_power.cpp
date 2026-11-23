@@ -5,12 +5,19 @@
 // 一定要在最前面：TCA9555 P0.0（USB_MUX_SEL）拉高，否則下次燒不了錄；它在 tca_begin 的第一個寫入（輸出鎖存）裡就是高。
 #include "board_power.hpp"
 
+#include "board_display.hpp"
 #include "board_i2c.hpp"
+#include "board_keys.hpp"
+#include "board_touch.hpp"
 #include "charger.hpp"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
 #include "esp_timer.h"
+#include "driver/rtc_io.h"
+#include <cstdio>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -51,7 +58,7 @@ bool gauge_begin() {
     return false;
   }
   g_gauge_try_us = esp_timer_get_time();
-  if (i2c_master_probe(bus, ML_I2C_ADDR_BQ27220, kGaugeProbeMs) != ESP_OK) {
+  if (i2c_probe_gated(bus, ML_I2C_ADDR_BQ27220, kGaugeProbeMs) != ESP_OK) {
     static bool warned = false;
     if (!warned) {
       warned = true;
@@ -82,7 +89,7 @@ bool gauge_read_u16(uint8_t reg, uint16_t *out) {
     uint8_t buf[2] = {0, 0};
     esp_err_t e = ESP_FAIL;
     for (unsigned attempt = 1;; ++attempt) {
-      e = i2c_master_transmit_receive(g_gauge, &reg, 1, buf, sizeof(buf), kGaugeTimeoutMs);
+      e = i2c_txrx(g_gauge, &reg, 1, buf, sizeof(buf), kGaugeTimeoutMs);
       if (e == ESP_OK || !ml_i2c_should_retry(e == ESP_ERR_TIMEOUT, attempt)) {
         break;
       }
@@ -103,6 +110,41 @@ bool gauge_read_u16(uint8_t reg, uint16_t *out) {
   }
   return ok;
 }
+
+
+// ---- 外部供電
+constexpr int64_t kUsbCacheUs = 1000LL * 1000;
+
+// ---- 關機（原廠 power_hw.cc:342-384）
+constexpr int kPulseHalfMs = 100;                // 原廠 kPulseHalfMs
+constexpr int64_t kPulseGiveUpMs = 10 * 1000;    // 偏差：USB 供電切不掉時 10 秒後停止（原廠無限迴圈）
+bool g_off_prepared = false;
+
+// ---- light sleep
+constexpr uint32_t kSleepTimerMaxS = 3600;
+constexpr int kDisplayLockMs = 30000;            // 等面板刷完（整頁最久 10 秒、重新初始化 3 秒）
+constexpr int kI2cQuiesceMs = 500;               // 等 I2C 閘門（單筆交易最久 100 ms）
+constexpr int kUartDrainMs = 20;
+
+uint32_t levels_low(uint32_t want) {
+  uint32_t low = 0;
+  if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_POWER)) == 0) low |= ML_WAKE_POWER;
+  if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT)) == 0) low |= ML_WAKE_TOUCH;
+  if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_EXP_INT)) == 0) low |= ML_WAKE_EXP;
+  if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_BOOT)) == 0) low |= ML_WAKE_SIDE;
+  return low & want;
+}
+
+int wake_gpio_of(uint32_t bit) {
+  switch (bit) {
+    case ML_WAKE_POWER: return ML_PIN_POWER;
+    case ML_WAKE_TOUCH: return ML_PIN_TOUCH_INT;
+    case ML_WAKE_EXP: return ML_PIN_EXP_INT;
+    default: return ML_PIN_BOOT;
+  }
+}
+
+constexpr uint32_t kWakeBits[] = {ML_WAKE_POWER, ML_WAKE_TOUCH, ML_WAKE_EXP, ML_WAKE_SIDE};
 
 // ---- 震動馬達（原廠 metalio_vibe.cc）
 constexpr int kVibeDefaultMs = 35;  // 原廠 VIBRATION_MOTOR_PULSE_MS
@@ -215,6 +257,154 @@ bool battery_current_ma(int16_t *ma) {
   }
   *ma = static_cast<int16_t>(raw);
   return true;
+}
+
+bool usb_present() {
+  static bool known = false, last = true;
+  static int64_t at_us = -kUsbCacheUs;
+  const int64_t now = esp_timer_get_time();
+  if (now - at_us < kUsbCacheUs && known) {
+    return last;
+  }
+  at_us = now;
+  uint8_t stat = 0;
+  if (charger_vbus_stat(&stat)) {
+    known = true;
+    last = stat != 0;
+  }
+  return last;
+}
+
+int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
+  uint32_t dummy = 0;
+  if (woke_by == nullptr) {
+    woke_by = &dummy;
+  }
+  *woke_by = 0;
+  wake_mask &= ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE;
+  if (timer_s < 1) timer_s = 1;
+  if (timer_s > kSleepTimerMaxS) timer_s = kSleepTimerMaxS;
+
+  if (!display_acquire(kDisplayLockMs)) {
+    ESP_LOGW(kTag, "light sleep skipped: the panel is still busy after %d ms", kDisplayLockMs);
+    return -1;
+  }
+  // 先讀一次 TCA9555 的輸入把它的 INT 放開（讀輸入暫存器 INT 就釋放；一定要在拿 I2C 閘門之前：讀它本身要走閘門）；讀失敗不擋睡眠
+  uint16_t dummy_in = 0;
+  tca_read_fresh(&dummy_in);
+  if (!i2c_quiesce(kI2cQuiesceMs)) {
+    display_release();
+    ESP_LOGW(kTag, "light sleep skipped: an I2C transfer is still running after %d ms", kI2cQuiesceMs);
+    return -1;
+  }
+
+  uint32_t enable = 0, stuck = 0;
+  const int hold = ml_ls_plan(wake_mask, levels_low(wake_mask), &enable, &stuck);
+  if (hold != 0) {
+    *woke_by = levels_low(wake_mask) & (ML_WAKE_POWER | ML_WAKE_SIDE);
+    i2c_resume();
+    display_release();
+    return 0;   // 電源鍵或側鍵正按著：那是一個還沒處理完的輸入，不睡
+  }
+  if (stuck != 0) {
+    ESP_LOGW(kTag, "light sleep: wake source(s) 0x%x already low (INT stuck?); left out of this sleep", static_cast<unsigned>(stuck));
+  }
+
+  charger_suspend_for_sleep();
+  touch_before_sleep();
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  for (uint32_t bit : kWakeBits) {
+    const gpio_num_t g = static_cast<gpio_num_t>(wake_gpio_of(bit));
+    if ((enable & bit) != 0) {
+      if (gpio_wakeup_enable(g, GPIO_INTR_LOW_LEVEL) != ESP_OK) {
+        ESP_LOGW(kTag, "wake source GPIO%d config failed", static_cast<int>(g));
+      }
+    } else {
+      gpio_wakeup_disable(g);
+    }
+  }
+  esp_sleep_enable_gpio_wakeup();
+  esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(timer_s) * 1000000ULL);
+
+  // 面板的 RST 在睡眠期間 SPI 週邊掉電時容易漂：鎖在高電位，避免誤重置讓墨水漂移（原廠 EpdRstHoldForLightSleep）
+  gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);
+  const esp_err_t hold_err = gpio_hold_en(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  if (hold_err != ESP_OK) {
+    ESP_LOGW(kTag, "gpio_hold_en(EPD_RST): %s", esp_err_to_name(hold_err));
+  }
+  ESP_LOGI(kTag, "light sleep enter timer=%us wake=0x%x", static_cast<unsigned>(timer_s), static_cast<unsigned>(enable));
+  fflush(stdout);
+  vTaskDelay(pdMS_TO_TICKS(kUartDrainMs));   // log 送出去（USB-Serial/JTAG 沒有 uart_wait_tx_idle 可用；有 USB 時政策本來就不睡）
+
+  const int64_t t0 = esp_timer_get_time();
+  const esp_err_t err = esp_light_sleep_start();
+  const int64_t slept_ms = (esp_timer_get_time() - t0) / 1000;
+
+  // 醒來：先把還在的狀態讀下來（原廠：醒瞬間先鎖存電源鍵電位，再打 log）。S3 沒有「是哪個 GPIO 叫醒的」的狀態暫存器
+  // （esp_sleep_get_gpio_wakeup_status 只有別的晶片有），所以用醒來當下哪些腳還是低電位來推；短按在讀之前就放開了的算 ML_WAKE_UNKNOWN。
+  const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  uint32_t by = 0;
+  if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+    by = levels_low(enable);
+    if (by == 0) {
+      by = ML_WAKE_UNKNOWN;
+    }
+  }
+  const bool gpio_wake = cause == ESP_SLEEP_WAKEUP_GPIO;
+  gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);
+  for (uint32_t bit : kWakeBits) {
+    gpio_wakeup_disable(static_cast<gpio_num_t>(wake_gpio_of(bit)));
+  }
+  charger_resume_after_sleep();
+  i2c_resume();
+  input_after_wake(gpio_wake);   // 任何 GPIO 叫醒都先假設手指可能還壓著：觸控 task 讀一次，沒有接觸就立刻解除，不會吃掉之後的觸控
+  display_release();
+  *woke_by = by;
+  ESP_LOGI(kTag, "light sleep exit: %s cause=%d by=0x%x slept_ms=%lld", esp_err_to_name(err), static_cast<int>(cause), static_cast<unsigned>(by), static_cast<long long>(slept_ms));
+  return err == ESP_OK ? 0 : -1;
+}
+
+void power_off_prepare() {
+  if (g_off_prepared) {
+    return;
+  }
+  g_off_prepared = true;
+  // 原廠 BeginPowerOffLocked：「关机第一件事：触摸深睡」
+  touch_enter_sleep();
+  // 原廠 PrepareForPowerOff：PA 關；MAIN_PWR、SCREEN_SOCKET_PWR 保持高（關機畫面刷新時外設軌要在）
+  tca_set(ML_EXP_PA, false);
+  tca_set(ML_EXP_MAIN_PWR, true);
+  tca_set(ML_EXP_SCREEN_SOCKET_PWR, true);
+  ESP_LOGW(kTag, "power-off prep: touch asleep, PA off, MAIN/SCREEN rails held");
+}
+
+[[noreturn]] void power_off_now() {
+  power_off_prepare();
+  ESP_LOGW(kTag, "PWR_KEY_PULSE");
+  const int64_t t0 = esp_timer_get_time();
+  while ((esp_timer_get_time() - t0) / 1000 < kPulseGiveUpMs) {
+    tca_set(ML_EXP_PWR_KEY_PULSE, true);
+    vTaskDelay(pdMS_TO_TICKS(kPulseHalfMs));
+    tca_set(ML_EXP_PWR_KEY_PULSE, false);
+    vTaskDelay(pdMS_TO_TICKS(kPulseHalfMs));
+  }
+  // 10 秒了還活著：USB 供電，脈衝切不掉。脈衝停在空閒高，改進深睡等電源鍵（醒來＝重開機）。
+  tca_set(ML_EXP_PWR_KEY_PULSE, true);
+  ESP_LOGW(kTag, "still powered after %lld s of PWR_KEY pulses (USB-powered): deep sleep, the POWER key wakes it", static_cast<long long>(kPulseGiveUpMs / 1000));
+  fflush(stdout);
+  gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);
+  gpio_hold_en(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
+  gpio_deep_sleep_hold_en();
+  rtc_gpio_pullup_en(static_cast<gpio_num_t>(ML_PIN_POWER));
+  rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(ML_PIN_POWER));
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  esp_sleep_enable_ext1_wakeup_io(1ULL << ML_PIN_POWER, ESP_EXT1_WAKEUP_ANY_LOW);
+  for (;;) {
+    esp_deep_sleep_start();   // 不返回；萬一返回（被拒絕）就再試，不能讓機器回到正常執行
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
 }
 
 void vibe_pulse(int ms) {

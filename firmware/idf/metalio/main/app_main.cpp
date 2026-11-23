@@ -16,6 +16,7 @@
 #include "board_keys.hpp"
 #include "board_power.hpp"
 #include "board_touch.hpp"
+#include "clock_main.h"   /* RTC＋SNTP 時鐘（sys.clock） */
 #include "core_lock.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -42,6 +43,7 @@
 #include "drill_main.h"
 #include "ew_compat.h"
 #include "fbstore.h"
+#include "power_main.h"   /* 電源迴圈：待機、light sleep、電源鍵關機 */
 #include "rt_selftest.h" /* 裝置端 Lua runtime 的開機自我測試（EW_RT_SELFTEST） */
 
 extern "C" {
@@ -330,6 +332,14 @@ int p_sensor(void *, int which, double *v) {
   return 0;
 }
 
+// light sleep 前，電源迴圈請平台層把到 Hub 的連線關掉（power_main.h）：核心看到連線結束，在睡前就收尾這一輪，醒來後第一個等待就重連。
+__attribute__((unused)) void drop_hub_link() {   // 救援映像沒有電源迴圈，不會用到
+  const int fd = S.fd;
+  if (fd >= 0) {
+    shutdown(fd, SHUT_RDWR);
+  }
+}
+
 int p_wake(void *) { return NODE_WAKE_FIRST_BOOT; }  // 第一波不深睡：每次都是冷開機
 
 // 按鍵：板子層用固定索引（ML_KEYIDX_*），核心要的是宣告順序的第幾顆；沒宣告的（周邊缺席）丟掉。
@@ -479,6 +489,7 @@ extern "C" void app_main(void) {
 #if !CONFIG_EW_RESCUE_IMAGE
   board::touch_init();  // 救援映像不要觸控與按鍵（沒登記，壞了也不影響救援）；沒初始化時 touch_present() 為 false、keys_poll() 回 false
   board::keys_init();
+  clock_main_init();   // 時區、RTC → 系統時間、SNTP（sys.clock 的來源）
 #endif
   board::vibe_pulse(0);  // 開機短震一次（原廠預設 35 ms）：證明馬達接上了
   esp_err_t e = nvs_flash_init();
@@ -541,6 +552,7 @@ extern "C" void app_main(void) {
   plat.wired_wait = p_wired_wait;
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
+  plat.clock_now = clock_main_now;  // sys.clock.now
   core_lock_attach(&plat);  // 兩個 task 共用 node 時的互斥鎖（T2；這一版只有網路 task，不會有競爭）
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
@@ -550,6 +562,7 @@ extern "C" void app_main(void) {
       vTaskDelay(pdMS_TO_TICKS(3600 * 1000));
     }
   }
+  power_main_start(&g_board, drop_hub_link);  // 待機、light sleep、電源鍵關機（T4）
   for (;;) {
     if (node_run_cycle(g_node) != 0) {  // 平台錯誤（例如隨機數失敗）：等一下再試，不重開機
       vTaskDelay(pdMS_TO_TICKS(5000));

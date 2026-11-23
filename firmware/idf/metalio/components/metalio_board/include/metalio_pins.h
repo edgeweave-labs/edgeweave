@@ -19,6 +19,7 @@
 #define ML_I2C_ADDR_CST816S 0x15
 #define ML_I2C_ADDR_BQ27220 0x55
 #define ML_I2C_ADDR_CX25601N 0x6B
+#define ML_I2C_ADDR_PCF8563 0x51   /* [CZ README §7.3] */
 
 // 其他 [CZ config.h]
 #define ML_PIN_TOUCH_INT 1

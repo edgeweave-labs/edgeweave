@@ -13,4 +13,11 @@ namespace board {
 bool charger_init(i2c_master_bus_handle_t bus, uint32_t ichg_ma);
 bool charger_ready();
 
+// 目前有沒有外部供電輸入：REG 0x1E bits[2:0]（VBUS_STAT）原值寫進 *stat（0＝無輸入；原廠 cx25601n_get_vbus_stat）。讀不到（沒掛上、逾時）回 false，*stat 不動。
+bool charger_vbus_stat(uint8_t *stat);
+
+// light sleep 前後（原廠 cx25601n_vreg_suspend_for_sleep／resume_after_sleep）：維護任務暫停，不在睡眠前後做 I2C 與再充判斷；醒來後下一輪照常。
+void charger_suspend_for_sleep();
+void charger_resume_after_sleep();
+
 }  // namespace board

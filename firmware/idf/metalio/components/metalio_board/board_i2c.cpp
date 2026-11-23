@@ -5,6 +5,8 @@
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "metalio_pins.h"
 
 namespace board {
@@ -13,8 +15,10 @@ namespace {
 constexpr const char *kTag = "i2c";
 constexpr unsigned kI2cRecoverAfter = 5;
 constexpr int64_t kI2cRecoverGapMs = 500;
+constexpr int kGateExtraMs = 100;   // 等閘門的額外時間：前一筆交易最多佔用它自己的逾時
 
 i2c_master_bus_handle_t g_bus = nullptr;
+SemaphoreHandle_t g_gate = nullptr;   // 整條匯流排的閘門（互斥鎖，不巢狀）
 unsigned g_fail = 0;
 unsigned g_recoveries = 0;
 int64_t g_last_recover_us = -1000000;
@@ -49,6 +53,9 @@ void recover_pins() {
 }  // namespace
 
 bool i2c_open() {
+  if (g_gate == nullptr) {
+    g_gate = xSemaphoreCreateMutex();
+  }
   if (g_bus != nullptr) {
     i2c_del_master_bus(g_bus);
     g_bus = nullptr;
@@ -94,5 +101,46 @@ esp_err_t i2c_note(esp_err_t err) {
 }
 
 unsigned i2c_recoveries() { return g_recoveries; }
+
+namespace {
+// 取閘門；沒有閘門（i2c_open 之前）或等不到都回 false。不拿閘門就不做交易：回 ESP_ERR_TIMEOUT 讓呼叫端照一般逾時處理。
+bool gate_take(int timeout_ms) { return g_gate != nullptr && xSemaphoreTake(g_gate, pdMS_TO_TICKS(timeout_ms + kGateExtraMs)) == pdTRUE; }
+void gate_give() { xSemaphoreGive(g_gate); }
+}  // namespace
+
+esp_err_t i2c_tx(i2c_master_dev_handle_t dev, const uint8_t *w, size_t wl, int timeout_ms) {
+  if (!gate_take(timeout_ms)) {
+    return ESP_ERR_TIMEOUT;
+  }
+  const esp_err_t e = i2c_master_transmit(dev, w, wl, timeout_ms);
+  gate_give();
+  return e;
+}
+
+esp_err_t i2c_txrx(i2c_master_dev_handle_t dev, const uint8_t *w, size_t wl, uint8_t *r, size_t rl, int timeout_ms) {
+  if (!gate_take(timeout_ms)) {
+    return ESP_ERR_TIMEOUT;
+  }
+  const esp_err_t e = i2c_master_transmit_receive(dev, w, wl, r, rl, timeout_ms);
+  gate_give();
+  return e;
+}
+
+esp_err_t i2c_probe_gated(i2c_master_bus_handle_t bus, uint8_t addr, int timeout_ms) {
+  if (!gate_take(timeout_ms)) {
+    return ESP_ERR_TIMEOUT;
+  }
+  const esp_err_t e = i2c_master_probe(bus, addr, timeout_ms);
+  gate_give();
+  return e;
+}
+
+bool i2c_quiesce(int timeout_ms) { return g_gate != nullptr && xSemaphoreTake(g_gate, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; }
+
+void i2c_resume() {
+  if (g_gate != nullptr) {
+    gate_give();
+  }
+}
 
 }  // namespace board

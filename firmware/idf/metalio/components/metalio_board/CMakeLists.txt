@@ -11,6 +11,7 @@ idf_component_register(
         "board_display.cpp"
         "board_touch.cpp"
         "board_keys.cpp"
+        "board_rtc.cpp"
     INCLUDE_DIRS
         "include"
         "."
@@ -22,5 +23,6 @@ idf_component_register(
         esp_lcd
         esp_timer
         esp_rom
+        esp_hw_support
         heap
 )

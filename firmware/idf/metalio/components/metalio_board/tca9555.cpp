@@ -38,7 +38,7 @@ bool g_cache_valid = false;
 
 bool write_reg16(uint8_t reg, uint16_t v) {
   const uint8_t data[3] = {reg, static_cast<uint8_t>(v & 0xFF), static_cast<uint8_t>(v >> 8)};
-  return i2c_note(i2c_master_transmit(g_dev, data, sizeof(data), kTimeoutMs)) == ESP_OK;
+  return i2c_note(i2c_tx(g_dev, data, sizeof(data), kTimeoutMs)) == ESP_OK;
 }
 
 }  // namespace
@@ -125,7 +125,7 @@ bool tca_read(uint16_t *inputs) {
   } else {
     const uint8_t reg = kRegInput;
     uint8_t raw[2] = {0, 0};
-    if (i2c_note(i2c_master_transmit_receive(g_dev, &reg, 1, raw, sizeof(raw), kTimeoutMs)) == ESP_OK) {
+    if (i2c_note(i2c_txrx(g_dev, &reg, 1, raw, sizeof(raw), kTimeoutMs)) == ESP_OK) {
       g_cache_value = static_cast<uint32_t>(raw[1]) << 8 | raw[0];
       g_cache_us = now;
       g_cache_valid = true;
@@ -142,6 +142,17 @@ bool tca_read(uint16_t *inputs) {
   *inputs = static_cast<uint16_t>(g_cache_value);
   xSemaphoreGive(g_lock);
   return ok;
+}
+
+bool tca_read_fresh(uint16_t *inputs) {
+  if (!g_ready || inputs == nullptr) {
+    return false;
+  }
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  g_cache_valid = false;   // 不用快取、也不管失敗冷卻：要真的讀一次硬體（讀輸入暫存器會讓 TCA9555 的 INT 放開）
+  g_fail_until_us = 0;
+  xSemaphoreGive(g_lock);
+  return tca_read(inputs);
 }
 
 bool tca_rewrite() {

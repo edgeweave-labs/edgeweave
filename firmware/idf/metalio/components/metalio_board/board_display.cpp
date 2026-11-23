@@ -2,6 +2,8 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "metalio_logic.h"
 #include "metalio_pins.h"
 #include "ssd1677.h"
@@ -18,6 +20,9 @@ bool g_last_failed = false;
 uint8_t g_map[16];
 bool g_map_ready = false;
 PresentStats g_stats;
+SemaphoreHandle_t g_lock = nullptr;   // 遞迴互斥鎖
+bool g_frozen = false;               // 關機畫面之後不再刷新
+constexpr uint32_t kPresentLockMs = 30000;   // 等別人刷完的上限：整頁最久 10 秒（SOURCE.md 偏差 10）＋重新初始化 3 秒，30 秒夠了
 
 bool start_panel() {
   const esp_err_t e = ssd1677_start(g_epd);
@@ -34,6 +39,9 @@ bool start_panel() {
 }  // namespace
 
 bool display_init() {
+  if (g_lock == nullptr) {
+    g_lock = xSemaphoreCreateRecursiveMutex();
+  }
   ssd1677_cfg_t cfg = {};
   cfg.host = SPI3_HOST;
   cfg.mosi = ML_PIN_EPD_MOSI;
@@ -52,11 +60,39 @@ bool display_init() {
   return start_panel();
 }
 
+bool display_acquire(uint32_t timeout_ms) { return g_lock != nullptr && xSemaphoreTakeRecursive(g_lock, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; }
+
+void display_release() {
+  if (g_lock != nullptr) {
+    xSemaphoreGiveRecursive(g_lock);
+  }
+}
+
+void display_freeze() {
+  g_frozen = true;
+  ESP_LOGW(kTag, "display frozen: the power-off screen stays");
+}
+
 const PresentStats &display_last_stats() { return g_stats; }
 
 bool display_present_ready() { return g_epd != nullptr && g_started && !g_last_failed; }
 
+static int present_locked(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p);
+
 int display_present(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p) {
+  if (g_frozen) {
+    return -1;
+  }
+  if (!display_acquire(kPresentLockMs)) {
+    ESP_LOGE(kTag, "display busy for more than %u ms; this frame is dropped", static_cast<unsigned>(kPresentLockMs));
+    return -1;
+  }
+  const int rc = g_frozen ? -1 : present_locked(fb, w, h, palette, palette_count, p);
+  display_release();
+  return rc;
+}
+
+static int present_locked(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p) {
   if (g_epd == nullptr) {
     return -1;
   }

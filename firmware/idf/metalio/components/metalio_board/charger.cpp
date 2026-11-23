@@ -51,12 +51,13 @@ SemaphoreHandle_t g_lock = nullptr;
 bool g_ready = false;
 uint32_t g_vreg_now_mv = 0;
 bool g_uv_done = false;
+volatile bool g_paused = false;   // light sleep 期間維護任務不做事
 
-esp_err_t read_byte(uint8_t reg, uint8_t *val) { return i2c_note(i2c_master_transmit_receive(g_dev, &reg, 1, val, 1, kI2cTimeoutMs)); }
+esp_err_t read_byte(uint8_t reg, uint8_t *val) { return i2c_note(i2c_txrx(g_dev, &reg, 1, val, 1, kI2cTimeoutMs)); }
 
 esp_err_t write_byte(uint8_t reg, uint8_t val) {
   const uint8_t buf[2] = {reg, val};
-  return i2c_note(i2c_master_transmit(g_dev, buf, 2, kI2cTimeoutMs));
+  return i2c_note(i2c_tx(g_dev, buf, 2, kI2cTimeoutMs));
 }
 
 esp_err_t update_bits(uint8_t reg, uint8_t mask, uint8_t shift, uint8_t field) {
@@ -149,6 +150,9 @@ void vreg_task(void *) {
     const int32_t vbat_peek = static_cast<int32_t>(battery_millivolts());
     const bool below_cutoff = (vbat_peek >= 2500 && static_cast<uint32_t>(vbat_peek) < vreg_target);
     vTaskDelay(pdMS_TO_TICKS(below_cutoff ? 2000 : 10000));
+    if (g_paused) {
+      continue;   // 剛要睡或剛醒：這一輪不做（原廠是把整個任務 suspend）
+    }
 
     apply_vreg_fixed(vreg_target);
 
@@ -316,5 +320,20 @@ bool charger_init(i2c_master_bus_handle_t bus, uint32_t ichg_ma) {
 }
 
 bool charger_ready() { return g_ready; }
+
+bool charger_vbus_stat(uint8_t *stat) {
+  if (!g_ready || stat == nullptr) {
+    return false;
+  }
+  uint8_t v = 0;
+  if (get_vbus_stat(&v) != ESP_OK) {
+    return false;
+  }
+  *stat = v;
+  return true;
+}
+
+void charger_suspend_for_sleep() { g_paused = true; }
+void charger_resume_after_sleep() { g_paused = false; }
 
 }  // namespace board
