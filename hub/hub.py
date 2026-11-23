@@ -25,6 +25,11 @@ RPC_TIMEOUT = 10.0
 # 有些能力的方法本來就慢，不能和一般方法共用 10 秒：sys.firmware 的第一塊要等節點抹整個 OTA 槽（約幾秒），
 # finish 要驗整個映像，BLE 上每塊還要多個連線間隔。能力種類 → 秒數（Hub(rpc_timeouts=…) 可以改）。
 KIND_RPC_TIMEOUT = {"sys.firmware": 60.0}
+# 會睡的慢面板（display.scene 的 spec 同時宣告 refresh="slow" 與 sleepy＝true，例如 E1002 整頁刷新約 15–20 秒）：節點在連線還開著的時候刷新面板
+# （sleep.hold 生效中，見 firmware/node_core 的 early_present_due），刷新期間主迴圈被阻塞，不讀連線、也不回任何請求。
+# 這種節點的每一個請求（不只 show：緊跟在 show 之後的 hold、其他 app 的 show 也一樣）都可能碰上刷新，所以逾時不能低於一次刷新的時間；
+# 45 秒＝Zephyr 驅動對一次刷新的上限（REFRESH_TIMEOUT 40 秒）再加一點。節點離線時請求會立刻失敗，不用等這麼久。
+SLOW_PANEL_RPC_TIMEOUT = 45.0
 
 
 class Endpoint:
@@ -125,6 +130,7 @@ class Hub:
         self.host, self.port = host, port
         self.rpc_timeout = rpc_timeout
         self.rpc_timeouts = dict(KIND_RPC_TIMEOUT if rpc_timeouts is None else rpc_timeouts)
+        self.slow_panel_rpc_timeout = SLOW_PANEL_RPC_TIMEOUT
         self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
         self.max_rx = max_rx
         self.broker = Broker()
@@ -611,13 +617,24 @@ class Hub:
         self._rpc_seq += 1
         hid = self._rpc_seq
         loop = asyncio.get_event_loop()
-        timeout = self.rpc_timeouts.get(decl["kind"], self.rpc_timeout)
+        timeout = self.rpc_timeout_for(rec, decl["kind"])
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **({"night_wash": True} if wash else {}))
         fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
         return M.ACK_ACCEPTED
+
+    def rpc_timeout_for(self, rec, kind):
+        """對節點 rec 的 kind 能力的請求，Hub 等多久：能力種類自己的值（rpc_timeouts）或預設；會睡的慢面板再提高到不低於 SLOW_PANEL_RPC_TIMEOUT。"""
+        t = self.rpc_timeouts.get(kind, self.rpc_timeout)
+        if self.has_slow_sleepy_panel(rec):
+            t = max(t, self.slow_panel_rpc_timeout)
+        return t
+
+    @staticmethod
+    def has_slow_sleepy_panel(rec):
+        return any(d["kind"] == "display.scene" and d["spec"].get("refresh") == "slow" and d["spec"].get("sleepy") for d in rec.caps)
 
     def _night_wash(self, rec, decl, method, args):
         """夜間整頁洗白（hub/nightwash.py）：對宣告了 partial_max 的螢幕，時段內每天第一則沒指定 refresh 的 show 改成 refresh=full。

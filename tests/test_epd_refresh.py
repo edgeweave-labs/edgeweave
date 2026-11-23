@@ -19,7 +19,7 @@ from hub.client import Client
 from hub.hub import Hub
 from sim import refresh as R
 from sim.node import SimNode
-from tests.support import build
+from tests.support import build, e1002_partial_board
 from tests.support_aiq import TOKEN
 from tests.support_fw import FwNode
 
@@ -28,7 +28,7 @@ HOST_E1002 = "build/fw/edgeweave-node-host-e1002"
 HOST_EPD = "build/fw/edgeweave-node-host"
 HOST_LCD = "build/fw/edgeweave-node-host-349"
 W, H = 800, 480
-CAP = 4                                      # boards/seeed-reterminal-e1002.toml 的 partial_max
+CAP = 4                                      # 局部刷新機制的測試用的 partial_max：板子 toml 現在是 0（局部刷新關閉），這裡用副本／--partial-max 打開
 
 
 def run(coro):
@@ -178,8 +178,15 @@ class Rig:
 
 class SimRig(Rig):
     async def open(self):
-        self.node = SimNode(E1002, "e1002", TOKEN, deep=True)
+        self.node = SimNode(self.board(), "e1002", TOKEN, deep=True)
         self.first = True
+
+    def __init__(self, partial_max=CAP, **kw):
+        super().__init__(**kw)
+        self.partial_max = partial_max
+
+    def board(self):
+        return e1002_partial_board(self.partial_max) if self.partial_max else E1002      # None／0＝板子 toml 原樣（現在是 0）
 
     async def close(self):
         await self.node.close()
@@ -196,9 +203,11 @@ class SimRig(Rig):
 
 
 class CRig(Rig):
-    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), **kw):
+    def __init__(self, binary=HOST_E1002, state_dir=None, extra=(), partial_max=CAP, **kw):
         super().__init__(**kw)
         self.binary, self.state_dir, self.extra = binary, state_dir, list(extra)
+        if partial_max is not None:                      # None＝照板子 toml 宣告的（現在是 0）
+            self.extra += ["--partial-max", str(partial_max)]
 
     async def open(self):
         self.node = FwNode("e1002", self.port, binary=str(build(self.binary)), deep=True, wait_ms=3000, linger_ms=100, state_dir=self.state_dir,
@@ -243,7 +252,7 @@ def brief(r):
     return (r["present"], tuple(r["rect"]), r["partial_n"])
 
 
-# 一串 show：(scene, refresh) → 期望 (模式, 外框, 這次之後的連續局部次數)。E1002 的 partial_max 是 4。
+# 一串 show：(scene, refresh) → 期望 (模式, 外框, 這次之後的連續局部次數)。局部刷新機制用 partial_max＝4 測（板子 toml 現在是 0）。
 STEPS = [
     ((scene_k(1), None), ("full", FULL, 0)),                       # 第一張：沒有舊畫面可比
     ((scene_k(1), None), ("skip", NONE, 0)),                       # 一模一樣：不刷新
@@ -388,6 +397,42 @@ class Sequence(unittest.TestCase):
             async with CRig(extra=["--no-fb-store"]) as rig:
                 return [brief(await rig.cycle(scene_k(1))), brief(await rig.cycle(scene_k(1))), brief(await rig.cycle(scene_k(2)))]
         self.assertEqual([g[0] for g in run(go())], ["full", "full", "full"])
+
+
+# E1002 現在照板子 toml 的宣告（partial_max＝0，局部刷新關閉：2026-11-23 owner 真機目視漸層偏藍）：一律整頁，內容沒變仍然不刷。
+OFF_STEPS = [
+    (scene_k(1), None, ("full", FULL, 0)),                         # 第一張：沒有舊畫面可比
+    (scene_k(1), None, ("skip", NONE, 0)),                         # 一模一樣：不刷
+    (scene_k(2), None, ("full", FULL, 0)),                         # 只多一個小方塊：開局部的話這會是局部，現在整頁
+    (scene_k(3), None, ("full", FULL, 0)),
+    (scene_k(3), None, ("skip", NONE, 0)),
+    (scene_k(4), "partial", ("full", FULL, 0)),                    # 連 app 強制局部也不行：這塊板子不支援
+    (scene_k(4), "full", ("full", FULL, 0)),                       # full：沒變也整頁（照舊）
+]
+
+
+class PartialOff(unittest.TestCase):
+    def test_the_board_as_declared_never_refreshes_a_partial_window_and_still_skips_unchanged_pictures(self):
+        async def go():
+            async with CRig(partial_max=None) as c:
+                got_c = [brief(await c.cycle(s, r)) for s, r, _ in OFF_STEPS]
+            async with SimRig(partial_max=None) as a:                     # 板子 toml 原樣（partial_max＝0）
+                got_s = [brief(await a.cycle(s, r)) for s, r, _ in OFF_STEPS]
+            return got_c, got_s
+        got_c, got_s = run(go())
+        want = [w for _, _, w in OFF_STEPS]
+        self.assertEqual(got_c, want)
+        self.assertEqual(got_s, want)
+
+    def test_a_skipped_picture_is_neither_redrawn_nor_saved_again(self):
+        async def go():
+            async with CRig(partial_max=None) as rig:
+                await rig.cycle(scene_k(2))
+                fb = os.path.join(rig.state_dir, "fb")
+                before = os.stat(fb).st_mtime_ns
+                r = await rig.cycle(scene_k(2))
+                return r["present"], r["presented"], os.stat(fb).st_mtime_ns == before
+        self.assertEqual(run(go()), ("skip", 0, True))
 
 
 class OtherBoards(unittest.TestCase):

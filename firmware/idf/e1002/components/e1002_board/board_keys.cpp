@@ -14,12 +14,14 @@ constexpr gpio_num_t kPins[kKeyCount] = {static_cast<gpio_num_t>(E1002_PIN_KEY0)
                                          static_cast<gpio_num_t>(E1002_PIN_KEY2)};
 
 e1002_key g_key[kKeyCount];
+bool g_ready = false;  // keys_init 做過了才取樣
 
 struct Event {
   int key;
   int code;
 };
-constexpr int kQueue = 16;
+// 一次整頁刷新約 20 秒，期間連按幾下（每下 down／up／click 三個事件）都要留住：夠放 16 下。
+constexpr int kQueue = 48;
 Event g_q[kQueue];
 int g_head = 0, g_count = 0;
 
@@ -52,9 +54,13 @@ void keys_init() {
     c.pin_bit_mask |= 1ULL << kPins[i];
   }
   gpio_config(&c);
+  g_ready = true;
 }
 
-bool keys_poll(int *key, int *code) {
+void keys_sample() {
+  if (!g_ready) {
+    return;
+  }
   const uint32_t t = now_ms();
   for (int i = 0; i < kKeyCount; ++i) {
     uint8_t ev[3];
@@ -63,6 +69,10 @@ bool keys_poll(int *key, int *code) {
       push(i, ev[k]);
     }
   }
+}
+
+bool keys_poll(int *key, int *code) {
+  keys_sample();
   if (g_count == 0) {
     return false;
   }

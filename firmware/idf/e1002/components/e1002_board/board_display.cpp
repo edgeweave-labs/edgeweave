@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "board_keys.hpp"
 #include "e1002_logic.h"
 #include "ed2208.h"
 #include "esp_attr.h"
@@ -36,7 +37,10 @@ size_t fill_window(void *ctx, size_t offset, uint8_t *dst, size_t max) {
 // win 為 nullptr＝整頁。
 int refresh(ed2208_fill_fn fill, void *ctx, const char *what, const e1002_rect *win, unsigned partial_n) {
   ed2208_stats st;
+  // 刷新要 15–20 秒、核心被阻塞在這裡：等面板的時候由板子層繼續取樣按鍵，按下去的事件排隊，刷新完核心再照順序補送（不然這段時間的按鍵就丟了）。
+  ed2208_set_idle_hook(keys_sample);
   const int rc = win == nullptr ? ed2208_refresh(fill, ctx, &st) : ed2208_refresh_window(fill, ctx, win, &st);
+  ed2208_set_idle_hook(nullptr);
   ++g_refresh_n;
   const e1002_rect all = {0, 0, ED2208_WIDTH, ED2208_HEIGHT};
   const e1002_rect &r = win == nullptr ? all : *win;

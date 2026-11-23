@@ -98,7 +98,16 @@ static int data1(uint8_t d)
     return rc;
 }
 
+static void (*g_idle_hook)(void);
+
+void ed2208_set_idle_hook(void (*hook)(void))
+{
+    g_idle_hook = hook;
+}
+
 // 等 BUSY# 變高（高＝閒）。回傳等了幾毫秒；逾時時 *timed_out 設 1。
+// 一次整頁刷新要等約 20 秒：這段時間主迴圈（核心）整個被阻塞在這裡，沒有人在輪詢按鍵。每個輪詢週期（BUSY_POLL_MS）呼叫一次 idle hook，
+// 讓板子層在等的時候繼續取樣按鍵、事件排隊，刷新結束後核心才補送（ed2208_set_idle_hook）。
 static uint32_t wait_idle(uint32_t timeout_ms, int *timed_out)
 {
     int64_t t0 = esp_timer_get_time();
@@ -106,6 +115,9 @@ static uint32_t wait_idle(uint32_t timeout_ms, int *timed_out)
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(BUSY_POLL_MS));
+        if (g_idle_hook != NULL) {
+            g_idle_hook();
+        }
         ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
         if (gpio_get_level(E1002_PIN_EPD_BUSY)) {
             return ms;

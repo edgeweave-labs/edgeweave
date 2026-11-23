@@ -10,7 +10,12 @@ constexpr int kKeyCount = 3;
 
 void keys_init();
 
-// 取樣一次（呼叫端大約每 10–20 ms 呼叫一次）。有事件就回 true，key＝0..2、code＝1 down、2 up、3 click、4 long。
+// 取樣一次：去彈跳、算出事件放進佇列（最多 48 個，滿了丟新的）。不取出事件。keys_poll 每次先做這個；
+// 面板刷新（約 20 秒）期間核心被阻塞，board_display 把它掛在等 BUSY 的迴圈上（ed2208_set_idle_hook），按鍵事件就留在佇列裡等核心之後取。
+// keys_init 之前呼叫什麼都不做。
+void keys_sample();
+
+// 取樣一次（呼叫端大約每 10–20 ms 呼叫一次），再取出佇列最前面的一個事件。有事件就回 true，key＝0..2、code＝1 down、2 up、3 click、4 long。
 bool keys_poll(int *key, int *code);
 
 // 深睡前呼叫：保持上拉，並回傳 ext1 要用的腳位遮罩（KEY0..2，任一個變低就喚醒）。

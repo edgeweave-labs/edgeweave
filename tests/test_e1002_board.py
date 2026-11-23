@@ -221,6 +221,30 @@ class Sensors(unittest.TestCase):
         self.assertEqual([L.e1002_battery_percent(m) for m in (3000, 3300, 3750, 4200, 4300)], [0, 0, 50, 100, 100])
 
 
+class KeysDuringRefresh(unittest.TestCase):
+    """面板刷新約 20 秒、核心被阻塞在 display_present_ex 裡，期間沒有人輪詢按鍵。板子層要在等 BUSY 的時候自己取樣、事件排隊，刷完核心再取。
+    取樣與 GPIO 在 ESP-IDF 底下，主機上編不了，這裡檢查原始碼的結構（真機要看按鍵在刷新期間按下去、刷完之後 Hub 有收到）。"""
+
+    def test_the_busy_wait_calls_a_hook_every_poll_and_the_display_installs_the_key_sampler_around_every_refresh(self):
+        drv = code(BOARD / "ed2208.c")
+        body = re.search(r"static uint32_t wait_idle\(.*?\n}\n", drv, flags=re.S).group(0)
+        self.assertRegex(body, r"g_idle_hook\s*!=\s*NULL")
+        self.assertRegex(body, r"g_idle_hook\(\)")
+        self.assertIn("void ed2208_set_idle_hook(void (*hook)(void))", code(BOARD / "ed2208.h"))
+        disp = code(BOARD / "board_display.cpp")
+        refresh = re.search(r"int refresh\(.*?\n}\n", disp, flags=re.S).group(0)
+        self.assertRegex(refresh, r"ed2208_set_idle_hook\(keys_sample\)[\s\S]*ed2208_refresh[\s\S]*ed2208_set_idle_hook\(nullptr\)")
+
+    def test_sampling_and_polling_share_one_event_queue_and_it_holds_several_presses(self):
+        keys = code(BOARD / "board_keys.cpp")
+        self.assertRegex(keys, r"void keys_sample\(\)")
+        poll = re.search(r"bool keys_poll\(.*?\n}\n", keys, flags=re.S).group(0)
+        self.assertIn("keys_sample();", poll)                                  # 輪詢也是先取樣再從佇列取
+        self.assertRegex(keys, r"g_ready")                                     # keys_init 之前取樣不做事
+        q = int(re.search(r"constexpr int kQueue = (\d+);", keys).group(1))
+        self.assertGreaterEqual(q, 3 * 8)                                      # 一下＝down／up／click 三個事件，至少放得下連按 8 下
+
+
 class Keys(unittest.TestCase):
     """按鍵：去彈跳 30 ms；按住 800 ms 發一次 long；放開發 up，沒發過 long 就再發 click。"""
 
@@ -644,6 +668,17 @@ class BoardDeclaration(unittest.TestCase):
                          ["actuator.led", "audio.tone", "node.sleep", "sense.battery", "sense.humidity", "sense.temperature", "sys.firmware", "sys.log"])
         self.assertEqual(caps["sleep"]["spec"], {"deep": True})
         self.assertEqual(caps["led"]["spec"]["colors"], ["green"])
+
+    def test_partial_refresh_is_switched_off_in_the_board_description(self):
+        """2026-11-23 owner 真機目視：局部刷新漸層偏藍，所以 partial_max＝0（程式碼保留）；要打開得是有人在真機確認過偏藍解決了才改回來。"""
+        s = next(c["spec"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
+        self.assertEqual(s["partial_max"], 0)
+        text = TOML.read_text(encoding="utf-8")
+        self.assertRegex(text, r"partial_max\s*=\s*0[^\n]*局部刷新關閉[^\n]*2026-11-23[^\n]*偏藍")       # 註解寫明原因
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from firmware.tools import gen_board
+        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*0\n\};", "生成的板子描述最後一欄就是 partial_max")
 
     def test_the_firmware_header_can_be_generated_from_it(self):
         import sys

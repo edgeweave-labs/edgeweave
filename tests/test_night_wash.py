@@ -13,6 +13,7 @@ from hub.client import Client
 from hub.hub import Hub
 from hub.nightwash import NightWash, parse_window
 from sim.node import SimNode
+from tests.support import e1002_partial_board
 from tests.support_aiq import EPAPER, TOKEN
 
 E1002 = "seeed-reterminal-e1002"
@@ -82,8 +83,9 @@ class Window(unittest.TestCase):
 
 
 class Rig:
-    def __init__(self, board=E1002, clock=None, wash=True):
-        self.board, self.clock, self.use_wash = board, clock or Clock(at(24, 3, 30)), wash
+    def __init__(self, board=None, clock=None, wash=True):
+        # E1002 的 partial_max 現在是 0（局部刷新關閉），洗白機制用 partial_max＝4 的副本測
+        self.board, self.clock, self.use_wash = board or e1002_partial_board(4), clock or Clock(at(24, 3, 30)), wash
 
     async def __aenter__(self):
         self.hub = Hub(TOKEN, night_wash=NightWash(wall=self.clock) if self.use_wash else None)
@@ -149,6 +151,17 @@ class Washing(unittest.TestCase):
                 return [e["args"].get("refresh") for e in r.forwarded()], r.modes()
         self.assertEqual(asyncio.run(asyncio.wait_for(go(clock=Clock(at(24, 12, 0))), 60)), ([None, None], ["full", "partial"]))
         self.assertEqual(asyncio.run(asyncio.wait_for(go(wash=False), 60)), ([None, None], ["full", "partial"]))
+
+    def test_the_e1002_as_declared_has_partial_refresh_off_so_it_is_never_washed(self):
+        """2026-11-23 owner 真機：局部刷新漸層偏藍，板子 toml 的 partial_max＝0。Hub 不對它洗白（沒有局部刷新累積的偏色要洗），節點一律整頁。"""
+        async def go():
+            async with Rig(board=E1002) as r:
+                spec = next(c["spec"] for c in r.hub.directory.nodes[r.nid]["caps"] if c["kind"] == "display.scene")
+                self.assertEqual(spec.get("partial_max"), 0)
+                await r.show(1)
+                await r.show(2)
+                return [e["args"].get("refresh") for e in r.forwarded()], r.modes()
+        self.assertEqual(asyncio.run(asyncio.wait_for(go(), 60)), ([None, None], ["full", "full"]))
 
     def test_a_screen_without_partial_max_is_never_touched(self):
         async def go():

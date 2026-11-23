@@ -38,6 +38,10 @@ int ed2208_refresh(ed2208_fill_fn fill, void *ctx, ed2208_stats *stats);
  * 總長 (w/2)*h。**沒在真機驗過**。 */
 int ed2208_refresh_window(ed2208_fill_fn fill, void *ctx, const e1002_rect *win, ed2208_stats *stats);
 
+/* 等 BUSY 的每個輪詢週期（約 10 ms）呼叫一次的函式（NULL＝不呼叫）。刷新期間核心被阻塞、不會輪詢按鍵，板子層靠它在等的時候取樣按鍵（board_keys 的 keys_sample）。
+ * hook 在呼叫 ed2208_refresh* 的那個 task 裡執行，要又快又不能阻塞。 */
+void ed2208_set_idle_hook(void (*hook)(void));
+
 /* 初始化序列（{命令, 參數個數, 參數...} 的連續表；不含 reset、PON）給 tests 對照。 */
 extern const uint8_t ED2208_INIT_SEQ[];
 extern const size_t ED2208_INIT_SEQ_LEN;

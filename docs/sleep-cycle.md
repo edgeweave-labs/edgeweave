@@ -129,13 +129,22 @@ OTA 收韌體時節點不輪詢觸控與按鈕（事件留在平台那邊，OTA 
 一輪結束（有人答覆了 `show`）時，核心不是直接刷新面板，而是先決定「要不要動、怎麼動」（`firmware/node_core/node_refresh.c`，模擬節點 `sim/node.py` 經 `build/libnode_refresh.so` 用同一份）：
 
 1. 拿新畫面和**存檔裡的舊畫面**（`fbstore`，醒來時還原的那一份）逐像素比，算出差異的外框。
-2. 規則（第一條成立就停）：`refresh=full`→整頁（歸零，畫面沒變也刷）；沒有可信的舊畫面（沒存過、讀不回來、上次刷新失敗）→整頁；**完全沒變→跳過：不刷新、也不重寫存檔**（log 印 `epd skip unchanged`）；
+2. 規則（第一條成立就停；E1002 的 `partial_max` 自 2026-11-23 起是 0＝局部刷新關閉，見下）：`refresh=full`→整頁（歸零，畫面沒變也刷）；沒有可信的舊畫面（沒存過、讀不回來、上次刷新失敗）→整頁；**完全沒變→跳過：不刷新、也不重寫存檔**（log 印 `epd skip unchanged`）；
    板子沒宣告 `partial_max`→整頁；`refresh=partial`→局部（不看上限與面積，實驗用）；改變外框的面積超過整頁一半→整頁（歸零）；連續局部次數已到 `partial_max`→整頁（歸零）；其他→局部（次數加一）。
 3. 連續局部次數放在 NVS 的 `state`（第 11 個 byte），不放 RTC：深睡、重開機、斷電（面板內容還在）都接著數，不會因為斷電歸零而多做幾次局部。
    第 12 個 byte 是「面板上是什麼不確定」（上次刷新失敗、或畫了離線標記但存檔沒跟上）：下一次一定整頁，並且不拿存檔當舊畫面。
 4. 發光螢幕（`spec.emissive`，LCD／OLED）不比對，行為完全照舊；沒有存檔的板子（比不了）一律整頁。
 5. 離線標記（右上角 10×10）：畫面沒變，所以支援局部刷新的板子只驅動那一小塊；連上之後下一輪把標記擦掉時，這一塊會併進差異外框。
 6. 夜間洗白不在節點：Hub 在每天 03:00–05:00（預設）對宣告了 `partial_max` 的螢幕送一次 `refresh=full`（`hub/nightwash.py`），所以節點只需要認 `refresh` 參數。
+
+7. **hold 中提早上屏（2026-11-23）**：會睡的螢幕收到 `show`，若這一輪確定還會繼續醒著（`node.sleep.hold` 生效中、不在 OTA）就不等收尾，立刻照上面同一套規則刷（`node_core.c` 的 `early_present_due`）。
+   真機現象：Hub 換頁時（按鍵）一送完新頁的 `show` 就送 `hold 40`，收尾被延後 40 秒，電子紙的整頁刷新（約 20 秒）要等到那之後才開始，按鍵到換頁將近一分鐘。
+   - 條件不認得任何板子：有新畫面沒上屏、hold 生效中、不是 OTA、最近 `present_settle_ms`（預設 800 毫秒）沒有新的請求進來。沒有 hold 的一般醒來照舊在收尾時刷（show 回覆之後 linger 就收尾，不會多等也不會多刷）。
+   - 為什麼要等請求停一下（settle）：刷新會阻塞主迴圈約 20 秒，期間節點不讀連線、不回任何請求。Hub 換頁時 `show` 回覆之後幾毫秒內就送 `hold`；連按幾下鍵，Hub 也會連續送幾張 `show`。
+     等請求停下來才刷，`hold` 才不會卡在刷新後面，連續的 `show` 也合併成最後一張（刷新中到的 `show` 留在接收緩衝，刷完處理、再等 settle，所以一串 `show` 只刷最後一張，不排隊刷好幾次）。
+   - 刷新期間的按鍵：板子層在等 BUSY 的時候繼續取樣（`ed2208_set_idle_hook` → `board::keys_sample`），事件排進佇列，刷完核心照順序補送，Hub 照順序翻頁、最後一頁留在面板上。
+   - Hub 端：節點在刷新時不回請求，所以 Hub 對「宣告了 `refresh="slow"` 又 `sleepy`」的節點，每個請求的逾時都不低於 `SLOW_PANEL_RPC_TIMEOUT`（45 秒，`hub/hub.py`）；`hub-deploy` 自己的等待時間再多 2 秒。BorrowLink 本身沒有 keepalive 或閒置逾時（只有連線建立時的握手逾時），不會因為阻塞 20 秒斷線。
+   - 刷新期間 Wi-Fi 是開著的（收尾時刷的話，核心先關線、`p_net_close` 會關 Wi-Fi）：電池模式下刷新電流加上 Wi-Fi 的尖峰會不會造成電壓下陷，**沒在真機驗**。
 
 每一輪的結果在 `node_result`（`present_mode`＝none／skip／full／partial、`present_rect`、`partial_n`），Linux 版 C 節點的 `cycle` 那一行和模擬節點的 `cycle()` 回傳同樣的欄位（`present`、`rect`、`partial_n`），測試用它們逐輪對照（`tests/test_epd_refresh.py`）。
 

@@ -75,6 +75,10 @@ class _Caller(Endpoint):
             f.set_result(rep)
 
     async def call(self, node_id, cap, method, args=None, timeout=8.0):
+        rec = self.hub.registry.get(node_id)
+        if rec is not None and self.hub.has_slow_sleepy_panel(rec):
+            # 會睡的慢面板：請求可能碰上整頁刷新（約 20 秒，節點不回請求）。這裡比 Hub 的逾時多等 2 秒，才讀得到 Hub 回的原因
+            timeout = max(timeout, self.hub.rpc_timeout_for(rec, "display.scene") + 2.0)
         self._seq += 1
         rid = self._seq
         fut = asyncio.get_running_loop().create_future()
