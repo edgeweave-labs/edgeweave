@@ -986,6 +986,46 @@ class FirmwareSources(unittest.TestCase):
         self.assertGreaterEqual(len(re.findall(r"(?m)^\| \d+ \|", t)), 12)   # 偏差表至少 12 項（原廠怎麼做／我們改成什麼／為什麼）
 
 
+class EpdPolicyWiring(unittest.TestCase):
+    """核心的刷新決策接到板子、上機量測的程式結構（原始碼守衛）。"""
+
+    MAIN = IDF / "main"
+
+    def test_the_node_present_hands_fast_and_the_owner_to_the_board_and_the_shutdown_screen_is_a_standby_refresh(self):
+        a = code(self.MAIN / "app_main.cpp")
+        present = a[a.index("int p_present_ex"):a.index("int p_get")]
+        self.assertIn("p.fast = info->fast != 0", present)
+        self.assertIn("p.owner = board::kOwnerNode", present)
+        self.assertIn("p.standby = true", code(self.MAIN / "power_main.cpp"))
+
+    def test_the_board_only_trusts_a_partial_rect_from_the_owner_that_drew_the_previous_picture(self):
+        b = code(BOARD / "board_display.cpp")
+        self.assertIn("p->owner != 0 && p->owner == g_shadow_owner", b)
+        self.assertIn("g_shadow_owner = p != nullptr ? p->owner : 0", b)          # 成功之後記下是誰畫的
+        self.assertGreaterEqual(b.count("g_shadow_owner = 0"), 3)                  # 重新初始化、失敗、灰階之後都不信
+        self.assertIn("rect_trusted && ml_region_from_scene", b)
+
+    def test_the_benchmark_is_off_by_default_outside_the_rescue_image_and_logs_the_documented_tag(self):
+        k = (self.MAIN / "Kconfig.projbuild").read_text(encoding="utf-8")
+        self.assertRegex(k, r"config EW_EPD_BENCH\n\s+bool[^\n]*\n\s+default n")
+        cm = (self.MAIN / "CMakeLists.txt").read_text(encoding="utf-8")
+        rescue = cm[cm.index("if(CONFIG_EW_RESCUE_IMAGE)"):cm.index("else()")]
+        self.assertNotIn("epd_bench", rescue)                                      # 救援映像不帶
+        self.assertIn("epd_bench.cpp", cm[cm.index("else()"):])
+        a = (self.MAIN / "app_main.cpp").read_text(encoding="utf-8")
+        self.assertEqual(a.count("#if CONFIG_EW_EPD_BENCH && !CONFIG_EW_RESCUE_IMAGE"), 2)
+        b = code(self.MAIN / "epd_bench.cpp")
+        self.assertIn('kTag = "epd_bench"', b)
+        for item in ("full", "fast_full", "standby_full", "partial_whole", "partial_line", "partial_quarter", "partial_half", "gray", "ghost_partial", "ghost_fast_full"):
+            self.assertIn(item, b, item)
+        self.assertIn("send_ms=%u busy_ms=%u prep_ms=%u", b)
+        self.assertIn("board::kOwnerBench", b)
+
+    def test_nothing_outside_the_board_layer_talks_to_the_panel_driver(self):
+        for name in ("app_main.cpp", "power_main.cpp", "epd_bench.cpp"):
+            self.assertNotIn("ssd1677", code(self.MAIN / name), name)
+
+
 class PlatformIntegration(unittest.TestCase):
     def test_the_device_gets_its_own_board_header_from_the_toml(self):
         from cli import device
