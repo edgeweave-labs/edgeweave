@@ -49,6 +49,26 @@ menu "EdgeWeave Metalio E-Ink 4"
             "a runaway app is stopped, home comes back, one error line" checks can be done on the real board. Off in every release image.
             Turn on with `bin/weave device build metalio --sdk-opt CONFIG_EW_SYS_TESTAPPS=y` (the image is then marked with sdk_opts and cannot be announced).
 
+    config METALIO_EPD_OPT_PATH
+        bool "E-paper optimised waveform path (0xC4 / 0xCC; off by default)"
+        default n
+        help
+            The factory driver's SSD1677_EPD_OPT_PATH=1 path: full refresh uses 0x22=0xC4 and partial refresh 0xCC, which skip the power-down
+            and power-up of the analog circuit on every refresh; the 0x3F option write after a full refresh is dropped. The factory default is
+            the legacy path (0xC7 / 0xCF) and that is what is known to work on this panel; turn this on only after the EW_EPD_BENCH numbers
+            show a worthwhile gain. The analog circuit stays powered after a refresh on this path, so the board layer switches it off after
+            about 2 seconds without a refresh (and when the panel is frozen for the power-off screen). See SOURCE.md deviation 36.
+
+    config EW_EPD_BENCH
+        bool "E-paper refresh benchmark (experiment; off by default)"
+        default n
+        help
+            After the panel is up (and the boot test card is drawn), run every refresh mode in turn - full, fast full, standby, full-screen
+            partial, small-region partial (one line of text, a quarter screen, half the screen), the factory optimised path, and 4-gray - and
+            log one line per item with the tag "epd_bench" (send_ms, busy_ms, prep_ms, total_ms). Then draw a ghosting test pattern for
+            photographing (black and white blocks, 10 partial refreshes, then one partial plus a fast full). It takes a few minutes, runs
+            before the node starts, and is never part of a release image. See docs/metalio-epd-bench.md.
+
     config EW_M0_BENCH
         bool "M0 layout benchmark (experiment; off by default)"
         default n

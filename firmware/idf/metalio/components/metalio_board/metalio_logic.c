@@ -172,14 +172,6 @@ void ml_epd_lut_regs_of(const uint8_t lut[ML_EPD_LUT_BYTES], ml_epd_lut_regs *ou
     out->source[2] = lut[108];
 }
 
-int ml_epd_plan(int want_partial, int panel_known, int last_failed)
-{
-    if (!want_partial || !panel_known || last_failed) {
-        return ML_EPD_FULL;
-    }
-    return ML_EPD_PARTIAL;
-}
-
 uint8_t ml_epd_ctrl2(int mode, int opt_path)
 {
     switch (mode) {
@@ -218,6 +210,8 @@ int ml_epd_post_full(int mode, int opt_path)
 {
     return !opt_path && mode != ML_RM_PARTIAL;
 }
+
+int ml_epd_analog_left_on(uint8_t ctrl2) { return (ctrl2 & 0x03u) == 0u; }
 
 int ml_epd_is_gray(int mode) { return mode == ML_RM_GRAY; }
 

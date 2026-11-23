@@ -134,6 +134,8 @@ int ml_epd_lut_of_mode(int mode);
 int ml_epd_lut_after(int mode);
 /* BUSY 完成之後要不要補 0x3F 0x01：只有原廠預設路徑（opt_path＝0）的非局刷模式（含 GRAY，原廠 full_sync 區塊）要。 */
 int ml_epd_post_full(int mode, int opt_path);
+/* 這個 0x22 參數跑完之後類比電路還開著嗎（bit1＝跑完關類比、bit0＝跑完關時脈都是 0）：0xC4、0xCC 是（優化檔與 4 灰），0xC7、0xCF、0xD7 不是。 */
+int ml_epd_analog_left_on(uint8_t ctrl2);
 /* 4 灰要寫兩個平面（0x24＝LSB、0x26＝MSB）並先送 0x21 0x00。 */
 int ml_epd_is_gray(int mode);
 /* 板子層的決定：核心要局部（partial）而且面板可信才局部；否則 standby（待機頁／關機畫面）、fast（核心要的快速整頁，清殘影用，面板可信才用）、一般整頁。
@@ -154,11 +156,6 @@ int ml_region_is_whole(const ml_rect *r);
 void ml_idx_to_panel_region(const uint8_t *idx_fb, const uint8_t map[16], const ml_rect *r, uint8_t *frame);
 /* 把面板緩衝裡 r 這一塊的列依序切出來（緊緻、每列 r->w/8 位元組），out 要 ml_region_bytes(r) 位元組。 */
 void ml_region_gather(const uint8_t *frame, const ml_rect *r, uint8_t *out);
-
-/* ---- 刷新規劃：第一次（面板內容不明）、上一次失敗、連續局刷達上限、或呼叫端要整頁，就整頁；其餘局部。
- * 原廠 kPartialsPerFull＝15（LVGL 用）；我們的上限來自 node_core 的 partial_max（板子 toml 的 4），這裡只做「面板是否有可靠的上一幀」的判斷。 */
-enum { ML_EPD_FULL = 0, ML_EPD_PARTIAL = 1 };
-int ml_epd_plan(int want_partial, int panel_known, int last_failed);
 
 /* ---- 按鍵（低電位＝按下；虛擬鍵由觸控分類給 pressed）：去彈跳 30 ms、按住 800 ms 發一次 long；放開發 up，沒發過 long 就再發 click */
 #define ML_KEY_DEBOUNCE_MS 30u

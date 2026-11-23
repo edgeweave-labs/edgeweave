@@ -24,6 +24,48 @@ SemaphoreHandle_t g_lock = nullptr;   // 遞迴互斥鎖
 bool g_frozen = false;               // 關機畫面之後不再刷新
 constexpr uint32_t kPresentLockMs = 30000;   // 等別人刷完的上限：整頁最久 10 秒（SOURCE.md 偏差 10）＋重新初始化 3 秒，30 秒夠了
 
+// 優化檔（0xC4／0xCC）刷完類比電路還開著：閒置這麼久之後關掉（面板長時間通著高壓對電子紙不好；原廠的優化檔路徑沒有人去關，見 SOURCE.md 偏差 36）
+constexpr uint32_t kSettleMs = 2000;
+esp_timer_handle_t g_settle = nullptr;
+
+void fail_panel(const char *why, esp_err_t e) {
+  ESP_LOGE(kTag, "%s: %s; the next refresh reinitialises the panel and goes full", why, esp_err_to_name(e));
+  g_last_failed = true;
+  g_started = false;  // 下一次從硬體重置重來
+  g_panel_known = false;
+}
+
+void arm_settle();
+
+void settle_cb(void *) {
+  if (g_epd == nullptr || !ssd1677_analog_on(g_epd)) {
+    return;
+  }
+  if (!display_acquire(0)) {  // esp_timer 的 task 不能卡住：刷新中就一秒後再試
+    arm_settle();
+    return;
+  }
+  const esp_err_t e = ssd1677_power_down(g_epd);
+  if (e != ESP_OK) {
+    fail_panel("analog power-off failed", e);
+  }
+  display_release();
+}
+
+void arm_settle() {
+  if (g_settle == nullptr) {
+    esp_timer_create_args_t a = {};
+    a.callback = settle_cb;
+    a.name = "epd_settle";
+    if (esp_timer_create(&a, &g_settle) != ESP_OK) {
+      g_settle = nullptr;
+      return;
+    }
+  }
+  esp_timer_stop(g_settle);  // 沒在跑時回錯誤，忽略
+  esp_timer_start_once(g_settle, static_cast<uint64_t>(kSettleMs) * 1000);
+}
+
 bool start_panel() {
   const esp_err_t e = ssd1677_start(g_epd);
   g_started = (e == ESP_OK);
@@ -57,6 +99,9 @@ bool display_init() {
     g_epd = nullptr;
     return false;
   }
+#if defined(CONFIG_METALIO_EPD_OPT_PATH)
+  ssd1677_set_opt_path(g_epd, true);  // Kconfig METALIO_EPD_OPT_PATH（預設關）
+#endif
   return start_panel();
 }
 
@@ -69,6 +114,10 @@ void display_release() {
 }
 
 void display_freeze() {
+  if (g_epd != nullptr && ssd1677_analog_on(g_epd) && display_acquire(1000)) {
+    (void)ssd1677_power_down(g_epd);  // 關機畫面之後面板不再動：類比不能留著開
+    display_release();
+  }
   g_frozen = true;
   ESP_LOGW(kTag, "display frozen: the power-off screen stays");
 }
@@ -76,6 +125,49 @@ void display_freeze() {
 const PresentStats &display_last_stats() { return g_stats; }
 
 bool display_present_ready() { return g_epd != nullptr && g_started && !g_last_failed; }
+
+bool display_set_opt_path(bool opt) {
+  if (g_epd == nullptr || !display_acquire(kPresentLockMs)) {
+    return false;
+  }
+  const esp_err_t e = ssd1677_set_opt_path(g_epd, opt);
+  display_release();
+  if (e != ESP_OK) {
+    fail_panel("opt path switch failed", e);
+    return false;
+  }
+  return true;
+}
+
+int display_present_gray(const uint8_t *lsb, const uint8_t *msb) {
+  if (g_frozen || g_epd == nullptr || !display_acquire(kPresentLockMs)) {
+    return -1;
+  }
+  int rc = -1;
+  if (g_started && g_panel_known && !g_last_failed) {
+    const int64_t t0 = esp_timer_get_time();
+    const esp_err_t e = ssd1677_present_gray(g_epd, lsb, msb);
+    const int64_t t1 = esp_timer_get_time();
+    g_stats.busy_ms = ssd1677_last_busy_ms(g_epd);
+    const uint32_t total = static_cast<uint32_t>((t1 - t0) / 1000);
+    g_stats.send_ms = total > g_stats.busy_ms ? total - g_stats.busy_ms : 0;
+    g_stats.rotate_ms = 0;
+    g_stats.prep_ms = 0;
+    g_stats.partial = false;
+    g_stats.mode = ML_RM_GRAY;
+    g_stats.rect_w = ML_PANEL_W;
+    g_stats.rect_h = ML_PANEL_H;
+    if (e == ESP_OK) {
+      rc = 0;
+    } else {
+      fail_panel("gray refresh failed", e);
+    }
+  } else {
+    ESP_LOGE(kTag, "gray refresh needs a trusted black-and-white picture on the panel first");
+  }
+  display_release();
+  return rc;
+}
 
 static int present_locked(const uint8_t *fb, int w, int h, const char *const *palette, unsigned palette_count, const Present *p);
 
@@ -112,31 +204,60 @@ static int present_locked(const uint8_t *fb, int w, int h, const char *const *pa
     g_last_failed = true;
     return -1;
   }
-  const int mode = ml_epd_plan(p != nullptr && p->partial, g_panel_known, g_last_failed);
+  const bool want_partial = p != nullptr && p->partial;
+  const int mode = ml_epd_pick_mode(want_partial, p != nullptr && p->fast, p != nullptr && p->standby, g_panel_known, g_last_failed);
   const int64_t t0 = esp_timer_get_time();
-  ml_idx_to_panel(fb, g_map, ssd1677_frame(g_epd));
+  uint8_t *frame = nullptr;
+  esp_err_t e = ssd1677_frame_begin(g_epd, mode == ML_RM_PARTIAL, &frame);   // 先做完上一次局部刷新留下的 RAM 收尾
+  if (e != ESP_OK) {
+    fail_panel("frame prepare failed", e);
+    return -1;
+  }
+  // 局部：核心給的外框換成面板視窗，只轉換、只送那一塊（外框外面的畫面和影子一樣，核心用同一份舊畫面比出來的）；沒有外框或外框蓋滿整面板就整面板
+  ml_rect win = {0, 0, ML_PANEL_W, ML_PANEL_H};
+  bool windowed = false;
+  if (mode == ML_RM_PARTIAL && p != nullptr && ml_region_from_scene(p->x, p->y, p->w, p->h, &win) == 0 && !ml_region_is_whole(&win)) {
+    windowed = true;
+  } else {
+    win = {0, 0, ML_PANEL_W, ML_PANEL_H};
+  }
   const int64_t t1 = esp_timer_get_time();
-  const esp_err_t e = mode == ML_EPD_PARTIAL ? ssd1677_present_partial(g_epd) : ssd1677_present_full(g_epd);
+  if (windowed) {
+    ml_idx_to_panel_region(fb, g_map, &win, frame);
+  } else {
+    ml_idx_to_panel(fb, g_map, frame);
+  }
   const int64_t t2 = esp_timer_get_time();
-  g_stats.rotate_ms = static_cast<uint32_t>((t1 - t0) / 1000);
+  if (mode == ML_RM_PARTIAL) {
+    e = ssd1677_present_partial(g_epd, windowed ? &win : nullptr);
+  } else {
+    e = ssd1677_present_full(g_epd, mode);
+  }
+  const int64_t t3 = esp_timer_get_time();
+  g_stats.rotate_ms = static_cast<uint32_t>((t2 - t1) / 1000);
   g_stats.busy_ms = ssd1677_last_busy_ms(g_epd);
-  const uint32_t present_ms = static_cast<uint32_t>((t2 - t1) / 1000);
+  g_stats.prep_ms = ssd1677_last_prep_ms(g_epd);
+  const uint32_t present_ms = static_cast<uint32_t>((t3 - t2) / 1000);
   g_stats.send_ms = present_ms > g_stats.busy_ms ? present_ms - g_stats.busy_ms : 0;
-  g_stats.partial = mode == ML_EPD_PARTIAL;
+  g_stats.partial = mode == ML_RM_PARTIAL;
+  g_stats.mode = mode;
+  g_stats.rect_w = windowed ? win.w : ML_PANEL_W;
+  g_stats.rect_h = windowed ? win.h : ML_PANEL_H;
   if (p != nullptr) {
-    ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d n=%u busy_ms=%u rotate_ms=%u total_ms=%u%s", mode == ML_EPD_PARTIAL ? "partial" : "full", p->x, p->y,
-             p->w, p->h, p->partial_n, static_cast<unsigned>(ssd1677_last_busy_ms(g_epd)), static_cast<unsigned>((t1 - t0) / 1000),
-             static_cast<unsigned>((t2 - t0) / 1000), e == ESP_OK ? "" : " FAILED");
+    static const char *const kName[] = {"full", "fast", "partial", "standby", "gray"};
+    ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d n=%u win=%dx%d busy_ms=%u prep_ms=%u rotate_ms=%u total_ms=%u%s", kName[mode], p->x, p->y, p->w, p->h,
+             p->partial_n, g_stats.rect_w, g_stats.rect_h, static_cast<unsigned>(g_stats.busy_ms), static_cast<unsigned>(g_stats.prep_ms),
+             static_cast<unsigned>(g_stats.rotate_ms), static_cast<unsigned>((t3 - t0) / 1000), e == ESP_OK ? "" : " FAILED");
   }
   if (e != ESP_OK) {
-    ESP_LOGE(kTag, "refresh failed: %s; the next refresh reinitialises the panel and goes full", esp_err_to_name(e));
-    g_last_failed = true;
-    g_started = false;  // 下一次從硬體重置重來
-    g_panel_known = false;
+    fail_panel("refresh failed", e);
     return -1;
   }
   g_last_failed = false;
   g_panel_known = true;
+  if (ssd1677_analog_on(g_epd)) {
+    arm_settle();
+  }
   return 0;
 }
 

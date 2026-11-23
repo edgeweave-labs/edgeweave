@@ -7,14 +7,23 @@ namespace board {
 
 struct Present {
   bool partial = false;   // node_core 的決策：局部（false＝整頁）
-  int x = 0, y = 0, w = 0, h = 0;  // 改變的外框（直向場景座標；只用來記 log：原廠局刷每次都整幀寫入，見 SOURCE.md）
+  // 局部時：改變的外框（直向場景座標；沒對齊）。板子把它換成面板上的 RAM 視窗（x 對齊 8 個像素，SOURCE.md 偏差 34），只轉換與送出那一塊。
+  // 全 0（或和場景一樣大）＝整面板。整頁時只用來記 log。
+  int x = 0, y = 0, w = 0, h = 0;
   unsigned partial_n = 0;  // 這次之後的連續局部次數
+  // 整頁的種類（partial＝false 時才看）：fast＝快速整頁（核心清殘影用，原廠 FULL_FAST）；standby＝待機頁／關機畫面（原廠 STANDBY，和一般整頁同一個命令）。
+  // 面板內容不可信（第一次、重新初始化之後、上一次失敗）時一律當一般整頁，不用快速。
+  bool fast = false;
+  bool standby = false;
 };
 
 // 最近一次 display_present 的分項時間（毫秒）：旋轉（含打包）、送出（SPI、載 LUT、命令；不含最後等 BUSY）、等 BUSY（面板真正在刷新）。M0 排版試驗用。
 struct PresentStats {
   uint32_t rotate_ms = 0, send_ms = 0, busy_ms = 0;
+  uint32_t prep_ms = 0;   // 上一次局部刷新留下的 RAM 收尾（frame_begin），不含在 send_ms 裡
   bool partial = false;
+  int mode = 0;           // ML_RM_*：這一次真正用的刷新模式
+  int rect_w = 0, rect_h = 0;   // 局部時實際送出的面板視窗（像素）；整面板＝800×480
 };
 const PresentStats &display_last_stats();
 
@@ -28,6 +37,14 @@ bool display_acquire(uint32_t timeout_ms);
 void display_release();
 // 關機畫面刷完之後呼叫：之後所有 display_present 一律回 -1、不碰面板（原廠 ShowPoweredOffScreen 的 freeze_updates，免得 Hub 推的新畫面蓋掉關機畫面）。不可逆（要重開機）。
 void display_freeze();
+
+// 優化檔（0xC4／0xCC，原廠 SSD1677_EPD_OPT_PATH＝1）開關；預設關（原廠預設）。優化檔刷完類比電路還開著，板子層會在閒置約 2 秒後把它關掉
+// （display_freeze 時也關）。這個函式只給試驗（EW_EPD_BENCH）與 Kconfig METALIO_EPD_OPT_PATH 用，節點程式不要碰。
+bool display_set_opt_path(bool opt);
+
+// 4 灰（原廠 GrayOverlayAfterBwBase）：面板上要先有黑白底（剛 display_present 過）；lsb、msb 各 48,000 bytes、面板版面（800×480，每列 100 bytes，1＝亮）。
+// (lsb,msb)＝(0,1) 淺灰、(1,1) 深灰、(0,0) 不動。會阻塞到做完。回 0 成功、-1 失敗（下一次 display_present 從硬體重置重來、整頁）。系統目前沒有任何地方用它，試驗（EW_EPD_BENCH）用。
+int display_present_gray(const uint8_t *lsb, const uint8_t *msb);
 
 // framebuffer（每像素 1 byte＝palette 索引，直向 480×800）→ 面板。會阻塞到刷新完成（整頁約 2 秒、局部約 0.5 秒，真機待量）。
 // palette 是節點宣告的色名（只認 white／black，不認得的色名拒絕，不默默顯示成黑）。回 0 成功、-1 失敗（面板沒回應、BUSY 逾時…；下一次一定整頁並重新初始化）。

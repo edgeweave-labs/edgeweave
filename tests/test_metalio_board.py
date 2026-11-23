@@ -131,6 +131,7 @@ EPD_INIT = [
 LUT_SHA256 = {
     "epd_lut_fastupdate.h": "610ccd19efeaa29201e6787a4363a345fd3e0b49c034769613e5080a213e6f37",
     "epd_lut_partial.h": "66faab4e3265651ec183eadc758e29f6a0bf5b89bf555f2e758f9c9581454f4b",
+    "epd_lut_4gray.h": "d29906051ad08844062af0e96ed6310c0c3d3ce06484741a3346403e172988ec",
 }
 # 啟用中的那份 LUT（#if 1）的 [105]→GATE、[106..108]→SOURCE、[109]→VCOM
 LUT_TAIL = {"epd_lut_fastupdate.h": (0x17, [0x41, 0xBA, 0x32], 0x50), "epd_lut_partial.h": (0x17, [0x41, 0xBA, 0x32], 0x00)}
@@ -210,8 +211,8 @@ def lib():
     L.ml_epd_ram_area.argtypes = [ctypes.c_uint] * 4 + [ctypes.c_char_p] * 4
     L.ml_epd_lut_regs_of.restype = None
     L.ml_epd_lut_regs_of.argtypes = [ctypes.c_char_p, ctypes.POINTER(LutRegs)]
-    L.ml_epd_plan.restype = ctypes.c_int
-    L.ml_epd_plan.argtypes = [ctypes.c_int] * 3
+    L.ml_epd_analog_left_on.restype = ctypes.c_int
+    L.ml_epd_analog_left_on.argtypes = [ctypes.c_uint8]
     L.ml_epd_pick_mode.restype = ctypes.c_int
     L.ml_epd_pick_mode.argtypes = [ctypes.c_int] * 5
     L.ml_epd_ctrl2.restype = ctypes.c_uint8
@@ -448,36 +449,75 @@ class Ssd1677(unittest.TestCase):
                 self.assertEqual((r.gate, list(r.source), r.vcom), (gate, source, vcom))
                 self.assertEqual((nums[105], nums[106:109], nums[109]), (gate, source, vcom))
 
-    def test_refresh_plan_goes_full_whenever_the_previous_frame_is_not_trustworthy(self):
+    def test_the_4_gray_lut_is_the_factory_file_and_its_registers_come_from_its_tail(self):
+        t = (BOARD / "epd_lut_4gray.h").read_text(encoding="utf-8")
+        arr = re.search(r"kEpdLut4Gray\[112\] = \{(.*?)\};", t, re.S).group(1)
+        nums = [int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]+", re.sub(r"//.*", "", arr))]
+        self.assertEqual(len(nums), 112)
+        self.assertIn("#define EPD_LUT_4GRAY_WAVE_BYTES 105", t)
         L = lib()
-        FULL, PARTIAL = 0, 1
-        self.assertEqual(L.ml_epd_plan(1, 1, 0), PARTIAL)
-        self.assertEqual(L.ml_epd_plan(0, 1, 0), FULL)             # 核心要整頁
-        self.assertEqual(L.ml_epd_plan(1, 0, 0), FULL)             # 面板上是什麼不確定（第一次、重新初始化之後）
-        self.assertEqual(L.ml_epd_plan(1, 1, 1), FULL)             # 上一次失敗
+        r = LutRegs()
+        L.ml_epd_lut_regs_of(bytes(nums), ctypes.byref(r))
+        self.assertEqual((r.gate, list(r.source), r.vcom), (0x17, [0x41, 0xA8, 0x32], 0x30))
 
     def test_the_driver_source_uses_the_factory_control_bytes(self):
         c = code(BOARD / "ssd1677.c")
         h = code(BOARD / "metalio_logic.h")
-        self.assertIn("#define ML_EPD_CTRL2_FULL 0xC7", h)            # 原廠非優化路徑：全刷 0xC7、局刷 0xCF
-        self.assertIn("#define ML_EPD_CTRL2_PARTIAL 0xCF", h)
-        self.assertIn("#define ML_EPD_BORDER_PARTIAL 0x80", h)
-        self.assertIn("#define ML_EPD_POST_FULL_PARAM 0x01", h)
-        self.assertIn("#define ML_EPD_CMD_POST_FULL 0x3F", h)
+        for d in ("ML_EPD_CTRL2_FULL 0xC7", "ML_EPD_CTRL2_PARTIAL 0xCF", "ML_EPD_CTRL2_FULL_OPT 0xC4", "ML_EPD_CTRL2_PARTIAL_OPT 0xCC",
+                  "ML_EPD_CTRL2_FULL_FAST 0xD7", "ML_EPD_CTRL2_GRAY 0xCC", "ML_EPD_CTRL2_POWER_OFF 0x83", "ML_EPD_TEMP_FAST 0x6A",
+                  "ML_EPD_CMD_TEMP_WRITE 0x1A", "ML_EPD_BORDER_PARTIAL 0x80", "ML_EPD_POST_FULL_PARAM 0x01", "ML_EPD_CMD_POST_FULL 0x3F",
+                  "ML_EPD_CTRL1_NORMAL 0x00", "ML_EPD_CMD_CTRL1 0x21"):
+            self.assertIn("#define " + d, h, d)
         full = c[c.index("esp_err_t ssd1677_present_full"):c.index("esp_err_t ssd1677_present_partial")]
-        # 全刷：先 0x26 再 0x24、fast LUT、CTRL2＝FULL、ACTIVATE、等 BUSY、最後 0x3F
-        order = [full.index(t) for t in ("ML_EPD_CMD_WRITE_RED", "ML_EPD_CMD_WRITE_BW", "LUT_FAST", "tx(d, ML_EPD_CMD_CTRL2", "ML_EPD_CMD_ACTIVATE", "wait_busy", "ML_EPD_CMD_POST_FULL")]
+        # 整頁：先 0x26 再 0x24、（FULL_FAST）寫溫度暫存器、LUT、0x22／0x20／等 BUSY／0x3F（activate）
+        order = [full.index(t) for t in ("ML_EPD_CMD_WRITE_RED", "ML_EPD_CMD_WRITE_BW", "ML_EPD_CMD_TEMP_WRITE", "ensure_lut", "return activate")]
         self.assertEqual(order, sorted(order))
-        part = c[c.index("esp_err_t ssd1677_present_partial"):c.index("uint32_t ssd1677_last_busy_ms")]
-        order = [part.index(t) for t in ("tx(d, ML_EPD_CMD_BORDER", "ML_EPD_CMD_WRITE_BW", "LUT_PARTIAL", "tx(d, ML_EPD_CMD_CTRL2", "ML_EPD_CMD_ACTIVATE", "BUSY_TIMEOUT_PARTIAL_MS")]   # 最後等 BUSY（開頭另有一次「寫之前先確定閒」）
+        act = c[c.index("static esp_err_t activate"):c.index("esp_err_t ssd1677_present_full")]
+        order = [act.index(t) for t in ("ML_EPD_CMD_CTRL2", "ML_EPD_CMD_ACTIVATE", "wait_busy", "ML_EPD_CMD_POST_FULL")]
         self.assertEqual(order, sorted(order))
-        self.assertNotIn("ML_EPD_CMD_WRITE_RED", part)                # 局刷只寫 0x24（原廠 DrawPartialDirty），0x26 靠 ping-pong 保留上一幀
+        self.assertIn("ml_epd_post_full(mode, d->opt)", act)               # 0x3F 只在非優化路徑、非局刷
+        part = c[c.index("esp_err_t ssd1677_present_partial"):c.index("esp_err_t ssd1677_present_gray")]
+        order = [part.index(t) for t in ("ML_EPD_CMD_BORDER", "region_data", "ML_EPD_CMD_WRITE_BW", "ML_LUT_PARTIAL", "return activate")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("ML_EPD_CMD_WRITE_RED", part)                   # 局刷只寫 0x24（原廠 DrawPartialDirty）；0x26 由下一次 frame_begin 的收尾寫（flush_pending）
+        self.assertIn("BUSY_TIMEOUT_PARTIAL_MS", part)
+        fp = c[c.index("static esp_err_t flush_pending"):c.index("esp_err_t ssd1677_new")]
+        self.assertLess(fp.index("ML_EPD_CMD_WRITE_RED"), fp.index("ML_EPD_CMD_WRITE_BW"))      # 和原廠 WriteBothPlanes 同順序：0x26 先、0x24 後
+
+    def test_gray_follows_the_factory_overlay_order(self):
+        c = code(BOARD / "ssd1677.c")
+        g = c[c.index("esp_err_t ssd1677_present_gray"):c.index("uint32_t ssd1677_last_busy_ms")]
+        order = [g.index(t) for t in ("ML_EPD_CMD_WRITE_BW", "ML_EPD_CMD_WRITE_RED", "ML_LUT_GRAY", "ML_EPD_CMD_CTRL1", "ML_RM_GRAY", "d->frame", "ssd1677_power_down")]
+        self.assertEqual(order, sorted(order))       # 0x24＝LSB、0x26＝MSB、灰 LUT、CTRL1 正常、0xCC 刷新、cleanup 兩個平面寫回影子、最後關類比
+
+    def test_every_present_needs_frame_begin_first_and_a_partial_never_follows_a_dropped_cleanup(self):
+        c = code(BOARD / "ssd1677.c")
+        for name, nxt in (("ssd1677_present_full", "ssd1677_present_partial"), ("ssd1677_present_partial", "ssd1677_present_gray")):
+            body = c[c.index("esp_err_t " + name):c.index("esp_err_t " + nxt)]
+            self.assertIn("!d->in_edit", body, name)
+            self.assertIn("ESP_ERR_INVALID_STATE", body, name)
+        self.assertIn("d->unsynced", c[c.index("esp_err_t ssd1677_present_partial"):c.index("esp_err_t ssd1677_present_gray")])
+        b = code(BOARD / "board_display.cpp")
+        self.assertLess(b.index("ssd1677_frame_begin"), b.index("ml_idx_to_panel_region"))   # 先收尾，才動影子（收尾要用舊影子）
+        self.assertIn("mode == ML_RM_PARTIAL, &frame", b)                                   # 只有接下來真的局刷才要收尾
+
+    def test_the_opt_path_is_off_by_default_and_its_analog_is_always_turned_off_again(self):
+        b = code(BOARD / "board_display.cpp")
+        self.assertIn("#if defined(CONFIG_METALIO_EPD_OPT_PATH)", b)
+        self.assertIn("ssd1677_set_opt_path(g_epd, true)", b)
+        self.assertEqual(b.count("ssd1677_set_opt_path("), 2)                               # Kconfig 一次、display_set_opt_path 一次
+        self.assertIn("ssd1677_power_down", b[b.index("void settle_cb"):b.index("void arm_settle() {")])
+        self.assertIn("ssd1677_power_down", b[b.index("void display_freeze"):b.index("const PresentStats")])
+        k = (IDF / "main" / "Kconfig.projbuild").read_text(encoding="utf-8")
+        self.assertRegex(k, r"config METALIO_EPD_OPT_PATH\n\s+bool[^\n]*\n\s+default n")
+        L = lib()
+        self.assertEqual([L.ml_epd_analog_left_on(x) for x in (0xC4, 0xCC, 0xC7, 0xCF, 0xD7, 0x83, 0xE0)], [1, 1, 0, 0, 0, 0, 1])   # 0xE0＝上電序列，刷完當然開著
 
     def test_reset_and_init_timings_follow_metalio_epd_cc(self):
         c = code(BOARD / "ssd1677.c")
         reset = c[c.index("static esp_err_t hw_reset"):c.index("static esp_err_t init_panel")]
         self.assertEqual(re.findall(r"gpio_set_level\(d->rst, (\d)\);\s*vTaskDelay\(pdMS_TO_TICKS\((\d+)\)\)", reset), [("0", "10"), ("1", "10")])   # 低 10 ms、高 10 ms
-        start = c[c.index("esp_err_t ssd1677_start"):c.index("uint8_t *ssd1677_frame")]
+        start = c[c.index("esp_err_t ssd1677_start"):c.index("bool ssd1677_analog_on")]
         self.assertEqual(re.findall(r"vTaskDelay\(pdMS_TO_TICKS\((\d+)\)\)", start), ["100", "100"])    # reset 後 100 ms、init 後 100 ms
         self.assertLess(start.index("hw_reset"), start.index("init_panel"))
 
