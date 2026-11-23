@@ -7,7 +7,7 @@
 **Architecture:** 照 SPEC-METALIO §4 與 DESIGN 4.6 分層，這一波在 node_core 與板子層之上多一層**系統層**：
 
 ```
- sysapps/<id>/{app.toml,main.lua}（home、applist、settings、standby、about、notify）── 編進韌體映像，跟著韌體 OTA
+ firmware/sysapps/<id>/{app.toml,main.lua}（home、applist、settings、standby、about、notify）── 編進韌體映像，跟著韌體 OTA
  runtime/lua/*.lua（weave、layout…，唯一一份）── 編進韌體映像
             │
  runtime/rt_core.c（可攜核心：Lua 5.4 沙箱、weave 原語、上限）
@@ -188,7 +188,7 @@
   - `int ew_text_render(const ew_font *f, const char *utf8, size_t len, int max_width, uint8_t *bits, size_t cap, int *w, int *h, int *missing);`（缺字畫一個方框、`missing` 計數；`bits` 放不下回 `EW_FONT_E_TOO_LARGE`，不寫越界）
   - 字型來源介面 `ew_font_source`（陣列，依序找）：這一波只有「韌體內嵌」一個來源；SD 卡 `/system/fonts/` 的來源只留介面（M3／之後），不實作。
 - **主控者決定**：
-  - 字集＝Big5 第一字面（常用字區，5,401 字）＋ASCII＋全形標點＋`sysapps/` 原始碼裡出現的所有字（工具掃描）——一行理由：主機上不用另找字表、涵蓋日常繁中，而且系統畫面用到的字保證都有。
+  - 字集＝Big5 第一字面（常用字區，5,401 字）＋ASCII＋全形標點＋`firmware/sysapps/` 原始碼裡出現的所有字（工具掃描）——一行理由：主機上不用另找字表、涵蓋日常繁中，而且系統畫面用到的字保證都有。
   - 兩個字級：**16 px**（內文、清單）與 **28 px**（標題、大選項），另加一組**只有數字與 `:／.%-` 的 96 px**（待機頁時鐘、關機畫面的大字）——一行理由：設計稿內文 13–18 px、標題 26–30 px、待機時鐘是大數字；兩個 CJK 字級最省 flash。
   - 字重用 Noto Sans CJK TC **Bold**（OFL 1.1）——一行理由：Hub 的 `raster.text` 第一順位也是 Bold，裝置與 Hub 的字看起來一樣；1 bpp 小字粗體在墨水屏上比較清楚。
   - 備用字型**編進韌體映像**（flash rodata、mmap 讀、零 RAM），不放 `sys` 分區——理由見「與 spec 不一致的地方」1。預估 16 px 約 180 KB＋28 px 約 630 KB＋大數字約 30 KB；建置後主映像若超過 3.25 MB，28 px 改成只收 3,000 字（依 Big5 順序），回報主控者。
@@ -201,7 +201,7 @@
   - `test_missing_glyph_draws_box_and_counts`：字型裡沒有的字（例如 U+20000）→ 回成功、`missing=1`、那一格是方框。
   - `test_too_large_never_writes_past_cap`：緩衝尾端放哨兵位元組，`bits` 放不下時回 `TOO_LARGE`、哨兵不變。
   - `test_pick_nearest_px`：字級 {16, 28}：px 20→16、22→16（平手取小）、23→28、100→28。
-  - `test_charset_covers_sysapps`：工具輸出的字集包含 `sysapps/**/*.lua`、`app.toml` 裡的每一個字（T3 時目錄還沒有就跳過，T7 起生效）。
+  - `test_charset_covers_sysapps`：工具輸出的字集包含 `firmware/sysapps/**/*.lua`、`app.toml` 裡的每一個字（T3 時目錄還沒有就跳過，T7 起生效）。
   - `test_license_and_design_updated`：`firmware/fonts/LICENSE-font` 含 `SIL OPEN FONT LICENSE Version 1.1`；`DESIGN.md` 的 ADR-0013 列含「提供者可以是 host 或裝置」。
 - [ ] **Step 2: 跑確認失敗**；**Step 3: 寫工具與 `ew_font`**；**Step 4: 跑確認通過**。
 - [ ] **Step 5: 開機測試圖加一行**「中文離線顯示 16px」與一行 28 px「EdgeWeave 系統」、一組 96 px 數字「12:34」，由 `ew_font` 直接點陣化成 mask 元素交給場景渲染器。
@@ -316,8 +316,8 @@
 **Files:**
 - Create: `firmware/ew_system/`（可攜 C）：`ew_system.h`（對板子與 IDF 黏合的介面）、`apphost.c`（app 登錄、能力解析、handle 表、call／subscribe 路由、離線回覆）、`fgapp.c`（前景 app 生命週期）、`keyroute.c`（實體鍵→語意的對照表、長按、連續翻頁）、`prov_raster.c`（本機 `raster.text`，用 `ew_font`）、`prov_apps.c`（`sys.apps`）、`sysapps_table.c`（由產生器產生的內嵌表）
 - Create: `firmware/idf/common/ew_system_idf/`（`ui` task、`net` task、NVS 小設定、`sys` 分區掛 FAT（wear levelling，路徑 `/sys`）、PSRAM 配置）
-- Create: `runtime/embed_apps.py`（把 `sysapps/<id>/` 的 `app.toml` 與 `*.lua` 嵌成表）
-- Create: `sysapps/home/`（這一版是簡單的 App 清單首頁，T8 換成小工具首頁）、`sysapps/about/`（本機：版本、slot、節點、Wi-Fi／Hub 連線、電量、開機次數；中文）
+- Create: `runtime/embed_apps.py`（把 `firmware/sysapps/<id>/` 的 `app.toml` 與 `*.lua` 嵌成表）
+- Create: `firmware/sysapps/home/`（這一版是簡單的 App 清單首頁，T8 換成小工具首頁）、`firmware/sysapps/about/`（本機：版本、slot、節點、Wi-Fi／Hub 連線、電量、開機次數；中文）
 - Create: `tests/c/sys_host.c`→`build/fw/edgeweave-sys-host`（Linux 上的「裝置模擬」：node_core 的 host 平台＋ew_system＋rt_core＋ew_font，畫面輸出 PNG、輸入由 stdin 腳本注入）
 - Modify: `firmware/idf/metalio/main/app_main.cpp`（改成：板子初始化 → `ew_system_start(&sysplat)`；測試圖改成 Kconfig 預設關）、`boards/metalio-e-ink4.toml`（拿掉 `home` 的 `input.button` 宣告：左鍵屬於系統）、`contract/capabilities.toml`（`sys.apps`）
 - Test: `tests/test_ew_system.py`（新）、`tests/test_sysapps_host.py`（新）、`tests/test_firmware_layers.py`
@@ -340,14 +340,14 @@
 - 開機救援組合鍵：開機後 5 秒內按住音量−連續 5 秒 → 畫面「進入救援模式…」→ node_core `node_request_rescue()`（T5 的 `ota_boot_factory`）。
 - 系統 app 的來源介面 `ew_app_source`：這一波只有「內嵌」；SD 卡 `SD:/apps/<id>/`（同名優先）留介面給 M3。
 - **主控者決定**：
-  - 系統 app 放 repo 根目錄 `sysapps/`，和 Hub 部署的 `apps/` 分開——一行理由：系統 app 不該被 Hub 部署到別的節點，但寫法、測試工具和一般 app 完全一樣。
+  - 系統 app 放 `firmware/sysapps/`（2026-11-24 開源重整：不放 examples/、不放根目錄），和 Hub 部署的 app 分開——一行理由：系統 app 不該被 Hub 部署到別的節點，但寫法、測試工具和一般 app 完全一樣。
   - `raster.text`（本機）這一波不宣告給 Hub——一行理由：Hub 的綁定還沒有「本機優先」規則，宣告出去 Hub 上的 app 可能綁到裝置這個回覆只有 4 KB 的提供者而變慢；M3 加規則時再宣告。
   - `ui` task 堆疊 24 KB 放內部 RAM、Lua heap 放 PSRAM——一行理由：Lua 的 C 堆疊深度不能放 PSRAM（flash 操作時會出事）；內部 RAM 目前剩 241 KB。
   - 拿掉 `home` 的 `input.button` 宣告（契約不變，只是這塊板子少宣告一顆）——一行理由：SPEC §11-4「左鍵永遠屬於系統，app 拿不到」，Hub 上的 app 也一樣拿不到。
 
 - [ ] **Step 1: 寫失敗的測試**：
   - `tests/test_ew_system.py`（`edgeweave-sys-host` 腳本情境）：`test_local_first_then_offline`（本機有的能力綁本機、本機沒有的必要能力→app 不啟動並顯示一行、選用的→空）；`test_call_after_hub_lost_returns_offline_shape`；`test_unknown_method_returns_not_supported`；`test_home_key_aborts_busy_app_within_one_turn`（app 跑 `while true do end`，送左鍵 → 回首頁的時間 ≤ 一輪指令上限）；`test_app_memory_bomb_returns_home_with_error_line`；`test_app_cannot_bind_home_or_power`；`test_volume_keys_page_by_default`；`test_right_long_auto_repeats_every_second_until_release`；`test_side_key_full_refresh_then_forwarded`；`test_remote_scene_stashed_until_opened`；`test_wake_touch_is_swallowed`；`test_rescue_combo_calls_boot_factory_once`。
-  - `tests/test_sysapps_host.py`：`about` 與 `home` 在 `edgeweave-sys-host` 上跑，輸出 PNG 與存檔的參考圖逐像素相同（參考圖由同一工具產生後人工檢視一次再存，之後當回歸）；同一份 `sysapps/about` 也在 Linux 的 `weave-rt`＋Hub 的 `AppHost`（假能力）上跑得起來（證明沒有裝置專用 API）。
+  - `tests/test_sysapps_host.py`：`about` 與 `home` 在 `edgeweave-sys-host` 上跑，輸出 PNG 與存檔的參考圖逐像素相同（參考圖由同一工具產生後人工檢視一次再存，之後當回歸）；同一份 `firmware/sysapps/about` 也在 Linux 的 `weave-rt`＋Hub 的 `AppHost`（假能力）上跑得起來（證明沒有裝置專用 API）。
   - `tests/test_firmware_layers.py`：`test_system_layer_is_portable`（`firmware/ew_system` 不出現 `esp_`、`freertos`、`molt`、`ota::`）；`test_board_layer_does_not_reach_into_the_system_layer`（板子層只 include `ew_system.h`）；`test_weave_lua_embedded_by_path_only`。
 - [ ] **Step 2: 跑確認失敗**；**Step 3: 實作 ew_system 與 host 模擬**；**Step 4: 系統 app**；**Step 5: IDF 黏合與 Metalio 接線**；**Step 6: 跑確認通過**。
 - [ ] **Step 7: `weave mock` 出圖**：`home`、`about` 兩頁的 PNG 放 `docs/metalio-ui/v0.2.5/`，回報時附上，主控者先給 owner 看。
@@ -363,8 +363,8 @@
 
 **Files:**
 - Create: `firmware/ew_system/prov_widget.c`（`ui.widget`：快照存 PSRAM＋`/sys/widgets/<app>.cbor`）、`prov_notify.c`（`sys.notify` 骨架）
-- Rewrite: `sysapps/home/`（小工具首頁，設計稿 Main）；Create `sysapps/applist/`（AppList）、`sysapps/standby/`（Standby）、`sysapps/notify/`（Notify 的骨架）、`sysapps/homeedit/`（HomeEdit 的骨架）
-- Modify: `sysapps/about/`（發布一張「本機」小格小工具）
+- Rewrite: `firmware/sysapps/home/`（小工具首頁，設計稿 Main）；Create `firmware/sysapps/applist/`（AppList）、`firmware/sysapps/standby/`（Standby）、`firmware/sysapps/notify/`（Notify 的骨架）、`firmware/sysapps/homeedit/`（HomeEdit 的骨架）
+- Modify: `firmware/sysapps/about/`（發布一張「本機」小格小工具）
 - Modify: `runtime/lua/layout.lua`（加 `weave.layout.hit(regions, x, y)` 點選判定與 `pager` 翻頁小工具：`prev` 長按跳第一頁；Hub 與裝置共用）
 - Modify: `contract/capabilities.toml`（`ui.widget`、`sys.notify`）、`boards/metalio-e-ink4.toml`（宣告 `ui.widget`，讓 Hub 上的 app 之後也能發小工具）、`hub/apphost.py`（`app.toml` 的 `[widget] sizes` 照讀、不影響既有 app）
 - Modify: `firmware/ew_system/` 電源接線：`ENTER_STANDBY` 時啟動 `standby` app，計時器醒來時讓它重畫時鐘
@@ -397,7 +397,7 @@
 
 **Files:**
 - Create: `firmware/ew_system/prov_settings.c`（`sys.settings`：系統設定的讀寫（NVS）、App 設定的宣告與值（NVS `appset/<app>`）、改值時發事件給前景 app）
-- Create: `sysapps/settings/`（Settings 一層選單＋子頁：網路、按鍵、顯示、省電、通知、App、系統與更新；AppSettings 由系統依宣告畫）
+- Create: `firmware/sysapps/settings/`（Settings 一層選單＋子頁：網路、按鍵、顯示、省電、通知、App、系統與更新；AppSettings 由系統依宣告畫）
 - Modify: `hub/apphost.py`（`load_app` 讀宣告式 `[settings.<key>]`：`kind` = `choice`／`toggle`／`number`／`text`、`options`、`default`、`min`／`max`；舊的 `key = value` 寫法照舊有效＝不出現在設定頁的值）、`cli/`（`weave set` 依同一份宣告驗證）
 - Modify: `.agents/skills/weave-app/`（宣告格式說明）、`contract/capabilities.toml`（`sys.settings`；app.toml 設定宣告格式寫在契約說明）
 - Modify: `firmware/ew_system/keyroute.c`、`power_policy.c` 的呼叫端（讀設定）
@@ -477,7 +477,7 @@
 
 ## 主控者決定（彙整；各任務內有一行理由）
 
-T1：Lua 64 位元整數＋double；heap 2 MB／上限 4 MB、2,000 萬條指令／輪；Linux 用時間上限、裝置用指令上限。T2：本機 show 當場上屏。T3：Big5 常用字＋系統用字；16／28 px＋96 px 數字；Bold；字型編進映像；先不加避頭點。T4：USB 接著不 light sleep；睡前停 Wi-Fi；UTC+8、SNTP 兩個公開伺服器；簡易關機畫面過渡。T5：救援映像 USB 燒一次；不做期限回滾。T6：異常才讀 log、每節點 200 筆。T7：`sysapps/` 獨立目錄；本機 `raster.text` 不宣告給 Hub；ui task 堆疊放內部 RAM；拿掉 `home` 鍵宣告。T8：`ui.widget` 是能力；快照存 `sys` FAT、每個 16 KB；沒有假資料。T9：設定值存 NVS；舊寫法保留。T10：關機畫面用 C 畫；深睡 ext1。
+T1：Lua 64 位元整數＋double；heap 2 MB／上限 4 MB、2,000 萬條指令／輪；Linux 用時間上限、裝置用指令上限。T2：本機 show 當場上屏。T3：Big5 常用字＋系統用字；16／28 px＋96 px 數字；Bold；字型編進映像；先不加避頭點。T4：USB 接著不 light sleep；睡前停 Wi-Fi；UTC+8、SNTP 兩個公開伺服器；簡易關機畫面過渡。T5：救援映像 USB 燒一次；不做期限回滾。T6：異常才讀 log、每節點 200 筆。T7：`firmware/sysapps/` 獨立目錄；本機 `raster.text` 不宣告給 Hub；ui task 堆疊放內部 RAM；拿掉 `home` 鍵宣告。T8：`ui.widget` 是能力；快照存 `sys` FAT、每個 16 KB；沒有假資料。T9：設定值存 NVS；舊寫法保留。T10：關機畫面用 C 畫；深睡 ext1。
 
 ## 不在這一波（介面已留）
 
