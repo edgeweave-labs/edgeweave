@@ -1,0 +1,86 @@
+id       = "whatever-the-agent-says"
+name     = "ACME ePaper 2.9"
+chip     = "esp32s3"
+flash_mb = 16
+homepage = "https://example.com/acme-epaper-2in9"
+status   = "verified"
+
+[sources.chip]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row MCU"
+confidence = "official"
+
+[sources.flash_mb]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row Flash"
+confidence = "official"
+
+[sources."pins.epd.mosi"]
+doc = "ACME-EPAPER-2IN9-schematic-v1.1.pdf"
+where = "page 3, net EPD_MOSI"
+confidence = "official"
+
+[sources."capability[0]"]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row Display"
+confidence = "official"
+
+[sources."capability[0].spec.width"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, table Display"
+confidence = "official"
+
+[sources."capability[0].spec.height"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, table Display"
+confidence = "official"
+
+[sources."capability[0].spec.palette"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, Colors"
+confidence = "official"
+
+[sources."capability[0].spec.refresh"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 5, full refresh about 3 s"
+confidence = "official"
+
+[sources."capability[0].spec.sleepy"]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Power section"
+confidence = "inferred"
+note = "battery board"
+
+[sources."pins.epd.busy"]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "pin table says GPIO13; the schematic page 3 says GPIO14"
+confidence = "unknown"
+
+[[conflicts]]
+field = "pins.epd.busy"
+  [[conflicts.claims]]
+  doc = "https://example.com/wiki/acme-epaper-2in9"
+  where = "pin table"
+  says = "GPIO13"
+  [[conflicts.claims]]
+  doc = "ACME-EPAPER-2IN9-schematic-v1.1.pdf"
+  where = "page 3"
+  says = "GPIO14"
+
+[pins.epd]
+mosi = 11
+sclk = 12
+busy = 13
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 296
+  height = 128
+  palette = ["white", "black"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 30
+  max_mask_bytes = 4736
+  refresh = "slow"
+  sleepy = false

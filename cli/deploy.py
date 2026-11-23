@@ -123,7 +123,9 @@ async def _serve(a):
         if getattr(a, "listen_lan", None):
             host, _, lport = a.listen_lan.rpartition(":")
             hub_auth.check_listen(host, {"x": b""})
-            lan_kw = {"keys": hub_auth.keys_from_env(hub_auth.load_env(a.secrets)), "lan_listen": (host, int(lport or 0))}
+            from hub.devices import load_pairing
+            keys = {**load_pairing(state.path), **hub_auth.keys_from_env(hub_auth.load_env(a.secrets))}      # keys made by `weave device add` / the workbench, then the secrets file
+            lan_kw = {"keys": keys, "lan_listen": (host, int(lport or 0))}
         token = secrets.token_hex(16)
         tpath = state.new_trace_path()
         trace = Trace(tpath, max_events=5000)

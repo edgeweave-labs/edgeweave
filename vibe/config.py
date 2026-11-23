@@ -23,6 +23,10 @@ DEFAULTS = {
     "limits": {"timeout_seconds": 600, "max_turns": 60, "max_budget_usd": 2.0, "check_timeout_seconds": 12.0, "max_fix_attempts": 2,
                "max_concurrent_rounds": 2, "max_fields": 4, "field_idle_seconds": 900},
     "network": {"enabled": False, "tools": ["WebSearch", "WebFetch"]},
+    # 型號研究（boardai/）：讀文件、寫型號設定檔草稿。argv 留空＝用 [agent].argv 同一個指令；tools 只有讀網路、讀工作資料夾、寫那一個輸出檔。
+    "board_research": {"argv": [], "tools": ["Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch"], "model": "sonnet", "effort": "medium",
+                       "timeout_seconds": 1500, "max_turns": 150, "max_budget_usd": 5.0, "max_fix_attempts": 1, "max_upload_mb": 10,
+                       "max_uploads": 8, "max_urls": 12, "max_prefetch": 4},
     "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
     "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"}},
 }
@@ -62,6 +66,14 @@ def load(path=None):
     for sec, key in (("agent", "tools"), ("network", "tools")):
         if not all(isinstance(t, str) and t for t in cfg[sec][key]):
             raise ConfigError("%s.%s 要是文字清單" % (sec, key))
+    br = cfg["board_research"]
+    if not all(isinstance(a, str) for a in br["argv"]) or not all(isinstance(t, str) and t for t in br["tools"]):
+        raise ConfigError("board_research.argv 和 tools 要是文字清單")
+    for k in ("timeout_seconds", "max_turns", "max_upload_mb", "max_uploads", "max_urls"):
+        if br[k] <= 0:
+            raise ConfigError("board_research.%s 要大於 0" % k)
+    if br["max_fix_attempts"] < 0 or br["max_prefetch"] < 0:
+        raise ConfigError("board_research.max_fix_attempts 和 max_prefetch 不能是負的")
     if cfg["agent"]["prompt_via"] not in ("stdin", "arg"):
         raise ConfigError("agent.prompt_via 只能是 stdin 或 arg")
     for k in ("timeout_seconds", "max_turns", "max_concurrent_rounds", "max_fields"):

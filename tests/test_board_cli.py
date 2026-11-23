@@ -355,7 +355,7 @@ class Help(unittest.TestCase):
                 text = cli_main.parser().format_help()
                 sub = [a for a in cli_main.parser()._subparsers._group_actions[0].choices["board"]._subparsers._group_actions[0].choices]
             self.assertIn(word, text)
-            self.assertEqual(sorted(sub), ["import", "list", "validate", "verify"])
+            self.assertEqual(sorted(sub), ["generate", "import", "list", "validate", "verify"])
 
 
 if __name__ == "__main__":

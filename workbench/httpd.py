@@ -17,6 +17,8 @@ import i18n
 
 MAX_HEADER = 16 * 1024
 MAX_BODY = 2 * 1024 * 1024
+UPLOAD_BODY = 24 * 1024 * 1024                 # documents given to the AI (base64 in JSON): only on these paths
+UPLOAD_PATHS = ("/api/models/generate",)
 WB_HEADER = "x-weave-wb"
 
 
@@ -176,7 +178,7 @@ class Server:
                 headers[k.strip().lower()] = v.strip()
         u = urlsplit(target)
         n = int(headers.get("content-length", "0") or 0) if headers.get("content-length", "0").isdigit() else -1
-        if n < 0 or n > MAX_BODY:
+        if n < 0 or n > (UPLOAD_BODY if u.path in UPLOAD_PATHS else MAX_BODY):
             return await self._send(writer, Response(b"body too large", 413, "text/plain"))
         body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
         req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)

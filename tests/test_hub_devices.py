@@ -42,7 +42,7 @@ class ContractTests(unittest.TestCase):
     def test_hub_devices_is_a_contract_capability(self):
         c = contract.load()["capabilities"]["hub.devices"]
         self.assertEqual(c["permission"], "control")
-        self.assertEqual(sorted(c["methods"]), ["list", "remove", "rename", "restore"])
+        self.assertEqual(sorted(c["methods"]), ["list", "pair", "remove", "rename", "restore", "unpair"])
 
 
 class ListTests(unittest.TestCase):

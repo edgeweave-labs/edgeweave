@@ -99,13 +99,13 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.srv.stop)
         self.c = Client(self.srv.port)
 
-    async def test_list_has_every_builtin_model_and_the_reserved_entries(self):
+    async def test_list_has_every_builtin_model_and_the_two_entries(self):
         st, d = await self.c.get("/api/models")
         self.assertEqual(st, 200)
         ids = [m["id"] for m in d["models"]]
         self.assertIn("seeed-reterminal-e1002", ids)
-        self.assertEqual(d["ai_generate"], {"available": False})
-        self.assertEqual(d["import_link"], {"available": False})
+        self.assertIn(d["ai_generate"]["available"], (True, False))      # whether the AI program is installed (tests/test_workbench_boardai.py)
+        self.assertEqual(d["import_link"], {"available": True})
         self.assertEqual(d["boards_dir"], str(self.mine))
         e = next(m for m in d["models"] if m["id"] == "seeed-reterminal-e1002")
         self.assertEqual((e["origin"], e["status"], e["todo_count"], e["valid"]), ("builtin", "verified", 0, True))
@@ -124,7 +124,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         m = d["model"]
         self.assertEqual((st, m["status"], m["origin"], m["revision"], m["editable"], m["valid"]), (200, "draft", "mine", "V1.1", True, True))
         self.assertEqual(m["todo"], ["pins.epd.busy"])
-        self.assertEqual(m["sources"], [{"field": "capability[0].spec.label", "doc": "datasheet.pdf", "where": "page 2", "confidence": "official"}])
+        self.assertEqual(m["sources"], [{"field": "capability[0].spec.label", "doc": "datasheet.pdf", "where": "page 2", "confidence": "official", "note": ""}])
         self.assertEqual([(c["kind"], c["label"]) for c in m["capabilities"]], [("display.scene", "Screen"), ("input.button", "Button")])
         self.assertEqual(m["pins"], [{"group": "epd", "items": [{"name": "cs", "value": 10}]}, {"group": "i2c", "items": [{"name": "addr.tca", "value": 32}]}])
         self.assertEqual(m["screen"]["palette"], ["white", "black", "red"])
@@ -222,7 +222,7 @@ class FrontEndFiles(unittest.TestCase):
         import re
         import i18n
         from tests.support import ROOT
-        for f in ("contract/boardlib.py", "workbench/boardapi.py", "cli/boards.py"):
+        for f in ("contract/boardlib.py", "workbench/boardapi.py", "workbench/boardjobs.py", "cli/boards.py"):
             src = (ROOT / f).read_text(encoding="utf-8")
             for k in {k for k in re.findall(r"""\b_?t\(\s*"([a-z][\w.]*)\"""", src) if not k.endswith(".")}:
                 for lang in i18n.LANGS:

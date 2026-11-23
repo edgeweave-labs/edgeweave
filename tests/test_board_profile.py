@@ -173,6 +173,24 @@ class Sentences(unittest.TestCase):
         self.assertEqual(sorted(rows[0]), ["code", "path", "reason"])
 
 
+class ConflictTests(unittest.TestCase):
+    BASE = {"id": "x", "name": "X", "chip": "none", "capability": [{"id": "b", "kind": "input.button", "spec": {"label": "A"}}],
+            "conflicts": [{"field": "pins.a.b", "claims": [{"doc": "d1", "says": "1"}, {"doc": "d2", "where": "p3", "says": "2"}]}],
+            "sources": {"pins.a.b": {"doc": "d1", "confidence": "unknown", "note": "see conflicts"}}}
+
+    def test_a_conflict_must_be_listed_in_todo(self):
+        probs = bp.validate(self.BASE)
+        self.assertEqual([(p["path"], p["code"]) for p in probs], [("conflicts[0].field", "conflict_not_in_todo")])
+        self.assertIn("pins.a.b", bp.explain(probs[0], "zh-TW"))
+        self.assertEqual(bp.validate({**self.BASE, "todo": ["pins.a.b"]}), [])
+
+    def test_the_shape_of_a_conflict_is_checked(self):
+        bad = {**self.BASE, "todo": ["pins.a.b"], "conflicts": [{"field": "f", "claims": [{"doc": "d", "says": "1"}]}, {"claims": []}]}
+        paths = sorted(p["path"] for p in bp.validate(bad))
+        self.assertIn("conflicts[0].claims", paths)           # needs two claims
+        self.assertIn("conflicts[1].field", paths)
+
+
 class DocumentationExamples(unittest.TestCase):
     """docs/reference/board-profile.md: the examples in it are valid profiles (so the doc and the checker agree)."""
 

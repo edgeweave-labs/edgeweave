@@ -1,0 +1,80 @@
+id       = "acme-epaper-2in9"
+name     = "ACME ePaper 2.9"
+chip     = "esp32s3"
+flash_mb = 16
+revision = "V1.1"
+homepage = "https://example.com/acme-epaper-2in9"
+status   = "draft"
+
+[sources.chip]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row MCU"
+confidence = "official"
+
+[sources.flash_mb]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row Flash"
+confidence = "official"
+
+[sources.revision]
+doc = "ACME-EPAPER-2IN9-schematic-v1.1.pdf"
+where = "title block, page 1"
+confidence = "official"
+
+[sources."pins.epd.mosi"]
+doc = "ACME-EPAPER-2IN9-schematic-v1.1.pdf"
+where = "page 3, net EPD_MOSI"
+confidence = "official"
+
+[sources."pins.epd.sclk"]
+doc = "ACME-EPAPER-2IN9-schematic-v1.1.pdf"
+where = "page 3, net EPD_SCLK"
+confidence = "official"
+
+[sources."capability[0]"]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Specifications, row Display"
+confidence = "official"
+
+[sources."capability[0].spec.width"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, table Display"
+confidence = "official"
+
+[sources."capability[0].spec.height"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, table Display"
+confidence = "official"
+
+[sources."capability[0].spec.palette"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 2, Colors"
+confidence = "official"
+
+[sources."capability[0].spec.refresh"]
+doc = "ACME-EPAPER-2IN9-datasheet.pdf"
+where = "page 5, full refresh about 3 s"
+confidence = "official"
+
+[sources."capability[0].spec.sleepy"]
+doc = "https://example.com/wiki/acme-epaper-2in9"
+where = "Power section"
+confidence = "inferred"
+note = "battery board"
+
+[pins.epd]
+mosi = 11
+sclk = 12
+
+[[capability]]
+id   = "screen"
+kind = "display.holo"
+  [capability.spec]
+  width = 296
+  height = 128
+  palette = ["white", "black"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 30
+  max_mask_bytes = 4736
+  refresh = "slow"
+  sleepy = false

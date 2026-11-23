@@ -111,13 +111,8 @@ function restore(x) {
   const { api, act, toast } = E();
   return act(() => api('/api/device/restore', { node: x.name })).then(r => { if (r) toast(T('devices.restored', { name: x.label || x.name })); });
 }
-/* 「加入」：精靈還沒做；按鈕先放著，說清楚現在能做什麼，不做假功能 */
-function addSoon(r) {
-  const { h, modal } = E();
-  const box = modal(T('devices.add_title'), h('div', {}, h('p', { style: { margin: '0 0 8px' } }, T('devices.add_soon', { name: r ? shown(r) : '' })),
-    h('p', { class: 'muted', style: { margin: 0, fontSize: '13.5px' } }, T('devices.add_steps'))),
-    h('div', { style: { marginTop: '16px', display: 'flex', justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: () => box.remove() }, T('common.close'))));
-}
+/* 「加入」：打開加入裝置的三個步驟（add.js）；Hub 已經看到的裝置帶著它的 id，型號和連接方式就不用再選 */
+const addGuide = r => { location.hash = '#/devices/add' + (r ? '/' + encodeURIComponent(r.name) : ''); };
 
 // ------------------------------------------------------------------ 單一裝置頁用的：標題列按鈕、基本資料卡
 function headerActions(n, dev) {
@@ -165,7 +160,7 @@ function row(r) {
     h('div', { class: 'dv-cell', 'data-label': T('dev.col.firmware') }, r.firmware ? r.firmware.version : '—'),
     h('div', { class: 'dv-cell dv-apps', 'data-label': T('dev.col.apps') }, apps),
     h('div', { class: 'dv-act' }, r.cls === 'pending'
-      ? h('button', { class: 'btn small primary', onclick: () => addSoon(r) }, icon('plus'), T('devices.add'))
+      ? h('button', { class: 'btn small primary', onclick: () => addGuide(r) }, icon('plus'), T('devices.add'))
       : (dev && dev.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: shown(r) }), title: T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash')) : null)));
 }
 function head() {
@@ -191,10 +186,10 @@ function removedList() {
 
 const Page = {
   render(main) {
-    const { h } = E();
+    const { h, icon } = E();
     this.main = main;
     this.body = h('div', { class: 'sections' });
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
+    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
     this.draw();
   },
   draw() {

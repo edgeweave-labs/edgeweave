@@ -11,6 +11,9 @@ on top of that record and nothing else:
               deleted for good (checked at start, on `list` and on every removal). A device that is online right now, is an install
               target of an app, or has a screen schedule cannot be removed: removing it would only make it come back as a device
               that is not added yet, or leave an app without its target.
+- pairing     `pair` makes the key of a device that is about to be connected over the network (HMAC, docs/auth.md) and lets the running
+              Hub accept it at once; the key is also written to `<state>/pairing.json` (mode 0600) so a restart still knows it
+              (cli/deploy.py adds those keys to the Hub's key table when it starts). `unpair` withdraws a key that was never used.
 - the view    one list for the workbench and `weave device list|show`: id, label, board, kind, online / asleep / offline, next wake,
               battery (the last `sense.battery` value the device published), firmware version (read from `sys.firmware.status`
               of online devices and remembered), the apps installed on it.
@@ -20,19 +23,50 @@ English `message`; each surface (workbench, CLI) translates from the code.
 """
 import asyncio
 import json
+import os
+import re
+import secrets
 import shutil
 import time
 from pathlib import Path
 
+from hub import ids
 from hub.nodehealth import node_dir
 from link import message as M
 
 RETENTION_DAYS = 30
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")      # a device id that is safe in file names, firmware config and the command line
+PAIRING_FILE = "pairing.json"
 LABEL_MAX = 40
 FIRMWARE_TTL = 60.0          # seconds a remembered firmware version is trusted before an online device is asked again
 FIRMWARE_TIMEOUT = 3.0
 READ_ONLY = {"list"}
 BATTERY_SAVE_EVERY = 300.0   # seconds between writes of a changed battery value to the state file
+
+
+def load_pairing(state_path):
+    """{device name: key bytes} of the devices paired through `pair` (empty when there is no file or it cannot be read)."""
+    try:
+        raw = json.loads((Path(state_path) / PAIRING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for n, k in (raw.items() if isinstance(raw, dict) else []):
+        try:
+            if isinstance(n, str) and NAME_RE.match(n) and isinstance(k, str):
+                out[n] = bytes.fromhex(k)
+        except ValueError:
+            continue                                  # one bad entry does not hide the others
+    return out
+
+
+def _save_pairing(state_path, keys):
+    path = Path(state_path) / PAIRING_FILE
+    tmp = path.with_name(PAIRING_FILE + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({n: k.hex() for n, k in sorted(keys.items())}, f)
+    os.replace(tmp, path)
 
 
 def _reply(ok, code=None, message="", reasons=None, **extra):
@@ -249,6 +283,44 @@ class Devices:
         self.d.save()
         self.hub.trace.emit("device_restored", node=name)
         return _reply(True, None, "%s is back" % name, device=self._one(name))
+
+    # ------------------------------------------------------------------ network pairing
+
+    def _lan(self):
+        h = self.hub
+        return (h.lan[0], h.lan_port) if getattr(h, "lan", None) and getattr(h, "lan_port", None) else (None, None)
+
+    async def m_pair(self, a):
+        """Make a key for a device that will connect over the network under this id. The key is shown once (it is also in the state file)."""
+        name = (a["node"] or "").strip()
+        if not NAME_RE.match(name):
+            return _reply(False, "bad_node_name", "a device id is 1-32 letters, digits, dot, dash or underscore, starting with a letter or digit")
+        if self._exists(name) or name in self.removed or name in self.hub.keys.by_name:
+            return _reply(False, "name_taken", "a device with the id %s already exists or has been paired" % name)
+        key = secrets.token_bytes(32)
+        keys = load_pairing(self.d.state.path)
+        keys[name] = key
+        _save_pairing(self.d.state.path, keys)
+        self.hub.keys.by_name[name] = key
+        self.hub.keys.by_id[ids.node_id_for(name)] = (name, key)
+        host, port = self._lan()
+        self.hub.trace.emit("device_paired", node=name)
+        return _reply(True, None, "%s is paired: put this key in the device's settings" % name, node=name, key=key.hex(),
+                      node_id="0x%016x" % ids.node_id_for(name), listening=host is not None, hub_host=host, hub_port=port)
+
+    async def m_unpair(self, a):
+        """Withdraw a key made by `pair` for a device that never connected."""
+        name = a["node"]
+        keys = load_pairing(self.d.state.path)
+        if name not in keys:
+            return _reply(False, "not_paired", "%s has no pairing key made here" % name)
+        if name in self.d._online() or self._exists(name):
+            return _reply(False, "paired_in_use", "%s has connected already, so its key stays" % name)
+        del keys[name]
+        _save_pairing(self.d.state.path, keys)
+        self.hub.keys.by_name.pop(name, None)
+        self.hub.keys.by_id.pop(ids.node_id_for(name), None)
+        return _reply(True, None, "the key of %s was withdrawn" % name)
 
     def _one(self, name):
         if not self._exists(name):

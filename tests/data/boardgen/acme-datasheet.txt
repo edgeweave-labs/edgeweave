@@ -1,0 +1,4 @@
+ACME ePaper 2.9 datasheet, revision V1.1
+Page 2, table Display: 296 x 128 pixels, 2 colors (black, white).
+Page 5: full refresh takes about 3 seconds.
+Schematic page 3: EPD_MOSI = GPIO11, EPD_SCLK = GPIO12, EPD_BUSY = GPIO14.
