@@ -32,8 +32,8 @@ class _Caller(Endpoint):
     """Hub 內部端點：代 FirmwareManager 對節點發 RPC，走和 app 一樣的 Hub 檢查點（同 hub/deploy.py 的做法）。"""
     kind = "app"
 
-    def __init__(self, hub):
-        super().__init__(ids.node_id_for("hub-firmware"), "hub-firmware")
+    def __init__(self, hub, name="hub-firmware"):
+        super().__init__(ids.node_id_for(name), name)
         self.hub = hub
         self.futs = {}
         self._seq = 0

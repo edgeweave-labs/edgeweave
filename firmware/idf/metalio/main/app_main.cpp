@@ -16,6 +16,7 @@
 #include "board_keys.hpp"
 #include "board_power.hpp"
 #include "board_touch.hpp"
+#include "core_lock.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -40,6 +41,7 @@
 #include "edgeweave_config.h" /* Wi-Fi、Hub 位址、節點名稱與金鑰：bin/weave device build 產生，不在 repo 裡 */
 #include "ew_compat.h"
 #include "fbstore.h"
+#include "rt_selftest.h" /* 裝置端 Lua runtime 的開機自我測試（EW_RT_SELFTEST） */
 
 extern "C" {
 #include "node_core.h"
@@ -440,6 +442,7 @@ extern "C" void app_main(void) {
 #if CONFIG_METALIO_BOOT_TESTCARD
   draw_testcard();
 #endif
+  rt_selftest_run();  // 裝置端 Lua runtime 自我測試：只記 log，不影響開機
 #if CONFIG_EW_M0_BENCH
   {
     m0_bench_env env = {g_fb, &g_board.scene, nullptr, m0_present};
@@ -479,6 +482,7 @@ extern "C" void app_main(void) {
   plat.wired_wait = p_wired_wait;
   plat.deep_sleep = p_sleep;
   plat.log = p_log;
+  core_lock_attach(&plat);  // 兩個 task 共用 node 時的互斥鎖（T2；這一版只有網路 task，不會有競爭）
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
   if (node_init(g_node, &cfg, &plat, g_fb, node_fb_needed(&g_board)) != 0) {

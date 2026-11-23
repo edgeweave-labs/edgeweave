@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean
 
-all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits
+all: gen build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test
 
 gen:
 	$(PY) contract/gen.py
@@ -50,7 +50,7 @@ build/gen/weave_contract.h: contract/capabilities.toml contract/gen.py contract/
 # ---- app 執行器：Lua 5.4（vendored）＋ weave 模組
 LUA_SRCS = $(wildcard deps/lua/src/*.c)
 LUA_OBJS = $(patsubst deps/lua/src/%.c,build/lua/%.o,$(LUA_SRCS))
-RT_LUA = runtime/lua/weave.lua runtime/lua/layout.lua runtime/lua/layout_panels.lua runtime/lua/layout_photo_half.lua runtime/lua/forecast.lua
+RT_LUA = $(sort $(wildcard runtime/lua/*.lua))
 
 build/lua/%.o: deps/lua/src/%.c
 	@mkdir -p build/lua
@@ -60,8 +60,9 @@ build/rt_embed.c: runtime/embed.py $(RT_LUA)
 	@mkdir -p build
 	$(PY) runtime/embed.py $@ $(RT_LUA)
 
-build/weave-rt: runtime/weave_rt.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
-	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/weave_rt.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@
+# 可攜核心 rt_core.c ＋ Linux 平台 rt_linux.c（裝置版見 firmware/idf/common/ew_runtime）
+build/weave-rt: runtime/rt_core.c runtime/rt_core.h runtime/rt_linux.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src -Iruntime runtime/rt_core.c runtime/rt_linux.c runtime/wcbor.c build/rt_embed.c $(LUA_OBJS) -lm -o $@
 
 # ---- 節點韌體的 Linux 平台層（firmware/host）：節點核心（firmware/node_core）＋場景＋BorrowLink 的 C 端。
 # 板子資料由 boards/*.toml 產生標頭（firmware/tools/gen_board.py）；這裡的 host 版用電子紙那塊。
@@ -90,6 +91,12 @@ build/fw/edgeweave-node-host-349: firmware/host/host_node.c $(FW_CORE_SRC) $(FW_
 	@mkdir -p build/fw
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
 	  firmware/host/host_node.c $(FW_CORE_SRC) $(FW_MOLT_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
+
+# node_core 本機入口（node_local_call／node_local_sample）的 C 測試驅動：假平台、沒有連線（tests/test_node_local.py）
+build/fw/node-local-test: tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) build/gen/board_lcd349.h firmware/node_core/node_core.h
+	@mkdir -p build/fw
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -DBOARD_HEADER='"board_lcd349.h"' $(FW_INC) \
+	  tests/c/node_local_test.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) -o $@
 
 E1002_BOARD = seeed-reterminal-e1002
 E1002_DIR = firmware/idf/e1002/components/e1002_board
