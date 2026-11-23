@@ -25,7 +25,7 @@ def _ev(kind, text, lvl="info", main=True, detail=None):
 
 def _short(p, app):
     p = str(p or "")
-    marker = "apps/%s/" % app
+    marker = "/%s/" % app
     if marker in p:
         return p.split(marker, 1)[1]
     return p.rsplit("/", 1)[-1]

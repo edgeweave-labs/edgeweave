@@ -1,4 +1,4 @@
-# A demonstration plugin used by tests/test_plugins.py: one capability kind, one board, one app.
+# A demonstration plugin used by tests/test_plugins.py: one capability kind and one board.
 id = "demo"
 name = "Demo plugin"
 version = "0.1.0"

@@ -47,7 +47,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             try:
                 plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
             except (OSError, plugins.PluginError):
-                pass                                  # no usable workspace: examples and plugin apps are still listed
+                pass                                  # no usable workspace: the examples are still listed
             control = HubControl(hub, plugin_sources.app_sources(), watch=watch)
             info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
             hubfile.write(info, hub_file)

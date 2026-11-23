@@ -85,11 +85,8 @@ def default_config_path():
 
 
 def default_env_path():
-    env = os.environ.get("EDGEWEAVE_HA_ENV")
-    if env:
-        return Path(env)
     import plugins
-    return plugins.secrets_file("ha_secrets", "ha.env")
+    return plugins.secrets_file("ha_secrets", "ha.env")        # EDGEWEAVE_HA_ENV, edgeweave.toml `ha_secrets`, <secrets_dir>/ha.env
 
 
 def load_config_file(path=None):

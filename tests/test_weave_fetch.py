@@ -1,7 +1,7 @@
-"""weave fetch：把網路上的圖片素材抓進 apps/<app>/assets/（vibe-net-assets）。
+"""weave fetch：把網路上的圖片素材抓進 <app>/assets/（vibe-net-assets）。
 
 實作在 cli/fetch.py；這裡驗它自己的防線（guard 之外的第二層）：只准 http/https、不連內網（SSRF）、
-只存真的圖片（看內容不看副檔名）、單檔上限 2MB、只能寫進 apps/<app>/assets/，並在 assets/SOURCES.md 留來源網址。
+只存真的圖片（看內容不看副檔名）、單檔上限 2MB、只能寫進 <app>/assets/，並在 assets/SOURCES.md 留來源網址。
 不連真的網路：位址解析用注入的 resolve，存檔用 bytes 直接驗。
 """
 import importlib
@@ -97,8 +97,9 @@ class CheckUrlTests(FetchBase):
 class SaveImageTests(FetchBase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ew-fetch-", dir="/var/tmp")).resolve()
-        self.assets = self.root / "apps/foo/assets"
+        self.assets = self.root / "foo/assets"
         self.assets.mkdir(parents=True)
+        (self.root / "foo/app.toml").write_text("id = \"foo\"\n")
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -137,8 +138,10 @@ class SaveImageTests(FetchBase):
     def test_only_inside_an_apps_assets_folder(self):
         m = self.mod()
         (self.root / "out").mkdir()
-        for out in (self.root / "apps/foo/main.png", self.assets / ".." / "x.png", self.root / "out/x.png",
-                    self.assets / "sub/../../x.png", Path("/var/tmp/ew-fetch-escape.png")):
+        (self.root / "not-an-app/assets").mkdir(parents=True)
+        for out in (self.root / "foo/main.png", self.assets / ".." / "x.png", self.root / "out/x.png",
+                    self.assets / "sub/../../x.png", Path("/var/tmp/ew-fetch-escape.png"),
+                    self.root / "not-an-app/assets/x.png"):          # a folder without app.toml is not an app
             with self.assertRaises(m.FetchError, msg=str(out)):
                 m.save_image(_png(), out, source="https://cdn.example/x.png")
             self.assertFalse(Path(out).exists(), out)
@@ -147,7 +150,8 @@ class SaveImageTests(FetchBase):
 class FetchCliTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ew-fetch-cli-", dir="/var/tmp")).resolve()
-        (self.root / "apps/foo/assets").mkdir(parents=True)
+        (self.root / "foo/assets").mkdir(parents=True)
+        (self.root / "foo/app.toml").write_text("id = \"foo\"\n")
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -160,7 +164,7 @@ class FetchCliTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_internal_url_is_refused_before_any_write(self):
-        out = self.root / "apps/foo/assets/x.png"
+        out = self.root / "foo/assets/x.png"
         r = self.run_weave("fetch", "http://127.0.0.1:9/x.png", "-o", str(out))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("內網", r.stdout + r.stderr)

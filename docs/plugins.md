@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds capability kinds, providers, boards and apps to EdgeWeave without touching the platform repository.
+A plugin adds capability kinds, providers and boards to EdgeWeave without touching the platform repository.
 The platform never imports a plugin by name: it reads a list, validates every plugin as a whole, and lets the plugin register
 what it provides through the same registries the platform uses for its own capabilities.
 
@@ -15,7 +15,6 @@ refused (all of it, not half of it) and the reason is printed.
   contract.toml   capability kinds, types and enums the plugin adds (optional)
   <package>/      Python package with the providers (any name; listed in plugin.toml)
   boards/         board or service-node descriptions (optional)
-  apps/           apps (optional)
   config/         configuration examples (optional)
 ```
 
@@ -35,12 +34,19 @@ providers = ["acme_edgeweave.providers"]   # modules imported when a node is bui
 The list of plugins comes from `~/.config/edgeweave/edgeweave.toml`:
 
 ```toml
-plugins   = ["~/src/acme-edgeweave"]
-workspace = "~/.local/share/edgeweave/apps"   # where your own apps live (a folder named `apps`)
+plugins = ["~/src/acme-edgeweave"]
 ```
 
-or from the environment variable `EDGEWEAVE_PLUGINS` (paths separated by `:`; it replaces the file's list, an empty value means no plugin).
+(`bin/weave config set plugins ~/src/acme-edgeweave` writes it; see [configuration.md](configuration.md)) or from the environment variable
+`EDGEWEAVE_PLUGINS` (paths separated by `:`; it replaces the file's list, an empty value means no plugin).
 `weave plugins` shows what is loaded, what was refused and why, and where apps come from. With no plugin configured the platform runs completely.
+
+## Plugins carry no apps
+
+A plugin brings capabilities, providers and boards. Apps have two sources only: the platform's `examples/` and the workspace, where every
+app is a git repository of its own with its own tests (see [configuration.md](configuration.md)). A plugin folder that still has an `apps/`
+folder is refused, with the reason. An app that needs a plugin's capability simply declares it in `app.toml`; its tests run with
+`weave app test <app>`, which puts the loaded plugins on the import path.
 
 ## Rules
 
@@ -87,10 +93,9 @@ def register(reg):
   (`sandbox_host_actions()`); see `SPEC-HOST-ACTIONS.md`.
 - A provider class may define `source_from_fixture(path)`; then `weave sim <board> --fixture <kind>=<file>` answers from that file.
 
-## Boards and apps
+## Boards
 
-`boards/*.toml` of a plugin are found by `weave sim`, the workbench and the Hub next to the platform's own. `apps/` of a plugin is listed beside the platform's
-`examples/` and your workspace; every list says where an app comes from (example, mine, plugin). When the workspace is also a plugin's `apps/` folder it is listed once, as the workspace.
+`boards/*.toml` of a plugin are found by `weave sim`, the workbench and the Hub next to the platform's own.
 
 ## Contract of a plugin
 

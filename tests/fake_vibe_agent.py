@@ -54,7 +54,7 @@ def main():
         tid += 1
         tuid = "toolu_%d" % tid
         if "write" in st:
-            path = os.path.join(ROOT, "apps", APP, st["write"])
+            path = os.path.join(ROOT, APP, st["write"])
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w", encoding="utf-8").write(st["content"])
             out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tuid, "name": "Write", "input": {"file_path": path, "content": st["content"]}}]}})

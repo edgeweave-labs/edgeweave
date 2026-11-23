@@ -5,8 +5,9 @@
 - 設計與階段：[DESIGN.md](DESIGN.md)
 - 目前要做的：[SPEC-P1.md](SPEC-P1.md)（不需要硬體的最小閉環）
 - 能力定義（唯一的一份）：[contract/capabilities.toml](contract/capabilities.toml)
-- 範例 app：[examples/](examples/README.md)（自己的 app 放工作區，不放這個 repo）
-- 外掛（自己的能力、板子、app 另放一個 repo）：[docs/plugins.md](docs/plugins.md)
+- 範例 app：[examples/](examples/README.md)（自己的 app 放工作區，每個 app 自己一個 git repo，不放這個 repo）
+- 外掛（自己的能力、提供者、板子另放一個 repo；外掛不帶 app）：[docs/plugins.md](docs/plugins.md)
+- 設定檔 `edgeweave.toml`（外掛、工作區、secrets 的位置；`weave config`）：[docs/configuration.md](docs/configuration.md)
 - 給 agent 的規則：[AGENTS.md](AGENTS.md)；寫 app 的技能：[.agents/skills/](.agents/skills/README.md)
 - 連線層提案稿（Stream binding、對 BorrowLink 的疑問）：[docs/stream-binding.md](docs/stream-binding.md)
 

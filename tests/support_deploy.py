@@ -1,4 +1,4 @@
-"""正式場上線的測試環境：暫存 git repo（放測試用的小專案）＋正式場 Hub＋Deployer＋工具客戶端＋模擬節點。
+"""正式場上線的測試環境：暫存工作區（每個測試用的小專案是裡面自己的 git repo）＋正式場 Hub＋Deployer＋工具客戶端＋模擬節點。
 
 所有檔案都放 /var/tmp 底下的暫存目錄、結束時刪掉；Hub 只聽 127.0.0.1、port 自動分配；只管自己起的行程。
 時間：小專案用虛擬時鐘（env.tick）；Deployer 的牆上時間可以換成假的（env.wall）。
@@ -32,7 +32,7 @@ MONO = "sim-mono-128x64"
 HOST = "host-services"
 
 def commit_ticker(env, name="wake-ticker"):
-    """Commit tests/apps/wake-ticker into the temporary repository of a ProdEnv: an app that serves sleeping and timer screens with a hint when nothing
+    """Commit tests/apps/wake-ticker into the temporary workspace of a ProdEnv: an app that serves sleeping and timer screens with a hint when nothing
     changed (it borrows host.status; give the host node a fixed host_status so the content only changes when a test changes it)."""
     src = ROOT / "tests" / "apps" / "wake-ticker"
     return env.repo.commit(name, "wake-ticker", toml=(src / "app.toml").read_text(encoding="utf-8"), lua=(src / "main.lua").read_text(encoding="utf-8"))
@@ -95,22 +95,31 @@ class FakeWall:
 
 
 class Repo:
-    """暫存的 git repo，裡面有 apps/<name>/。"""
+    """A temporary workspace: a plain folder (not a repository); every app in it is a git repository of its own."""
 
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.git("init", "-q", "-b", "main")
 
-    def git(self, *args):
-        r = subprocess.run(["git", "-C", str(self.root)] + list(args), capture_output=True, text=True,
+    def app_dir(self, app):
+        return self.root / app
+
+    def loc(self, app):
+        """The plugins.sources.AppLoc of an app of this workspace (what hub.deploysrc takes)."""
+        from plugins import sources as plugin_sources
+        return plugin_sources.AppSource(plugin_sources.WORKSPACE, self.root).loc_for(self.root / app)
+
+    def git(self, app, *args):
+        r = subprocess.run(["git", "-C", str(self.root / app)] + list(args), capture_output=True, text=True,
                            env={**os.environ, **_GIT_ENV})
         assert r.returncode == 0, r.stderr
         return r.stdout.strip()
 
     def write(self, app, toml=None, lua=None, extra=None):
-        d = self.root / "apps" / app
-        d.mkdir(parents=True, exist_ok=True)
+        d = self.root / app
+        if not (d / ".git").exists():
+            d.mkdir(parents=True, exist_ok=True)
+            self.git(app, "init", "-q", "-b", "main")
         if toml is not None:
             (d / "app.toml").write_text(toml, encoding="utf-8")
         if lua is not None:
@@ -120,24 +129,24 @@ class Repo:
             (d / name).write_text(text, encoding="utf-8")
 
     def commit(self, app, msg, **kw):
-        """寫入並 commit，回傳完整 sha。"""
+        """寫入並 commit（在這個 app 自己的 repo），回傳完整 sha。"""
         self.write(app, **kw)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", msg)
-        return self.git("rev-parse", "HEAD")
+        self.git(app, "add", "-A")
+        self.git(app, "commit", "-q", "-m", msg)
+        return self.git(app, "rev-parse", "HEAD")
 
     def show_app(self, app, word, msg=None, toml=None):
         return self.commit(app, msg or ("%s: %s" % (app, word)), toml=toml or SHOW_TOML % app, lua=SHOW_LUA % (word, word))
 
 
 class ProdEnv:
-    """正式場。repo＝None 用暫存 repo；repo＝ROOT 之類的路徑用真的 repo（取出的是 commit，不是工作目錄）。"""
+    """正式場。repo＝None 用暫存工作區；repo＝工作區資料夾，或 ROOT（只有平台的範例 app）；取出的是 commit，不是工作目錄。"""
 
     def __init__(self, repo=None, sim_check=False, state_dir=None, wall=None, **deployer_kw):
         self.tmp = tempfile.mkdtemp(prefix="edgeweave-prod-", dir="/var/tmp")
         self.state_path = Path(state_dir) if state_dir else Path(self.tmp) / "state"
         self.repo = Repo(Path(self.tmp) / "repo") if repo is None else None
-        self.repo_path = self.repo.root if self.repo else Path(repo)
+        self.repo_path = self.repo.root if self.repo else Path(repo)        # a workspace folder, or ROOT (the platform's examples only)
         self.kw = dict(sim_check=sim_check, virtual_clock=True, debounce=0.05, hold_seconds=3, **deployer_kw)
         self.hub = self.control = self.deployer = self.tool = None
         self.nodes, self.extra_clients = {}, []
@@ -154,10 +163,12 @@ class ProdEnv:
         kw = dict(self.kw)
         if self.wall is not None:
             kw["clock"] = self.wall
-        if self.repo_path == ROOT:                    # the platform's own repo: its apps live in examples/
-            from plugins import sources as plugin_sources
-            kw["sources"] = [plugin_sources.AppSource(plugin_sources.EXAMPLE, ROOT / "examples", ROOT, "examples")]
-        self.deployer = Deployer(self.hub, self.state_path, repo=self.repo_path, **kw)
+        from plugins import sources as plugin_sources
+        if self.repo_path == ROOT:                    # the platform's own repo: its apps are the examples
+            kw["sources"] = [plugin_sources.examples_source()]
+        else:
+            kw["sources"] = [plugin_sources.AppSource(plugin_sources.WORKSPACE, self.repo_path)]
+        self.deployer = Deployer(self.hub, self.state_path, **kw)
         self.control.extensions["deploy"] = self.deployer
         await self.deployer.start()
         self.tool = Client("prod-tool", "cli", [], TOKEN)

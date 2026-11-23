@@ -20,7 +20,7 @@ from cli import hubfile
 from cli.report import Report, die
 
 ROOT = Path(__file__).resolve().parent.parent
-WORK = Path(os.environ.get("EW_VIBE_ROOT") or plugins.workspace_root())       # 工作區（小專案和 git 在這裡），不是平台 repo
+WORK = Path(os.environ.get("EW_VIBE_ROOT") or plugins.workspace_dir())       # 工作區（小專案各自的 git repo 在這裡），不是平台 repo
 
 
 def add_parser(sub, common):
@@ -129,7 +129,7 @@ def cmd_check(a, app, out):
     rep = Report("vibe-check", a.json)
     try:
         res = asyncio.run(check.run_check(info, app, out_dir / "shots", restart=not a.no_restart, timeout=a.timeout,
-                                          app_dir=WORK / "apps" / app))
+                                          app_dir=WORK / app))
     except check.CheckError as e:
         return die(str(e), a.json, 1)
     for line in check.lines(res):

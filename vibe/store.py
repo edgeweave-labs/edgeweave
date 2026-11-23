@@ -1,4 +1,4 @@
-"""一個小專案的 vibe 紀錄（apps/<名稱>/.vibe/，不進 git）和版本（git commit，只動 apps/<名稱>/）。
+"""一個小專案的 vibe 紀錄（<工作區>/<名稱>/.vibe/，不進 git）和版本（git commit，在這個小專案自己的 repo 裡）。
 
 .vibe/
   meta.json      顯示名稱、目標、session id、狀態、最後一句話…
@@ -55,7 +55,7 @@ class Store:
         if not NAME_RE.match(name):
             raise ValueError("小專案名稱不合法：%r" % name)
         self.root, self.name = Path(root), name
-        self.app_dir = self.root / "apps" / name
+        self.app_dir = self.root / name
         self.dir = self.app_dir / ".vibe"
         self._chat = None
         self._versions = None
@@ -179,10 +179,10 @@ class Store:
         return items
 
 
-# ---------------------------------------------------------------------- git（只動 apps/<名稱>/）
+# ---------------------------------------------------------------------- git（每個小專案一個 repo；工作區本身不是 repo）
 
-async def git(root, *args, check=True, input=None):
-    p = await asyncio.create_subprocess_exec("git", *args, cwd=str(root), stdout=asyncio.subprocess.PIPE,
+async def git(cwd, *args, check=True, input=None):
+    p = await asyncio.create_subprocess_exec("git", *args, cwd=str(cwd), stdout=asyncio.subprocess.PIPE,
                                              stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE if input else None)
     out, err = await p.communicate(input.encode() if input else None)
     if check and p.returncode != 0:
@@ -190,36 +190,70 @@ async def git(root, *args, check=True, input=None):
     return p.returncode, out.decode("utf-8", "replace")
 
 
-async def head(root):
-    _, out = await git(root, "rev-parse", "HEAD")
+async def is_repo_root(app_dir):
+    rc, out = await git(app_dir, "rev-parse", "--show-toplevel", check=False)
+    return rc == 0 and Path(out.strip()).resolve() == Path(app_dir).resolve()
+
+
+async def ensure_repo(app_dir):
+    """app 資料夾要是自己的 git repo（最上層）。不是的話（手動放進工作區的資料夾）就 git init、把現有內容記成第一個 commit，
+    不然 git 會去動外面的 repo。回傳是不是這次才建的。身分用使用者自己的 git 設定。"""
+    if await is_repo_root(app_dir):
+        return False
+    await git(app_dir, "init", "-q")
+    gi = Path(app_dir) / ".gitignore"
+    have = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+    if ".vibe/" not in have:
+        gi.write_text("\n".join(have + [".vibe/"]) + "\n", encoding="utf-8")
+    await git(app_dir, "add", "-A")
+    await git(app_dir, "commit", "-q", "-m", "匯入既有的 %s" % Path(app_dir).name)
+    return True
+
+
+async def head(app_dir):
+    _, out = await git(app_dir, "rev-parse", "HEAD")
     return out.strip()
 
 
+def _siblings(root, name):
+    """工作區裡這個小專案以外、自己有 git repo 的資料夾。"""
+    root = Path(root)
+    return [d for d in sorted(root.iterdir()) if d.is_dir() and d.name != name and (d / ".git").exists()] if root.is_dir() else []
+
+
 async def dirty_outside(root, name):
-    """apps/ 以外所有「有變動」的路徑 → 內容指紋。用來比對一輪前後有沒有越界的變動。"""
-    _, out = await git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    """工作區裡這個小專案以外有「變動」的路徑 → 內容指紋：別的小專案的 repo 有變動的檔案（<小專案>/<路徑>），
+    以及工作區最上層多出來的東西（不是 repo 的資料夾或檔案；out、bin、.agents、AGENTS.md 是工作台自己的，不算）。用來比對一輪前後有沒有越界的變動。"""
     items = {}
-    parts = out.split("\0")
-    i = 0
-    while i < len(parts):
-        ent = parts[i]
-        i += 1
-        if len(ent) < 4:
+    for e in sorted(Path(root).iterdir()) if Path(root).is_dir() else []:
+        if e.name in (name, "out", "bin", ".agents", "AGENTS.md") or (e.is_dir() and (e / ".git").exists()):
             continue
-        status, path = ent[:2], ent[3:]
-        if status[0] in "RC" and i < len(parts):
-            i += 1                       # 改名／複製：下一段是原路徑
-        if path.startswith("apps/"):
-            continue
-        p = Path(root) / path
         try:
-            if p.is_dir() and not p.is_symlink():
-                fp = "dir"               # 例如 submodule 的目錄
-            else:
-                fp = hashlib.sha1(p.read_bytes()).hexdigest() if p.exists() or p.is_symlink() else "gone"
+            fp = "dir" if e.is_dir() and not e.is_symlink() else hashlib.sha1(e.read_bytes()).hexdigest()
         except OSError:
             fp = "unreadable"
-        items[path] = {"status": status, "fp": fp}
+        items[e.name] = {"status": "??", "fp": fp}
+    for d in _siblings(root, name):
+        _, out = await git(d, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+        parts = out.split("\0")
+        i = 0
+        while i < len(parts):
+            ent = parts[i]
+            i += 1
+            if len(ent) < 4:
+                continue
+            status, path = ent[:2], ent[3:]
+            if status[0] in "RC" and i < len(parts):
+                i += 1                       # 改名／複製：下一段是原路徑
+            p = d / path
+            try:
+                if p.is_dir() and not p.is_symlink():
+                    fp = "dir"               # 例如 submodule 的目錄
+                else:
+                    fp = hashlib.sha1(p.read_bytes()).hexdigest() if p.exists() or p.is_symlink() else "gone"
+            except OSError:
+                fp = "unreadable"
+            items["%s/%s" % (d.name, path)] = {"status": status, "fp": fp}
     return items
 
 
@@ -233,8 +267,9 @@ async def undo_outside(root, before, after):
         if b is not None:
             stuck.append(path)           # 這一輪之前就已經有人改過，原樣不知道，不亂還原
             continue
+        app, _, rel = path.partition("/")
         p = Path(root) / path
-        if a["status"] == "??":
+        if a["status"] == "??":              # 沒進版控的新東西：直接拿掉
             try:
                 if p.is_dir() and not p.is_symlink():
                     shutil.rmtree(p)
@@ -244,44 +279,44 @@ async def undo_outside(root, before, after):
             except OSError:
                 stuck.append(path)
         else:
-            rc, _ = await git(root, "checkout", "HEAD", "--", path, check=False)
+            rc, _ = await git(Path(root) / app, "checkout", "HEAD", "--", rel, check=False)
             (fixed if rc == 0 else stuck).append(path)
     return fixed, stuck
 
 
-async def has_changes(root, name):
-    _, out = await git(root, "status", "--porcelain=v1", "--untracked-files=all", "--", "apps/%s" % name)
+async def has_changes(app_dir):
+    _, out = await git(app_dir, "status", "--porcelain=v1", "--untracked-files=all")
     return bool(out.strip())
 
 
-async def commit_app(root, name, message):
-    """把 apps/<名稱>/ 的變動做成一個 commit（只含這個路徑）。沒有變動回傳 None，否則回傳 commit。"""
+async def commit_app(app_dir, message):
+    """把這個小專案的變動做成一個 commit（在它自己的 repo 裡）。沒有變動回傳 None，否則回傳 commit。"""
     async with git_lock():
-        if not await has_changes(root, name):
+        if not await has_changes(app_dir):
             return None
-        await git(root, "add", "-A", "--", "apps/%s" % name)
-        rc, _ = await git(root, "diff", "--cached", "--quiet", "--", "apps/%s" % name, check=False)
+        await git(app_dir, "add", "-A")
+        rc, _ = await git(app_dir, "diff", "--cached", "--quiet", check=False)
         if rc == 0:
             return None
-        msg = " ".join(message.split())[:200] or "更新 %s" % name
-        await git(root, "commit", "-q", "-m", msg, "--", "apps/%s" % name)
-        return await head(root)
+        msg = " ".join(message.split())[:200] or "更新 %s" % Path(app_dir).name
+        await git(app_dir, "commit", "-q", "-m", msg)
+        return await head(app_dir)
 
 
-async def last_commit_of(root, name):
-    _, out = await git(root, "log", "-1", "--format=%H", "--", "apps/%s" % name, check=False)
+async def last_commit_of(app_dir):
+    _, out = await git(app_dir, "log", "-1", "--format=%H", check=False)
     return out.strip() or None
 
 
-async def restore_app(root, name, sha):
-    """把 apps/<名稱>/ 的內容還原成 sha 當時的樣子（不動 .vibe、不動歷史）。"""
+async def restore_app(app_dir, sha):
+    """把這個小專案的內容還原成 sha 當時的樣子（不動 .vibe、不動歷史）。"""
     async with git_lock():
-        _, tree = await git(root, "ls-tree", "-r", "--name-only", sha, "--", "apps/%s" % name)
+        _, tree = await git(app_dir, "ls-tree", "-r", "--name-only", sha)
         keep = set(l for l in tree.splitlines() if l)
-        _, cur = await git(root, "ls-files", "--", "apps/%s" % name)
+        _, cur = await git(app_dir, "ls-files")
         for f in cur.splitlines():
             if f and f not in keep:
-                await git(root, "rm", "-q", "-f", "--", f)
+                await git(app_dir, "rm", "-q", "-f", "--", f)
         if keep:
-            await git(root, "checkout", sha, "--", "apps/%s" % name)
-        await git(root, "clean", "-fdq", "--", "apps/%s" % name, check=False)
+            await git(app_dir, "checkout", sha, "--", ".")
+        await git(app_dir, "clean", "-fdq", check=False)

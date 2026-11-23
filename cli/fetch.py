@@ -1,6 +1,6 @@
-"""weave fetch：把網路上的圖片素材抓進 apps/<app>/assets/。
+"""weave fetch：把網路上的圖片素材抓進 <app>/assets/。
 
-防線：只准 http/https、不連內網（含解析結果與每次轉址）、只存內容真的是 svg/png/jpg/webp、單檔 2MB、只寫 apps/<app>/assets/。
+防線：只准 http/https、不連內網（含解析結果與每次轉址）、只存內容真的是 svg/png/jpg/webp、單檔 2MB、只寫 <app>/assets/。
 check_url 是內網位址清單的唯一主人（vibe guard 之後直接呼叫它）。
 """
 import http.client
@@ -73,8 +73,8 @@ def check_url(url, resolve=None):
 
 def _check_out(out):
     p = Path(os.path.realpath(os.path.abspath(os.path.expanduser(str(out)))))
-    if p.parent.name != "assets" or p.parent.parent.parent.name != "apps":
-        raise FetchError("只能存進 apps/<app>/assets/：%s" % out)
+    if p.parent.name != "assets" or not (p.parent.parent / "app.toml").is_file():
+        raise FetchError("只能存進 <app>/assets/（app 資料夾裡要有 app.toml）：%s" % out)
     if not p.name or p.name.startswith(".") or p.name == "SOURCES.md":
         raise FetchError("檔名不可用：%s" % p.name)
     return p
@@ -200,9 +200,9 @@ def download(url, resolve=None):
 
 
 def add_parser(sub):
-    p = sub.add_parser("fetch", help="把網路上的圖片（svg/png/jpg/webp，≤2MB）抓進 apps/<app>/assets/，並在 SOURCES.md 記來源")
+    p = sub.add_parser("fetch", help="把網路上的圖片（svg/png/jpg/webp，≤2MB）抓進 <app>/assets/，並在 SOURCES.md 記來源")
     p.add_argument("url", help="http/https 圖片網址")
-    p.add_argument("-o", "--out", required=True, metavar="apps/<app>/assets/檔名", help="存放位置")
+    p.add_argument("-o", "--out", required=True, metavar="<app>/assets/檔名", help="存放位置")
     return p
 
 

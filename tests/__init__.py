@@ -10,4 +10,8 @@ os.environ.setdefault("EDGEWEAVE_HA_ENV", "/nonexistent/edgeweave-test-ha.env")
 # the user's edgeweave.toml, plugin list and workspace: none (a test that needs them uses plugins.configure(...))
 os.environ.setdefault("EDGEWEAVE_CONFIG", "/nonexistent/edgeweave-test.toml")
 os.environ.setdefault("EDGEWEAVE_PLUGINS", "")
-os.environ.setdefault("EDGEWEAVE_WORKSPACE", "/nonexistent/edgeweave-test-workspace/apps")
+os.environ.setdefault("EDGEWEAVE_WORKSPACE", "/nonexistent/edgeweave-test-workspace")
+# commits made by tests (weave app new, vibe): the identity comes from git's own settings, so give it one that is not a real person's
+for _k, _v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+               ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
+    os.environ.setdefault(_k, _v)

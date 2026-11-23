@@ -1,5 +1,5 @@
 # 工作台的「說一句話做出功能」(vibe) 設定。換 agent、換模型、換帳號路線只改這裡，不改程式。
-# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於平台 repo 根目錄；小專案本身放在工作區（edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps）。
+# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於平台 repo 根目錄；小專案本身放在工作區（edgeweave.toml 的 workspace，見 weave config；每個小專案是工作區裡自己的 git repo）。
 
 [agent]
 # 外部指令（argv）。在 Claude Code 2.1.x 的 `claude --help` 與實測確認過的旗標：
@@ -55,6 +55,6 @@ boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-
 
 [network]
 # 粗粒度的上網開關，預設關。開了才多放行 WebSearch、WebFetch（不連內網）與
-# `bin/weave fetch <url> -o apps/<自己>/assets/<檔>`（apps/ 是工作區裡的 app 資料夾）；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
+# `bin/weave fetch <url> -o <自己>/assets/<檔>`（<自己> 是工作區裡的 app 資料夾）；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
 enabled = false
 tools = ["WebSearch", "WebFetch"]   # 開著時加進 --tools 的工具

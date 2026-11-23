@@ -1,7 +1,7 @@
 """vibe 的「允許上網」粗粒度開關（config/vibe.toml 的 [network] enabled，預設關）。
 
 關著：和以前一模一樣（WebSearch／WebFetch 在 deny、--tools 沒有網路工具、guard 拒絕網路工具與 weave fetch）。
-開著：只多放行 WebSearch、WebFetch（不連內網）與 `bin/weave fetch <url> -o apps/<自己>/assets/<檔>`；其他沙箱規則不放寬。
+開著：只多放行 WebSearch、WebFetch（不連內網）與 `bin/weave fetch <url> -o <自己>/assets/<檔>`；其他沙箱規則不放寬。
 """
 import json
 import os
@@ -17,7 +17,7 @@ from vibe.guard import Deny, Guard
 
 PY = "/usr/bin/python3"
 BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-FETCH = "bin/weave fetch https://1.1.1.1/claude.svg -o apps/foo/assets/claude.svg"
+FETCH = "bin/weave fetch https://1.1.1.1/claude.svg -o foo/assets/claude.svg"
 
 
 def _guard(root, network):
@@ -30,7 +30,7 @@ def _guard(root, network):
 class GuardNetworkTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ew-net-", dir="/var/tmp")).resolve()
-        for d in ("apps/foo/assets", "apps/bar/assets", "out/vibe/foo", "hub", "bin"):
+        for d in ("foo/assets", "bar/assets", "out/vibe/foo", "hub", "bin"):
             (self.root / d).mkdir(parents=True, exist_ok=True)
 
     def tearDown(self):
@@ -51,19 +51,19 @@ class GuardNetworkTests(unittest.TestCase):
         g.decide("WebSearch", {"query": "claude logo svg simple icons"})
         g.decide("WebFetch", {"url": "https://1.1.1.1/icons", "prompt": "find the svg url"})
         g.decide("Bash", {"command": FETCH})
-        g.decide("Bash", {"command": "bin/weave fetch https://1.1.1.1/a.png -o %s" % (self.root / "apps/foo/assets/a.png")})
+        g.decide("Bash", {"command": "bin/weave fetch https://1.1.1.1/a.png -o %s" % (self.root / "foo/assets/a.png")})
 
     def test_on_still_refuses_internal_addresses(self):
         g = _guard(self.root, True)
         for url in ("http://127.0.0.1:8770/", "http://localhost:8770/api", "http://192.0.2.2/", "http://203.0.113.1/a.png",
                     "http://%s/" % ".".join(("100", "64", "1", "1")), "http://[::1]/", "file:///etc/passwd", "ftp://1.1.1.1/a.png"):
             self.no(g, "WebFetch", url=url, prompt="x")
-            self.no(g, "Bash", command="bin/weave fetch %s -o apps/foo/assets/a.png" % url)
+            self.no(g, "Bash", command="bin/weave fetch %s -o foo/assets/a.png" % url)
 
     def test_on_fetch_output_only_in_own_assets(self):
         g = _guard(self.root, True)
-        for out in ("apps/foo/main.lua", "apps/foo/a.svg", "apps/bar/assets/a.svg", "out/vibe/foo/a.svg",
-                    "apps/foo/assets/../main.lua", "/var/tmp/a.svg", "apps/foo/.vibe/a.svg"):
+        for out in ("foo/main.lua", "foo/a.svg", "bar/assets/a.svg", "out/vibe/foo/a.svg",
+                    "foo/assets/../main.lua", "/var/tmp/a.svg", "foo/.vibe/a.svg"):
             self.no(g, "Bash", command="bin/weave fetch https://1.1.1.1/a.svg -o %s" % out)
         self.no(g, "Bash", command="bin/weave fetch https://1.1.1.1/a.svg")              # 一定要 -o
 
@@ -71,11 +71,11 @@ class GuardNetworkTests(unittest.TestCase):
         g = _guard(self.root, True)
         self.no(g, "Task", prompt="x")
         self.no(g, "Agent", prompt="x")
-        self.no(g, "Write", file_path=str(self.root / "apps/bar/main.lua"))
+        self.no(g, "Write", file_path=str(self.root / "bar/main.lua"))
         self.no(g, "Write", file_path=str(self.root / "hub/x.py"))
         self.no(g, "Read", file_path=str(self.root / "out/vibe/foo/hub.json"))
-        self.no(g, "Bash", command=FETCH + "; rm -rf apps")
-        self.no(g, "Bash", command="curl https://1.1.1.1/a.svg -o apps/foo/assets/a.svg")
+        self.no(g, "Bash", command=FETCH + "; rm -rf foo")
+        self.no(g, "Bash", command="curl https://1.1.1.1/a.svg -o foo/assets/a.svg")
         self.no(g, "Bash", command="bin/weave pool --demo")
 
     def run_hook(self, args, tool, inp):

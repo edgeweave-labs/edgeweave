@@ -57,7 +57,7 @@ def parser():
     p.add_argument("--secrets", metavar="檔案", default=None, help="secrets 檔（預設 ~/.config/edgeweave/secrets.env；edgeweave.toml 的 secrets 可改）")
     p.add_argument("--production", action="store_true", help="正式場：只跑「已上線」的版本（從 git commit 取出），狀態存在 --state-dir，重啟後接回；上線用 weave deploy（SPEC-DEPLOY）")
     p.add_argument("--state-dir", default=None, metavar="目錄", help="正式場的狀態目錄（預設 ~/.local/state/edgeweave 或環境變數 EDGEWEAVE_STATE_DIR）")
-    p.add_argument("--repo", default=None, metavar="目錄", help="正式場：從哪個 git repo 取出版本（預設是這個 repo；之後正式場跑固定版本的副本時指向那份）")
+    p.add_argument("--workspace", default=None, metavar="目錄", help="正式場：app 的工作區（每個 app 是裡面自己的 git repo；預設用 edgeweave.toml 的 workspace，見 weave config）")
 
     p = sub.add_parser("sim", help="前景執行一個假節點（由 boards/<id>.toml 產生）")
     p.add_argument("board", help="板子 id 或 .toml 路徑")
@@ -65,15 +65,27 @@ def parser():
     p.add_argument("--sandbox", action="store_true", help="全部用假資料回答（動作目錄、主機狀態、HA、照片、外掛的資料來源），不碰主機：給驗收、示範用")
     p.add_argument("--fixture", action="append", default=[], metavar="種類=檔案", help="外掛的能力用假資料回答（例如 vendor.thing=fixtures/x.json）：該提供者要有 source_from_fixture；不呼叫真的來源")
 
-    p = sub.add_parser("app", help="app 相關：run、new")
+    p = sub.add_parser("app", help="app 相關：run、new、test")
     asub = p.add_subparsers(dest="app_cmd", required=True)
     asub.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(asub, *a, parents=[common], **k)
     r = asub.add_parser("run", help="前景啟動 Hub 並載入這個 app（等於 weave hub --app DIR）")
     r.add_argument("dir")
     r.add_argument("--trace", default="out/trace.jsonl")
-    n = asub.add_parser("new", help="從範本在工作區產生 <name>/（工作區在 edgeweave.toml 的 workspace，預設 ~/.local/share/edgeweave/apps）")
+    n = asub.add_parser("new", help="從範本在工作區產生 <name>/，並做成它自己的 git repo（工作區見 weave config 的 workspace）")
     n.add_argument("name")
     n.add_argument("--dry-run", action="store_true")
+    t = asub.add_parser("test", help="跑 app 自己 repo 裡 tests/ 的 unittest（平台設好匯入路徑與 EDGEWEAVE_ROOT）")
+    t.add_argument("app", help="app 名稱（工作區或範例）或 app 資料夾路徑")
+    t.add_argument("unittest_args", nargs=argparse.REMAINDER, help="其餘的參數交給 unittest（例如 -k 名稱、-v）")
+
+    p = sub.add_parser("config", help="看目前生效的設定與來源；config set <key> <值…> 寫回 edgeweave.toml；config unset <key> 還原預設")
+    csub = p.add_subparsers(dest="config_cmd")
+    csub.add_parser = lambda *a, **k: argparse._SubParsersAction.add_parser(csub, *a, parents=[common], **k)
+    c = csub.add_parser("set", help="寫一個設定（plugins 可以給多個路徑）；檔案裡其他內容保留")
+    c.add_argument("key")
+    c.add_argument("values", nargs="+")
+    c = csub.add_parser("unset", help="從設定檔拿掉一個設定，回到預設")
+    c.add_argument("key")
 
     p = sub.add_parser("press", help="模擬按下節點上的按鈕")
     p.add_argument("node")
@@ -169,6 +181,32 @@ def cmd_plugins(a):
     return rep.finish()
 
 
+def cmd_config(a):
+    rep = Report("config", a.json)
+    cmd = getattr(a, "config_cmd", None)
+    try:
+        if cmd == "set":
+            path = plugins.set_setting(a.key, a.values)
+            rep.say("已寫入 %s：%s" % (path, a.key))
+        elif cmd == "unset":
+            had = plugins.unset_setting(a.key)
+            rep.say("已從 %s 拿掉 %s（回到預設）" % (plugins.config_path(), a.key) if had else "%s 本來就不在 %s 裡" % (a.key, plugins.config_path()))
+        rep.say("設定檔：%s%s" % (plugins.config_path(), "" if plugins.config_path().exists() else "（還沒有；weave config set 會建立）"))
+        rows = plugins.effective_settings()
+    except plugins.PluginError as e:
+        return die(str(e), a.json, 2)
+    for r in rows:
+        value = "、".join(r["value"]) or "（沒有）" if isinstance(r["value"], list) else r["value"]
+        rep.say("%-12s %s    [來源：%s]" % (r["key"], value, r["source"]))
+    rep.data.update(config_file=str(plugins.config_path()), settings=rows)
+    return rep.finish()
+
+
+def cmd_app_test(a):
+    from cli import app_test
+    return app_test.run(a, die, Report)
+
+
 def cmd_app_new(a):
     try:
         d, files = scaffold.create(a.name, dry_run=a.dry_run)
@@ -176,8 +214,9 @@ def cmd_app_new(a):
         return die(str(e), a.json, 2)
     rep = Report("app-new", a.json)
     rel = str(d)
-    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files) + "（工作區）")
+    rep.say(("（試跑，沒有寫檔）會建立 " if a.dry_run else "已建立 ") + rel + "/：" + "、".join(files) + "（工作區；git repo）")
     if not a.dry_run:
+        rep.say("它是自己的 git repo（已有第一個 commit）；改完 git commit，上線的版本就是它的 commit。")
         rep.say("下一步：寫好 %s/main.lua，再 `bin/weave app run %s`，另開終端機 `bin/weave sim <board>`。" % (rel, rel))
     rep.data.update(dir=rel, files=files, dry_run=a.dry_run)
     return rep.finish()
@@ -548,9 +587,9 @@ def main(argv=None):
             from cli import deploy as _deploy
             return _deploy.run(a, die, Report)
         if a.cmd == "app":
-            return {"run": cmd_app_run, "new": cmd_app_new}[a.app_cmd](a)
+            return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
                 "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
-                "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins}[a.cmd](a)
+                "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins, "config": cmd_config}[a.cmd](a)
     except KeyboardInterrupt:
         return 130

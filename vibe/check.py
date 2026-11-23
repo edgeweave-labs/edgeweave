@@ -110,7 +110,7 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
         apps = (await hub("apps_list"))["apps"]
         item = next((a for a in apps if a["id"] == app), None)
         if item is None:
-            raise CheckError("找不到小專案 %s（apps/%s/app.toml 在嗎？）" % (app, app))
+            raise CheckError("找不到小專案 %s（%s/app.toml 在嗎？）" % (app, app))
         state = item["state"]
         want = {(b.split("/")[0], b.split("/")[1]) for need in item["needs"] if need["kind"] == "display.scene" for b in need["bound"]}
         now = time.monotonic()

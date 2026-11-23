@@ -36,7 +36,7 @@ class _Entry:
         self.lock = asyncio.Lock()
 
 
-SIGNATURE_SKIP_DIRS = {".vibe", ".git", "shots", "design", "fixtures"}      # 和 hub/deploysrc.EXCLUDE_DIRS 同一批：不會被 app 載入的東西
+SIGNATURE_SKIP_DIRS = {".vibe", ".git", "shots", "design", "fixtures", "tests"}      # 和 hub/deploysrc.EXCLUDE_DIRS 同一批：不會被 app 載入的東西
 
 
 def _signature(path):
@@ -61,12 +61,12 @@ def _signature(path):
 
 class HubControl:
     def __init__(self, hub, apps_dir, watch=False, poll=WATCH_POLL, quiet=WATCH_QUIET):
-        """apps_dir：一個 app 資料夾，或 plugins.sources.AppSource 的清單（範例、工作區、外掛；排在前面的同名 app 優先）。"""
+        """apps_dir：一個 app 資料夾（工作區的樣子：每個 app 是裡面的一個子資料夾），或 plugins.sources.AppSource 的清單（工作區、範例；排在前面的同名 app 優先）。"""
         self.hub = hub
         if isinstance(apps_dir, (list, tuple)):
             self.app_sources = list(apps_dir)
         else:
-            self.app_sources = [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(apps_dir), Path(apps_dir).parent, "apps")]
+            self.app_sources = [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(apps_dir))]
         self.apps_dir = self.app_sources[0].dir if self.app_sources else Path(".")
         self.watch = watch
         self.poll, self.quiet = poll, quiet

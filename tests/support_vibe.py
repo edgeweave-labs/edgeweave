@@ -1,4 +1,4 @@
-"""vibe 測試共用：暫時的工作區（git repo）、假 agent 的劇本、一個接到假 agent 的 Engine。"""
+"""vibe 測試共用：暫時的工作區（普通資料夾，裡面每個小專案是自己的 git repo）、假 agent 的劇本、一個接到假 agent 的 Engine。"""
 import asyncio
 import atexit
 import copy
@@ -61,18 +61,16 @@ def _cleanup_workspaces():
 
 
 def make_workspace(parent="/var/tmp"):
-    """一個暫時的 git repo：有 apps/、.gitignore（out/）、已經有一個 initial commit。回傳路徑。"""
+    """A temporary workspace: a plain folder (not a git repository) with one other app in it, `other`, which is a repository of its own
+    (the neighbour a vibe round must never touch). Returns the path."""
     d = Path(tempfile.mkdtemp(prefix="ew-vibe-test-", dir=parent))
     _MADE.append(d)
-    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "config", "user.name", "test"], ["git", "config", "user.email", "t@example.com"]):
-        subprocess.run(cmd, cwd=d, check=True, capture_output=True)
-    (d / ".gitignore").write_text("out/\n")
-    (d / "apps").mkdir()
-    (d / "apps" / ".keep").write_text("")
-    (d / "hub").mkdir()
-    (d / "hub" / "platform.py").write_text("# platform file\n")
-    subprocess.run(["git", "add", "-A"], cwd=d, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=d, check=True, capture_output=True)
+    o = d / "neighbour"
+    o.mkdir()
+    (o / "app.toml").write_text(app_toml("neighbour", "別的小專案"))
+    (o / "main.lua").write_text("-- other app\n")
+    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "init"]):
+        subprocess.run(cmd, cwd=o, check=True, capture_output=True)
     return d
 
 
@@ -129,5 +127,6 @@ class VibeEnv:
             await asyncio.sleep(0.1)
         raise AssertionError("等不到 %s 結束（狀態 %s）" % (name, p.status))
 
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=True).stdout
+    def git(self, *args, app="countdown"):
+        """git in the app's own repository."""
+        return subprocess.run(["git", *args], cwd=self.root / app, capture_output=True, text=True, check=True).stdout
