@@ -324,6 +324,41 @@ class E1002Board(Tmp):
         self.assertIn("e1002", buf.getvalue())
 
 
+class MetalioBoard(Tmp):
+    """Metalio E-Ink 4（SPEC-METALIO、計畫 Task 1）：weave device 認得 metalio；計畫指令用它的身分與 16MB；USB 是內建 USB-Serial/JTAG（by-id 帶 MAC）。"""
+
+    def test_boards_entry_matches_the_measured_chip(self):
+        key, info = device.board_info("metalio")
+        self.assertEqual(key, "metalio")
+        self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("metalio-e-ink4", "firmware/idf/metalio", "esp32s3", 0x1000000, "10:20:ba", "edgeweave-metalio-1.env"))
+        self.assertEqual(device.board_info("metalio-e-ink4")[0], "metalio")                   # 板子 id 也認得
+        self.assertTrue((ROOT / "boards" / (info["board"] + ".toml")).is_file())
+        self.assertNotIn("usb_by_id", info)                                                   # 內建 USB-Serial/JTAG：序號就是 MAC，不需要名字提示
+        self.assertEqual(device.default_env("metalio").name, "edgeweave-metalio-1.env")      # 不和別的板子共用 secrets 檔
+
+    def test_the_plan_names_16mb_the_project_and_the_mac_prefix_and_runs_nothing(self):
+        steps, extra, problems = device.flash_plan("metalio", "/dev/ttyACM0", self.dir / "none.bin")
+        self.assertTrue(problems)                                                              # 沒有備份：--execute 會被拒絕
+        text = "\n".join(d for d, _ in steps)
+        self.assertIn("0x1000000", text)                                                       # flash 容量檢查是 16MB
+        self.assertIn("10:20:ba", steps[0][0])
+        for cmd in ("backup", "flash", "restore"):
+            extra = ["--backup", str(self.dir / "n.bin")] if cmd != "backup" else ["--out", str(self.dir)]
+            with mock.patch.object(device, "idf_run", side_effect=AssertionError("不該執行任何指令")) as m, \
+                    mock.patch("subprocess.run", side_effect=AssertionError("不該跑子行程")), \
+                    mock.patch("builtins.print") as pr:
+                cli_main.main(["device", cmd, "metalio", "--port", "/dev/ttyACM0", *extra])
+            m.assert_not_called()
+            out = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
+            self.assertIn("計畫（沒有執行；加 --execute 才會做）", out)
+            self.assertIn("0x1000000", out) if cmd != "restore" else None
+
+    def test_the_usb_jtag_by_id_carries_the_mac_so_the_board_is_picked_without_a_hint(self):
+        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00"}]
+        self.assertEqual(device.pick_port(ports, device.BOARDS["metalio"]["mac_prefix"]), "/dev/ttyACM0")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -54,6 +54,14 @@ BOARDS = {
         # USB 是 CH340（1a86:7523）：/dev/serial/by-id 的名字沒有 MAC（也沒有序號），所以另外用名字認；認到之後 chip_id 的 MAC 前綴還是會再確認一次身分
         "usb_by_id": "usb-1a86_USB_Serial",
     },
+    "metalio": {
+        "board": "metalio-e-ink4",
+        "project": "firmware/idf/metalio",
+        "chip": "esp32s3",
+        "flash_bytes": 0x1000000,           # 16MB（2026-11-23 esptool 唯讀：ESP32-S3 QFN56 rev v0.2、flash 16MB、PSRAM 8MB）
+        "mac_prefix": "10:20:ba",           # 2026-11-23 esptool 唯讀量到。USB 是晶片內建 USB-Serial/JTAG（303a:1001），/dev/serial/by-id 名字帶 MAC，和 epd154g／lcd349 一樣不需要 usb_by_id
+        "env": "edgeweave-metalio-1.env",
+    },
 }
 
 
