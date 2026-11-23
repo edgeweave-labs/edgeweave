@@ -13,6 +13,12 @@
 # Environment variable EDGEWEAVE_WORKSPACE. Default: ~/.local/share/edgeweave/apps
 # workspace = "~/.local/share/edgeweave/apps"
 
+# My models: a plain folder with your own board profiles, one .toml per model (format: docs/reference/board-profile.md).
+# `weave board import <file|link>` saves a draft here; the folder is created on the first import. Models listed here show up next to the
+# platform's boards/ in the workbench's model library and work on simulated devices right away.
+# Environment variable EDGEWEAVE_BOARDS_DIR. Default: ~/.local/share/edgeweave/boards
+# boards_dir = "~/.local/share/edgeweave/boards"
+
 # Folder of secret env files (device builds read the board's env file from here). Default: ~/.config/edgeweave
 # secrets_dir = "~/.config/edgeweave"
 

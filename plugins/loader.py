@@ -16,6 +16,7 @@ ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", 
 ALLOWED_CONTRACT_KEYS = {"types", "enums", "capability"}
 RESERVED_IDS = {"core", "plugin", "plugins", "sim", "hub", "weave"}
 CONFIG_ENV, PLUGINS_ENV, WORKSPACE_ENV = "EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE"
+BOARDS_ENV = "EDGEWEAVE_BOARDS_DIR"
 
 
 class PluginError(Exception):
@@ -43,6 +44,7 @@ _override = {}          # set by configure(): {"plugins": [...], "workspace": pa
 _discovery = None
 
 DEFAULT_WORKSPACE = "~/.local/share/edgeweave/apps"
+DEFAULT_BOARDS = "~/.local/share/edgeweave/boards"
 DEFAULT_SECRETS_DIR = "~/.config/edgeweave"
 
 # Every key of edgeweave.toml: how it is read, which environment variable (if any) overrides the file, the default.
@@ -52,6 +54,8 @@ SETTINGS = {
                    "doc": "folders of plugins (each has a plugin.toml); the environment variable holds paths separated by `:` and replaces the file's list"},
     "workspace":  {"kind": "path", "env": WORKSPACE_ENV, "default": DEFAULT_WORKSPACE,
                    "doc": "folder that holds your own apps; every sub-folder with an app.toml is an app and its own git repository"},
+    "boards_dir": {"kind": "path", "env": BOARDS_ENV, "default": DEFAULT_BOARDS,
+                   "doc": "folder of your own models (one board profile .toml per model; `weave board import` writes here); listed next to the platform's boards/"},
     "secrets_dir": {"kind": "path", "env": None, "default": DEFAULT_SECRETS_DIR,
                     "doc": "folder of secret env files (device builds read the board's env file from here)"},
     "secrets":    {"kind": "path", "env": None, "default": "<secrets_dir>/secrets.env",
@@ -128,6 +132,12 @@ def workspace_dir():
     return _path_setting("workspace", lambda: Path(DEFAULT_WORKSPACE).expanduser())
 
 
+def boards_dir():
+    """My models: a plain folder of board profiles (one .toml per model). It is not created until the first import.
+    The only default is ~/.local/share/edgeweave/boards."""
+    return _path_setting("boards_dir", lambda: Path(DEFAULT_BOARDS).expanduser())
+
+
 def effective_settings():
     """[{key, value, source, env, default, doc}] for `weave config`: the value in effect and where it came from."""
     out = []
@@ -136,7 +146,7 @@ def effective_settings():
         if key == "plugins":
             value = [str(Path(p).expanduser()) for p in (raw or [])]
         else:
-            value = str({"workspace": workspace_dir, "secrets_dir": secrets_dir,
+            value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
                          "secrets": lambda: secrets_file("secrets", "secrets.env"),
                          "ha_secrets": lambda: secrets_file("ha_secrets", "ha.env")}[key]())
         out.append({"key": key, "value": value, "source": source, "env": meta["env"], "default": meta["default"], "doc": meta["doc"]})

@@ -17,11 +17,26 @@ file > default. `weave config set` edits the file only; an environment variable 
 | --- | --- | --- | --- |
 | `plugins` | list of plugin folders (each has a `plugin.toml`, see [plugins.md](plugins.md)) | `EDGEWEAVE_PLUGINS` (paths separated by `:`; replaces the list; empty means no plugin) | none |
 | `workspace` | the workspace: a plain folder with your own apps, each a git repository of its own | `EDGEWEAVE_WORKSPACE` | `~/.local/share/edgeweave/apps` |
+| `boards_dir` | my models: a plain folder with your own board profiles, one `.toml` per model (see [reference/board-profile.md](reference/board-profile.md)) | `EDGEWEAVE_BOARDS_DIR` | `~/.local/share/edgeweave/boards` |
 | `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
 
-The platform's code contains no other location of the workspace: the default above is the only one. `~` in a value is expanded when it is read.
+The platform's code contains no other location of the workspace or of my models: the defaults above are the only ones. `~` in a value is expanded when it is read.
+
+## My models
+
+`boards_dir` is where your own board profiles live, one model per `.toml` file. The folder does not have to exist: `weave board import` (or the
+workbench's model library) creates it on the first import, and the file is saved as a **draft**. Every place that looks for a board
+(simulated devices, the pre-install simulation check, the workbench) reads the platform's `boards/` first, then the plugins' folders, then
+this one; when the same model id exists in more than one, the first wins and `weave board list` shows the other one as hidden.
+
+```
+bin/weave board list                    # every model with its origin (built-in, plugin, mine), draft or verified, and fields still to confirm
+bin/weave board validate my.toml        # what is wrong with a file (exit code 1 when it is not valid)
+bin/weave board import my.toml          # or an http(s) link; saved as a draft in boards_dir
+bin/weave board verify my-board         # draft -> verified, only when nothing is left to confirm
+```
 
 ## The workspace
 
