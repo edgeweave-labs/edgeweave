@@ -18,13 +18,15 @@ menu "EdgeWeave Metalio E-Ink 4"
             we use the same default. Use 500 or 1000 only (the factory firmware refuses other values).
 
     config EW_RT_SELFTEST
-        bool "Run the on-device Lua runtime self test at boot"
-        default y
+        bool "Run the on-device Lua runtime self test at boot (experiment; off by default)"
+        default n
         help
             After the test card, run four small embedded Lua scripts (coroutine plus weave.sleep(0), arithmetic, an infinite loop that the
             per-turn instruction limit must stop, and a memory bomb that the heap limit must stop) and log one line, tag "rt":
             rt selftest ok instr_per_s=... heap_peak=... loop_stopped=1 bomb_stopped=1 internal_free=...
             A failure is only logged; it never stops the boot. instr_per_s is the number used to calibrate the default per-turn instruction limit.
+            That calibration is done (RT_DEFAULT_INSTR_LIMIT); the test itself costs about two seconds of every boot (the infinite loop runs until its
+            instruction limit), so it is off in a release image. Turn it on with `--sdk-opt CONFIG_EW_RT_SELFTEST=y` after touching the runtime or the limits.
 
     config METALIO_LIGHT_SLEEP
         bool "Enter light sleep in standby (on battery)"
@@ -76,15 +78,6 @@ menu "EdgeWeave Metalio E-Ink 4"
             log one line per item with the tag "epd_bench" (send_ms, busy_ms, prep_ms, total_ms). Then draw a ghosting test pattern for
             photographing (black and white blocks, 10 partial refreshes, then one partial plus a fast full). It takes a few minutes, runs
             before the node starts, and is never part of a release image. See docs/metalio-epd-bench.md.
-
-    config EW_M0_BENCH
-        bool "M0 layout benchmark (experiment; off by default)"
-        default n
-        help
-            Experiment for SPEC-METALIO 11-2 (use LVGL or not): after the panel and touch are up, lay out a fixed 600-character Chinese page,
-            render it as one mask element per character through the scene renderer, rotate and send it to the panel (one full and one partial refresh),
-            and log the timings and the internal RAM / PSRAM left (tag "m0"). The 20 px bitmap font (EWF1) and the page text
-            are generated at build time by tools/ewfont.py (needs Pillow in /usr/bin/python3). Never part of a release image; see docs/metalio-m0-bench.md.
 
     config EW_RESCUE_IMAGE
         bool "Build the factory rescue image (lean: Wi-Fi, node core, Molt OTA, a rescue screen)"

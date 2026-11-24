@@ -217,7 +217,7 @@ class BuiltinLibrariesLoadOnFirstUse(unittest.TestCase):
 class FirmwareSelfTest(unittest.TestCase):
     def test_selftest_is_wired_in_and_cannot_stop_the_boot(self):
         k = (ROOT / "firmware" / "idf" / "metalio" / "main" / "Kconfig.projbuild").read_text(encoding="utf-8")
-        self.assertRegex(k, r"config EW_RT_SELFTEST\s+bool[^\n]*\n\s+default y")
+        self.assertRegex(k, r"config EW_RT_SELFTEST\s+bool[^\n]*\n\s+default n")        # 校正做完了，每次開機多花約 2 秒：預設關，要的時候 --sdk-opt 打開
         s = (ROOT / "firmware" / "idf" / "metalio" / "main" / "rt_selftest.c").read_text(encoding="utf-8")
         for needle in ("rt selftest ok", "instr_per_s=", "heap_peak=", "loop_stopped=", "bomb_stopped=", "internal_free="):
             self.assertIn(needle, s)

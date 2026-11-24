@@ -325,12 +325,12 @@ class E1002Board(Tmp):
 
 
 class SdkOpts(Tmp):
-    """`weave device build --sdk-opt CONFIG_X=y`：試驗用的 sdkconfig 覆蓋（Metalio 的 EW_M0_BENCH）。格式嚴格、開關會讓 sdkconfig 重產、試驗映像不能 OTA 公告。"""
+    """`weave device build --sdk-opt CONFIG_X=y`：試驗用的 sdkconfig 覆蓋（Metalio 的 EW_EPD_BENCH）。格式嚴格、開關會讓 sdkconfig 重產、試驗映像不能 OTA 公告。"""
 
     def test_only_well_formed_config_lines_are_accepted(self):
-        self.assertEqual(device.check_sdk_opts(["CONFIG_EW_M0_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"']),
-                         ["CONFIG_EW_M0_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"'])
-        for bad in ("EW_M0_BENCH=y", "CONFIG_X", "CONFIG_X=yes", "CONFIG_X=y\nCONFIG_Y=y", "CONFIG_x=y", 'CONFIG_S="a\\"', "CONFIG_X=y # c", ""):
+        self.assertEqual(device.check_sdk_opts(["CONFIG_EW_EPD_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"']),
+                         ["CONFIG_EW_EPD_BENCH=y", "CONFIG_X_1=n", "CONFIG_N=12", "CONFIG_H=0x10", 'CONFIG_S="a b"'])
+        for bad in ("EW_EPD_BENCH=y", "CONFIG_X", "CONFIG_X=yes", "CONFIG_X=y\nCONFIG_Y=y", "CONFIG_x=y", 'CONFIG_S="a\\"', "CONFIG_X=y # c", ""):
             with self.assertRaises(device.DeviceError, msg=repr(bad)):
                 device.check_sdk_opts([bad])
 
@@ -341,12 +341,12 @@ class SdkOpts(Tmp):
         out.mkdir()
         (proj / "sdkconfig.defaults").write_text("CONFIG_A=y\n")
         self.assertFalse(device.refresh_sdkconfig(proj, out))                  # 第一次：沒有舊的 sdkconfig 可丟
-        (out / "sdkconfig").write_text("# CONFIG_EW_M0_BENCH is not set\n")
+        (out / "sdkconfig").write_text("# CONFIG_EW_EPD_BENCH is not set\n")
         self.assertFalse(device.refresh_sdkconfig(proj, out))                  # 沒變就不重產
-        self.assertTrue(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_M0_BENCH=y\n"))   # 加了選項：丟掉舊的（舊的「is not set」也算有值）
+        self.assertTrue(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_EPD_BENCH=y\n"))   # 加了選項：丟掉舊的（舊的「is not set」也算有值）
         self.assertFalse((out / "sdkconfig").exists())
         (out / "sdkconfig").write_text("x")
-        self.assertFalse(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_M0_BENCH=y\n"))
+        self.assertFalse(device.refresh_sdkconfig(proj, out, b"CONFIG_EW_EPD_BENCH=y\n"))
         self.assertTrue(device.refresh_sdkconfig(proj, out))                   # 拿掉選項：也重產
 
     def test_the_cli_takes_repeatable_sdk_opts_and_the_build_passes_them_on(self):
@@ -360,7 +360,7 @@ class SdkOpts(Tmp):
         existing = (bd / "build-info.json").read_text() if (bd / "build-info.json").exists() else None
         bd.mkdir(parents=True, exist_ok=True)
         try:
-            (bd / "build-info.json").write_text(json.dumps({"values": "real", "fw_version": "v0.0.1", "sdk_opts": ["CONFIG_EW_M0_BENCH=y"]}))
+            (bd / "build-info.json").write_text(json.dumps({"values": "real", "fw_version": "v0.0.1", "sdk_opts": ["CONFIG_EW_EPD_BENCH=y"]}))
             with self.assertRaises(device.DeviceError) as cm:
                 device.ota_publish(None, None, str(self.dir / "state"), "metalio")
             self.assertIn("--sdk-opt", str(cm.exception))

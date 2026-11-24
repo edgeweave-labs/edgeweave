@@ -252,7 +252,7 @@ def check_sdk_opts(opts):
 
 
 def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_opts=(), rescue=False):
-    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。sdk_opts：額外的 sdkconfig 選項（例如 CONFIG_EW_M0_BENCH=y，試驗用的程式），
+    """回傳 dict（ok、size、free…）。完整輸出在 log 檔。sdk_opts：額外的 sdkconfig 選項（例如 CONFIG_EW_EPD_BENCH=y，試驗用的程式），
     寫進建置目錄的 sdkconfig.overlay 疊在專案的 sdkconfig.defaults 之後；用了它的映像在 build-info.json 標出 sdk_opts。
     rescue：建 factory 救援映像（CONFIG_EW_RESCUE_IMAGE=y，建置目錄另一個，build-info.json 標 role: rescue，大小要放得進 factory；
     預設版號 v0.0.0-rescue：比任何正式版都舊，Hub 才會把公告的版本推給它）。"""

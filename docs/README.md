@@ -52,4 +52,4 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 
 ## Device-specific notes
 
-Bench measurements and drills for one board are kept next to the board's firmware work: `metalio-epd-bench.md`, `metalio-m0-bench.md`, `metalio-ota-drill.md` in this folder.
+Bench measurements and drills for one board are kept next to the board's firmware work: `metalio-epd-bench.md`, `metalio-m0-bench.md` (a finished one-off, results only), `metalio-ota-drill.md` in this folder.

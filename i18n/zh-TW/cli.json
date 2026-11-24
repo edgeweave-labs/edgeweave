@@ -173,7 +173,7 @@
  "cli.device.h02": "型號（{boards}）",
  "cli.device.h03": "用 firmware/idf/test-build.env 的假值（不需要 secrets 檔；映像會被標成 test，不能燒）",
  "cli.device.h04": "韌體版本（OTA 比對用；預設 git-<短版號>）",
- "cli.device.h05": "額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_M0_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts",
+ "cli.device.h05": "額外的 sdkconfig 選項（可重複；試驗用，例如 Metalio 的 CONFIG_EW_EPD_BENCH=y）；用了它的映像在 build-info.json 標出 sdk_opts",
  "cli.device.h06": "建 factory 救援映像（CONFIG_EW_RESCUE_IMAGE=y；建置目錄 idf-<板子>-rescue；預設版號 v0.0.0-rescue；大小要放得進 factory）",
  "cli.device.h07": "有線主動喚醒：送序列魔術字，等裝置連上 Hub 並 hold（A）",
  "cli.device.h09": "序列埠（可省略：自動挑）",

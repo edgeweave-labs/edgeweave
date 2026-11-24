@@ -173,7 +173,7 @@
  "cli.device.h02": "Model ({boards})",
  "cli.device.h03": "Use the fake values of firmware/idf/test-build.env (no secrets file needed; the image is marked test and cannot be flashed)",
  "cli.device.h04": "Firmware version (compared by OTA; default git-<short hash>)",
- "cli.device.h05": "Extra sdkconfig option (repeatable; for experiments, e.g. CONFIG_EW_M0_BENCH=y for Metalio); an image built with it gets sdk_opts in build-info.json",
+ "cli.device.h05": "Extra sdkconfig option (repeatable; for experiments, e.g. CONFIG_EW_EPD_BENCH=y for Metalio); an image built with it gets sdk_opts in build-info.json",
  "cli.device.h06": "Build the factory rescue image (CONFIG_EW_RESCUE_IMAGE=y; build folder idf-<board>-rescue; default version v0.0.0-rescue; it must fit in factory)",
  "cli.device.h07": "Wake a device over the cable: send the serial magic word and wait until the device is online on the Hub, then hold (A)",
  "cli.device.h09": "Serial port (optional: picked automatically)",

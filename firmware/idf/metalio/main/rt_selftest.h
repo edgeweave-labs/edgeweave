@@ -1,4 +1,4 @@
-// 裝置端 Lua runtime 的開機自我測試（Kconfig EW_RT_SELFTEST，預設開）。關掉時是空函式，app_main 不用 #if。
+// 裝置端 Lua runtime 的開機自我測試（Kconfig EW_RT_SELFTEST，試驗用，預設關）。關掉時是空函式，app_main 不用 #if。
 #pragma once
 #include "sdkconfig.h"
 
