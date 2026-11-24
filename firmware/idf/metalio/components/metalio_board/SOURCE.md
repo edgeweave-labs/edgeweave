@@ -47,7 +47,7 @@
 | 9 | SSD1677 的程式結構與局刷等待 | `esp_lcd_panel_t` 外殼＋LVGL adapter 的 flush 回呼；局刷啟動後（掛 BUSY 下降沿 ISR）立刻返回，LVGL 繼續讀觸控，下次寫屏前才排空 | 直接函式（`ssd1677_present_full／partial`），**不掛 BUSY ISR**；局刷也輪詢 BUSY 到完成才返回 | node_core 的 `display_present` 是阻塞契約；輸入由獨立任務取樣，刷新期間事件照常進佇列 |
 | 10 | BUSY 等待 | 無限迴圈 `while (gpio_get_level(BUSY)) vTaskDelay(1)`，之後 `esp_rom_delay_us(100)` | 同樣的輪詢與 100 µs，但有上限：重置／載 LUT 3 秒、整頁 10 秒、局刷 5 秒、寫入前確認閒 5 秒；逾時記 `ESP_LOGE`、回 `ESP_ERR_TIMEOUT`、累計次數；失敗後下一次刷新從硬體重置＋初始化重來，而且一定整頁 | 要求 BUSY 等待有上限、不卡死。面板沒電或沒接時原廠會永遠卡住 |
 | 11 | 局刷的寫入範圍 | `DrawPartialDirty`：整幀只寫 0x24、RAM 視窗是整個面板；髒矩形只用在 LVGL 擴張區域 | 核心給的改變外框換成面板上的 RAM 視窗（0x44／0x45／0x4E／0x4F，x 對齊 8 個像素），只轉換、只送那一塊；視窗放不下暫存（25,600 bytes）或沒有外框就照原廠整幀寫入。見偏差 34、35 | 取代原先「照抄整幀、等真機量過再說」：局刷的 BUSY 由波形決定（約 0.56 秒）不會變短，但視窗省下 SPI 時間、轉換時間與整頁寫入，而且只動改變的那一塊 RAM |
-| 12 | 局刷幾次之後整頁 | `kPartialsPerFull＝15`（LVGL 的 EpdFlushCtx）；一律 0xC7 整頁 | node_core 的決策（`node_refresh_decide`）：`partial_max`（板子 toml）連續次數、`partial_budget_pct` 累積改變面積、`full_after_s` 多久沒整頁、`partial_area_pct` 單次面積上限、`partial_clean`；到上限或面積時改**快速整頁**（FULL_FAST，`clean_fast`），定時與過大面積用一般整頁。板子只做「第一次、上一次失敗、重新初始化之後」強制一般整頁，以及 `Present.fast／standby` 對應到 FULL_FAST／STANDBY | 決策是 node_core 的事（DESIGN 4.6），板子不重複；初值與理由在 `boards/metalio-e-ink4.toml`；快速整頁的清殘影效果待真機（「還沒在真機驗過」22） |
+| 12 | 局刷幾次之後整頁 | `kPartialsPerFull＝15`（LVGL 的 EpdFlushCtx）；一律 0xC7 整頁 | node_core 的決策（`node_refresh_decide`）：殘影債（16x16 格子，局部刷新每個互換的像素記 1，整頁歸零）——大更新（外框 ≥ 40％）且全螢幕最大債 ≥ `ghost_low` 時搭便車整頁（why＝piggyback）、小更新碰到的格子債 ≥ `ghost_hard` 時整頁（why＝debt），都用**快速整頁**（FULL_FAST，`clean_fast`）；`partial_area_pct` 單次面積上限、過大面積用一般整頁。沒有次數、計時器或獨立的清殘影刷新。板子只做「第一次、上一次失敗、重新初始化之後」強制一般整頁，以及 `Present.fast／standby` 對應到 FULL_FAST／STANDBY | 決策是 node_core 的事（DESIGN 4.6），板子不重複；初值與理由在 `boards/metalio-e-ink4.toml`；快速整頁的清殘影效果待真機（「還沒在真機驗過」22） |
 | 13 | 4 灰階、快速全刷、待機／關機刷新、面板深睡、面板電源開關 | 有：`epd_lut_4gray.h`、`REFRESH_GRAY`（0xCC）、`REFRESH_FULL_FAST`（0xD7，寫 0x1A 0x6A）、`STANDBY`、`disp_on_off`（0x22 0xE0／0x83）、`epaper_panel_deep_sleep`（0x10 0x01） | **全部刷新模式已移植**（FULL、FULL_FAST、PARTIAL、STANDBY、GRAY，見偏差 33–37）；**面板深睡與電源開機（0xE0）仍然沒有**，掉電（0x83）只在優化檔與 4 灰之後用來關類比 | 面板開機後一直處在正常模式（BUSY 閒時耗電極低），要進深睡等電源三段那一波再做 |
 | 14 | 面板緩衝區 | 內部 DMA 緩衝 48,000 bytes，PSRAM 來源先 `memcpy` 進去再送（原廠註解：PSRAM 直接 DMA 易丟資料／鬼影） | 同一塊 48,000 bytes 內部 DMA 緩衝，但旋轉直接寫進它（`ml_idx_to_panel`），少一次 48 KB 的 memcpy | 緩衝大小與位置一樣；少一份 PSRAM 中間緩衝 |
 | 15 | 旋轉的時機與位置 | LVGL `ROTATE_0`，邏輯→面板由 `DisplayUi`／`OverlayDirty` 對髒區域逐像素做（portrait：px＝ly、py＝479－lx）；`BlitA2i1ToPanelFb` 註解寫「adapter ROTATE_270」，兩者換算相同 | 每次 present 對整個 480×800 畫面做一次（`ml_idx_to_panel`，palette 索引→1 bpp 並旋轉一趟），公式相同 | 場景渲染器出整張畫面；整幀轉換最簡單，主機上有四角與全圖測試。耗時待真機量（log 的 `rotate_ms`） |
@@ -100,7 +100,7 @@
 2. **直向方向**：場景是不是不鏡像、不轉錯；開機測試圖（四角 L 形臂長 160／120／80／40、左上有方塊、`TL／TR／BL／BR`、`TOP`、`EdgeWeave`）就是為了讓人眼一次看出。方向來自原廠 `display_orient.cc` 與 `DISPLAY_MIRROR_X／Y＝false`，但原廠自己的 `ROTATE_270` 註解與 `portrait` 公式要真機對一次。
 3. **觸控座標**：直向 480×800 是否原樣（identity）、四個角點選；`cfg.touch_calibration＝0`，如果真機是鏡像，要在板子層修，而不是靠 3.49 的預設校準。
 4. **中鍵與右鍵順序**：`next`＝x 240、`prev`＝x 400 照原廠 `config.h` 註解；SPEC 記載原廠說明圖相反，真機按一次才知道。
-5. SSD1677：初始化後第一次整頁是否正常（含我們的 TCA 寫入順序和 PA 沒有短暫開啟）；局刷殘影、`partial_max＝4` 是否合適；`busy_ms` 實際值（log 每次刷新印 `epd refresh mode=… busy_ms=… rotate_ms=… total_ms=…`）；ping-pong 在我們「局刷前先寫邊框 0x80」的順序下局刷是否乾淨。
+5. SSD1677：初始化後第一次整頁是否正常（含我們的 TCA 寫入順序和 PA 沒有短暫開啟）；局刷殘影、`ghost_hard＝1024`／`ghost_low＝512` 是否合適；`busy_ms` 實際值（log 每次刷新印 `epd refresh mode=… busy_ms=… rotate_ms=… total_ms=…`）；ping-pong 在我們「局刷前先寫邊框 0x80」的順序下局刷是否乾淨。
 6. 局刷 LUT 與 fast LUT 切換之後的畫面（原廠在 LVGL 裡這樣用，但沒有人在這個流程下看過）。
 7. CST816S：自動睡眠時讀暫存器會不會 NACK（原廠 `touch_feed` 每 10 ms 讀，沒有看到這個問題，但我們沒有真機驗）；`IC id: 0` 是否照原廠 log 出現；讀取逾時 50 ms 夠不夠。
 8. BQ27220：電壓讀數（原廠 log 4362 mV）、電流符號、`sense.battery` 回報；CX25601N 初始化後是否在充電、ICHG 1000 mA 是否合適、欠壓 BATFET shutdown 路徑（只在電壓 ≤ 3100 mV 且無輸入時觸發，沒有安全地測過）。
@@ -121,7 +121,7 @@
 23. **FULL_FAST**（偏差 33）：0xD7 的 BUSY 時間、畫面是否乾淨（原廠 app 從沒用過，沒有人看過）；用它清局刷殘影夠不夠（鬼影圖：10 次局刷後一次局刷＋快速整頁）；不夠就把板子 toml 的 `clean_fast` 改成 false（一個布林值）。
 24. **優化檔**（偏差 36）：`METALIO_EPD_OPT_PATH` 的 BUSY 時間比預設路徑少多少、畫面有沒有差；類比 2 秒後關掉有沒有出事（`epd refresh`／`analog power-off` 的 log）。
 25. **4 灰**（偏差 37）：淺灰、深灰色塊的層次與底色；灰階之後第一次黑白局刷有沒有殘影。
-26. **定時整頁與累積面積**：`full_after_s`（1800 秒）用的是 `now_ms`，light sleep 時這個計時器是否照走（同第 20 項）；`partial_budget_pct`、`partial_max` 的初值是否合適（log 的 `epd plan ... why=cap／budget／aged`）。
+26. **殘影債的門檻**：`ghost_hard`（1024）、`ghost_low`（512）的初值是否合適（log 的 `epd plan ... why=piggyback／debt／partial area=…% debt=…`；切面板是否大約每三、四次才搭一次快速整頁、真機鬼影圖要不要調）；帳本接在畫面存檔（fbstore 的 `fb` 那筆）後面，斷電後債是否還在。
 27. **深睡電流與 ext1 喚醒**（偏差 41，計畫「上機要確認」11）：電池、待機之後再閒置 30 分鐘 → log 有 `deep sleep enter wake=0x3`；量深睡電流；電源鍵與觸控各叫醒一次（log 有 `boot after deep sleep: cause=… ext1_pins=0x…`：GPIO3＝0x8、GPIO1＝0x2）、醒來回首頁、`weave device health` 記一次「從深睡醒來」；深睡期間 TCA9555 輸出是否保持（USB_MUX_SEL 高，插 USB 仍能燒錄）、EPD_RST 的鎖是否撐過深睡（醒來畫面沒有漂、重置脈衝有效）；深睡中觸控是否真的拉得動 GPIO1（CST816S 自動睡眠時的 INT，同 17）；插著 USB 放 33 分鐘不能深睡。
 28. **低電量關機的觸發**（偏差 42）：電池放電到 3.2 V 以下（可以用電源供應器模擬）看提示畫面、2 秒、關機畫面；USB 接著、電量 < 3.2 V 時電量計電流是否大於 5 mA（不然會被關掉）；單次取樣（原廠沒有去彈跳）會不會被 Wi-Fi 發射或墨水屏刷新的負載壓降誤觸發（log 的 `vbat=… mV below 3200`）。
 29. **關機畫面標籤是否對準實體鍵**（偏差 43，計畫「上機要確認」8）：右側四顆（側上、音量＋、音量－、電源）與底部三顆（左、中、右）的位置、圖示和文字各拍一張；改音量鍵用途（T9 的設定）再關機，標籤是否跟著變；斷電之後畫面是否留著、整頁刷新是否乾淨。

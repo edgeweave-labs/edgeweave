@@ -12,6 +12,7 @@ import contract
 from contract import cbor
 from hub import auth as hub_auth
 from hub import ids
+from hub import nightwash
 from hub.broker import Broker
 from hub.directory import Directory
 from hub.perms import Policy
@@ -640,10 +641,10 @@ class Hub:
         return any(d["kind"] == "display.scene" and d["spec"].get("refresh") == "slow" and d["spec"].get("sleepy") for d in rec.caps)
 
     def _night_wash(self, rec, decl, method, args):
-        """夜間整頁洗白（hub/nightwash.py）：對宣告了 partial_max 的螢幕，時段內每天第一則沒指定 refresh 的 show 改成 refresh=full。
+        """夜間整頁洗白（hub/nightwash.py）：對宣告了 ghost_hard 的螢幕，時段內每天第一則沒指定 refresh 的 show 改成 refresh=full。
         回傳 (要轉送的 args, 回覆成功時要記下的節點名稱或 None)。app 自己在時段內送 full 也算洗過（不重複洗）。"""
         nw = self.night_wash
-        if nw is None or decl["kind"] != "display.scene" or method != "show" or not (decl["spec"].get("partial_max") or 0) > 0:
+        if nw is None or decl["kind"] != "display.scene" or method != "show" or not nightwash.declares_partial(decl["spec"]):
             return args, None
         want = args.get("refresh")
         if want == "full":

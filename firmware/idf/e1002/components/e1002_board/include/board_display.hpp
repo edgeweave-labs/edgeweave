@@ -9,7 +9,7 @@ namespace board {
 struct Present {
   bool partial = false;
   int x = 0, y = 0, w = 0, h = 0;
-  unsigned partial_n = 0;  // 這一次之後的連續局部次數（整頁＝0），只給 log 看
+  unsigned ghost = 0;  // 決策當下全螢幕最大的格子殘影債，只給 log 看
 };
 
 // 把 fb 交給面板並阻塞到刷新完成（約 15–20 秒；局部刷新也一樣久：Spectra 6 沒有快速波形）。palette 是這塊板子 display.scene 的色名清單（索引＝fb 的值）。

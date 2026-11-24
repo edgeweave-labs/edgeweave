@@ -162,7 +162,7 @@ class SystemSettings(unittest.TestCase):
             h.cmd("start")
             inf = h.info()
             self.assertEqual(inf["sysset"], [0, 1, 1, 0])
-            self.assertEqual((inf["standby_min"], inf["partial_max"]), (3, 4))
+            self.assertEqual((inf["standby_min"], inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (3, 100, 512, 1024))
 
     def test_volume_key_setting_changes_routing(self):
         with Host(fonts=False) as h:
@@ -199,7 +199,7 @@ class SystemSettings(unittest.TestCase):
             after = h.info()
             self.assertEqual(after["full_refreshes"], before["full_refreshes"] + 1)
             self.assertEqual(after["full"], before["full"] + 1)
-            self.assertEqual(after["partial_max"], before["partial_max"])          # 自動清殘影的設定不動
+            self.assertEqual(after["ghost_scale_pct"], before["ghost_scale_pct"])   # 自動清殘影的設定不動
             h.step(1000)
             self.assertEqual(h.info()["full"], after["full"])                       # 只有一次
 
@@ -223,26 +223,37 @@ class SystemSettings(unittest.TestCase):
             self.assertEqual(policy(idle_ms=10 * MIN - 1, standby_min=m)[0], STAY)
             self.assertEqual(policy(idle_ms=10 * MIN, standby_min=m)[0], ENTER_STANDBY)
 
-    def test_afterimage_setting_maps_to_partial_max(self):
-        def pattern(h, n=14):
+    def test_afterimage_setting_scales_the_ghost_debt_thresholds(self):
+        """殘影清除 少／平衡／多＝殘影債門檻的 200／100／50％（不是次數）：同樣的互動，「多」整頁洗得更勤；兩個門檻一起縮放。"""
+        def pattern(h, n=30):
             h.cmd("launch t_blink")
             before = h.info()
             for _ in range(n):
                 h.touch(5, 5)
-                h.step(2500)                                                   # 每一下之後閒置：互動中延後的洗殘影在這時補洗
+                h.step(100)
             after = h.info()
             return after["full"] - before["full"], after["partial"] - before["partial"]
 
         with Host(fonts=False) as h:
             h.cmd("start")
-            full_a, part_a = pattern(h)                                        # 預設「平衡」＝4
+            inf = h.info()
+            self.assertEqual((inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (100, 512, 1024))       # 預設「平衡」＝板子的初值
+            full_a, part_a = pattern(h)
             h.cmd("launch t_settings")
             tap(h, "afterimage")
             inf = h.info()
-            self.assertEqual((inf["partial_max"], inf["partial_override"]), (2, 2))
-            full_b, part_b = pattern(h)                                        # 「多」＝2：整頁刷得更勤
+            self.assertEqual((inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (50, 256, 512))           # 「多」
+            full_b, part_b = pattern(h)
             self.assertGreater(full_b, full_a)
-            self.assertEqual(part_b, part_a)                                   # 互動中的刷新一律局部（整頁都是閒置之後補洗的）
+            self.assertEqual(full_a + part_a, full_b + part_b)                                                      # 每一下互動還是一次刷新，只是多了幾次整頁
+
+    def test_the_three_afterimage_options_scale_both_thresholds_by_200_100_and_50_percent(self):
+        for option, want in ((0, (200, 1024, 2048)), (1, (100, 512, 1024)), (2, (50, 256, 512))):          # 少、平衡、多
+            with Host(fonts=False) as h:
+                h.kv_put("sys", "set", cbor.dumps({"afterimage": option}))
+                h.reboot()
+                inf = h.info()
+                self.assertEqual((inf["sysset"][1], inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (option,) + want, option)
 
     def test_settings_survive_reboot_and_are_applied_at_boot(self):
         with Host(fonts=False) as h:
@@ -254,7 +265,7 @@ class SystemSettings(unittest.TestCase):
             h.reboot()
             inf = h.info()
             self.assertEqual(inf["sysset"], [1, 2, 2, 1])
-            self.assertEqual((inf["standby_min"], inf["partial_max"], inf["partial_override"]), (10, 2, 2))
+            self.assertEqual((inf["standby_min"], inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (10, 50, 256, 512))
 
     def test_unknown_value_is_refused_and_changes_nothing(self):
         with Host(fonts=False) as h:

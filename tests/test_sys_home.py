@@ -242,15 +242,16 @@ class HomeBehavior(unittest.TestCase):
             h.key("vol_down")
             self.assertEqual(panel(h)[0], "home")
 
-    def test_a_panel_switch_is_one_partial_refresh_and_does_not_relaunch_the_app(self):
-        """換片只換畫面：不重開 Lua（launches 不變）、一次局部刷新；回到看過的那一片用畫好的（cached）。"""
+    def test_a_panel_switch_is_one_refresh_and_does_not_relaunch_the_app(self):
+        """換片只換畫面：不重開 Lua（launches 不變）、一次刷新（乾淨的畫面局部；畫面有殘影債就是搭便車的快速整頁，tests/test_epd_system_wiring.py）；回到看過的那一片用畫好的（cached）。"""
         with self.host(shots=True) as h:
             h.cmd("start")
             before = h.info()
             for name in ("notify", "apps", "home", "notify"):
                 got = h.touch(*TITLE[name])
                 pres = [e for e in got if e["event"] == "present"]
-                self.assertEqual([(p["partial"]) for p in pres], [1], name)      # 一次、局部
+                self.assertEqual(len(pres), 1, name)                              # 一次刷新（局部，或有債時搭便車整頁）
+                self.assertEqual(pres[0]["partial"], 0 if pres[0]["fast"] else 1, name)
             inf = h.info()
             self.assertEqual((inf["launches"], inf["passes"]), (before["launches"], before["passes"]))
             self.assertEqual(panel(h), ("notify", 1, 1, True))                   # 第二次看到通知：畫好的直接用

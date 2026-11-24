@@ -33,8 +33,8 @@ The EdgeWeave firmware for this board is still in development and has not been f
 
 - Known: 3.97 inch GDEM0397T81, SSD1677, natively landscape 800x480. EdgeWeave registers scenes as portrait 480x800 and the board layer rotates. BUSY high = busy.
 - Known: a full refresh uses the fast LUT (0xC7); a partial refresh uses the partial LUT (0xCF) and writes the whole page into RAM every time (the manufacturer's firmware uses no window).
-- To verify: the boot test image has an L-shaped marker in each corner and "EdgeWeave" in the middle, to confirm the orientation and no mirroring; ghosting after partial refreshes, whether `partial_max` (initial 4) is suitable, and the real `busy_ms`.
-- Display tuning: the manufacturer's five refresh modes are ported, a partial refresh sends only the changed window, and the board `.toml` carries `partial_area_pct`, `partial_budget_pct`, `full_after_s` and `clean_fast`. Measure on hardware with `--sdk-opt CONFIG_EW_EPD_BENCH=y`; how to read the result and how to photograph ghosting: [`docs/metalio-epd-bench.md`](../../../../docs/metalio-epd-bench.md).
+- To verify: the boot test image has an L-shaped marker in each corner and "EdgeWeave" in the middle, to confirm the orientation and no mirroring; ghosting after partial refreshes, whether the ghost debt thresholds (`ghost_hard` 1024, `ghost_low` 512) are suitable, and the real `busy_ms`.
+- Display tuning: the manufacturer's five refresh modes are ported, a partial refresh sends only the changed window, and the board `.toml` carries `ghost_hard`, `ghost_low`, `partial_area_pct` and `clean_fast` (cleaning rides along with large updates, there is no standalone cleaning refresh: `docs/design/metalio-ui.md`, "Refresh strategy"). Measure on hardware with `--sdk-opt CONFIG_EW_EPD_BENCH=y`; how to read the result and how to photograph ghosting: [`docs/metalio-epd-bench.md`](../../../../docs/metalio-epd-bench.md).
 
 ## Keys and touch
 

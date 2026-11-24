@@ -214,7 +214,7 @@ int p_random(void *, void *buf, size_t n) {
 // framebuffer（palette 索引，每像素 1 byte）→ 面板：色名→面板色索引、打包、送出，全在板子層（e1002_logic、ed2208）。
 // 會阻塞到刷新完成（約 15–20 秒）。收尾時刷的話，核心在呼叫之前已經關線、Wi-Fi 也關了；hold 生效中提早上屏（node_core 的 early_present_due）時連線和 Wi-Fi 是開著的，
 // 這 20 秒不讀連線、不回請求（Hub 端的逾時已照這個調整），板子層在等 BUSY 時繼續取樣按鍵（board_keys 的 keys_sample）。
-// 核心決定整頁還是局部（node_refresh_decide：沒變就不會走到這裡〔除非 partial_clean 要洗白〕、局部到 partial_max 次整頁、refresh 參數）；板子只負責照做。
+// 核心決定整頁還是局部（node_refresh_decide：沒變就不會走到這裡〔除非 partial_clean 要洗白〕、殘影債：大更新搭便車、小更新碰到債高的格子整頁、refresh 參數）；板子只負責照做。
 int p_present_ex(void *, const uint8_t *fb, int w, int h, const node_present *info) {
   board::Present p;
   p.partial = info->partial != 0;
@@ -222,7 +222,7 @@ int p_present_ex(void *, const uint8_t *fb, int w, int h, const node_present *in
   p.y = info->rect.y;
   p.w = info->rect.w;
   p.h = info->rect.h;
-  p.partial_n = info->partial_n;
+  p.ghost = info->ghost;
   return board::display_present(fb, w, h, EDGEWEAVE_BOARD.scene.palette, EDGEWEAVE_BOARD.scene.palette_count, &p);
 }
 
