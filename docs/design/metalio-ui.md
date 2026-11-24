@@ -10,7 +10,7 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 
 - Plain words, no ids, no UTC, no codes on screen. Every setting has only a few big options (segmented buttons), never fine-grained values.
 - One accent: black on white, with a rounded 2 px frame for cards. Colour is not available on this panel.
-- Touch is for tapping targets; the three cover keys and the side keys do the paging, so a page never needs on-screen "previous" and "next" buttons except as a one-line hint that points at the key.
+- Touch is for tapping targets and swiping; the two grey cover keys and the volume keys do the paging, so a page never needs on-screen "previous" and "next" buttons. Only an app that gives a key its own function prints that function, right above the key (see [Soft keys](#soft-keys)).
 - On-screen text is limited to titles, data, action labels and, at most, one short line for an empty state. Reasons, caveats, recommended values and how-it-works sentences stay off the screen (owner rule, 2026-11-24); the ones worth keeping are written in [Text left off the screen](#text-left-off-the-screen) below.
 - A page only draws what it has. No data means no card, never a placeholder with invented numbers.
 - The system layer owns the keys that must always work (home, assistant, power) and the lock gesture; an app cannot take them.
@@ -18,47 +18,83 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 ## Screen and shared elements
 
 - 480 x 800 pixels, portrait, 1 bit per pixel (white and black). Touch coordinates use the same space; `y` grows downwards.
-- Status bar ("day bar", 38 px high, used by the home page and the all-apps page): the clock on the left (`14:05`), and on the right a bell with the unread count, the Wi-Fi mark, and the battery with its percentage. A 2 px rule closes it at `y` = 36. Tapping the bell opens the notifications page.
+- Status bar ("day bar", 38 px high, used by the three home panels): the clock on the left (`14:05`), and on the right a bell with the unread count, the Wi-Fi mark, and the battery with its percentage. A 2 px rule closes it at `y` = 36. Tapping the bell jumps to the `通知` panel.
 - Text is rasterised through `raster.text`; sizes used are 16, 20, 28 and 96 px. Small icons are 1 bit masks (`bell`, `wifi`, `gear`, `chevron_right` in `firmware/sysapps/_lib/sysui.lua`).
 
 ## Keys
 
+The device has seven keys. The bottom bezel has three touch keys below the panel: key 1 (x = 80) is an orange round button, keys 2 (x = 240) and 3 (x = 400) are grey pills. The right edge has, from top to bottom, the side key (4), the volume rocker (5 +, 6 -) and the power key (7). The positions are in `boards/metalio-e-ink4.toml` (`[pins.vkeys]`), the side key sizes follow the shutdown picture.
+
 | # | Key | Role | Long press |
 |---|---|---|---|
-| 1 | Left (cover) | Home. Always the system's; an app never sees it | Notifications |
-| 2 | Middle (cover) | Previous page (on the first page of a sub-page, back one level) | Jump to the first page |
-| 3 | Right (cover) | Next page (on the last page of home, opens all apps) | Keep paging, one page per second |
+| 1 | Bottom left, orange round | Home: always returns to the `首頁` panel. Always the system's; an app never sees it | The `通知` panel |
+| 2 | Bottom middle, grey pill | Previous page (global); an app can give it a label and its own function ([Soft keys](#soft-keys)) | none (the app may define one) |
+| 3 | Bottom right, grey pill | Next page (global); an app can give it a label and its own function | none (the app may define one) |
 | 4 | Side top | Personal assistant (fixed): opens the app whose id is `assistant`; if none is installed it does nothing except write one log line, and never redraws | none |
 | 5 | Volume + | Next page by default; `調音量` in the settings hands it to the foreground app as `VOL+` | none |
 | 6 | Volume - | Previous page by default; handed to the app as `VOL-` with the same setting | none |
 | 7 | Power | Standby; long press (3 s) shuts down. Only the power policy sees it | Shutdown |
 
 - Keys 1, 4 and 7 belong to the system, so the user can always get home, always reach the assistant, and always shut down. Only keys 2, 3, 5 and 6 can be given to an app.
+- The only global functions of keys 2 and 3 are previous page and next page. The old system-level long-press extras (`jump to the first page`, `keep paging, one page per second`) are gone: detailed operations belong to the apps.
 - The side top key used to force a full refresh. That is now a settings action, see [Refresh strategy](#refresh-strategy).
 - A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the start of the unlock slide instead, see [Unlock by the slider](#unlock-by-the-slider).
-- Only a page whose keys mean something different prints a one-line hint at the very bottom, aligned with the key it describes (home and all-apps do this for the three cover keys).
+
+### Soft keys
+
+An app can define keys 2 and 3 itself with the `sys.softkeys` capability (`contract/capabilities.toml`). It is a capability, not a shared Lua helper: the label position and the reserved strip are the system's business (they have to line up with the physical keys), an app from the SD card has no `sysui`, and the call, the event delivery and the clean-up on exit all use the existing app host routes (the same `subscribe` and data points as `sys.status`'s `changed`), so no new system call exists.
+
+```lua
+local sk = weave.need("softkeys")                 -- app.toml: [needs.softkeys] kind = "sys.softkeys"
+local r = sk:set({ k2 = "完成", k3 = "下一題" })    -- r.usable_h = 764: the height the content may use
+sk:on("press", function(e) -- e.key is 2 or 3, e.code is "click" or "long"
+end)
+sk:clear()                                         -- both keys are global again; usable_h = 800
+```
+
+- **Labels.** `set` replaces all labels; a key that is not given keeps its global function. A label is at most 8 characters (cut, never split inside a character). Call `set` before drawing; the strip only appears with the next `show`.
+- **The strip.** While at least one label is set, the system reserves the bottom 36 px (`y` = 764 to 800): on every `show` it appends, on top of the app's scene, a white rectangle that wipes the strip, a 1 px rule at `y` = 764, and the labels, centred at `x` = 240 (key 2) and `x` = 400 (key 3), directly above the physical keys. Anything the app draws into the strip is hidden. With no label, nothing is drawn and the app has the full 800 px. The strip is composed in C (`firmware/ew_system/softkeys.c`), so every app gets the same strip.
+- **Events.** A labelled key sends `press` (`click` or `long`) to the app instead of `PREV` or `NEXT`; its `down` and `up` are swallowed. If the app set a label but did not subscribe to `press`, the key stays global (a key never disappears). The volume keys stay global paging (or `VOL+`, `VOL-`), the 5 and 6 keys have no spot for a label on screen, so they are not part of this API.
+- **Lifetime.** Labels belong to the foreground app and are cleared when it exits or another app comes to the front.
+- **Budget.** The strip adds three to five elements to a scene (the scene limit is 128), so an app that uses soft keys keeps a few elements spare.
 
 ## Pages
 
 Reference images (pixel-exact, produced by the simulator and compared byte for byte in the tests) are linked per page and listed at the end.
 
-### Home (current, v0.2.x)
+### Home (three panels)
 
-This is the home as it is built today; the owner has decided its next form, see [Home pivot](#home-pivot-next-not-implemented-yet).
+The home is a pivot in the style of Windows Phone: three panels side by side in a fixed order with no wrap-around, `通知 | 首頁 | App`. One system app (`firmware/sysapps/home`) draws all three. It is a single source: the old separate notifications page and all-apps page are not home destinations any more (`apps:launch("applist")` and `apps:launch("notify")` still work as aliases that open the home on that panel).
 
-Widget home: today's information, one card per widget. See [home.png](metalio-ui/v0.2.9/home.png).
+```
++--------------------------------------+
+| 14:05                  (bell) wifi 55%|   shared status bar
++--------------------------------------+
+| 通知  [首頁]  App  11月24日 星期二 設定|   pivot header: the current title is bold and large
++--------------------------------------+
+|                                      |
+|   (the content of the current panel) |
+|                                      |
++--------------------------------------+
+|               o  (*)  o              |   page dots: 通知 | 首頁 | App
++--------------------------------------+
+```
 
-- Status bar (above), then a date line at `y` = 48 in 28 px (`11月24日 星期二`).
-- At the right end of the date line, the button `設定` (gear icon plus label): a 96 x 48 frame at `x` = 364, `y` = 44 that opens the settings in one tap. The touch target is 112 x 52 so a finger does not have to be exact, and it stays clear of the bell, Wi-Fi and battery above it (they end at `y` = 38) and of the widgets below it (they start at `y` = 96).
-- Widgets from `y` = 96 to 760: two columns of small cards (214 x 120) or one full-width card (440 x 100), 12 px apart. A widget is the last snapshot an app published (`ui.widget`); an app that is not running still shows its last card, marked with its age after 30 minutes. A remote app that is offline is shown greyed. Widgets with no data are not drawn.
-- Bottom line (`y` = 770): the page counter on the left key, `‹ 上一頁` over the middle key and `下一頁 ›` (or `全部 App ›` on the last page) over the right key.
-- The status bar and the `本機` widget follow the connection at once: when Wi-Fi or the Hub connects or drops, the system sends the foreground app a `changed` event on `sys.status` (`{wifi, hub}`, only when a flag really flips), and the home page refreshes its snapshots without waiting for its one-minute timer. A flip also makes the next local-card snapshot pass run even if the last one was less than 20 seconds ago. When nothing flips, nothing is redrawn.
-- Tap a widget: open its app. Tap the bell: notifications. Tap `設定`: settings. Long press on an empty place: edit home.
-- Variants: [no widgets](metalio-ui/v0.2.9/home-default.png) and [remote widgets offline](metalio-ui/v0.2.9/home-offline.png).
+- **Boot and home key.** The device boots into `首頁`. Key 1 always returns to `首頁` (the long press opens `通知`).
+- **Header.** The status bar stays on top. Below it the pivot header `通知  首頁  App` is left-aligned: the current title is 28 px and bold, the others 16 px. Tapping a title jumps to that panel. Tapping the bell in the status bar jumps to `通知`. The right end of the header row belongs to the panel: `設定` on `首頁`, `全部看過了` on `通知`, nothing on `App`.
+- **Page dots.** `○ ● ○` at the bottom centre; when a panel has more than one page, `2 / 3` sits at the bottom right.
+- **Swipe.** A horizontal swipe of at least 100 px with `|dx| > 2 * |dy|` moves one panel; swipe left goes to the right. It is judged in C (`firmware/ew_system/ew_pivot.c`, next to `ew_swipe`, tested in `tests/test_ew_pivot.py`) and delivered to the app as the `swipe` data point of `input.touch` (`{dir, x, y}`). The system only judges the swipe when the foreground app subscribed to it, so no other app loses touch events. It fires on the `move` that crosses the threshold, not on release, and swallows the rest of that contact (no stray tap after it). The swipe is never read on the lock screen, where only the unlock slider counts.
+- **Overflow.** When a panel has more content than one screen, a vertical swipe (finger up = next page) or keys 2 and 3 page within the panel. Key 3 on the last page moves to the next panel, key 2 on the first page to the previous panel (landing on its last page). There is no wrap-around.
+- **No relaunch per switch.** Switching panels or pages does not restart the Lua app. The three data sets (widgets, app list, notifications) are read once and kept; every drawn page is kept too and reused until the data changes (every minute, a connection flip, `全部看過了`). A switch hands a drawn page to the screen: one partial refresh. The key 1 press and a launch from another app do restart the home (it runs the widget snapshot pass first).
+- **`首頁` panel.** Today's widgets (see below) with the `設定` button at the top right (a 96 x 48 frame at `x` = 364, `y` = 44; the touch target is 112 x 52). The date `11月24日 星期二` sits in the header row between the titles and the button.
+- **`通知` panel.** Three groups: `需要決定` (a black frame, things that need a decision; the row shows the title and, when known, the time), reminders, and others, with an unread dot; `全部看過了` is on the header row. The empty state is the single line `目前沒有通知`. Today the system posts one kind of notice (a new system version, in the others group).
+- **`App` panel.** A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host), 15 per page. Tap opens the app, a long press opens that app's settings (the page does not say so). Hidden system apps (the home itself, the standby page, edit home) are not listed.
+- Reference images: [home.png](metalio-ui/v0.2.12/home.png), [notify.png](metalio-ui/v0.2.12/notify.png), [applist.png](metalio-ui/v0.2.12/applist.png); variants [no widgets](metalio-ui/v0.2.12/home-default.png), [remote widgets offline](metalio-ui/v0.2.12/home-offline.png) and [empty notifications](metalio-ui/v0.2.12/notify-empty.png).
 
-### All apps
+Widgets on the `首頁` panel: today's information, one card per widget, from `y` = 100 to 748: two columns of small cards (214 x 120) or one full-width card (440 x 100), 12 px apart. A widget is the last snapshot an app published (`ui.widget`); an app that is not running still shows its last card, marked with its age after 30 minutes. A remote app that is offline is shown greyed. Widgets with no data are not drawn.
 
-A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host). Tap opens the app, a long press opens that app's settings (the page does not say so; if the app has no settings page, the one line `沒有設定頁` appears next to the title). Middle and right keys page; the middle key on the first page returns home. See [applist.png](metalio-ui/v0.2.10/applist.png).
+- The status bar and the `本機` widget follow the connection at once: when Wi-Fi or the Hub connects or drops, the system sends the foreground app a `changed` event on `sys.status` (`{wifi, hub}`, only when a flag really flips), and the home refreshes its snapshots without waiting for its one-minute timer. A flip also makes the next local-card snapshot pass run even if the last one was less than 20 seconds ago. When nothing flips, nothing is redrawn.
+- Tap a widget: open its app. Long press on an empty place of the `首頁` panel: edit home.
 
 ### Standby (lock screen)
 
@@ -69,24 +105,20 @@ Shown when the device goes idle (3 minutes by default) or the power key is press
 - The page draws once. While the device sleeps (light sleep) the system reopens it every 10 minutes so the clock changes; only the part that changed is refreshed. While the USB cable is attached the page redraws itself every 10 minutes.
 - It does not take touch itself: the system decides the gesture, see below.
 
-### Notifications
-
-Three groups: `需要決定` (a black frame, things that need a decision; the row shows the title and, when known, the time), reminders, and others, with an unread dot and the button `全部看過了`. The empty state is the single line `目前沒有通知`. Today the system posts one kind of notice (a new system version, in the others group). Left key long press opens it. See [notify.png](metalio-ui/v0.2.6/notify.png) and [notify-empty.png](metalio-ui/v0.2.10/notify-empty.png).
-
 ### Edit home
 
-Opened by a long press on an empty place of the home page. Each card can move up or down or be removed; a list `還可以加的` shows apps that offer a widget but are not on the home page; `恢復預設` and `完成`. Five cards per page; middle and right keys page. There is no instruction line on the page. See [homeedit.png](metalio-ui/v0.2.10/homeedit.png).
+Opened by a long press on an empty place of the `首頁` panel. Each card can move up or down or be removed; a list `還可以加的` shows apps that offer a widget but are not on the home page; `恢復預設` and `完成`. Five cards per page; middle and right keys page. There is no instruction line on the page. See [homeedit.png](metalio-ui/v0.2.10/homeedit.png).
 
 ### Settings
 
 One level of menu plus sub-pages. The menu rows are `網路`, `按鍵`, `顯示`, `省電`, `通知`, `App`, `系統與更新`, each with one line of current state (data only, no explanations). A sub-page has a title with `‹` (back one level), and blocks that are laid out in order and paged when they do not fit. Every choice is a segmented button of a few big options; a change is stored and applied at once.
-See [settings.png](metalio-ui/v0.2.10/settings.png).
+See [settings.png](metalio-ui/v0.2.12/settings.png).
 
-- Keys page: a diagram of the device with the seven keys numbered, a legend that always matches the current state (key 4 reads `4 側上　個人助理`), and one choice, the volume keys (`翻頁` or `調音量`). There is no choice for the side key. [settings-keys.png](metalio-ui/v0.2.10/settings-keys.png).
+- Keys page: a diagram drawn like the real device (a portrait rounded body, the screen inset, the bottom bezel with the orange round key 1 at the left and the two grey pills 2 and 3, and on the right edge, top to bottom, the side key 4, the volume rocker 5 and 6, the power key 7, in their real order and relative sizes; the panel is 1 bit, so the orange key is a solid disc and the grey pills are half-tone). Beside it only the global functions: `1 主畫面`, `2 上一頁`, `3 下一頁`, `4 個人助理`, `5/6 音量`, `7 電源 待機；長按關機`; below it the one choice, the volume keys (`翻頁` or `調音量`). [settings-keys.png](metalio-ui/v0.2.12/settings-keys.png).
 - Display page: the automatic afterimage clearing (`少`, `平衡`, `多`), and the action button `清除殘影` which does one full refresh now. [settings-display.png](metalio-ui/v0.2.10/settings-display.png).
 - Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Nothing else is written on the page; how to wake up from standby is in [Unlock by the slider](#unlock-by-the-slider). [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
-- Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.10/settings-notify.png), [settings-net.png](metalio-ui/v0.2.10/settings-net.png), [settings-apps.png](metalio-ui/v0.2.10/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.10/settings-sys.png).
-- App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.10/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.10/settings-app-about.png).
+- Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.10/settings-notify.png), [settings-net.png](metalio-ui/v0.2.10/settings-net.png), [settings-apps.png](metalio-ui/v0.2.12/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.10/settings-sys.png).
+- App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.10/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.12/settings-app-about.png).
 
 ### About this device
 
@@ -110,13 +142,13 @@ Below 3.2 V and not charging, the device shows a full-screen notice (a battery w
 The owner's rule (2026-11-24): do not write a pile of caveats and explanations on the device; write only where it is necessary. The device UI keeps titles, data, action labels and at most one short line for an empty state. What was removed, and what it said, so the reasons are not lost:
 
 - Standby: `時間每 10 分鐘更新一次（墨水屏省電）`. The lock-screen clock is refreshed every 10 minutes to save e-ink power and battery.
-- Home, empty state: only `還沒有小工具` stays; the sentence that apps publish widgets is gone (widgets are the last snapshot an app publishes, see Home).
-- All apps: `長按一個 App 看它的設定`. A long press opens the app's settings.
+- `首頁` panel, empty state: only `還沒有小工具` stays; the sentence that apps publish widgets is gone (widgets are the last snapshot an app publishes, see Home).
+- `App` panel: `長按一個 App 看它的設定`, and the one line `沒有設定頁` that used to appear next to the title when the long-pressed app had none. A long press opens the app's settings; if the app has no settings page nothing happens.
 - Notifications: the empty-state sentence about reminders, host news and decisions; and on a decision row `還不能在這裡選，請到手機或主機上決定`. Decisions cannot be answered on the device yet; they are answered on the phone or the host.
 - Edit home: the header line about how to open the page and what the buttons do, `點「完成」離開`, and `（中鍵、右鍵翻頁）`. A long press on an empty place opens the page, the card buttons move or remove a widget, widgets come from apps, and the middle and right keys page.
 - Settings menu footer: that every item has only a few big options, and that updates are pushed by the host and a new version that does not start rolls back by itself. The menu rows also lost `4G、借網路 還沒開放`, `側上鍵：個人助理` and `其他：只列出`.
 - Settings, network: the order Wi-Fi, 4G, borrowed network (tried in that order, switched automatically); that a new network's password is typed in the phone assistant or on the host; that borrowing a network goes over Bluetooth to the host or the phone, is slow and only enough for text data.
-- Settings, keys: `只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的…`. Only keys 2, 3, 5 and 6 can be given to an app; the left, side top and power keys always belong to the system (the left key always gets home, the side top key opens the assistant and does nothing if none is installed). The legend entry for key 4 also lost `（預留）`.
+- Settings, keys: `只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的…`. Only keys 2, 3, 5 and 6 can be given to an app; the left, side top and power keys always belong to the system (the left key always gets home, the side top key opens the assistant and does nothing if none is installed). The legend entry for key 4 also lost `（預留）`. The legend no longer lists the long-press extras (`左 長按＝通知`, `中 長按＝跳到第一頁`, `右 長按＝連續翻頁`); keys 2 and 3 are global previous and next page only, and an app that defines them prints the function above the key.
 - Settings, display: `電子紙畫面用久了會留下淡淡的殘影。`, `清除得越多，畫面越乾淨，但更常整頁閃一下、也比較耗電。「平衡」是建議值。` and the section `現在就清 · 整頁刷新一次`. Afterimages build up on e-paper; clearing more often keeps the panel cleaner but flashes more and costs power; `平衡` is the recommended value. The `清除殘影` button does one full refresh.
 - Settings, power: the sentences that the device goes to standby after the idle time, keeps the last page, and wakes by sliding the slider or pressing any key with the previous screen intact.
 - Settings, notifications: that only decisions vibrate and the rest only list in the notification centre, `其他通知 只列出`, and that the notification sources are not connected yet.
@@ -124,40 +156,6 @@ The owner's rule (2026-11-24): do not write a pile of caveats and explanations o
 - Settings, app page: the sub-labels `App 宣告的` (options) and `系統管，App 改不了` (permissions are managed by the system), the hint `在主機或手機上改` under a read-only text value (the device has no keyboard), and the long sentences for an app with no settings page or no options (now `沒有設定頁`, `沒有可以調的選項`).
 - Settings, system: `（含這一次）` after the boot count, `時鐘還沒校準，算不出來` (now `時鐘未校準`), and the footer about updates.
 - Low battery notice: `即將關機，請充電`. Low battery shutdown picture: `請先充電，再按住電源鍵開機` (now the same `按住電源鍵開機` as a normal shutdown).
-
-## Home pivot (next, not implemented yet)
-
-Status: **design decided by the owner on 2026-11-24; nothing of this is built.** Today's home (above, "Home (current, v0.2.x)") stays as it is until a separate implementation task replaces it. The reference images for this layout will be added when it is implemented.
-
-The home becomes a three-panel pivot, in the style of Windows Phone: notifications, widgets and the app list sit side by side and the user moves between them.
-
-```
-+--------------------------------------+
-| 14:05                  (bell) wifi 55%|   shared status bar
-+--------------------------------------+
-|  通知     [ 首頁 ]     App          |   pivot header: the current title is bold and large
-+--------------------------------------+
-|                                      |
-|   (the content of the current panel) |
-|                                      |
-|   首頁:  widgets, `設定` at top right |
-|   通知:  the notification list        |
-|   App:   the grid of all apps         |
-|                                      |
-+--------------------------------------+
-|               o  (*)  o              |   page dots: 通知 | 首頁 | App
-+--------------------------------------+
-```
-
-- **Panels.** Three panels in a fixed order, with no wrap-around: `通知` (the notification list), `首頁` (the widgets) and `App` (all apps). The device boots into the centre panel, `首頁`. The left key (home) always returns to the centre panel.
-- **Header.** The shared status bar stays on top. Below it a pivot header shows the three titles; the current one is bold and large, the others lighter. Tapping a title jumps to that panel. A page-dot indicator at the bottom shows where you are (`○ ● ○`).
-- **Navigation.** A horizontal swipe of at least about 100 px that is horizontal-dominant (`|dx| > 2 * |dy|`) moves one panel; swiping left goes to the panel on the right. There is no swipe animation: each switch is one partial refresh of the panel, about 0.65 s on the e-ink screen.
-- **Overflow.** When a panel has more content than fits on one screen, a vertical swipe or the middle and right keys page within the panel. The right key on the last page of a panel moves to the next panel.
-- **Per panel.**
-  - The bell in the status bar jumps to the `通知` panel.
-  - The `設定` button stays at the top right of the `首頁` panel.
-  - On the `App` panel a long press on an app opens that app's settings, as today.
-- **Standby.** Standby recognises only the unlock slider (see [Unlock by the slider](#unlock-by-the-slider)), so the slider never conflicts with the pivot swipe: the pivot swipe is only read on the home panels, never on the lock screen.
 
 ## Unlock by the slider
 
@@ -189,18 +187,27 @@ The panel is an SSD1677 e-paper, 800 x 480. A partial refresh takes about 0.56 s
 - Pages refresh partially: only the rectangle that changed is sent, and a page turn (about 80 percent of the screen) is still partial. Nothing is sent when the picture did not change, so a swallowed touch, a refused tap or an unchanged clock costs nothing.
 - Afterimage control is automatic: after `partial_max` partial refreshes in a row the next one is a fast full refresh (`FULL_FAST`). The setting `殘影清除` maps `少`, `平衡`, `多` to 8, 4 and 2. The accumulated changed area is also capped at 250 percent of the screen, and a refresh more than 30 minutes after the last full one is a normal full refresh.
 - Manual clearing is an action, not a key: the `清除殘影` button on the display page asks the system for one normal full refresh (`FULL`) of the page on screen. It does not change the automatic setting.
+- Interaction first (2026-11-24): while the user is operating the device, refreshes stay partial. The ghost-cleaning washes (the count cap, the accumulated area, the 30-minute age, and the wash after a partial refresh with nothing changed) are **deferred** when the last input (touch or key) was less than 2 seconds ago: the refresh that would have washed is a partial refresh of the changed rectangle instead, and the node remembers that one wash is owed. Once the user has been idle for 2 seconds, the system runs the owed wash as one fast full refresh of the page on screen (`why=idle_clean`); a standby page is a full refresh anyway, so it also clears the debt. What the page itself needs is never deferred: an app's explicit `refresh="full"`, an untrusted panel content (the first picture, after a failed refresh), a board without partial support, and a picture that changed almost entirely and needs a full refresh. The rule is the pure function `node_refresh_decide` (inputs `quiet_after_ms`, `since_input_ms`; output `deferred`) in `firmware/node_core/node_refresh.c`, tested in `tests/test_epd_refresh.py` (`DeferredCleaning`); a platform that never reports input (every other board) behaves exactly as before.
 - Standby and shutdown pages are full refreshes by nature. The standby clock changes by a partial refresh of its own area every 10 minutes.
-- Home refreshes only the cards whose snapshot changed. Apps are not kept running in the background to update widgets; the system reads the last snapshot and, for a short moment before the home page opens, lets the local card app run quietly to publish its numbers.
+- The home refreshes only what changed: a panel switch is one partial refresh of the page that differs, and the cards whose snapshot changed. Apps are not kept running in the background to update widgets; the system reads the last snapshot and, for a short moment before the home page opens, lets the local card app run quietly to publish its numbers.
+
+## Interaction latency
+
+Every input that makes the panel refresh writes one log line with four timestamps (device milliseconds): `lat kind=tap in=84210 drawn=84251 epd_start=84253 epd_end=84903 total=693 mode=partial why=partial` (`in` is the moment the input task posted the touch or key, `drawn` the moment the app's scene reached the framebuffer, `epd_start` and `epd_end` bracket the synchronous panel refresh, `total` is `epd_end - in`). Every 20 such interactions one line sums them up: `lat summary inputs=20 painted=20 partial=19 full=1 full_in_use=0 avg_ms=688 max_ms=1210`. `full_in_use` counts full refreshes that started less than 2 seconds after an input and were not something the page itself needed; it should always be 0. The same counters are in `ew_system_info` (`lat_*`).
+
+- **Tap feedback is not drawn.** A pressed state would need its own partial refresh, and a partial refresh costs the same ~0.65 s whatever its size (the SSD1677 waveform time does not depend on the area). It would double the number of refreshes and delay the real result by 0.65 s, so a tap goes straight to its result (a panel switch, an app launch).
+- **BUSY polling.** The panel driver polls the BUSY line every 1 ms for the whole refresh; it now polls every 1 ms for the first 100 ms and every 4 ms after that (a refresh takes 560 to 1020 ms), which cuts the wake-ups of that wait by about 70 percent for at most 4 ms of extra latency. The CPU stays at full speed during interaction.
 
 ## Reference images
 
-All pages above, by the folder of the release that last changed them. The tests compare the simulator output with these images pixel for pixel; after a change, regenerate with `EW_UPDATE_REFS=1` on `tests/test_sys_home.py`, `tests/test_settings_screens.py`, `tests/test_shutdown_screen.py` and `tests/test_sysapps_host.py`, then look at every changed picture before committing.
+All pages above, by the folder of the release that last changed them. The tests compare the simulator output with these images pixel for pixel; after a change, regenerate with `EW_UPDATE_REFS=1` on `tests/test_sys_home.py`, `tests/test_softkeys.py`, `tests/test_settings_screens.py`, `tests/test_shutdown_screen.py` and `tests/test_sysapps_host.py`, then look at every changed picture before committing.
 
 | Folder | Pictures |
 |---|---|
-| `metalio-ui/v0.2.10/` | [standby](metalio-ui/v0.2.10/standby.png) (the unlock slider), [applist](metalio-ui/v0.2.10/applist.png), [homeedit](metalio-ui/v0.2.10/homeedit.png), [notify-empty](metalio-ui/v0.2.10/notify-empty.png), [settings](metalio-ui/v0.2.10/settings.png), [settings-net](metalio-ui/v0.2.10/settings-net.png), [settings-keys](metalio-ui/v0.2.10/settings-keys.png), [settings-display](metalio-ui/v0.2.10/settings-display.png), [settings-power](metalio-ui/v0.2.10/settings-power.png), [settings-notify](metalio-ui/v0.2.10/settings-notify.png), [settings-apps](metalio-ui/v0.2.10/settings-apps.png), [settings-sys](metalio-ui/v0.2.10/settings-sys.png), [settings-app](metalio-ui/v0.2.10/settings-app.png), [settings-app-about](metalio-ui/v0.2.10/settings-app-about.png), [lowbatt](metalio-ui/v0.2.10/lowbatt.png), [shutdown-lowbatt](metalio-ui/v0.2.10/shutdown-lowbatt.png) |
-| `metalio-ui/v0.2.9/` | [home](metalio-ui/v0.2.9/home.png), [home-default](metalio-ui/v0.2.9/home-default.png), [home-offline](metalio-ui/v0.2.9/home-offline.png), [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png) |
+| `metalio-ui/v0.2.12/` | The pivot home: [home](metalio-ui/v0.2.12/home.png) (the `首頁` panel), [home-default](metalio-ui/v0.2.12/home-default.png), [home-offline](metalio-ui/v0.2.12/home-offline.png), [notify](metalio-ui/v0.2.12/notify.png) (the `通知` panel), [notify-empty](metalio-ui/v0.2.12/notify-empty.png), [applist](metalio-ui/v0.2.12/applist.png) (the `App` panel); [softkeys](metalio-ui/v0.2.12/softkeys.png) (an app with soft key labels set); the settings pages that changed: [settings](metalio-ui/v0.2.12/settings.png), [settings-keys](metalio-ui/v0.2.12/settings-keys.png), [settings-apps](metalio-ui/v0.2.12/settings-apps.png), [settings-app-about](metalio-ui/v0.2.12/settings-app-about.png) |
+| `metalio-ui/v0.2.10/` | [standby](metalio-ui/v0.2.10/standby.png) (the unlock slider), [homeedit](metalio-ui/v0.2.10/homeedit.png), [settings-net](metalio-ui/v0.2.10/settings-net.png), [settings-display](metalio-ui/v0.2.10/settings-display.png), [settings-power](metalio-ui/v0.2.10/settings-power.png), [settings-notify](metalio-ui/v0.2.10/settings-notify.png), [settings-sys](metalio-ui/v0.2.10/settings-sys.png), [settings-app](metalio-ui/v0.2.10/settings-app.png), [lowbatt](metalio-ui/v0.2.10/lowbatt.png), [shutdown-lowbatt](metalio-ui/v0.2.10/shutdown-lowbatt.png) |
+| `metalio-ui/v0.2.9/` | [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png) |
 | `metalio-ui/v0.2.8/` | Shutdown and low-battery pictures before the side top key became the assistant |
 | `metalio-ui/v0.2.7/` | Settings pages (network, notifications, apps, system, app settings); the older versions of the settings, keys, display and power pages |
-| `metalio-ui/v0.2.6/` | [notify](metalio-ui/v0.2.6/notify.png), [about](metalio-ui/v0.2.6/about.png); the older home and standby pictures |
+| `metalio-ui/v0.2.6/` | [about](metalio-ui/v0.2.6/about.png); the older home, notifications and standby pictures |
 | `metalio-ui/v0.2.5/` | The first home and about pictures |
