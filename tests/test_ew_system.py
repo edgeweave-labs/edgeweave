@@ -248,21 +248,21 @@ class Keys(unittest.TestCase):
             self.assertFalse([x for x in h.logs if " key " in x])
             self.assertEqual(h.info()["fg_id"], "notify")          # 長按是通知中心（T8），不是回首頁；app 看不到這顆鍵
 
-    def test_right_long_auto_repeats_every_second_until_release(self):
+    def test_long_press_on_the_cover_keys_has_no_global_extras(self):
+        """中鍵與右鍵只有全域的上一頁／下一頁：長按不再「跳到第一頁」或「連續翻頁」（細節操作留給 app 自己定義）。"""
         with SysHost() as h:
             h.cmd("start")
             h.cmd("launch t_keys")
             h.key("right", "down")
             h.key("right", "long")
-            for _ in range(3):
-                h.step(1000)
+            h.step(5000)
             seq = [e.split("key ")[1] for e in h.logs if " key " in e]
-            self.assertEqual(seq, ["NEXT down", "NEXT long", "NEXT click", "NEXT click", "NEXT click"])
+            self.assertEqual(seq, ["NEXT down", "NEXT long"])         # 之後沒有自動重複的 click
             h.key("right", "up")
-            h.step(2000)
+            h.step(3000)
             seq = [e.split("key ")[1] for e in h.logs if " key " in e]
-            self.assertEqual(seq[-1], "NEXT up")
-            self.assertEqual(len(seq), 6)
+            self.assertEqual(seq, ["NEXT down", "NEXT long", "NEXT up"])
+            self.assertEqual(h.info()["wait_ms"], -1)                 # 沒有任何計時要等（不再有連續翻頁的計時）
 
     def test_side_key_is_the_personal_assistant_not_a_refresh(self):
         """側上鍵固定打開個人助理：不再整頁刷新，也不再送給 app。"""

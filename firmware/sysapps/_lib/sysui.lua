@@ -201,6 +201,37 @@ function U:day_bar(o)
   return bell
 end
 
+-- 膠囊（兩頭半圓的長條）：外框 1 px；grey＝裡面填 50% 的點（灰色的實體鍵）。給按鍵示意圖用，回傳 mask 元素加進畫面。
+local pill_cache = {}
+function U:pill(x, y, w, h, grey)
+  local key = w .. "x" .. h .. (grey and "g" or "o")
+  local m = pill_cache[key]
+  if not m then
+    local r = h / 2
+    local stride = (w + 7) // 8
+    local out = {}
+    local function inside(px, py, rr)            -- (px, py) 在縮小 rr 的膠囊裡嗎
+      local cx = math.min(math.max(px + 0.5, r), w - r)
+      local dx, dy = px + 0.5 - cx, py + 0.5 - r
+      return dx * dx + dy * dy <= (r - rr) * (r - rr)
+    end
+    for py = 0, h - 1 do
+      for bx = 0, stride - 1 do
+        local b = 0
+        for k = 0, 7 do
+          local px = bx * 8 + k
+          b = b << 1
+          if px < w and inside(px, py, 0) and (not inside(px, py, 1) or (grey and (px + py) % 2 == 0)) then b = b | 1 end
+        end
+        out[#out + 1] = string.char(b)
+      end
+    end
+    m = { w = w, h = h, bits = table.concat(out) }
+    pill_cache[key] = m
+  end
+  self.els[#self.els + 1] = { kind = "mask", x = x, y = y, w = m.w, h = m.h, color = "black", bits = m.bits }
+end
+
 -- ---- 小工具格子（快照）
 
 local CELL_W = { small = 214, wide = 440 }

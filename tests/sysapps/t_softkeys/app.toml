@@ -1,0 +1,35 @@
+id = "t_softkeys"
+name = "軟鍵"
+mark = "軟"
+order = 518
+summary = "測試用：像一個測驗 app，把中鍵、右鍵定義成「完成」「下一題」（sys.softkeys），每顆鍵收到的事件寫進 log；點上半部拿掉標籤、點下半部再設；有一個故意畫進窄帶的黑條。"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"
+
+[needs.softkeys]
+kind  = "sys.softkeys"
+count = "one"
+
+[needs.touch]
+kind  = "input.touch"
+count = "one"
+
+[needs.next]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.next.where]
+label = "NEXT"
+
+[needs.prev]
+kind     = "input.button"
+count    = "one"
+optional = true
+[needs.prev.where]
+label = "PREV"
