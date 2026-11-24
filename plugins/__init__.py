@@ -7,6 +7,7 @@ environment variable, and everything a plugin adds goes through the same registr
     discover()        static checks only (plugin.toml, contract.toml, name clashes, contract version); no plugin code runs
     load_providers()  imports the provider modules of every discovered plugin into sim.registry
 """
+import sdk_path  # noqa: F401  (the SDK submodule on sys.path, EDGEWEAVE_BUILD)
 from plugins.loader import (Discovery, Plugin, PluginError, config_path, configure, discover, ensure_workspace, read_config, reset, secrets_dir, secrets_file,  # noqa: F401
                             workspace_dir, boards_dir, board_pack_paths, effective_settings, set_setting, unset_setting, SETTINGS)
 

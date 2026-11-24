@@ -13,6 +13,7 @@ Language choice:
   server    `?lang=`, then `X-Weave-Lang`, then Accept-Language, then English
   CLI       EDGEWEAVE_LANG, then LC_ALL / LC_MESSAGES / LANG (zh_TW.UTF-8, zh-Hant... -> zh-TW), then English
 """
+import sdk_path  # noqa: F401  (the SDK submodule on sys.path, EDGEWEAVE_BUILD)
 import json
 import os
 import re
