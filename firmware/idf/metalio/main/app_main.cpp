@@ -244,9 +244,6 @@ int p_connect(void *) {
     return -1;
   }
   S.fd = fd;
-#if !CONFIG_EW_RESCUE_IMAGE
-  system_hub_changed(1);  // 向 Hub 借來的能力：回來時 app 收到 found
-#endif
   return 0;
 }
 
@@ -285,9 +282,6 @@ void p_close(void *) {
   if (S.fd >= 0) {
     close(S.fd);
     S.fd = -1;
-#if !CONFIG_EW_RESCUE_IMAGE
-    system_hub_changed(0);  // 斷線：向 Hub 借來的能力會收到 lost，呼叫回「離線」，app 不當機
-#endif
   }
   // Wi-Fi 常駐，不在這裡關
 }

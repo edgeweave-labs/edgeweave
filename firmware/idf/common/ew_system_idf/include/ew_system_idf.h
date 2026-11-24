@@ -13,7 +13,6 @@ typedef struct {
     node *node;                                          /* 已經 node_init 過的節點 */
     void (*status)(void *ctx, ew_status *out);           /* 電量、Wi-Fi、開機次數…（可為 NULL） */
     void *status_ctx;
-    const ew_remote_source *remote;                      /* Hub 來源（這一波 NULL） */
     int boot;                                            /* EW_BOOT_*：這次開機的原因（power_policy.h；不給＝不明＝鎖著開機） */
     int (*lock_load)(void *ctx);                         /* 重開機前最後的鎖定狀態（1／0／-1 不知道）；可為 NULL */
     void (*lock_store)(void *ctx, int locked);           /* 鎖定狀態變了就存（要撐過軟體重開機）；可為 NULL */
