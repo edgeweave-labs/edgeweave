@@ -21,7 +21,9 @@ def Host(*opts, **kw):
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.7"
 REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"      # 側上鍵固定是個人助理、顯示頁多了「清除殘影」按鈕之後重產的三頁
-V029 = {"settings", "settings-keys", "settings-display", "settings-power"}
+V029 = {"settings", "settings-keys", "settings-display"}
+REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"    # 電源頁的解鎖說明改成滑桿之後重產
+V0210 = {"settings-power"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -33,7 +35,7 @@ def shot(h):
 
 
 def same_as_ref(case, im, name):
-    refs = REFS_V029 if name in V029 else REFS
+    refs = REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
         refs.mkdir(parents=True, exist_ok=True)

@@ -200,9 +200,9 @@ void do_light_sleep(uint32_t timer_s) {
     S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
   }
   if (by == ML_WAKE_TOUCH) {
-    // 只有觸控叫醒：待機頁（鎖定畫面）要往上滑才解鎖，這一下接觸是滑動的起點（板子層沒有吃掉它），所以這裡不離開待機、也不補「離開」。
+    // 只有觸控叫醒：待機頁（鎖定畫面）要拖滑桿才解鎖，這一下接觸是滑動的起點（板子層沒有吃掉它），所以這裡不離開待機、也不補「離開」。
     // 沒有滑成（輕點、短拖）就還在待機：電源迴圈照舊在醒來的保護時間（EW_POWER_WAKE_GRACE_MS）過後再睡；滑成了由系統層離開待機，下面的「有新的輸入」那一步接手。
-    ESP_LOGI(kTag, "woke by touch: standby stays until a swipe up");
+    ESP_LOGI(kTag, "woke by touch: standby stays until the slider is dragged");
   } else if (by != 0) {
     S.in_standby = false;   // 按鍵叫醒的：離開待機（輸入活動已經由板子層記下）
     // 待機頁：系統層自己看到那一下按鍵就離開並吃掉它；這裡等 300 ms 才補一次「離開」，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。

@@ -333,7 +333,7 @@ end
 
 local function power_blocks()
   local s = status and status:get() or {}
-  local blocks = simple_choice_blocks("standby", "閒置這麼久，畫面停在最後一頁，進入待機。往上滑螢幕或按任何一顆鍵就解鎖，剛才的畫面還在。")
+  local blocks = simple_choice_blocks("standby", "閒置這麼久，畫面停在最後一頁，進入待機。把待機畫面下方的滑桿往右滑，或按任何一顆鍵就解鎖，剛才的畫面還在。")
   if s.ok and s.battery and s.battery >= 0 then
     blocks[#blocks + 1] = b_section("電量")
     blocks[#blocks + 1] = b_kv("目前", s.battery .. "%", true)

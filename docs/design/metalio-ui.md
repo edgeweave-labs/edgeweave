@@ -18,7 +18,7 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 
 - 480 x 800 pixels, portrait, 1 bit per pixel (white and black). Touch coordinates use the same space; `y` grows downwards.
 - Status bar ("day bar", 38 px high, used by the home page and the all-apps page): the clock on the left (`14:05`), and on the right a bell with the unread count, the Wi-Fi mark, and the battery with its percentage. A 2 px rule closes it at `y` = 36. Tapping the bell opens the notifications page.
-- Text is rasterised through `raster.text`; sizes used are 16, 20, 28 and 96 px. Small icons are 1 bit masks (`bell`, `wifi`, `gear`, `chevron_up` in `firmware/sysapps/_lib/sysui.lua`).
+- Text is rasterised through `raster.text`; sizes used are 16, 20, 28 and 96 px. Small icons are 1 bit masks (`bell`, `wifi`, `gear`, `chevron_right` in `firmware/sysapps/_lib/sysui.lua`).
 
 ## Keys
 
@@ -34,7 +34,7 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 
 - Keys 1, 4 and 7 belong to the system, so the user can always get home, always reach the assistant, and always shut down. Only keys 2, 3, 5 and 6 can be given to an app.
 - The side top key used to force a full refresh. That is now a settings action, see [Refresh strategy](#refresh-strategy).
-- A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the start of the unlock swipe instead, see [Unlock by swiping up](#unlock-by-swiping-up).
+- A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the start of the unlock slide instead, see [Unlock by the slider](#unlock-by-the-slider).
 - Only a page whose keys mean something different prints a one-line hint at the very bottom, aligned with the key it describes (home and all-apps do this for the three cover keys).
 
 ## Pages
@@ -58,10 +58,10 @@ A grid of three columns of tiles (a mark, the name; a small tag for apps that co
 
 ### Standby (lock screen)
 
-Shown when the device goes idle (3 minutes by default) or the power key is pressed. See [standby.png](metalio-ui/v0.2.9/standby.png).
+Shown when the device goes idle (3 minutes by default) or the power key is pressed. See [standby.png](metalio-ui/v0.2.10/standby.png).
 
 - Date (16 px), a 96 px clock, the line `時間每 10 分鐘更新一次（墨水屏省電）`, a rule, then the same widget snapshot as the home page (the widgets that have data; nothing is invented).
-- Bottom left: an up chevron and the hint `往上滑解鎖`. Bottom right: the battery.
+- Near the bottom, the unlock slider: a rounded track 64 px high (`x` 32 to 448, `y` 668 to 732), a filled knob with a white chevron at its left end, and the text `滑動解鎖 ›` centred in the track. Below it, at the bottom right, the battery. The widgets stop above the slider.
 - The page draws once. While the device sleeps (light sleep) the system reopens it every 10 minutes so the clock changes; only the part that changed is refreshed. While the USB cable is attached the page redraws itself every 10 minutes.
 - It does not take touch itself: the system decides the gesture, see below.
 
@@ -80,7 +80,7 @@ See [settings.png](metalio-ui/v0.2.9/settings.png).
 
 - Keys page: a diagram of the device with the seven keys numbered, a legend that always matches the current state (key 4 reads `4 側上　個人助理（預留）`), and one choice, the volume keys (`翻頁` or `調音量`). There is no choice for the side key. [settings-keys.png](metalio-ui/v0.2.9/settings-keys.png).
 - Display page: the automatic afterimage clearing (`少`, `平衡`, `多`), and the action button `清除殘影` which does one full refresh now. [settings-display.png](metalio-ui/v0.2.9/settings-display.png).
-- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Touching the screen is not enough to wake up from standby: swipe up or press a key. [settings-power.png](metalio-ui/v0.2.9/settings-power.png).
+- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Touching the screen is not enough to wake up from standby: slide the slider at the bottom of the standby page to the right (the page says `把待機畫面下方的滑桿往右滑，或按任何一顆鍵就解鎖`) or press a key. [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
 - Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.7/settings-notify.png), [settings-net.png](metalio-ui/v0.2.7/settings-net.png), [settings-apps.png](metalio-ui/v0.2.7/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.7/settings-sys.png).
 - App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.7/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.7/settings-app-about.png).
 
@@ -101,22 +101,28 @@ After a shutdown the panel keeps one picture, drawn by the system just before it
 
 Below 3.2 V and not charging, the device shows a full-screen notice (a battery with one cell left, `電量過低`, `即將關機，請充電`, and the percentage), holds it for two seconds, then shuts down with [the low-battery variant of the shutdown picture](metalio-ui/v0.2.9/shutdown-lowbatt.png) (`電量過低，已關機`, `請先充電，再按住電源鍵開機`). The notice itself: [lowbatt.png](metalio-ui/v0.2.9/lowbatt.png).
 
-## Unlock by swiping up
+## Unlock by the slider
 
-The standby page used to unlock on any touch, which unlocked the device by accident. Now only a deliberate swipe up unlocks it. The rule is a small pure function, `ew_swipe` (`firmware/ew_system/ew_swipe.c`), tested in `tests/test_ew_swipe.py`.
+The standby page used to unlock on any touch, which unlocked the device by accident; then on a swipe up. Now it shows a visible slider and only dragging its knob from left to right unlocks it, which is more intuitive. The rule is a small pure function, `ew_swipe` (`firmware/ew_system/ew_swipe.c`, the file name is kept), tested in `tests/test_ew_swipe.py`.
+
+The gesture is judged in C, so the slider rectangle is a set of fixed constants in `firmware/ew_system/ew_swipe.h` (`EW_SLIDER_X`, `EW_SLIDER_Y`, `EW_SLIDER_W`, `EW_SLIDER_H`) and the standby app draws the track at the same numbers (the `SLIDER` table at the top of `firmware/sysapps/standby/main.lua`); a test compares the two. A system call that registers the rectangle would add a new contract method and a state that can go stale, for a slider that only exists on this page and never moves.
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `ew_swipe_up_px` | 150 px | The contact must travel at least this far up from its start (about a fifth of the screen height; far more than a tap, which is at most 8 px) |
-| `ew_swipe_dominance` | 2 | Vertical movement must dominate: `|dy| > 2 * |dx|` (within about 27 degrees of straight up) |
+| `EW_SLIDER_X`, `EW_SLIDER_Y`, `EW_SLIDER_W`, `EW_SLIDER_H` | 32, 668, 416, 64 | The track, just above the battery line |
+| `EW_SLIDER_MARGIN` | 24 px | The start point may be this far above or below the track (a finger does not have to be exact) |
+| `EW_SLIDER_START_PCT` | 40 | The start point must be in the left 40 percent of the track (where the knob is) |
+| `EW_SLIDER_REACH_PCT` | 80 | The finger must reach 80 percent of the track width |
+| `ew_swipe_dominance` | 2 | Horizontal movement must dominate: `|dx| > 2 * |dy|` |
 
-- The start of a contact is the first point the system sees, whether a `down` or a `move`. When a touch also wakes the chip from light sleep, the first `down` can be lost; the first `move` is then the start, so the swipe that woke the device counts and the user does not have to swipe twice.
-- It unlocks on the `move` that crosses the threshold (the finger does not have to lift); a single big jump is judged on `up`. One contact unlocks once.
-- Taps, short drags, sideways drags and downward drags are swallowed: nothing happens and nothing is redrawn (an e-paper refresh is expensive).
+- The start of a contact is the first point the system sees, whether a `down` or a `move`. When a touch also wakes the chip from light sleep, the first `down` can be lost; the first `move` is then the start, so the drag that woke the device counts. A contact whose start is outside the start area never unlocks, however it moves afterwards.
+- It unlocks on the `move` that crosses the threshold (the finger does not have to lift); a single big jump is judged on `up`. One contact unlocks once. There is no knob animation and no intermediate refresh: an e-paper refresh is expensive, so the screen changes once, when the device unlocks.
+- Taps, short drags, drags elsewhere, drags that start right of 40 percent, right-to-left drags and vertical or diagonal drags are swallowed: nothing happens and nothing is redrawn.
 - The rest of the contact that unlocked is swallowed too, so it never reaches the app that comes back.
 - Physical keys still unlock with any key, as before. The power key unlocks too.
 - Whatever was in the foreground before standby comes back, including a remote app (`~remote`).
-- Firmware wiring (so the swipe is seen): a wake caused only by touch does not leave standby in the power loop, and the board layer does not swallow that touch. The power loop leaves standby only when the system layer has (`ew_system_in_standby`), so an ignored touch lets the device go back to sleep after the usual 45 second grace.
+- Firmware wiring (so the slide is seen): a wake caused only by touch does not leave standby in the power loop, and the board layer does not swallow that touch. The power loop leaves standby only when the system layer has (`ew_system_in_standby`), so an ignored touch lets the device go back to sleep after the usual 45 second grace.
+- The track corners use the contract's largest rectangle radius (8), so the track is a rounded rectangle rather than a pill.
 
 ## Refresh strategy
 
@@ -134,7 +140,8 @@ All pages above, by the folder of the release that last changed them. The tests 
 
 | Folder | Pictures |
 |---|---|
-| `metalio-ui/v0.2.9/` | [home](metalio-ui/v0.2.9/home.png), [home-default](metalio-ui/v0.2.9/home-default.png), [home-offline](metalio-ui/v0.2.9/home-offline.png), [standby](metalio-ui/v0.2.9/standby.png), [settings](metalio-ui/v0.2.9/settings.png), [settings-keys](metalio-ui/v0.2.9/settings-keys.png), [settings-display](metalio-ui/v0.2.9/settings-display.png), [settings-power](metalio-ui/v0.2.9/settings-power.png), [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png), [shutdown-lowbatt](metalio-ui/v0.2.9/shutdown-lowbatt.png), [lowbatt](metalio-ui/v0.2.9/lowbatt.png) |
+| `metalio-ui/v0.2.10/` | [standby](metalio-ui/v0.2.10/standby.png) (the unlock slider), [settings-power](metalio-ui/v0.2.10/settings-power.png) |
+| `metalio-ui/v0.2.9/` | [home](metalio-ui/v0.2.9/home.png), [home-default](metalio-ui/v0.2.9/home-default.png), [home-offline](metalio-ui/v0.2.9/home-offline.png), [settings](metalio-ui/v0.2.9/settings.png), [settings-keys](metalio-ui/v0.2.9/settings-keys.png), [settings-display](metalio-ui/v0.2.9/settings-display.png), [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png), [shutdown-lowbatt](metalio-ui/v0.2.9/shutdown-lowbatt.png), [lowbatt](metalio-ui/v0.2.9/lowbatt.png) |
 | `metalio-ui/v0.2.8/` | Shutdown and low-battery pictures before the side top key became the assistant |
 | `metalio-ui/v0.2.7/` | Settings pages (network, notifications, apps, system, app settings); the older versions of the settings, keys, display and power pages |
 | `metalio-ui/v0.2.6/` | [applist](metalio-ui/v0.2.6/applist.png), [notify](metalio-ui/v0.2.6/notify.png), [notify-empty](metalio-ui/v0.2.6/notify-empty.png), [homeedit](metalio-ui/v0.2.6/homeedit.png), [about](metalio-ui/v0.2.6/about.png); the older home and standby pictures |

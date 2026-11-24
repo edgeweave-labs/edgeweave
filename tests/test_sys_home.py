@@ -1,5 +1,5 @@
 """小工具首頁、全部 App、待機頁、通知與編輯首頁（Metalio 第二波 T8）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
-畫面回歸的參考圖在 docs/design/metalio-ui/v0.2.6/（首頁、待機頁在 v0.2.9/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
+畫面回歸的參考圖在 docs/design/metalio-ui/v0.2.6/（首頁在 v0.2.9/、待機頁在 v0.2.10/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
 測試用的 app（tests/sysapps/t_w*）只進測試版模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶。"""
 import os
 import shutil
@@ -16,8 +16,12 @@ from tests.support import ROOT
 from tests.support_sys import SysHost
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
-REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）與待機頁（「往上滑解鎖」）改版後的參考圖
-V029 = {"home-default", "home", "home-offline", "standby"}
+REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）改版後的參考圖；待機頁（滑動解鎖滑桿）在 v0.2.10/
+V029 = {"home-default", "home", "home-offline"}
+REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"      # 待機頁改成「滑動解鎖」滑桿
+V0210 = {"standby"}
+MID = 668 + 32                       # 滑桿軌道（ew_swipe.h：x 32–448、y 668–732）正中的 y
+KNOB = 64                            # 滑塊中心的 x
 PALETTE = ["white", "black"]
 RASTER = RasterText()
 CELL_A = (20, 96, 214, 120)         # 首頁第一格（小格）
@@ -40,7 +44,7 @@ def black(im, box):
 
 
 def same_as_ref(case, im, name):
-    refs = REFS_V029 if name in V029 else REFS
+    refs = REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
         refs.mkdir(parents=True, exist_ok=True)
@@ -317,13 +321,13 @@ class HomeBehavior(unittest.TestCase):
             im = image(h)
             self.assertEqual(black(im, (0, 300, 480, 400)) > 0, True)
 
-    def swipe_up(self, h, x=240, y0=650, y1=450, down=True, steps=5):
-        """一下往上滑：down、幾個 move、up（down=False＝觸控同時叫醒晶片，第一個 down 遺失）。"""
+    def slide(self, h, x0=KNOB, x1=370, y=MID, steps=5, down=True):
+        """一下橫拖：down、幾個 move、up（down=False＝觸控同時叫醒晶片，第一個 down 遺失）。預設從滑塊拖到軌道的 85%。"""
         if down:
-            h.touch(x, y0, "down")
+            h.touch(x0, y, "down")
         for i in range(1, steps + 1):
-            h.touch(x, y0 + (y1 - y0) * i // steps, "move")
-        h.touch(x, y1, "up")
+            h.touch(x0 + (x1 - x0) * i // steps, y, "move")
+        h.touch(x1, y, "up")
 
     def standby_in(self, h, app="t_hello"):
         h.cmd("start")
@@ -345,56 +349,68 @@ class HomeBehavior(unittest.TestCase):
             for k in ("presents", "partial", "full", "fb_sha"):
                 self.assertEqual(after[k], before[k], k)
 
-    def test_standby_short_sideways_and_downward_drags_do_not_unlock(self):
+    def test_standby_tap_on_the_knob_does_not_unlock(self):
         with self.host() as h:
             self.standby_in(h)
-            self.swipe_up(h, y0=650, y1=550)                                   # 只上滑 100
-            h.touch(40, 400, "down")
-            h.touch(240, 400, "move")
-            h.touch(440, 400, "up")                                            # 橫拖
-            h.touch(240, 200, "down")
-            h.touch(240, 400, "move")
-            h.touch(240, 600, "up")                                            # 往下拖
-            h.touch(100, 700, "down")
-            h.touch(300, 450, "move")
-            h.touch(400, 450, "up")                                            # 斜拖：垂直沒有壓過水平
+            h.touch(KNOB, MID, "down")
+            h.touch(KNOB, MID, "up")
+            h.touch(KNOB, MID, "tap")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
 
-    def test_standby_swipe_up_goes_back_and_swallows_the_rest_of_the_contact(self):
+    def test_standby_drags_that_are_not_the_slider_do_not_unlock(self):
         with self.host() as h:
             self.standby_in(h)
-            self.swipe_up(h, y0=650, y1=450)                                   # 上滑 200
+            before = h.info()
+            self.slide(h, x1=32 + 416 * 60 // 100 + 0)                         # 只拖到 60%
+            self.slide(h, x0=240, x1=440)                                      # 從 50% 起
+            self.slide(h, x0=440, x1=64)                                       # 右到左
+            self.slide(h, y=400, x1=440)                                       # 帶子外
+            h.touch(KNOB, MID, "down")
+            h.touch(300, MID - 250, "move")
+            h.touch(440, MID - 250, "up")                                      # 斜拖：垂直壓過水平
+            h.touch(240, 650, "down")
+            h.touch(240, 450, "move")
+            h.touch(240, 450, "up")                                            # 往上滑（舊手勢）
+            after = h.info()
+            self.assertEqual((after["fg_id"], after["standby"]), ("standby", 1))
+            for k in ("presents", "partial", "full", "fb_sha"):
+                self.assertEqual(after[k], before[k], k)                       # 全部吃掉、不重畫
+
+    def test_standby_slider_goes_back_and_swallows_the_rest_of_the_contact(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.slide(h)
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             self.assertFalse(h.log_has("touch"))                               # 解鎖的那一下接觸不送給 app（含放開之後的 tap）
             h.touch(100, 100)                                                  # 滑動沒有 tap：下一下觸控就是新的，照常送給 app
             self.assertTrue(h.log_has("touch tap 100 100"))
 
-    def test_standby_swipe_unlocks_while_the_finger_is_still_down(self):
+    def test_standby_slider_unlocks_while_the_finger_is_still_down(self):
         with self.host() as h:
             self.standby_in(h)
-            h.touch(240, 650, "down")
-            h.touch(240, 600, "move")
+            h.touch(KNOB, MID, "down")
+            h.touch(200, MID, "move")
             self.assertEqual(h.info()["standby"], 1)
-            h.touch(240, 480, "move")                                          # 滑了 170：還沒放開就解鎖
+            h.touch(370, MID, "move")                                          # 拖過 80%：還沒放開就解鎖
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
-            h.touch(240, 300, "move")
-            h.touch(240, 300, "up")
+            h.touch(440, MID, "move")
+            h.touch(440, MID, "up")
             self.assertFalse(h.log_has("touch"))                               # 其餘的 move、up 吃掉
             h.touch(100, 100)
             self.assertTrue(h.log_has("touch tap 100 100"))
 
-    def test_standby_swipe_with_lost_down_still_unlocks(self):
+    def test_standby_slider_with_lost_down_still_unlocks(self):
         with self.host() as h:
             self.standby_in(h)
-            self.swipe_up(h, y0=700, y1=450, down=False)
+            self.slide(h, down=False)
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
 
-    def test_touch_wake_in_standby_counts_as_the_start_of_the_swipe(self):
+    def test_touch_wake_in_standby_counts_as_the_start_of_the_slide(self):
         """light sleep 被觸控叫醒（woke touch）：那一下接觸不是被吃掉、而是滑動的起點，不必滑兩次。"""
         with self.host() as h:
             self.standby_in(h)
             h.cmd("woke touch")
-            self.swipe_up(h, y0=700, y1=450, down=False)
+            self.slide(h, down=False)
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             self.assertFalse(h.log_has("touch"))
             h.touch(100, 100)                                                  # 之後一切照常，沒有殘留的吃掉狀態
@@ -413,7 +429,7 @@ class HomeBehavior(unittest.TestCase):
             h.touch(100, 100)
             self.assertTrue(h.log_has("touch tap 100 100"))                    # 叫醒時留下的吃掉旗標已清掉，第一下觸控不會被吃
 
-    def test_standby_swipe_restores_remote_foreground(self):
+    def test_standby_slider_restores_remote_foreground(self):
         with self.host() as h:
             h.cmd("start")
             scene = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
@@ -422,9 +438,9 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual((h.info()["fg_kind"], h.info()["fg_id"]), (2, "~remote"))
             h.cmd("standby on")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
-            h.touch(100, 100)
+            h.touch(KNOB, MID)
             self.assertEqual(h.info()["standby"], 1)                           # 輕點不解鎖
-            self.swipe_up(h)
+            self.slide(h)
             inf = h.info()
             self.assertEqual((inf["fg_kind"], inf["fg_id"], inf["standby"]), (2, "~remote", 0))
 

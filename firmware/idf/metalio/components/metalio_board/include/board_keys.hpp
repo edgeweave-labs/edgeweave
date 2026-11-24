@@ -32,7 +32,7 @@ uint32_t input_last_activity_ms();
 
 // 被輸入（任何 GPIO 喚醒源）叫醒之後呼叫（計時器叫醒不要呼叫：那不是使用者在動）：把「叫醒的那一下」吃掉——醒來當下還按著的鍵，放開之前不送給 node_core；
 // 電源鍵的那次按壓不產生 click（long 照常，待機中長按照樣關機）；手指還壓著的觸控同樣放開之前不送（最多 3 秒）；同時把這一刻記成輸入活動。
-// swallow_touch＝false：只有觸控叫醒時用——待機頁要往上滑才解鎖，叫醒的那一下接觸就是滑動的起點，不能吃掉（第一個 down 可能已經遺失，系統層以第一個 move 為起點）。
+// swallow_touch＝false：只有觸控叫醒時用——待機頁要拖滑桿才解鎖，叫醒的那一下接觸就是滑動的起點，不能吃掉（第一個 down 可能已經遺失，系統層以第一個 move 為起點）。
 void input_after_wake(bool swallow_touch = true);
 
 }  // namespace board
