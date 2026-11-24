@@ -65,7 +65,7 @@ local function draw()
       local first = (page - 1) * n + 1
       for i = first, math.min(#state.lines, first + n - 1) do
         local done = state.done[tostring(i)]
-        ui:row(20, y, 440, state.lines[i], done and "已讀" or nil, { id = i, fn = function()
+        ui:row(20, y, 440, state.lines[i], done and "已讀" or nil, { id = i, chevron = false, fn = function()
           state.done[tostring(i)] = not done or nil
           save()
           publish()

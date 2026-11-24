@@ -28,6 +28,7 @@ void system_timer_wake(void);
 // 鎖定狀態：EW_LOCK_OFF／EW_LOCK_PENDING（已請求、待機頁還沒畫好：不能睡）／EW_LOCK_ON；*since_ms（可為 NULL）＝這一次鎖定的開始時間（esp_timer 毫秒，和電源迴圈同一條時間軸）。
 // 系統層還沒起來回 EW_LOCK_OFF。任何 task 都可以呼叫。
 int system_lock_state(uint32_t *since_ms);
+int system_keep_awake(void);   // 前景 app 要求保持清醒（sys.app.keep_awake，還沒到期）：電源迴圈餵給 ew_power_input.keep_awake
 // 目前的按鍵對照表（實體鍵 → 語意）：電源迴圈畫關機畫面時讀它，標籤跟著用途變。系統層還沒起來就給預設。任何 task 都可以呼叫。
 void system_keymap(ew_keymap *out);
 

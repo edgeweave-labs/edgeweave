@@ -37,7 +37,7 @@
   - `docs/` 底下的正文寫英文，畫面字串放在行內 code。這份清單和 `docs/metalio-*` 是例外。
 - **板子層照抄原廠**，每處差異記進 `SOURCE.md` 的編號清單和「未驗證」清單。
 - **介面先上設計畫布給 owner 看**，再實作。系統 app 一律是 Lua app，放在 `firmware/sysapps/`。
-- **App 只能用 OS API**（見 API-1），不准碰 `sysui` 以外的系統內部。
+- **App 只能用 OS API**（`docs/reference/app-api.md`，API-1 已完成）：能力、`weave.ui` 零件庫、`app.toml`；不准碰這些以外的系統內部。寫法看 `docs/guides/write-an-app.md` 與範例 `examples/metalio/brief`。
 - **SDK 拆分**：之後 `contract/`、`runtime/`、`scene/`、`firmware/`、`boards/` 會搬到 `~/Projects/edgeweave-sdk`。
   切換日由 maintainer 事先公告，切換後韌體的分支改在那個 repo 開。
 
@@ -47,7 +47,7 @@
 |---|---|---|
 | LOCK-1 | 睡眠中一次拖滑桿就解鎖；當機原因存下來、下次上線回報；插 USB 卻判斷沒電（VBUS）；深睡醒來和當機重開都要先回鎖定畫面 | 主控（`fix/metalio-lock-wake`） |
 | EPD-1 | 智慧殘影清除：每格累積殘影量，取代固定次數；全刷跟著大範圍的畫面更新一起做，不再單獨全刷 | 主控（`feat/metalio-smart-refresh`） |
-| API-1 | OS API 補齊、寫乾淨：狀態列、按鍵、網路、儲存、通知、計時、生命週期事件，加 app 開發文件與範例 app | 主控（`feat/metalio-app-api`） |
+| API-1 | OS API 補齊、寫乾淨：狀態列、按鍵、網路、儲存、通知、計時、生命週期事件，加 app 開發文件與範例 app | 待合併（feat/metalio-app-api） |
 
 ## 可撿
 
@@ -82,8 +82,10 @@
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
 | APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 可撿（依賴完成後） |
-| APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 可撿（依賴完成後） |
+| APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 待合併（feat/metalio-app-api，API-1 一起做完：sys 分區、每個 App 16 KB、一輪寫一次、`ew_system_app_removed` 清除）；SD 上的存放等 APP-1 |
 | APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 可撿（依賴完成後） |
+
+| ICON-1 | App 圖示的正式美術：設計畫布的 `AppIcons` 畫板在畫；畫好之後換掉 `firmware/sysapps/*/icon.png`（現在是照同一套規則畫的暫用圖示：48×48、1 bit，`tools/appicon.py placeholder`） | — | 不開分支，由主控換檔 | 等設計畫布（owner 設計，只讀） |
 
 ### 網路（SPEC §5 M5、M6）
 
@@ -119,6 +121,11 @@
   - 列出能力池的所有節點（在線、在睡）。
   - 依節點宣告的能力自動產生操作，不為每種裝置另寫。
   - 顯示「附近有新裝置想加入」。
+- **API-1 留給後面項目的接口**
+  - NET-1、NET-3：平台的 `ew_status` 有 `cellular`、`borrowed`，`ew_system_link_changed` 通知變化；`net.http` 的來源就是 `ew_sysplat.http`（現在只有 Wi-Fi），順序在平台層換，app 不變。
+  - PWR-3：同步窗口何時開只在 `firmware/ew_system/prov_net.c` 的 `window_open` 一個函式；窗口結束呼叫 `ew_system_sync_done`（電源迴圈接）。
+  - PWR-4：`app.toml` 的 `[refresh]` 已讀進來、存在 `ew_app_def`（`sys.app.get` 讀得回）。
+  - APP-1、APP-3：權限預設（非系統 app 先問我）與詢問頁已有；App 移除呼叫 `ew_system_app_removed`。
 - **APP-NOTIFY 細節**
   - 通知來源走能力，不寫死。
   - 只有「需要決定」會震動，要先接上震動（haptic）能力。

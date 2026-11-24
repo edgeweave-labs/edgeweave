@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from cli import imaging
-from tests.support_sys import SysHost
+from tests.support_sys import REFS_CURRENT, SysHost, check_ref
 
 PALETTE = ["white", "black"]
 BELL = (354, 18)
@@ -41,6 +41,7 @@ class Chrome(unittest.TestCase):
             self.assertGreater(ink(im, (20, 40, 300, 50)), 100)             # the title (the app name)
             self.assertEqual(ink(im, (100, 0, 150, 20)), 0)                 # what the app drew into the status bar is wiped
             self.assertGreater(ink(im, (0, 0, 120, 36)), 20)                # the clock
+            check_ref(self, im, "chrome-full", REFS_CURRENT)
 
     def test_bare_and_fullscreen_modes_change_the_rect(self):
         with SysHost() as h:
@@ -50,6 +51,7 @@ class Chrome(unittest.TestCase):
             self.assertEqual(lines(h, "chrome")[-1], "chrome mode=bare rect=0,38,480,762 title=外框測試 back=false")
             im = image(h)
             self.assertEqual(ink(im, (20, 96, 440, 2)), 0)                  # no title row (and no rule under it) in bare mode
+            check_ref(self, im, "chrome-bare", REFS_CURRENT)
             h.touch(240, 400)
             self.assertEqual(lines(h, "chrome")[-1], "chrome mode=fullscreen rect=0,0,480,800 title=外框測試 back=false")
             im = image(h)
@@ -265,6 +267,7 @@ class Permissions(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "ask")                        # the system opened the question
             im = image(h)
             self.assertGreater(ink(im, (20, 140, 440, 80)), 200)              # the app name and what it wants
+            check_ref(self, im, "ask", REFS_CURRENT)
             h.touch(120, 330)                                                  # 允許
             self.assertEqual(h.info()["fg_id"], "t_perm")                     # the app is restarted
             h.touch(100, 100)

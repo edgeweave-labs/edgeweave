@@ -183,6 +183,10 @@ void system_attach(node_platform *plat) {
   plat->ext_call = ext_call;
 }
 
+int system_keep_awake(void) {
+  return g_sys != nullptr ? ew_system_keep_awake(g_sys) : 0;
+}
+
 int system_start(node *n, const node_platform *plat) {
   g_plat = plat;
   ew_system_idf_cfg cfg = {};

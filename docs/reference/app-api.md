@@ -284,7 +284,7 @@ local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
 |---|---|
 | Basics | `ui:text(x, y, str, px, {right, center, color, max_width})` returns `w, h`; `ui:text_h`, `ui:mask`; `ui:rect`, `ui:frame`, `ui:box`, `ui:rule`, `ui:line`; `ui:icon(name, x, y)` (`bell`, `wifi`, `gear`, `chevron_right`, `dot_on`, `dot_off`); `ui:battery`, `ui:pill`, `ui:dashed` |
 | Frame | `ui:flush()` shows the page; `ui:take()` returns the elements without showing (widget snapshots); `ui:redraw(fn)` makes overlapping redraws safe |
-| Lists | `ui:row(x, y, w, title, sub, {fn, tag})` (80 high), `ui:kv(x, y, w, label, value, last)` (52), `ui:section(x, y, str)` (34) |
+| Lists | `ui:row(x, y, w, title, sub, {fn, tag, chevron})` (80 high), `ui:kv(x, y, w, label, value, last)` (52), `ui:section(x, y, str)` (34) |
 | Input | `ui:button(x, y, w, h, label, {fn, filled, px})`, `ui:segmented(x, y, w, labels, sel, pick)`, `ui:choice(x, y, w, label, labels, sel, pick)`, `ui:toggle(x, y, w, label, on, pick)`, `ui:stepper(x, y, w, label, value, unit, lo, hi, step, pick)`, `ui:field(x, y, w, label, value)` |
 | Paging | `ui.paginate(blocks, avail)` splits blocks `{ h, draw }` into pages; `ui:page_mark(cur, total, right, y)`; `ui:dots(n, cur, cx, cy)`; `weave.layout.pager` for the key paging rule |
 | Empty state | `ui:empty(rect, str)`: one short line, never an explanation |

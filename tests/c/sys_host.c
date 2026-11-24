@@ -28,7 +28,7 @@
  *   reboot                      重開機：系統層整個重建（持久的小設定 kv 留著），再開首頁
  *   check <decl 的十六進位 CBOR> <值的十六進位 CBOR>   一筆設定值驗證（和 tests/data/settings_vectors.json 比對）
  *   link wifi|cellular|borrow|none   用哪條網路（wifi 走 ew_system_wifi_changed；其他兩種之後由平台的 status 回報，這裡下一次讀狀態時生效）
- *   http_set <網址前綴> <狀態碼|err:代碼> <內容>   假的網路回覆（net.http 的 plat.http）：網址以前綴開頭就回這個；err:timeout 之類＝失敗；沒有符合的回 dns。內容裡的 \n 換成換行
+ *   http_set <網址前綴> <狀態碼|err:代碼> <內容>   假的網路回覆（net.http 的 plat.http）：網址以前綴開頭就回這個（同一個前綴再設一次＝換掉）；err:timeout 之類＝失敗；沒有符合的回 dns。內容裡的 \n 換成換行
  *   app_removed <id>            ew_system_app_removed
  *   sync_done <請求數> <失敗數>   電源迴圈那邊的同步窗口結束（ew_system_sync_done）
  *   info                        狀態
@@ -615,17 +615,23 @@ int main(int argc, char **argv)
         } else if (!strncmp(line, "http_set ", 9)) {
             char prefix[128], status[24];
             int off = 0;
-            if (sscanf(line + 9, "%127s %23s %n", prefix, status, &off) >= 2 && n_http_rules < 16) {
+            if (sscanf(line + 9, "%127s %23s %n", prefix, status, &off) >= 2) {
                 const char *body = line + 9 + off;
                 char *dst;
-                snprintf(HTTP_RULES[n_http_rules].prefix, sizeof(HTTP_RULES[0].prefix), "%s", prefix);
-                snprintf(HTTP_RULES[n_http_rules].status, sizeof(HTTP_RULES[0].status), "%s", status);
-                dst = HTTP_RULES[n_http_rules].body;
-                for (; *body != '\0' && dst < HTTP_RULES[n_http_rules].body + sizeof(HTTP_RULES[0].body) - 1; ++body) {
-                    if (body[0] == '\\' && body[1] == 'n') { *dst++ = '\n'; ++body; } else { *dst++ = *body; }
+                int slot = n_http_rules, r;
+                for (r = 0; r < n_http_rules; ++r) {                 /* 同一個前綴再設一次＝換掉原來的 */
+                    if (strcmp(HTTP_RULES[r].prefix, prefix) == 0) { slot = r; }
                 }
-                *dst = '\0';
-                ++n_http_rules;
+                if (slot < 16) {
+                    snprintf(HTTP_RULES[slot].prefix, sizeof(HTTP_RULES[0].prefix), "%s", prefix);
+                    snprintf(HTTP_RULES[slot].status, sizeof(HTTP_RULES[0].status), "%s", status);
+                    dst = HTTP_RULES[slot].body;
+                    for (; *body != '\0' && dst < HTTP_RULES[slot].body + sizeof(HTTP_RULES[0].body) - 1; ++body) {
+                        if (body[0] == '\\' && body[1] == 'n') { *dst++ = '\n'; ++body; } else { *dst++ = *body; }
+                    }
+                    *dst = '\0';
+                    if (slot == n_http_rules) { ++n_http_rules; }
+                }
             }
         } else if (sscanf(line, "app_removed %63s", a) == 1) {
             ew_system_app_removed(SYS, a);
