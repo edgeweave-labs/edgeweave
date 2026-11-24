@@ -567,7 +567,7 @@ class HomeBehavior(unittest.TestCase):
             h.touch(100, 100, "up")
             h.touch(100, 100, "tap")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
-            h.key("right")                                                     # 實體鍵照舊解鎖
+            h.cmd("standby off")                                               # the power key (the power loop asks the system layer) unlocks
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.touch(100, 100)
             self.assertTrue(h.log_has("touch tap 100 100"))                    # 沒有吃掉旗標留下：第一下觸控不會被吃
@@ -591,7 +591,9 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("step 5000")
             h.cmd("standby on")
             self.assertEqual(h.lock()["since"], lk["since"])                   # 已經鎖著再請求：開始時間不變
-            h.key("right")
+            h.key("right")                                                     # a key does not unlock
+            self.assertEqual(h.lock()["state"], 2)
+            h.cmd("standby off")                                               # the power key does
             lk3 = h.lock()
             self.assertEqual((lk3["state"], lk3["saved"]), (0, 0))
 
@@ -643,7 +645,7 @@ class HomeBehavior(unittest.TestCase):
             inf = self.boot_as(h, "software")                                   # 平台存的狀態是 1
             self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1))
             h.cmd("boot software")
-            h.key("right")                                                      # 解鎖（存 0）
+            h.cmd("standby off")                                                # unlock by the power key (stores 0)
             inf = self.boot_as(h, "software")
             self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))       # 沒鎖時重開機（韌體更新）：不鎖
 
@@ -655,10 +657,13 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))
             self.assertEqual(h.lock()["saved"], 0)
 
-    def test_the_power_key_wake_path_a_locked_boot_is_released_by_a_physical_key_too(self):
+    def test_a_locked_boot_is_released_by_the_power_key_and_by_no_other_key(self):
         with self.host() as h:
             self.boot_as(h, "crash")
-            h.key("right")
+            for k in ("left", "middle", "right", "vol_up", "vol_down", "side"):
+                h.key(k)
+            self.assertEqual(h.info()["standby"], 1)
+            h.cmd("standby off")
             self.assertEqual(h.info()["standby"], 0)
 
     def test_the_slider_unlock_clears_the_lock(self):
@@ -683,32 +688,77 @@ class HomeBehavior(unittest.TestCase):
             inf = h.info()
             self.assertEqual((inf["fg_kind"], inf["fg_id"], inf["standby"]), (2, "~remote", 0))
 
-    def test_physical_keys_still_unlock_standby(self):
+    KEYS = ("left", "middle", "right", "vol_up", "vol_down", "side")      # the bottom keys 1 to 3, the volume keys 5 and 6, the side key 4
+
+    def test_every_key_is_ignored_while_locked_whatever_the_press(self):
+        """Keys 1 to 6, each as down, up, click and long: the device stays locked, nothing is drawn, nothing is queued for the app that comes back."""
         with self.host() as h:
             self.standby_in(h)
-            h.key("right")
-            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            before = h.info()
+            for k in self.KEYS:
+                for code in ("down", "up", "click", "long"):
+                    h.key(k, code)
+                    after = h.info()
+                    self.assertEqual((after["fg_id"], after["standby"], h.lock()["state"]), ("standby", 1, 2), (k, code))
+                    for f in ("presents", "partial", "full", "fb_sha", "launches"):
+                        self.assertEqual(after[f], before[f], (k, code, f))
+            self.assertFalse(h.log_has("next "))
+            self.assertFalse(h.log_has("side "))
 
-    def test_standby_exit_by_key_does_not_reach_the_app(self):
+    def test_a_key_pressed_while_the_lock_is_still_being_drawn_is_ignored_too(self):
         with self.host() as h:
             h.cmd("start")
             h.cmd("launch t_hello")
-            h.cmd("standby on")
-            h.key("right", "down")
-            h.key("right", "up")
-            h.key("right", "click")
-            self.assertEqual(h.info()["fg_id"], "t_hello")
+            h.cmd("post_standby on")                                           # requested, not drawn yet
+            for k in self.KEYS:
+                h.key(k)
+            h.cmd("step 0")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
             self.assertFalse(h.log_has("next "))
+
+    def test_the_left_key_while_locked_does_not_leave_a_home_request_behind(self):
+        """The HOME key aborts the running app at the moment it is posted; while locked it is dropped before that, so it cannot take the device home after the unlock either."""
+        with self.host() as h:
+            self.standby_in(h)
+            h.key("left")
+            h.key("left", "long")
+            h.cmd("standby off")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            h.step(1000)
+            self.assertEqual(h.info()["fg_id"], "t_hello")
+
+    def test_the_power_key_unlocks_back_to_the_previous_page_and_the_keys_work_again(self):
+        with self.host() as h:
+            self.standby_in(h)
+            h.key("right")                                                     # ignored
+            self.assertFalse(h.log_has("next "))
+            h.cmd("standby off")                                               # the power key: the power loop asks, the system layer unlocks
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            h.key("right")
+            self.assertTrue(h.log_has("next click"))                           # the key reaches the app again
+            h.key("left")
+            self.assertEqual(h.info()["fg_id"], "home")                        # and the home key goes home again
+
+    def test_the_slider_unlocks_and_the_keys_work_again_afterwards(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.slide(h)
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.key("right")
             self.assertTrue(h.log_has("next click"))
 
-    def test_standby_exit_by_left_click_does_not_go_home_too(self):
+    def test_taps_outside_the_slider_do_nothing_and_draw_nothing(self):
         with self.host() as h:
-            h.cmd("start")
-            h.cmd("launch t_hello")
-            h.cmd("standby on")
-            h.key("left")
-            self.assertEqual(h.info()["fg_id"], "t_hello")
+            self.standby_in(h)
+            before = h.info()
+            for x, y in ((100, 100), (240, 400), (440, 740), (30, 700), (240, 600), (240, 640), (460, 700), (KNOB, MID - 100)):
+                h.touch(x, y, "down")
+                h.touch(x, y, "up")
+                h.touch(x, y, "tap")
+            after = h.info()
+            self.assertEqual((after["fg_id"], after["standby"]), ("standby", 1))
+            for f in ("presents", "partial", "full", "fb_sha", "launches"):
+                self.assertEqual(after[f], before[f], f)
 
     def test_standby_hidden_apps_and_power_off_flag(self):
         with self.host() as h:

@@ -116,7 +116,7 @@ constexpr int64_t kPulseGiveUpMs = 10 * 1000;    // 偏差：USB 供電切不掉
 bool g_off_prepared = false;
 
 // ---- light sleep
-constexpr uint32_t kSleepTimerMaxS = 3600;
+constexpr uint32_t kSleepTimerMaxMs = 3600u * 1000u;
 constexpr int kDisplayLockMs = 30000;            // 等面板刷完（整頁最久 10 秒、重新初始化 3 秒）
 constexpr int kI2cQuiesceMs = 500;               // 等 I2C 閘門（單筆交易最久 100 ms）
 constexpr int kUartDrainMs = 20;
@@ -127,6 +127,7 @@ uint32_t levels_low(uint32_t want) {
   if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT)) == 0) low |= ML_WAKE_TOUCH;
   if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_EXP_INT)) == 0) low |= ML_WAKE_EXP;
   if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_BOOT)) == 0) low |= ML_WAKE_SIDE;
+  if (gpio_get_level(static_cast<gpio_num_t>(ML_PIN_EPD_BUSY)) == 0) low |= ML_WAKE_BUSY;   // the panel is idle
   return low & want;
 }
 
@@ -135,11 +136,12 @@ int wake_gpio_of(uint32_t bit) {
     case ML_WAKE_POWER: return ML_PIN_POWER;
     case ML_WAKE_TOUCH: return ML_PIN_TOUCH_INT;
     case ML_WAKE_EXP: return ML_PIN_EXP_INT;
+    case ML_WAKE_BUSY: return ML_PIN_EPD_BUSY;
     default: return ML_PIN_BOOT;
   }
 }
 
-constexpr uint32_t kWakeBits[] = {ML_WAKE_POWER, ML_WAKE_TOUCH, ML_WAKE_EXP, ML_WAKE_SIDE};
+constexpr uint32_t kWakeBits[] = {ML_WAKE_POWER, ML_WAKE_TOUCH, ML_WAKE_EXP, ML_WAKE_SIDE, ML_WAKE_BUSY};
 
 // ---- 震動馬達（原廠 metalio_vibe.cc）
 constexpr int kVibeDefaultMs = 35;  // 原廠 VIBRATION_MOTOR_PULSE_MS
@@ -305,7 +307,12 @@ int cpu_freq_set(int mhz) {
 #endif
 }
 
-int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_t *slept_ms_out) {
+namespace {
+
+// One light sleep (the sequence of the factory, SOURCE.md 22), for two callers: the standby sleep (light_sleep) and the wait for the panel (busy_sleep, SOURCE.md 53).
+// panel_wait = true: the caller already holds the panel lock and is inside a refresh; nothing is logged and the serial output is not drained (a refresh is the one place where every millisecond awake counts),
+// the wake of the panel's BUSY line is not a person (the touch task is not told), and "not slept" is an error (-1) so the caller polls instead of spinning on a sleep that does not happen.
+int sleep_core(uint32_t wake_mask, uint32_t timer_ms, uint32_t *woke_by, uint32_t *slept_ms_out, bool panel_wait) {
   if (slept_ms_out != nullptr) {
     *slept_ms_out = 0;
   }
@@ -314,9 +321,9 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
     woke_by = &dummy;
   }
   *woke_by = 0;
-  wake_mask &= ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE;
-  if (timer_s < 1) timer_s = 1;
-  if (timer_s > kSleepTimerMaxS) timer_s = kSleepTimerMaxS;
+  wake_mask &= ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE | ML_WAKE_BUSY;
+  if (timer_ms < 1) timer_ms = 1;
+  if (timer_ms > kSleepTimerMaxMs) timer_ms = kSleepTimerMaxMs;
 
   if (!display_acquire(kDisplayLockMs)) {
     ESP_LOGW(kTag, "light sleep skipped: the panel is still busy after %d ms", kDisplayLockMs);
@@ -337,9 +344,14 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
     *woke_by = levels_low(wake_mask) & (ML_WAKE_POWER | ML_WAKE_SIDE);
     i2c_resume();
     display_release();
-    return 0;   // 電源鍵或側鍵正按著：那是一個還沒處理完的輸入，不睡
+    return panel_wait ? -1 : 0;   // 電源鍵或側鍵正按著：那是一個還沒處理完的輸入，不睡
   }
-  if (stuck != 0) {
+  if (panel_wait && (enable & ML_WAKE_BUSY) == 0) {   // BUSY is already low (the refresh finished while we got ready): nothing to wait for
+    i2c_resume();
+    display_release();
+    return -1;
+  }
+  if (stuck != 0 && !panel_wait) {
     ESP_LOGW(kTag, "light sleep: wake source(s) 0x%x already low (INT stuck?); left out of this sleep", static_cast<unsigned>(stuck));
   }
 
@@ -357,7 +369,7 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
     }
   }
   esp_sleep_enable_gpio_wakeup();
-  esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(timer_s) * 1000000ULL);
+  esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(timer_ms) * 1000ULL);
 
   // 面板的 RST 在睡眠期間 SPI 週邊掉電時容易漂：鎖在高電位，避免誤重置讓墨水漂移（原廠 EpdRstHoldForLightSleep）
   gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);
@@ -365,9 +377,11 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
   if (hold_err != ESP_OK) {
     ESP_LOGW(kTag, "gpio_hold_en(EPD_RST): %s", esp_err_to_name(hold_err));
   }
-  ESP_LOGI(kTag, "light sleep enter timer=%us wake=0x%x", static_cast<unsigned>(timer_s), static_cast<unsigned>(enable));
-  fflush(stdout);
-  vTaskDelay(pdMS_TO_TICKS(kUartDrainMs));   // log 送出去（USB-Serial/JTAG 沒有 uart_wait_tx_idle 可用；有 USB 時政策本來就不睡）
+  if (!panel_wait) {
+    ESP_LOGI(kTag, "light sleep enter timer=%ums wake=0x%x", static_cast<unsigned>(timer_ms), static_cast<unsigned>(enable));
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(kUartDrainMs));   // log 送出去（USB-Serial/JTAG 沒有 uart_wait_tx_idle 可用；有 USB 時政策本來就不睡）
+  }
 
   const int64_t t0 = esp_timer_get_time();
   const esp_err_t err = esp_light_sleep_start();
@@ -386,7 +400,8 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
       by = ML_WAKE_UNKNOWN;
     }
   }
-  const bool gpio_wake = cause == ESP_SLEEP_WAKEUP_GPIO;
+  // The panel's BUSY line going low is the panel telling us it is done, not a person: only a touch or a key counts as a person.
+  const bool person = cause == ESP_SLEEP_WAKEUP_GPIO && !(panel_wait && (by & ML_WAKE_BUSY) != 0 && (by & ~static_cast<uint32_t>(ML_WAKE_BUSY)) == 0);
   gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST));
   gpio_set_level(static_cast<gpio_num_t>(ML_PIN_EPD_RST), 1);
   for (uint32_t bit : kWakeBits) {
@@ -394,15 +409,28 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
   }
   charger_resume_after_sleep();
   i2c_resume();
-  if (gpio_wake) {
+  if (person) {
     input_after_wake();   // 人叫醒的：觸控 task 立刻開始追蹤（叫醒的接觸不吃，它是待機頁滑桿的第一批點）、吃掉還按著的鍵、記成輸入活動
   } else {
-    touch_after_wake(false);   // 計時器叫醒：不是使用者在動，只把觸控中斷恢復成下降沿
+    touch_after_wake(false);   // 計時器（或面板）叫醒：不是使用者在動，只把觸控中斷恢復成下降沿
   }
   display_release();
-  *woke_by = by;
-  ESP_LOGI(kTag, "light sleep exit: %s cause=%d by=0x%x slept_ms=%lld", esp_err_to_name(err), static_cast<int>(cause), static_cast<unsigned>(by), static_cast<long long>(slept_ms));
+  *woke_by = by & ~static_cast<uint32_t>(ML_WAKE_BUSY);
+  if (!panel_wait) {
+    ESP_LOGI(kTag, "light sleep exit: %s cause=%d by=0x%x slept_ms=%lld", esp_err_to_name(err), static_cast<int>(cause), static_cast<unsigned>(by), static_cast<long long>(slept_ms));
+  }
   return err == ESP_OK ? 0 : -1;
+}
+
+}  // namespace
+
+int light_sleep(uint32_t wake_mask, uint32_t timer_ms, uint32_t *woke_by, uint32_t *slept_ms_out) {
+  return sleep_core(wake_mask & ~static_cast<uint32_t>(ML_WAKE_BUSY), timer_ms, woke_by, slept_ms_out, false);
+}
+
+int busy_sleep(uint32_t max_ms) {
+  uint32_t by = 0;
+  return sleep_core(ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_BUSY, max_ms, &by, nullptr, true);
 }
 
 int deep_sleep(uint32_t wake_mask) {

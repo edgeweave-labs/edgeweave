@@ -161,6 +161,16 @@ void system_timer_wake(void) {
   }
 }
 
+void system_lock_redraw(void) {
+  if (g_sys != nullptr) {
+    ew_system_lock_redraw(g_sys);
+  }
+}
+
+int system_busy(void) { return g_sys != nullptr ? ew_system_busy(g_sys) : 0; }
+
+unsigned system_lock_ticks(void) { return g_sys != nullptr ? ew_system_lock_ticks(g_sys) : 0u; }
+
 int system_poll_remote_key(int *board_key, int *code) {
   int role = 0;
   if (g_sys == nullptr || !ew_system_poll_key(g_sys, &role, code)) {

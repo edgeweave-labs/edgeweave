@@ -1,5 +1,7 @@
 #include "board_display.hpp"
 
+#include "board_power.hpp"
+
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -27,6 +29,7 @@ bool g_map_ready = false;
 PresentStats g_stats;
 SemaphoreHandle_t g_lock = nullptr;   // 遞迴互斥鎖
 bool g_frozen = false;               // 關機畫面之後不再刷新
+bool g_busy_sleep = false;           // the CPU sleeps while the panel refreshes (display_busy_sleep); read and written only with the panel lock held
 constexpr uint32_t kPresentLockMs = 30000;   // 等別人刷完的上限：整頁最久 10 秒（SOURCE.md 偏差 10）＋重新初始化 3 秒，30 秒夠了
 
 // 電源管理鎖：整個刷新（轉換、SPI 傳輸、等 BUSY）期間不讓 APB 時脈降下來（原廠 lvgl_display.cc：`esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "display_update")`，
@@ -62,6 +65,9 @@ void fail_panel(const char *why, esp_err_t e) {
 }
 
 void arm_settle();
+
+// The hook of the SSD1677 driver: the wait that ends a refresh sleeps (board::busy_sleep) while the power loop has allowed it.
+int busy_sleep_hook(uint32_t max_ms) { return g_busy_sleep ? busy_sleep(max_ms) : -1; }
 
 void settle_cb(void *) {
   if (g_epd == nullptr || !ssd1677_analog_on(g_epd)) {
@@ -126,6 +132,7 @@ bool display_init() {
   cfg.rst = ML_PIN_EPD_RST;
   cfg.busy = ML_PIN_EPD_BUSY;
   cfg.clk_hz = ML_EPD_SPI_HZ;
+  cfg.busy_sleep = busy_sleep_hook;
   const esp_err_t e = ssd1677_new(&cfg, &g_epd);
   if (e != ESP_OK) {
     ESP_LOGE(kTag, "SSD1677 setup failed: %s; display disabled (the node keeps running)", esp_err_to_name(e));
@@ -144,6 +151,15 @@ void display_release() {
   if (g_lock != nullptr) {
     xSemaphoreGiveRecursive(g_lock);
   }
+}
+
+bool display_busy_sleep(bool on) {
+  if (!display_acquire(kPresentLockMs)) {
+    return false;   // a refresh is still running after the longest time one can take: leave the flag as it is
+  }
+  g_busy_sleep = on;
+  display_release();
+  return true;
 }
 
 void display_freeze() {

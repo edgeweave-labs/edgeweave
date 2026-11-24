@@ -39,6 +39,7 @@ struct ssd1677 {
     spi_host_device_t host;
     esp_lcd_panel_io_handle_t io;
     int rst, busy;
+    int (*busy_sleep)(uint32_t max_ms);
     int loaded;                // ML_LUT_*：晶片裡現在載著哪一份 LUT
     bool opt;                  // 優化檔（0xC4／0xCC）
     bool analog_on;            // 最近一次 0x22 之後類比還開著
@@ -53,15 +54,20 @@ struct ssd1677 {
     uint32_t timeouts;
 };
 
-static esp_err_t wait_busy(ssd1677_t *d, uint32_t timeout_ms, const char *what)
+// sleepy: this is the wait that ends a refresh; with a busy_sleep hook the CPU sleeps through it (SOURCE.md 53), otherwise it polls as below.
+static esp_err_t wait_busy_ex(ssd1677_t *d, uint32_t timeout_ms, const char *what, bool sleepy)
 {
     const int64_t t0 = esp_timer_get_time();
 
     while (gpio_get_level(d->busy)) {
-        if ((uint32_t)((esp_timer_get_time() - t0) / 1000) >= timeout_ms) {
+        const uint32_t elapsed = (uint32_t)((esp_timer_get_time() - t0) / 1000);
+        if (elapsed >= timeout_ms) {
             d->timeouts++;
             ESP_LOGE(TAG, "BUSY still high after %u ms (%s)", (unsigned)timeout_ms, what);
             return ESP_ERR_TIMEOUT;
+        }
+        if (sleepy && d->busy_sleep != NULL && d->busy_sleep(timeout_ms - elapsed) == 0) {
+            continue;                       // slept and woke: look at BUSY (the loop ends when it is low, the timeout above still bounds it)
         }
         // 偏差 50：前 100 ms 每 1 ms 看一次（短的命令、重置很快就回來），之後每 4 ms 看一次：一次刷新 560 到 1020 ms，
         // 不需要每毫秒喚醒一次（HZ 維持 1000，所以 vTaskDelay(1) 就是 1 ms）；最多多等 4 ms（不到刷新時間的 1％），喚醒次數少約七成
@@ -70,6 +76,11 @@ static esp_err_t wait_busy(ssd1677_t *d, uint32_t timeout_ms, const char *what)
     esp_rom_delay_us(100);   // 原廠 panel_epaper_wait_busy：BUSY 變低之後再等 100 us
     d->last_busy_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
     return ESP_OK;
+}
+
+static esp_err_t wait_busy(ssd1677_t *d, uint32_t timeout_ms, const char *what)
+{
+    return wait_busy_ex(d, timeout_ms, what, false);
 }
 
 static esp_err_t tx(ssd1677_t *d, uint8_t cmd, const uint8_t *p, size_t n)
@@ -219,6 +230,7 @@ esp_err_t ssd1677_new(const ssd1677_cfg_t *cfg, ssd1677_t **out)
     d->host = cfg->host;
     d->rst = cfg->rst;
     d->busy = cfg->busy;
+    d->busy_sleep = cfg->busy_sleep;
     d->frame = heap_caps_malloc(ML_PANEL_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);   // 原廠：內部 DMA 緩衝；PSRAM 直接 DMA 易丟資料（原廠註解）
     if (d->frame == NULL) {
         free(d);
@@ -369,7 +381,7 @@ static esp_err_t activate(ssd1677_t *d, int mode, uint32_t timeout_ms, const cha
 
     ESP_RETURN_ON_ERROR(tx(d, ML_EPD_CMD_CTRL2, &ctrl2, 1), TAG, "CTRL2");
     ESP_RETURN_ON_ERROR(tx(d, ML_EPD_CMD_ACTIVATE, NULL, 0), TAG, "ACTIVATE");
-    ESP_RETURN_ON_ERROR(wait_busy(d, timeout_ms, what), TAG, "busy after refresh");
+    ESP_RETURN_ON_ERROR(wait_busy_ex(d, timeout_ms, what, true), TAG, "busy after refresh");
     d->analog_on = ml_epd_analog_left_on(ctrl2);
     d->loaded = ml_epd_lut_after(mode);
     if (ml_epd_post_full(mode, d->opt)) {

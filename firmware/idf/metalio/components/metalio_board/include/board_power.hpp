@@ -31,13 +31,18 @@ int cpu_freq_set(int mhz);
 bool usb_present();
 
 // light sleep（SPEC-METALIO §4.2；偏差見 SOURCE.md 22）。wake_mask 是 ML_WAKE_* 的組合（電源鍵 GPIO3、觸控 INT GPIO1、TCA9555 INT GPIO2、側鍵 GPIO0，全部低電位叫醒），
-// timer_s 是計時器叫醒（1–3600 秒，超出會被夾住）。
+// timer_ms 是計時器叫醒（毫秒；1 ms 到 1 小時，超出會被夾住）。
 // 睡前（照原廠 power_hw.cc:402-456）：面板鎖拿住（沒有刷新進行中、睡著時也沒人能刷）、I2C 閘門拿住（沒有交易做到一半）、先讀一次 TCA9555 輸入把 INT 放開、
 // 充電維護任務暫停、EPD_RST 鎖在高電位（gpio_hold_en）、等序列輸出送完。醒來後（反順序）：放開鎖定、恢復充電任務、讀 TCA9555 清 INT、
 // 把「叫醒的那一下」吃掉（board::input_after_wake）、觸控中斷恢復下降沿。MAIN_PWR 不關、TCA9555 輸出一個都不動（USB_MUX_SEL 保持高）。
 // 回傳：0＝睡過（或因為電源鍵／側鍵正被按著而沒睡：那種情況 *woke_by 是被按著的那幾顆）；-1＝進不了 light sleep（鎖拿不到、被拒絕），沒睡。
 // *woke_by＝ML_WAKE_* 的位元（哪個來源叫醒的）；0＝計時器。*slept_ms（可為 nullptr）＝真的睡著的毫秒（用 esp_timer 量 esp_light_sleep_start 前後；沒睡成是 0），電源紀錄的 asleep_ms 用它。
-int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_t *slept_ms = nullptr);
+int light_sleep(uint32_t wake_mask, uint32_t timer_ms, uint32_t *woke_by, uint32_t *slept_ms = nullptr);
+
+// The CPU sleeps while the panel works (SOURCE.md 53): light sleep with the panel's BUSY line (low = done), the power key and the touch INT as wake sources and max_ms as the longest wait.
+// For the wait inside a refresh only (the caller holds the panel lock, the radio is off): it is the same sequence as light_sleep, but silent, and a wake by BUSY is the panel, not a person.
+// Returns 0 when it slept and woke (the caller looks at BUSY again), -1 when it did not sleep (BUSY was already low, a key is held, a lock or the I2C gate was not free): the caller polls instead.
+int busy_sleep(uint32_t max_ms);
 
 // 深睡（SPEC-METALIO §4.2、計畫 T10；偏差見 SOURCE.md 41）：醒來＝重開機（回首頁，app 自己用 weave.store 存狀態）。wake_mask 是 ML_WAKE_* 的組合，只認電源鍵（GPIO3）與觸控 INT（GPIO1），
 // ext1 任一為低就叫醒；已經是低電位的腳這一次不當喚醒源（不然一睡就醒、重開機迴圈）、電源鍵正按著或沒有電源鍵可當喚醒源就不睡。

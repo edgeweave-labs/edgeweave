@@ -120,6 +120,15 @@ void clock_main_init(void) {
   }
 }
 
+int clock_main_epoch_ms(int64_t *epoch_ms) {
+  struct timeval tv = {};
+  if (g_source.load(std::memory_order_acquire) == kNone || gettimeofday(&tv, nullptr) != 0 || tv.tv_sec < kSaneEpoch) {
+    return -1;
+  }
+  *epoch_ms = static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+  return 0;
+}
+
 int clock_main_now(void *, node_clock *out) {
   const time_t now = time(nullptr);
   const int src = g_source.load(std::memory_order_acquire);

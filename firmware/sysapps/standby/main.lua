@@ -1,8 +1,10 @@
--- 待機頁：日期、大數字時鐘（96 px），下面沿用首頁小工具的快照（同一份快照，格子不另外排）；
--- 沒有資料的（行事曆、待辦、主機狀態）不畫、不放假資料。下方一條「滑動解鎖 ›」滑桿（滑塊在左端），最下面一行右下角電量。
--- 回到原來那一頁由系統做：觸控要握住滑塊往右拖到底才解鎖（輕點、短拖、別處的拖、往左或上下的拖都不算，不小心碰到不會解鎖），實體鍵按任何一顆照舊回去。
--- 手勢在系統層（C）判斷（ew_swipe.c），所以滑桿的矩形是和 ew_swipe.h 的 EW_SLIDER_* 一致的固定常數（下面的 SLIDER；tests/test_ew_swipe.py 會比對兩邊）。
--- 這個 app 自己不收觸控、不重畫；light sleep 每 10 分鐘醒來時系統重開這一頁，時鐘就更新了（節點只局部刷新有變的那一塊）。
+-- The lock screen page: below the clock block, the same widget snapshots as the home page (one snapshot, the cells are not laid out again); nothing is drawn for a widget that has no data.
+-- Under them a slider "滑動解鎖 ›" (the knob at the left end), and at the very bottom right the battery.
+-- The clock block (the date line and the big time) is NOT drawn here: the system owns it (firmware/ew_system/lockscreen.c adds it to every scene of this page and redraws it every minute without
+-- running this app). The page is drawn once when the lock begins and again after a sync window brought new data (the system starts the app again).
+-- Going back to the previous page is the system's: a drag of the knob to the right end unlocks (a tap, a short drag, a drag elsewhere do nothing), and so does a short press of the power key; no other key does anything.
+-- The gesture is judged in C (ew_swipe.c), so the slider rectangle is a set of fixed constants that agree with EW_SLIDER_* in ew_swipe.h (SLIDER below; tests/test_ew_swipe.py compares both).
+-- The app itself takes no touch.
 local weave = require "weave"
 local UI = weave.ui
 
@@ -18,11 +20,7 @@ local KNOB = 56                                            -- 滑塊（實心圓
 
 local function draw_once()
   ui.els = {}
-  local date = UI.date_text(clock)
   local c = clock and clock:now() or nil
-  if date then ui:text(32, 36, date, 16) end
-  local t = UI.clock_text(clock)
-  if t ~= "" then ui:text(28, 62, t, 96) end
   local y = 186
   ui:rect(32, y, ui.W - 64, 3, { filled = true })
   local top = y + 20
@@ -51,4 +49,3 @@ end
 
 local function draw() ui:redraw(draw_once) end
 draw()
-weave.every(600, draw)      -- 接著 USB 不進 light sleep 時，這一頁自己每 10 分鐘更新一次時鐘
