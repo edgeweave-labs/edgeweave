@@ -1,4 +1,0 @@
-## LCD 與觸控：官方驅動（顯示＋觸控同一個 AXS15231B）
-dependencies:
-  espressif/esp_lcd_axs15231b: "==1.0.1"
-  espressif/esp_io_expander_tca9554: "^2.0.1"

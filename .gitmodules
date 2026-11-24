@@ -1,8 +1,3 @@
-[submodule "deps/borrowlink"]
-	path = deps/borrowlink
-	url = https://github.com/edgeweave-labs/borrowlink.git
-	branch = feat/session-message
-[submodule "deps/molt"]
-	path = deps/molt
-	url = https://github.com/edgeweave-labs/molt.git
-	branch = main
+[submodule "deps/edgeweave-sdk"]
+	path = deps/edgeweave-sdk
+	url = https://github.com/edgeweave-labs/edgeweave-sdk.git
