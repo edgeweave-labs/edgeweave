@@ -229,6 +229,7 @@ class SystemSettings(unittest.TestCase):
             before = h.info()
             for _ in range(n):
                 h.touch(5, 5)
+                h.step(2500)                                                   # 每一下之後閒置：互動中延後的洗殘影在這時補洗
             after = h.info()
             return after["full"] - before["full"], after["partial"] - before["partial"]
 
@@ -241,7 +242,7 @@ class SystemSettings(unittest.TestCase):
             self.assertEqual((inf["partial_max"], inf["partial_override"]), (2, 2))
             full_b, part_b = pattern(h)                                        # 「多」＝2：整頁刷得更勤
             self.assertGreater(full_b, full_a)
-            self.assertLess(part_b, part_a)
+            self.assertEqual(part_b, part_a)                                   # 互動中的刷新一律局部（整頁都是閒置之後補洗的）
 
     def test_settings_survive_reboot_and_are_applied_at_boot(self):
         with Host(fonts=False) as h:

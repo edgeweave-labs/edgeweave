@@ -34,18 +34,36 @@ class RegionPartialThroughTheSystemLayer(unittest.TestCase):
             self.assertEqual(len(got), 1)
             self.assertEqual(got[0]["partial"], 1)                                      # partial_area_pct＝100：換頁不因為面積大就整頁
 
-    def test_the_count_cap_turns_the_wash_into_a_fast_full_refresh_and_then_partial_goes_on(self):
+    def test_the_count_cap_wash_waits_for_the_user_to_be_idle_and_is_then_one_fast_full_refresh(self):
+        """連按八下：每一下都只刷那一小塊（互動中不洗殘影）；使用者閒置 2 秒之後才補洗一次快速整頁，洗過之後又回到局部。"""
         with SysHost() as h:
             self.launch(h)
             seen = []
             for _ in range(8):
                 seen += presents(h.key("vol_up"))
-            washes = [p for p in seen if not p["partial"]]
-            self.assertGreaterEqual(len(washes), 1, seen)
-            self.assertTrue(all(w["fast"] == 1 and w["rect"] == WHOLE for w in washes), washes)   # 清殘影的整頁是快速整頁
-            i = seen.index(washes[0])
-            self.assertTrue(all(p["partial"] and p["rect"] == SMALL for p in seen[:i]), seen)    # 洗之前每一次都只刷那一小塊
-            self.assertTrue(seen[i + 1]["partial"], seen)                                       # 洗過之後又回到局部
+            self.assertTrue(all(p["partial"] and p["rect"] == SMALL for p in seen), seen)       # 連按中沒有任何整頁
+            self.assertEqual(h.info()["idle_clean_wait"], 2000)                                 # 欠一次洗：還要等 2 秒
+            self.assertEqual(presents(h.step(1999)), [])
+            washes = presents(h.step(1))
+            self.assertEqual(len(washes), 1, washes)
+            self.assertEqual((washes[0]["partial"], washes[0]["fast"], washes[0]["rect"]), (0, 1, WHOLE))   # 清殘影的整頁是快速整頁
+            self.assertEqual(h.info()["idle_clean_wait"], -1)                                   # 洗過了，不再欠
+            self.assertTrue(presents(h.key("vol_up"))[0]["partial"])                            # 洗過之後又回到局部
+            self.assertEqual(presents(h.step(60000)), [])                                       # 沒欠就不會自己洗
+
+    def test_spaced_out_taps_never_get_a_full_refresh_in_the_middle_of_use(self):
+        """每一下之間隔 3 秒（使用者看一下再點）：點下去的那一次永遠是局部；欠的洗留到閒置之後，一輪最多一次整頁。"""
+        with SysHost() as h:
+            self.launch(h)
+            during = []
+            for _ in range(12):
+                during += presents(h.key("vol_up"))
+                during_idle = presents(h.step(3000))
+                self.assertLessEqual(len(during_idle), 1)
+                if during_idle:
+                    self.assertEqual((during_idle[0]["partial"], during_idle[0]["fast"]), (0, 1))
+            self.assertTrue(all(p["partial"] for p in during), during)
+            self.assertEqual(h.info()["lat_full_in_use"], 0)
 
     def test_the_side_key_no_longer_refreshes_the_panel(self):
         with SysHost() as h:

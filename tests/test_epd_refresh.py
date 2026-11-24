@@ -815,5 +815,62 @@ class CleaningSequence(unittest.TestCase):
         self.assertTrue(any("why=aged" in t and not t.endswith(" fast") for t in tail), tail)
 
 
+class DeferredCleaning(unittest.TestCase):
+    """互動中不洗殘影（Metalio，2026-11-24）：使用者最近 quiet_after_ms 毫秒內碰過畫面，因為次數、累積面積、定時、沒變而要洗的那一次先改成局部（deferred）；
+    等閒置夠久再由 node_core 補洗。沒給 quiet_after_ms（0）的板子與呼叫端完全照舊。"""
+
+    def d(self, req="auto", base=True, changed=(100, 100, 20, 20), pmax=4, n=0, clean=False, **kw):
+        return R.decide(req, base, changed, W, H, pmax, n, clean, **kw)
+
+    def test_with_the_knob_off_nothing_changes_however_recent_the_input_was(self):
+        for kw in (dict(n=CAP), dict(partial_budget_pct=100, area_acc=W * H), dict(full_after_s=1, since_full_s=5), dict(changed=NONE, n=1, clean=True)):
+            with self.subTest(kw=kw):
+                old = self.d(**kw)
+                self.assertEqual(self.d(quiet_after_ms=0, since_input_ms=0, **kw), old)
+                self.assertFalse(old["deferred"])
+
+    def test_a_cap_wash_during_interaction_becomes_a_partial_refresh_of_the_changed_box(self):
+        p = self.d(n=CAP, quiet_after_ms=2000, since_input_ms=100, clean_fast=True)
+        self.assertEqual((p["mode"], p["rect"], p["partial_n"], p["why"], p["fast"], p["deferred"]), ("partial", (100, 100, 20, 20), CAP + 1, "partial", False, True))
+
+    def test_the_budget_and_age_washes_are_deferred_too(self):
+        screen = W * H
+        b = self.d(partial_budget_pct=100, area_acc=screen, quiet_after_ms=2000, since_input_ms=1999)
+        self.assertEqual((b["mode"], b["why"], b["deferred"]), ("partial", "partial", True))
+        a = self.d(full_after_s=1800, since_full_s=9999, quiet_after_ms=2000, since_input_ms=0)
+        self.assertEqual((a["mode"], a["why"], a["deferred"]), ("partial", "partial", True))
+
+    def test_the_wash_after_a_partial_refresh_with_nothing_changed_is_deferred_to_a_skip(self):
+        p = self.d(changed=NONE, n=1, clean=True, quiet_after_ms=2000, since_input_ms=10)
+        self.assertEqual((p["mode"], p["partial_n"], p["deferred"]), ("skip", 1, True))
+
+    def test_once_the_user_has_been_idle_long_enough_the_wash_runs_as_before(self):
+        p = self.d(n=CAP, quiet_after_ms=2000, since_input_ms=2000, clean_fast=True)
+        self.assertEqual((p["mode"], p["why"], p["fast"], p["deferred"]), ("full", "cap", True, False))
+        self.assertEqual(self.d(n=CAP, quiet_after_ms=2000, since_input_ms=2000)["why"], "cap")
+
+    def test_what_the_page_itself_needs_is_never_deferred(self):
+        kw = dict(quiet_after_ms=2000, since_input_ms=0)
+        self.assertEqual(self.d(req="full", **kw)["why"], "forced_full")                        # app 明確要求
+        self.assertEqual(self.d(base=False, **kw)["why"], "no_baseline")                        # 不知道面板上是什麼
+        self.assertEqual(self.d(pmax=0, **kw)["why"], "no_partial")                             # 板子不支援局部
+        self.assertEqual(self.d(changed=(0, 0, W, H), **kw)["why"], "over_half")                # 整頁都變了、面板要求整頁
+        self.assertEqual(self.d("partial", n=CAP, **kw)["why"], "forced_partial")
+        self.assertFalse(self.d(req="full", **kw)["deferred"])
+
+    def test_a_plain_partial_or_skip_is_not_marked_deferred(self):
+        kw = dict(quiet_after_ms=2000, since_input_ms=0)
+        self.assertFalse(self.d(**kw)["deferred"])
+        self.assertFalse(self.d(changed=NONE, **kw)["deferred"])
+
+    def test_idle_wait_says_how_long_until_the_owed_wash_may_run(self):
+        self.assertEqual(R.idle_clean_wait(True, 2000, 0), 2000)
+        self.assertEqual(R.idle_clean_wait(True, 2000, 1500), 500)
+        self.assertEqual(R.idle_clean_wait(True, 2000, 2000), 0)
+        self.assertEqual(R.idle_clean_wait(True, 2000, 99999), 0)
+        self.assertEqual(R.idle_clean_wait(False, 2000, 0), -1)                                # 沒欠洗
+        self.assertEqual(R.idle_clean_wait(True, 0, 0), -1)                                    # 板子或平台沒開這個功能
+
+
 if __name__ == "__main__":
     unittest.main()

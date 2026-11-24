@@ -30,7 +30,7 @@
  *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
  *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
- * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
+ * 選項：--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
  *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
  */
 #include <pthread.h>
@@ -62,6 +62,7 @@ static const char *kv_dir;
 static int64_t epoch0 = 1795500300;    /* 2026-11-24 14:05:00 UTC+8 */
 static int kv_sets, clock_valid = 1;
 static ew_sysplat SP;
+static unsigned epd_partial_ms, epd_full_ms;     /* --epd-ms：模擬面板刷新要多久（g_now 往前走）；0＝不模擬（預設，行為照舊） */
 
 static void jstr(const char *s)
 {
@@ -86,6 +87,7 @@ static int p_present_ex(void *c, const uint8_t *fb, int w, int h, const node_pre
     (void)c; (void)fb; (void)w; (void)h;
     ++presents;
     if (info->partial) { ++partial_presents; } else { ++full_presents; }
+    g_now += info->partial ? epd_partial_ms : epd_full_ms;     /* 同步刷新：呼叫端等到面板刷完（真機是 BUSY 輪詢） */
     printf("{\"event\":\"present\",\"partial\":%d,\"n\":%d,\"rect\":[%d,%d,%d,%d],\"fast\":%d}\n", info->partial, presents,
            info->rect.x, info->rect.y, info->rect.w, info->rect.h, info->fast);
     return 0;
@@ -458,6 +460,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--heap-limit") && i + 1 < argc) { sp.heap_limit = (size_t)strtoull(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--home") && i + 1 < argc) { sp.home_id = argv[++i]; }
         else if (!strcmp(argv[i], "--kv") && i + 1 < argc) { kv_dir = argv[++i]; }
+        else if (!strcmp(argv[i], "--epd-ms") && i + 2 < argc) { epd_partial_ms = (unsigned)atoi(argv[i + 1]); epd_full_ms = (unsigned)atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "--epoch") && i + 1 < argc) { epoch0 = (int64_t)strtoll(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--factory") && i + 1 < argc) {
             ++i;
@@ -651,12 +654,14 @@ int main(int argc, char **argv)
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
-                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],\"title\":",
+                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
+                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"idle_clean_wait\":%ld,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_partial_max(SYS), N.partial_override, kv_sets,
-                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3));
+                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
+                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, node_idle_clean_wait_ms(&N));
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {
