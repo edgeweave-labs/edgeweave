@@ -5,15 +5,16 @@
 -- 為什麼是同一個 app：換片只換畫面，不重開 Lua。三片的資料（小工具、App 清單、通知）開機時一次讀好放在記憶體，每一頁畫好的元素也留著（資料沒變就直接用），
 -- 換片＝把已經畫好的那一頁交給螢幕，一次局部刷新；資料每分鐘、連線翻轉、全部看過了才重讀。左鍵（回首頁）由系統攔截。
 local weave = require "weave"
-local sysui = require "sysui"
+local UI = weave.ui
 local L = weave.layout
 
-local ui = sysui.new(weave.need("screen"), weave.need("text"), { cache = 260 })
+local ui = UI.new(weave.need("screen"), weave.need("text"), { cache = 260 })
 local apps = weave.need("apps")
 local widget = weave.need("widget")
 local notify = weave.need("notify")
 local settings = weave.need("settings")
-local status = weave.need("status")
+local net = weave.need("net")
+local chrome = weave.need("chrome")
 local clock = weave.need("clock")
 local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
@@ -56,11 +57,11 @@ end
 -- ---------------------------------------------------------------- 資料（開機、每分鐘、連線翻轉、全部看過了才讀）
 
 local function load_data()
-  snap.st = status and status:get() or {}
+  snap.st = net and net:get() or {}
   local c = clock and clock:now() or nil
   snap.now = (c and c.ok and c.source ~= "none") and c.epoch or nil
   snap.tz = c and c.tz_offset_min or 0
-  snap.widgets = sysui.load_widgets(widget)
+  snap.widgets = UI.load_widgets(widget)
   local r = apps:list()
   snap.applist = r.ok and r.apps or {}
   local n = notify:list()
@@ -94,7 +95,7 @@ end
 
 local function relayout()
   layout = {
-    home = sysui.pack_cells(snap.widgets, LEFT, TOP_HOME, BOTTOM, ELEM_BUDGET),
+    home = UI.pack_cells(snap.widgets, LEFT, TOP_HOME, BOTTOM, ELEM_BUDGET),
     notify = notify_pages(),
     apps = {},
   }
@@ -123,41 +124,41 @@ local function paint_notify(pg)
   for _, pr in ipairs(pg.rows) do
     local row, y = pr.row, pr.y
     if row.head then
-      ui:draw_text(LEFT, y + 6, row.head, 16)
+      ui:text(LEFT, y + 6, row.head, 16)
     else
       local it = row.item
       if row.decide then
         ui:rect(LEFT, y, W - 2 * LEFT, ROW_H - 8, { filled = true, radius = 8 })
         local when = stamp(it.at, snap.tz)
         if when ~= "" then
-          ui:draw_text(LEFT + 14, y + 8, it.title, 16, { color = "white", max_width = W - 2 * LEFT - 28 })
-          ui:draw_text(LEFT + 14, y + 34, when, 16, { color = "white" })
+          ui:text(LEFT + 14, y + 8, it.title, 16, { color = "white", max_width = W - 2 * LEFT - 28 })
+          ui:text(LEFT + 14, y + 34, when, 16, { color = "white" })
         else
-          ui:draw_text(LEFT + 14, y + (ROW_H - 8 - 16) // 2, it.title, 16, { color = "white", max_width = W - 2 * LEFT - 28 })
+          ui:text(LEFT + 14, y + (ROW_H - 8 - 16) // 2, it.title, 16, { color = "white", max_width = W - 2 * LEFT - 28 })
         end
       else
         if it.unread then ui:rect(LEFT, y + 14, 10, 10, { filled = true, radius = 5 }) end
-        ui:draw_text(LEFT + 20, y + 6, it.title, 16, { max_width = W - 2 * LEFT - 20 })
+        ui:text(LEFT + 20, y + 6, it.title, 16, { max_width = W - 2 * LEFT - 20 })
         local when = stamp(it.at, snap.tz)
         local line = when
         if it.detail and it.detail ~= "" then line = (when ~= "" and (when .. " · ") or "") .. it.detail end
-        if line ~= "" then ui:draw_text(LEFT + 20, y + 32, line, 16, { max_width = W - 2 * LEFT - 20 }) end
+        if line ~= "" then ui:text(LEFT + 20, y + 32, line, 16, { max_width = W - 2 * LEFT - 20 }) end
         ui:rect(LEFT, y + ROW_H - 4, W - 2 * LEFT, 1, { filled = true })
       end
     end
   end
-  if #snap.items == 0 then ui:draw_text(LEFT, TOP + 20, "目前沒有通知", 28) end
+  if #snap.items == 0 then ui:text(LEFT, TOP + 20, "目前沒有通知", 28) end
 end
 
 local function paint_home(pg)
   if #pg.cells == 0 then
     ui:rect(LEFT, TOP_HOME, W - 2 * LEFT, 72, { radius = 8 })
-    ui:draw_text(LEFT + 16, TOP_HOME + 20, "還沒有小工具", 28)
+    ui:text(LEFT + 16, TOP_HOME + 20, "還沒有小工具", 28)
     return
   end
   for _, cell in ipairs(pg.cells) do
     local e = cell.entry
-    ui:draw_cell(cell, { remote_off = e.remote and not snap.st.hub, stamp = sysui.stamp_text(e, snap.now, snap.tz, snap.st.hub) })
+    ui:draw_cell(cell, { remote_off = e.remote and not snap.st.hub, stamp = UI.stamp_text(e, snap.now, snap.tz, snap.st.hub) })
     regions[#regions + 1] = { x = cell.x, y = cell.y, w = cell.w, h = cell.h, id = "w:" .. e.app, z = 1 }
   end
 end
@@ -170,22 +171,19 @@ local function paint_apps(pg)
     local x, y = LEFT + col * (TILE_W + GAP), TOP + row * (TILE_H + GAP)
     ui:rect(x, y, TILE_W, TILE_H, { radius = 8 })
     ui:rect(x + 1, y + 1, TILE_W - 2, TILE_H - 2, { radius = 7 })
-    local sx, sy = x + (TILE_W - 44) // 2, y + 16
-    ui:rect(sx, sy, 44, 44, { filled = true, radius = 8 })
-    local mm = ui:mask(app.mark, 28)
-    ui:draw_text(x + TILE_W // 2, sy + (44 - (mm and mm.h or 28)) // 2, app.mark, 28, { center = true, color = "white" })
-    ui:draw_text(x + TILE_W // 2, y + 76, app.name, 16, { center = true, max_width = TILE_W - 8 })
+    ui:app_icon(app, x + (TILE_W - UI.ICON_SIZE) // 2, y + 12)
+    ui:text(x + TILE_W // 2, y + 70, app.name, 16, { center = true, max_width = TILE_W - 8 })
     if app.tag ~= "" then
       local tm = ui:mask(app.tag, 16)
       if tm then
         local tw = tm.w + 10
         ui:rect(x + TILE_W - tw - 6, y + 6, tw, tm.h + 4, { radius = 4 })
-        ui:draw_text(x + TILE_W - tw - 1, y + 8, app.tag, 16)
+        ui:text(x + TILE_W - tw - 1, y + 8, app.tag, 16)
       end
     end
     regions[#regions + 1] = { x = x, y = y, w = TILE_W, h = TILE_H, id = app.id, app = app, z = 1 }
   end
-  if #snap.applist == 0 then ui:draw_text(LEFT, TOP + 8, "還沒有可以開的 App", 16) end
+  if #snap.applist == 0 then ui:text(LEFT, TOP + 8, "還沒有可以開的 App", 16) end
 end
 
 local function paint(pi, pn)
@@ -193,25 +191,22 @@ local function paint(pi, pn)
   local pg = layout[name][pn]
   regions = {}
   ui.els = {}
-  local st = snap.st
-  local bell = ui:day_bar({ clock = clock, unread = snap.unread, wifi = st.ok and st.wifi or nil, battery = st.ok and st.battery or nil })
-  if bell then regions[#regions + 1] = { x = bell.x, y = bell.y, w = bell.w, h = bell.h, id = "go:1", z = 5 } end
   -- 標題列：通知　首頁　App（現在這個又粗又大），點一下跳過去
   local tr = ui:pivot_header({ TITLES.notify, TITLES.home, TITLES.apps }, pi, LEFT, HEAD_Y)
   for i, r in ipairs(tr) do regions[#regions + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = "go:" .. i, z = 5 } end
   if name == "home" then
-    local date = sysui.date_text(clock)
-    if date then ui:draw_text(LEFT, DATE_Y, date, 28) end
+    local date = UI.date_text(clock)
+    if date then ui:text(LEFT, DATE_Y, date, 28) end
     ui:rect(SET_BTN.x, SET_BTN.y, SET_BTN.w, SET_BTN.h, { radius = 8 })
     local gw = ui:icon("gear", SET_BTN.x + 16, SET_BTN.y + (SET_BTN.h - 16) // 2, "black")
     local lm = ui:mask("設定", 20)
-    ui:draw_text(SET_BTN.x + 16 + gw + 8, SET_BTN.y + (SET_BTN.h - (lm and lm.h or 20)) // 2, "設定", 20)
+    ui:text(SET_BTN.x + 16 + gw + 8, SET_BTN.y + (SET_BTN.h - (lm and lm.h or 20)) // 2, "設定", 20)
     regions[#regions + 1] = { x = SET_BTN.x - 8, y = SET_BTN.y - 4, w = SET_BTN.w + 16, h = SET_BTN.h + 4, id = "settings", z = 5 }
     paint_home(pg)
   elseif name == "notify" then
     ui:rect(READ_BTN.x, READ_BTN.y, READ_BTN.w, READ_BTN.h, { radius = 8 })
     ui:rect(READ_BTN.x + 1, READ_BTN.y + 1, READ_BTN.w - 2, READ_BTN.h - 2, { radius = 7 })
-    ui:draw_text(READ_BTN.x + READ_BTN.w // 2, READ_BTN.y + 12, "全部看過了", 16, { center = true })
+    ui:text(READ_BTN.x + READ_BTN.w // 2, READ_BTN.y + 12, "全部看過了", 16, { center = true })
     regions[#regions + 1] = { x = READ_BTN.x, y = READ_BTN.y, w = READ_BTN.w, h = READ_BTN.h, id = "read_all", z = 5 }
     paint_notify(pg)
   else
@@ -220,7 +215,7 @@ local function paint(pi, pn)
   -- 最下面：頁點（現在在哪一片），一片放不下時右邊印頁碼
   ui:dots(#PANELS, pi, W // 2, DOT_Y)
   local pages = #layout[name]
-  if pages > 1 then ui:draw_text(0, DOT_Y - 8, pn .. " / " .. pages, 16, { right = W - LEFT }) end
+  if pages > 1 then ui:text(0, DOT_Y - 8, pn .. " / " .. pages, 16, { right = W - LEFT }) end
   return { els = ui:take(), regions = regions }
 end
 
@@ -269,8 +264,9 @@ local function refresh()
   reload()
   show_current("refresh")
 end
-weave.every(60, refresh)
-if status then status:on("changed", function() refresh() end) end
+if clock then clock:on("minute", refresh) end            -- 系統的整分鐘（對齊 :00 秒，狀態列的時間系統自己重畫）
+if net then net:on("changed", function() refresh() end) end
+chrome:on("bell", function() enter(1, "first") end)       -- 狀態列的鈴鐺（系統畫、系統判斷點擊）：跳到通知片
 
 -- ---------------------------------------------------------------- 按鍵：中鍵上一頁、右鍵下一頁；一片的邊緣就換片（不繞圈）
 

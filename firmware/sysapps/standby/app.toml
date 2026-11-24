@@ -6,6 +6,9 @@ hidden = true
 summary = "待機頁：大數字時鐘、日期、電量，下面沿用首頁小工具的快照（沒有資料的不放）。系統在閒置或按電源鍵時開它，碰一下回到原來那一頁。"
 tags = ["system"]
 
+[ui]
+chrome = "fullscreen"               # 鎖定畫面自己畫整個螢幕（時鐘、滑桿），不要系統的狀態列
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"
@@ -17,6 +20,11 @@ count = "one"
 [needs.widget]
 kind  = "ui.widget"
 count = "one"
+
+[needs.net]
+kind     = "net.status"
+count    = "one"
+optional = true
 
 [needs.status]
 kind     = "sys.status"

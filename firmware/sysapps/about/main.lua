@@ -1,12 +1,13 @@
 -- 關於本機：版本、開機分區、Wi-Fi 與主機連線、電量、開機次數。全部白話中文，不顯示代號。
 -- 同時發布首頁的「本機」小格（ui.widget）：電量與連線。系統在回首頁之前讓這個 app 安靜地跑一下（weave.settings.pass），只發布、不畫整頁。
 local weave = require "weave"
-local sysui = require "sysui"
 
-local ui = sysui.new(weave.need("screen"), weave.need("text"))
+local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
 local status = weave.need("status")
+local net = weave.need("net")
 local fw = weave.need("fw")
 local clock = weave.need("clock")
+local chrome = weave.need("chrome")
 local widget = weave.need("widget")
 
 local SLOT = { factory = "救援映像", ota_0 = "一般（A）", ota_1 = "一般（B）" }
@@ -34,8 +35,9 @@ local function rows()
       out[#out + 1] = { "目前執行的分區", slot }
     end
   end
-  out[#out + 1] = { "Wi-Fi", s.wifi and "已連線" or "沒有連線" }
-  out[#out + 1] = { "主機", s.hub and "已連上" or "離線" }
+  local n = net:get()
+  out[#out + 1] = { "Wi-Fi", (n.ok and n.link == "wifi") and "已連線" or "沒有連線" }
+  out[#out + 1] = { "主機", (n.ok and n.hub) and "已連上" or "離線" }
   out[#out + 1] = { "電量", s.battery >= 0 and (s.battery .. "%") or "讀不到" }
   local boots = s.boots > 0 and (s.boots .. " 次") or "不知道"
   if s.reset ~= "" and RESET[s.reset] then boots = boots .. "（這次：" .. RESET[s.reset] .. "）" end
@@ -49,11 +51,12 @@ end
 local function publish_widget()
   local s = status:get()
   if not s.ok then return end
+  local n = net:get()
   ui.els = {}
-  ui:draw_text(14, 10, "本機", 16)
-  ui:draw_text(14, 32, s.battery >= 0 and (s.battery .. "%") or "－", 28)
-  ui:draw_text(14, 72, s.hub and "主機已連上" or "主機離線", 16)
-  ui:draw_text(14, 94, s.wifi and "Wi-Fi 已連線" or "沒有 Wi-Fi", 16)
+  ui:text(14, 10, "本機", 16)
+  ui:text(14, 32, s.battery >= 0 and (s.battery .. "%") or "－", 28)
+  ui:text(14, 72, (n.ok and n.hub) and "主機已連上" or "主機離線", 16)
+  ui:text(14, 94, (n.ok and n.link == "wifi") and "Wi-Fi 已連線" or "沒有 Wi-Fi", 16)
   local r = widget:publish("small", { background = "white", elements = ui:take() })
   if not r.ok then weave.log("小工具發布失敗：" .. tostring(r.error)) end
 end
@@ -61,15 +64,11 @@ end
 local ROW_H = 80          -- 每一列的高度：名稱（16 px）、值（28 px）、下面一條線，值和線之間留 14 點以上（舊版 70 點時 28 px 的字壓到線）
 
 local function draw_once()
-  local s = status:get()
   ui.els = {}
-  ui:status_bar(sysui.clock_text(clock), (s.ok and s.hub) and "主機已連上" or "主機離線")
-  ui:draw_text(20, 46, "關於本機", 28)
-  local y = 96
-  ui:rect(20, y, ui.W - 40, 2, { filled = true })
+  local y = chrome:get().rect.y                     -- 狀態列與標題列（「關於本機」）是系統的，內容從可用矩形的上緣開始
   for _, r in ipairs(rows()) do
-    ui:draw_text(24, y + 8, r[1], 16)
-    ui:draw_text(24, y + 28, r[2], 28, { max_width = ui.W - 48 })
+    ui:text(24, y + 8, r[1], 16)
+    ui:text(24, y + 28, r[2], 28, { max_width = ui.W - 48 })
     y = y + ROW_H
     ui:rect(20, y, ui.W - 40, 1, { filled = true })
   end
@@ -84,6 +83,6 @@ else
   publish_widget()
   ui.els = {}
   draw()
-  weave.every(30, function() publish_widget() draw() end)   -- 數字會變（電量、連線、開了多久）：每 30 秒重畫；內容沒變時節點不會刷新面板
-  status:on("changed", function() publish_widget() draw() end)   -- Wi-Fi 或主機連線一翻轉就馬上更新快照和這一頁，不等 30 秒
+  if clock then clock:on("minute", function() publish_widget() draw() end) end   -- 數字會變（電量、連線、開了多久）：每分鐘重畫；內容沒變時節點不會刷新面板
+  net:on("changed", function() publish_widget() draw() end)   -- Wi-Fi 或主機連線一翻轉就馬上更新快照和這一頁，不等下一分鐘
 end

@@ -6,6 +6,10 @@ hidden = true
 summary = "編輯首頁（骨架）：小工具上移、下移、拿掉、恢復預設；下面列出還可以加的。長按首頁空白處進來。"
 tags = ["system"]
 
+[needs.chrome]
+kind  = "ui.chrome"
+count = "one"
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"

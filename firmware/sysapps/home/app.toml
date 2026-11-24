@@ -6,6 +6,9 @@ hidden = true
 summary = "系統首頁：通知、首頁、App 三片面板排成一排，開機和左鍵都停在中間的首頁。"
 tags = ["system"]
 
+[ui]
+chrome = "bare"                    # 狀態列由系統畫；首頁自己畫樞紐標題列
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"
@@ -31,10 +34,14 @@ kind     = "sys.settings"
 count    = "one"
 optional = true
 
-[needs.status]
-kind     = "sys.status"
+[needs.net]
+kind     = "net.status"
 count    = "one"
 optional = true
+
+[needs.chrome]
+kind  = "ui.chrome"
+count = "one"
 
 [needs.clock]
 kind     = "sys.clock"
