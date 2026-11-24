@@ -37,6 +37,12 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # 省體積與耗電：不要 Wi-Fi 把設定寫進 NVS、bootloader 少印東西、用 -Os。
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# assert() 失敗不再把「檔名、行號、算式」的字串編進映像（約 50 KB flash、6.5 KB 內部 RAM）：失敗照樣 abort、照樣留 core dump，
+# 遠端 log 的 lastpanic 摘要（task、例外原因、PC、回溯）來自 core dump，不來自 assert 的訊息；那行訊息本來就只印在序列埠 console。
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+# 只當 Wi-Fi 站台（STA）：不編 SoftAP 與它的 DHCP 伺服器（約 46 KB flash）。沒有任何程式叫 AP 模式；配網走 secrets 檔，不走熱點。
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_LWIP_DHCPS=n
 CONFIG_ESP_WIFI_NVS_ENABLED=n
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
 # OTA 回滾：新版第一次成功連上 Hub 並完成宣告前不算有效，之後重開機 bootloader 自動回上一版。
