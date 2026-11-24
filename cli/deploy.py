@@ -1,7 +1,7 @@
 """weave deploy: install apps on the Live Hub and manage them; and weave hub --production: the Live Hub itself.
 
   weave deploy <app> --to <device> [--to <device> ...] [--version <commit>] [--replace] [--confirm <permission>] [--set key=value]
-                                  install (no --to and installed before = keep the same devices; no --version = the latest commit that touched apps/<app>/)
+                                  install (no --to and installed before = keep the same devices; no --version = the latest commit of the app (see hub/deploysrc.resolve))
   weave deploy check <app> [--to ...] [--version ...]   only the checks before installing, no install
   weave deploy status [<app>] [--readback]           live status (--readback: read the picture back from online screens as evidence)
   weave deploy rollback <app> [--version <commit>]   go back to the previous version (or a recently installed one)

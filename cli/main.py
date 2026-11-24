@@ -137,7 +137,7 @@ def parser():
     from cli import boards as _boards
     _boards.add_parser(sub)                  # weave board list／validate／import／verify：型號庫（板子設定檔）
     from cli import fetch as _fetch
-    _fetch.add_parser(sub)                   # weave fetch：抓網路圖片進 apps/<app>/assets/
+    _fetch.add_parser(sub)                   # weave fetch: fetch a web picture into <app>/assets/
     from cli import icon as _icon
     _icon.add_parser(sub)                    # weave icon：真圖縮成 16x16 1-bit hex
     from cli import image as _image

@@ -4,7 +4,7 @@ It lives outside the repository and everything survives a restart.
     <state>/state.json        the one state file (written atomically: temp file, fsync, rename)
     <state>/hub.lock          one Live Hub per state folder (flock)
     <state>/hub.json          connection info of this run (127.0.0.1, port, token, pid; 0600), read by weave deploy
-    <state>/versions/<app>/<sha>/   installed versions: apps/<app>/ taken out of a git commit (used read-only)
+    <state>/versions/<app>/<sha>/   installed versions: the app folder taken out of a git commit (used read-only)
     <state>/evidence/<app>/   pictures read back from devices (PNG)
     <state>/checks/           results of simulation checks (the same version and specification is not run again)
     <state>/logs/             traces (trace-<time>.jsonl, the latest few are kept)
