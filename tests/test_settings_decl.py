@@ -90,7 +90,7 @@ default = "我的"
                 continue
             raw = tomllib.loads(p.read_text(encoding="utf-8")).get("settings", {})
             values, decls = SD.split_settings(raw)
-            if p.parent.name in ("t_settings", "t_settings_user", "t_gear", "brief"):        # 宣告式設定的測試 app（tests/sysapps）與裝置範例 app：它們本來就有宣告
+            if p.parent.name in ("t_settings", "t_settings_user", "t_gear", "metalio-brief"):        # 宣告式設定的測試 app（tests/sysapps）與裝置範例 app：它們本來就有宣告
                 self.assertTrue(decls, str(p))
                 continue
             self.assertEqual(values, raw, str(p))

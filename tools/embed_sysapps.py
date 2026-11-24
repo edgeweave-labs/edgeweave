@@ -2,7 +2,7 @@
 """Build-time command: embed the device's system apps (firmware/sysapps/<id>/) and the contract catalogue into one C file (sysapps_table.c).
 
 Usage: embed_sysapps.py OUT.c APPS_DIR [APPS_DIR...]
-  Each APPS_DIR has one sub-folder per app (app.toml + main.lua + other .lua). Sub-folders whose name starts with `_` are not apps:
+  An APPS_DIR that has an app.toml itself is one app (e.g. examples/metalio-brief); otherwise it has one sub-folder per app (app.toml + main.lua + other .lua). Sub-folders whose name starts with `_` are not apps:
   the .lua files in `_lib/` go into every app unchanged (next to the app's own files, so a `require` in the app finds them; no app uses it today, the UI kit is built into the runtime (weave.ui);
   on a name clash the app's own file wins).
   app.toml has the same fields as an app on the Hub and is checked with the same rules (hub/apphost.py load_app), plus a few optional
@@ -43,10 +43,11 @@ def load_apps(dirs):
             continue
         lib = {}
         libdir = d / LIB_DIR
-        if libdir.is_dir():
+        if libdir.is_dir() and not (d / "app.toml").is_file():
             for p in sorted(libdir.rglob("*.lua")):
                 lib[p.relative_to(libdir).as_posix()] = p.read_bytes()
-        for sub in sorted(d.iterdir()):
+        subs = [d] if (d / "app.toml").is_file() else sorted(d.iterdir())
+        for sub in subs:
             if not sub.is_dir() or sub.name.startswith("_") or sub.name.startswith("."):
                 continue
             try:

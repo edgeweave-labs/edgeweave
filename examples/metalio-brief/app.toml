@@ -1,4 +1,4 @@
-id = "brief"
+id = "metalio-brief"
 name = "簡報"
 mark = "簡"
 summary = "A short list fetched over HTTP: the Metalio PDA tour in one app (system status bar, soft keys, list, net.http, store, settings, a notification, the minute event, a widget)."

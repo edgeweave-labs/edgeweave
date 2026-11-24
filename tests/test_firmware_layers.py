@@ -470,7 +470,8 @@ class SystemLayer(unittest.TestCase):
             if rel.parts[0] in ("build", "deps", "out", ".git"):
                 continue
             if "system" in p.read_text(encoding="utf-8") or rel.parts[:2] == ("firmware", "sysapps"):
-                self.assertIn(rel.parts[:2], (("firmware", "sysapps"), ("tests", "sysapps"), ("examples", "metalio")), str(rel))   # examples/metalio: device apps for the simulator, never in the firmware
+                ok = rel.parts[:2] in (("firmware", "sysapps"), ("tests", "sysapps")) or (rel.parts[0] == "examples" and rel.parts[1].startswith("metalio-"))
+                self.assertTrue(ok, str(rel))   # examples/metalio-*: device apps for the simulator, never in the firmware
         self.assertFalse((ROOT / "sysapps").exists())
         self.assertFalse((ROOT / "examples" / "sysapps").exists())
 

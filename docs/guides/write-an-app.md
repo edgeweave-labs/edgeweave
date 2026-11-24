@@ -4,14 +4,14 @@ An app for the Metalio E-Ink 4 is a small Lua program that runs on the device it
 OS API: status bar, soft keys, network, storage, settings, notifications, widgets. It never touches the board: it asks for **capabilities** with `weave.need`, the same way
 every EdgeWeave app does, and the system connects them.
 
-This guide is a tour of that API with one complete example, [`examples/metalio/brief`](../../examples/metalio/brief/main.lua). Every call and every limit is in
+This guide is a tour of that API with one complete example, [`examples/metalio-brief`](../../examples/metalio-brief/main.lua). Every call and every limit is in
 [../reference/app-api.md](../reference/app-api.md). The interface rules (what a page may show, the keys, refresh) are in [../design/metalio-ui.md](../design/metalio-ui.md).
 Apps for the Hub, which use any device of the pool, are in [write-a-hub-app.md](write-a-hub-app.md); the Lua language and `weave.need` are the same.
 
 ## What an app is
 
 ```
-brief/
+metalio-brief/
   app.toml     id, name, icon, the capabilities it needs, settings, chrome mode, refresh and widget declarations
   main.lua     the logic
   icon.png     48 x 48, black and white (optional; without it the system draws a default icon)
@@ -34,7 +34,7 @@ API for system apps: the home page, the settings and the lock screen are written
 ## 1. The folder and `app.toml`
 
 ```toml
-id = "brief"                       # equals the folder name
+id = "metalio-brief"                 # equals the folder name
 name = "簡報"                      # shown in the App panel and in the title row
 mark = "簡"                        # one character, used by the default icon
 icon = "icon.png"                  # 48 x 48 PNG, black and white (tools/appicon.py converts it)
@@ -107,7 +107,7 @@ A key is yours only while it has a label and you subscribed. The bottom 36 px be
 
 `weave.ui` has the parts every system app is made of: `ui:row`, `ui:kv`, `ui:section`, `ui:button`, `ui:choice`, `ui:toggle`, `ui:stepper`, `ui:empty`, `ui:page_mark`, `ui:app_icon`, the home card renderer
 and more (the table is in the reference). Each returns the height it used, so a page is a column of `y = y + ui:row(...)`. For more than one screen of rows, split them with `ui.paginate(blocks, rect.h)` or use
-a vertical swipe as `brief` does.
+a vertical swipe as `metalio-brief` does.
 
 ## 5. The network
 
@@ -120,7 +120,7 @@ if r.ok and r.status == 200 then ... else weave.log("failed: " .. tostring(r.err
 (`wifi`, `cellular`, `borrow` or `none`), whether the host is reachable and when the last sync ended; `net:on("synced", fn)` says when a window finished. There is no call that opens or closes the radio.
 
 A new app is asked about: with `system = false` the first request answers `ask:` and the system shows a question page (`允許` or `不允許`), stores the answer and restarts the app. The owner can change it under
-`設定` > `App`. `brief` handles this by doing nothing special: after the restart its `foreground` event fetches again.
+`設定` > `App`. `metalio-brief` handles this by doing nothing special: after the restart its `foreground` event fetches again.
 
 ## 6. Keeping data (`weave.store`)
 
@@ -151,20 +151,20 @@ The status bar redraws by itself every minute, so a page whose own content does 
 
 ## 9. The complete example
 
-[`examples/metalio/brief`](../../examples/metalio/brief/main.lua) is a short list fetched over HTTP: a `full` chrome app with two soft keys (`更新`, `全部已讀`), rows built with `weave.ui`, a vertical swipe
+[`examples/metalio-brief`](../../examples/metalio-brief/main.lua) is a short list fetched over HTTP: a `full` chrome app with two soft keys (`更新`, `全部已讀`), rows built with `weave.ui`, a vertical swipe
 for paging, `net.http`, a `weave.store` document, three declared settings, one notification when something new arrived, the minute event for the age text, a home widget with the unread count, `[refresh]`
 and an icon. Read `main.lua` from the top: the state and the widget first, then `draw`, `refresh` and the key and touch wiring. It is a normal `system = false` app, so its first request asks for permission.
 
 ## 10. Testing in the simulator
 
 The simulated device (`build/fw/edgeweave-sys-host`) runs the same system layer, Lua runtime and apps as the firmware, with fake time, a fake network and a fake motor. Tests drive it through
-`tests/support_sys.py` (`SysHost`): `h.cmd("launch brief")`, `h.touch(x, y)`, `h.key("middle")`, `h.step(60000)` to move the clock, `h.cmd("http_set <url prefix> 200 <body>")` to script the network,
+`tests/support_sys.py` (`SysHost`): `h.cmd("launch metalio-brief")`, `h.touch(x, y)`, `h.key("middle")`, `h.step(60000)` to move the clock, `h.cmd("http_set <url prefix> 200 <body>")` to script the network,
 `h.cmd("link none")`, `h.fb(path)` to read the screen back, `h.logs` for `weave.log` lines, `h.info()` for the state. Start the host with `SysHost("--net", "--haptic", kv=True)` to give it a network
-provider, a motor and persistent storage; `examples=True` selects the host that also carries the apps of `examples/metalio`.
+provider, a motor and persistent storage; `examples=True` selects the host that also carries the apps of `examples/metalio-*`.
 
 ```
 make                                          # builds the host
-bin/weave app test examples/metalio/brief     # the app's own tests (the folder path, because it is not in the workspace)
+bin/weave app test examples/metalio-brief     # the app's own tests (the folder path, because it is not in the workspace)
 python3 -m unittest tests.test_app_api        # the platform's tests of the API itself
 ```
 

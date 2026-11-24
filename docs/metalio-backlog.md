@@ -37,7 +37,7 @@
   - `docs/` 底下的正文寫英文，畫面字串放在行內 code。這份清單和 `docs/metalio-*` 是例外。
 - **板子層照抄原廠**，每處差異記進 `SOURCE.md` 的編號清單和「未驗證」清單。
 - **介面先上設計畫布給 owner 看**，再實作。系統 app 一律是 Lua app，放在 `firmware/sysapps/`。
-- **App 只能用 OS API**（`docs/reference/app-api.md`，API-1 已完成）：能力、`weave.ui` 零件庫、`app.toml`；不准碰這些以外的系統內部。寫法看 `docs/guides/write-an-app.md` 與範例 `examples/metalio/brief`。
+- **App 只能用 OS API**（`docs/reference/app-api.md`，API-1 已完成）：能力、`weave.ui` 零件庫、`app.toml`；不准碰這些以外的系統內部。寫法看 `docs/guides/write-an-app.md` 與範例 `examples/metalio-brief`。
 - **SDK 拆分**：之後 `contract/`、`runtime/`、`scene/`、`firmware/`、`boards/` 會搬到 `~/Projects/edgeweave-sdk`。
   切換日由 maintainer 事先公告，切換後韌體的分支改在那個 repo 開。
 

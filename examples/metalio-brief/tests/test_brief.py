@@ -1,4 +1,4 @@
-"""Tests of the `brief` example on the simulated Metalio PDA (`bin/weave app test examples/metalio/brief`).
+"""Tests of the `brief` example on the simulated Metalio PDA (`bin/weave app test examples/metalio-brief`).
 
 The simulated device is build/fw/edgeweave-sys-host (the firmware's system layer and Lua runtime, a fake clock, a fake network and a fake motor); the platform's helper
 `tests/support_sys.py` drives it. `brief` is an ordinary app (`system = false`), so the first use of the network asks the owner.
@@ -32,11 +32,11 @@ def started(body="第一則\\n第二則\\n第三則"):
     h = SysHost("--net", "--haptic", kv=True, examples=True)
     h.cmd("start")
     h.cmd("http_set %s 200 %s" % (URL, body))
-    h.cmd("launch brief")
+    h.cmd("launch metalio-brief")
     assert h.info()["fg_id"] == "ask", h.logs
     while h.info()["fg_id"] == "ask":                # one question per class: first the network, then (when the list has something new) notifications
         h.touch(*ALLOW)
-    assert h.info()["fg_id"] == "brief"
+    assert h.info()["fg_id"] == "metalio-brief"
     return h
 
 
@@ -86,8 +86,8 @@ class Brief(unittest.TestCase):
         h.touch(240, 140)                                                  # tap the first row: done
         marked = image(h)
         h.reboot()
-        h.cmd("launch brief")
-        self.assertEqual(h.info()["fg_id"], "brief")
+        h.cmd("launch metalio-brief")
+        self.assertEqual(h.info()["fg_id"], "metalio-brief")
         self.assertEqual(image(h).tobytes(), marked.tobytes())             # the same page: the state was kept (no new fetch needed within 15 minutes)
 
     def test_the_minute_event_updates_the_age_text_and_the_status_bar(self):
