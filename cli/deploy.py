@@ -154,6 +154,8 @@ async def _serve(a):
         devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
         control.extensions["devices"] = devices
         devices.expire()
+        from hub.appinstall import AppInstaller
+        control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
                 "state_dir": str(state.path)}
         if hub.lan_port:

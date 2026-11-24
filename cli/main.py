@@ -78,6 +78,17 @@ def parser():
     k.add_argument("app", help=T("cli.help.app.pack.app"))
     k.add_argument("--to", required=True, metavar=T("cli.meta.dir"), help=T("cli.help.app.pack.to"))
     k.add_argument("--rev", default=None, help=T("cli.help.app.pack.rev"))
+    for verb in ("install", "remove", "rollback"):
+        v = asub.add_parser(verb, help=T("cli.help.app." + verb))
+        v.add_argument("app", help=T("cli.help.app.device.app"))
+        v.add_argument("--device", required=True, help=T("cli.help.app.device.device"))
+        if verb == "install":
+            v.add_argument("--version", default=None, help=T("cli.help.app.install.version"))
+            v.add_argument("--target", choices=("sd", "internal"), default="sd", help=T("cli.help.app.install.target"))
+            v.add_argument("--perm", action="append", default=[], metavar="CLASS=auto|ask|deny", help=T("cli.help.app.install.perm"))
+            v.add_argument("--confirm", action="append", default=[], metavar="CLASS", help=T("cli.help.app.install.confirm"))
+    o = asub.add_parser("on", help=T("cli.help.app.on"))
+    o.add_argument("--device", required=True, help=T("cli.help.app.device.device"))
     t = asub.add_parser("test", help=T("cli.help.app.test"))
     t.add_argument("app", help=T("cli.help.app.test.app"))
     t.add_argument("unittest_args", nargs=argparse.REMAINDER, help=T("cli.help.app.test.rest"))
@@ -225,6 +236,11 @@ def cmd_config(a):
 def cmd_app_test(a):
     from cli import app_test
     return app_test.run(a, die, Report)
+
+
+def cmd_app_device(a):
+    from cli import appdevice
+    return appdevice.run(a, die, Report)
 
 
 def cmd_app_pack(a):
@@ -631,7 +647,8 @@ def main(argv=None):
             from cli import deploy as _deploy
             return _deploy.run(a, die, Report)
         if a.cmd == "app":
-            return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test, "pack": cmd_app_pack}[a.app_cmd](a)
+            return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test, "pack": cmd_app_pack,
+                    "install": cmd_app_device, "remove": cmd_app_device, "rollback": cmd_app_device, "on": cmd_app_device}[a.app_cmd](a)
         return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
                 "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
                 "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins, "config": cmd_config}[a.cmd](a)

@@ -162,6 +162,12 @@ class SysHost:
         """直接塞一筆設定（鍵 set.<分類>.<名字>）：測壞資料。"""
         return self.cmd("kv_put %s %s %s" % (ns, key, data.hex()))
 
+    def install_call(self, method, args=None):
+        """Hub → device: one `sys.install` call, through the same entry the Hub's RPC takes on the device (ew_system_ext_call). Returns the result dict (None when the device has no such method)."""
+        from contract import cbor
+        r = [e for e in self.cmd("install %s %s" % (method, cbor.dumps(args or {}).hex())) if e["event"] == "install"][0]
+        return cbor.loads(bytes.fromhex(r["result"])) if r["rc"] == 0 else None
+
     def log_has(self, text):
         return any(text in line for line in self.logs)
 

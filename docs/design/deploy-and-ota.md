@@ -130,6 +130,8 @@ from the Linux build of the device program are marked as not physical.
   wrong format; there is no such check yet.
 - **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class
   appears.
-- **Apps that run on the device itself.** Today an app runs on the Hub and drives devices through capabilities. Sending the same Lua to the device
-  (memory budget, offline update and rollback) is not specified, and no on-device packaging format is promised.
+- **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](metalio-apps.md): the package (`app.cbor` and the app's files),
+  the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`). They are a third kind of install, next to
+  the Hub-run install above and the firmware OTA: the Hub keeps the one record of which version is on which device, from what the device reports. Other boards have no
+  such runtime yet.
 - **Running the Live Hub as a service**, and upgrading the platform under it (switching to a pinned copy and falling back when it fails to start).

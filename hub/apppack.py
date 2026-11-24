@@ -24,9 +24,10 @@ class PackError(Exception):
     pass
 
 
-def load_app_dict(app_dir, lib=None):
+def load_app_dict(app_dir, lib=None, name=None):
     """The app dictionary of one app folder (what runtime/app_manifest.manifest and runtime/embed_apps.generate take). `lib`: {path: bytes} of Lua files that ship
-    in every app (tools/embed_sysapps.py `_lib`; an app's own file of the same name wins)."""
+    in every app (tools/embed_sysapps.py `_lib`; an app's own file of the same name wins). `name`: the id the app must have (default: the folder's name; the Hub's state folder keeps
+    a version in a folder named after the version, so it says which app it is)."""
     sub = Path(app_dir)
     try:
         spec = load_app(sub)
@@ -34,8 +35,8 @@ def load_app_dict(app_dir, lib=None):
         raise PackError("%s: %s" % (sub, e)) from None
     with open(sub / "app.toml", "rb") as f:
         raw = tomllib.load(f)
-    if spec["id"] != sub.name:
-        raise PackError("%s：app.toml 的 id（%s）要和目錄名稱一樣" % (sub, spec["id"]))
+    if spec["id"] != (name or sub.name):
+        raise PackError("%s：app.toml 的 id（%s）要和目錄名稱一樣" % (sub, spec["id"]) if name is None else "%s: the id in app.toml (%s) is not the app's name (%s)" % (sub, spec["id"], name))
     icon = None
     if spec.get("icon"):
         try:
@@ -59,10 +60,10 @@ def load_app_dict(app_dir, lib=None):
             "widget": spec.get("widget"), "icon": icon, "icon_path": spec.get("icon")}
 
 
-def pack(app_dir, rev=""):
+def pack(app_dir, rev="", name=None):
     """The package of an app folder: {relative path: bytes} with `app.cbor` first. An installed app is never a system app: the manifest says so whatever app.toml says
     (the device ignores the flag for everything that does not come from the firmware image, and the manifest does not pretend)."""
-    a = load_app_dict(app_dir)
+    a = load_app_dict(app_dir, name=name)
     a["system"] = False
     sub = Path(app_dir)
     files = dict(a["files"])

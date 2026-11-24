@@ -1,0 +1,427 @@
+"""hub.apps: the apps on devices (SPEC-METALIO 4.1-3, 4.1-8, 11-12): the catalogue of what a device can take, and install, update, roll back and remove through `sys.install`.
+
+Who owns what (one thing, one owner):
+- The catalogue and the install are the Hub's. A device (the store app, `weave app install`, the personal assistant later) sends a request; the Hub picks the files out of its app
+  sources (the workspace, `examples/`, a plugin's source), packs them (hub/apppack.py, the same packer `weave app pack` uses) and pushes the package. The device never decides
+  what is newer, and there is no second install path: everything that puts an app on a device goes through `m_install` here.
+- Which version of which app is on which device is recorded here, once (`data["device_apps"][node]` in the state file). The record is written only from what the device reports
+  (`sys.install.list` read back after every action, and when someone asks `installed`), never from "the push was sent". An app a person copied to the card by hand shows up
+  in the first read-back and is recorded with source `device`; an app that is gone from the device is gone from the record. The record of a device that is offline is the last
+  read-back, and the replies say `stale`.
+- The device owns the files and the swap (firmware/ew_system/install.c): it verifies every file, keeps the old version as `.prev`, and says what happened in `status`.
+
+A push: begin, chunks, commit, wait for `status` to say done, read the list back, check the device now has the revision that was sent. Any step that fails aborts the staging on the
+device; the app that was installed before is not touched (the device only swaps after everything arrived and verified). An install needs the device online: a device that sleeps
+is not woken for it (a sleeping device would also have no one to look at the result).
+
+Wire interface: contract capability `hub.apps` (RPC to the Hub, cap `apps`). Replies carry a stable `code` and an English `message`.
+"""
+import asyncio
+import json
+import time
+
+from hub import apppack, deploysrc as SRC
+from hub.apphost import AppError
+from link import message as M
+
+CHUNK = 4096                    # bytes per push chunk (the device may ask for less); small chunks keep the device's input responsive while it writes the card
+STATUS_TIMEOUT = 30.0           # seconds to wait for the device to swap the app in (it does it between two screen turns: normally a fraction of a second)
+STATUS_POLL = 0.2
+CALL_TIMEOUT = 20.0
+READ_ONLY = {"catalog", "installed"}
+PERMISSION_CLASSES = ("net", "notify", "control")
+CHOICES = ("auto", "ask", "deny")
+TARGETS = ("sd", "internal")
+
+
+def _reply(ok, code=None, message="", reasons=None, **extra):
+    out = {"ok": ok, "code": code, "message": message, "reasons": list(reasons or [])}
+    out.update(extra)
+    return out
+
+
+class AppInstaller:
+    def __init__(self, deployer):
+        self.d = deployer                         # the Deployer: its `data` is the state, `save()` writes it, `caller` talks to devices
+        self.c = deployer.c
+        self.ck = deployer.ck
+        self._locks = {}                          # node name -> the lock of the one action running on it
+        self._dicts = {}                          # (app, version) -> app dictionary (hub/apppack.py load_app_dict)
+
+    # ------------------------------------------------------------------ the record (one owner)
+
+    @property
+    def hub(self):
+        return self.d.hub
+
+    @property
+    def record(self):
+        return self.d.data.setdefault("device_apps", {})
+
+    def now(self):
+        return self.d.clock()
+
+    def _store(self, node, listing, sd, by_rev=None):
+        """Write what a device reported as the record of that device. `by_rev`: {app: rev} the Hub just pushed (their source is `hub`)."""
+        old = self.record.get(node, {}).get("apps", {})
+        apps, builtin = {}, []
+        for a in listing:
+            if a["store"] == "builtin":
+                builtin.append(a["id"])
+                continue
+            prev = old.get(a["id"])
+            hub_pushed = bool(by_rev and by_rev.get(a["id"]) == a["rev"]) or (prev is not None and prev.get("rev") == a["rev"] and prev.get("source") == "hub")
+            apps[a["id"]] = {"version": a["version"], "rev": a["rev"], "store": a["store"], "prev": bool(a["prev"]),
+                             "source": "hub" if (hub_pushed and a["rev"]) else "device",
+                             "at": prev["at"] if prev and prev.get("rev") == a["rev"] and prev.get("store") == a["store"] else self.now()}
+        approved = {k: v for k, v in self.record.get(node, {}).get("approved", {}).items() if k in apps}      # what was said about permissions goes with the app
+        self.record[node] = {"at": self.now(), "sd": bool(sd), "apps": apps, "builtin": sorted(builtin), "approved": approved}
+        self.d.save()
+        return apps
+
+    # ------------------------------------------------------------------ the device
+
+    def _node(self, name):
+        """(node id when online, the id of its sys.install capability, known) for a device name."""
+        online = self.d._online()
+        nid = online.get(name)
+        known = name in self.d._known_names()
+        cap = self.d._cap_id(name, "sys.install") if nid else next((c.id for c in self.d._known() if c.node_name == name and c.kind == "sys.install"), None)
+        return nid, cap, known
+
+    async def _call(self, nid, cap, method, args=None, timeout=CALL_TIMEOUT):
+        return await self.d.caller.call(nid, cap, method, args or {}, timeout=timeout)
+
+    async def _read_list(self, nid, cap):
+        """Everything the device says it has: ([app rows], sd present)."""
+        rows, sd, offset = [], False, 0
+        while True:
+            r = await self._call(nid, cap, "list", {"offset": offset})
+            if not r.get("ok"):
+                raise RuntimeError(r.get("error", "list failed"))
+            sd = bool(r.get("sd"))
+            page = r.get("apps") or []
+            rows += page
+            offset += len(page)
+            if not page or offset >= r.get("total", 0):
+                return rows, sd
+
+    # ------------------------------------------------------------------ what an app is, for this device
+
+    async def _source_dict(self, app, version=None):
+        """(sha, app dictionary, folder) of a version of an app of the Hub's sources; the files are taken out of the source once (the state folder caches them by version)."""
+        SRC.check_app_name(app)
+        loc = self.d._repo(app)
+        sha = await asyncio.to_thread(SRC.resolve, loc, version)
+        vdir = await asyncio.to_thread(SRC.extract, loc, sha, self.d.state.version_dir(app, sha))
+        key = (app, sha)
+        if key not in self._dicts:
+            self._dicts[key] = await asyncio.to_thread(apppack.load_app_dict, vdir, None, app)
+        return sha, self._dicts[key], vdir
+
+    def _node_kinds(self, name):
+        return {c.kind for c in self.d._known() if c.node_name == name}
+
+    def _local_kinds(self):
+        return {k for k, cap in self.c["capabilities"].items() if cap.get("local")}
+
+    def fit(self, spec, name):
+        """Reasons this device cannot take the app (empty = it fits): every needed capability has to come from the device itself, from its system layer, or from something the Hub can lend."""
+        own, local = self._node_kinds(name), self._local_kinds()
+        pool = {c.kind for c in self.d._known() if c.node_name != name}
+        reasons = []
+        for nname, n in spec["needs"].items():
+            if n["optional"] or n["kind"] in own or n["kind"] in local or n["kind"] in pool:
+                continue
+            reasons.append("it needs %s (%s), which neither this device nor anything the Hub knows provides" % (n["kind"], nname))
+        return reasons
+
+    def permissions_used(self, spec, name):
+        """The permission classes the app will use on this device (derived from its needs, like the Hub's own permission rule: the app never lists them twice)."""
+        own, local = self._node_kinds(name), self._local_kinds()
+        kinds = {n["kind"] for n in spec["needs"].values()}
+        out = []
+        if "net.http" in kinds:
+            out.append("net")
+        if "sys.notify" in kinds:
+            out.append("notify")
+        if any(k not in own and k not in local and self.c["capabilities"].get(k, {}).get("permission") == "control" for k in kinds):
+            out.append("control")
+        return out
+
+    def _row(self, app, sha, d, src_row, name, installed, builtin, stale):
+        spec = d["spec"]
+        reasons = self.fit(spec, name)
+        state = "none"
+        if app in builtin and not installed:
+            state = "system"
+        elif installed:
+            same = installed["rev"] == sha or (not installed["rev"] and installed["version"] == (spec.get("version") or ""))
+            state = "installed" if same else "update"
+        row = {"id": app, "name": d["name"], "mark": d["mark"], "summary": spec["summary"], "tags": spec["tags"], "version": spec.get("version") or "",
+               "rev": sha, "short": sha[:8], "source": src_row.get("source", {}).get("tag", "other"), "permissions": self.permissions_used(spec, name),
+               "state": state, "installed": installed, "fits": not reasons, "reasons": reasons, "stale": stale}
+        return row
+
+    async def m_catalog(self, a):
+        name = a["node"]
+        nid, cap, known = self._node(name)
+        if not known:
+            return _reply(False, "no_such_device", "no such device: %s" % name)
+        if cap is None:
+            return _reply(False, "not_supported", "%s cannot take apps (it has no sys.install)" % name)
+        stale = nid is None
+        if nid is not None:
+            try:
+                rows, sd = await self._read_list(nid, cap)
+                self._store(name, rows, sd)
+            except RuntimeError:
+                stale = True
+        rec = self.record.get(name, {"apps": {}, "builtin": []})
+        listed = await asyncio.to_thread(self.d._list_apps)
+        apps = []
+        for src_row in listed:
+            try:
+                sha, d, _ = await self._source_dict(src_row["id"])
+            except (SRC.SourceError, apppack.PackError, AppError, OSError) as e:
+                self.hub.trace.emit("catalog_skip", app=src_row["id"], why=str(e)[:200])
+                continue
+            row = self._row(src_row["id"], sha, d, src_row, name, rec["apps"].get(src_row["id"]), set(rec["builtin"]), stale)
+            if row["fits"] and row["state"] != "system":
+                apps.append(row)
+        apps.sort(key=lambda r: (r["state"] != "update", r["name"]))
+        return _reply(True, None, "%d apps" % len(apps), online=nid is not None, stale=stale, apps=apps)
+
+    async def m_installed(self, a):
+        name = a["node"]
+        nid, cap, known = self._node(name)
+        if not known:
+            return _reply(False, "no_such_device", "no such device: %s" % name)
+        if cap is None:
+            return _reply(False, "not_supported", "%s cannot take apps (it has no sys.install)" % name)
+        rec = self.record.get(name)
+        if nid is not None:
+            try:
+                rows, sd = await self._read_list(nid, cap)
+                apps = self._store(name, rows, sd)
+                return _reply(True, None, "%d apps on %s" % (len(apps), name), online=True, stale=False, sd=bool(sd), apps=self._view(apps), builtin=sorted(r["id"] for r in rows if r["store"] == "builtin"))
+            except RuntimeError as e:
+                return _reply(False, "device_error", "%s did not answer: %s" % (name, e), online=True, stale=True, apps=self._view(rec["apps"] if rec else {}))
+        return _reply(True, None, "%s is offline; this is what it reported last" % name, online=False, stale=True, sd=bool(rec and rec.get("sd")),
+                      apps=self._view(rec["apps"] if rec else {}), builtin=(rec or {}).get("builtin", []))
+
+    @staticmethod
+    def _view(apps):
+        return [dict(v, id=k) for k, v in sorted(apps.items())]
+
+    # ------------------------------------------------------------------ the actions
+
+    def _lock(self, name):
+        return self._locks.setdefault(name, asyncio.Lock())
+
+    def _gate(self, a):
+        """Common checks for an action on a device: returns (nid, cap, None) or (None, None, reply)."""
+        name = a["node"]
+        nid, cap, known = self._node(name)
+        if not known:
+            return None, None, _reply(False, "no_such_device", "no such device: %s" % name)
+        if cap is None:
+            return None, None, _reply(False, "not_supported", "%s cannot take apps (it has no sys.install)" % name)
+        if nid is None:
+            return None, None, _reply(False, "offline", "%s is not connected right now; it is not woken for an install" % name)
+        return nid, cap, None
+
+    async def _wait_done(self, nid, cap):
+        end = time.monotonic() + STATUS_TIMEOUT
+        while True:
+            st = await self._call(nid, cap, "status")
+            if st.get("state") in ("done", "failed"):
+                return st
+            if time.monotonic() > end:
+                return {"state": "failed", "error": "timeout: the device did not finish in %d seconds" % STATUS_TIMEOUT}
+            await asyncio.sleep(STATUS_POLL)
+
+    async def _abort(self, nid, cap):
+        try:
+            await self._call(nid, cap, "abort", timeout=5.0)
+        except (RuntimeError, asyncio.TimeoutError):
+            pass
+
+    def _confirmed(self, name, app, used, permissions, confirm):
+        """The classes the app uses that nobody said anything about yet (not chosen, not confirmed now, not confirmed on an earlier install of this app on this device)."""
+        earlier = set(self.record.get(name, {}).get("approved", {}).get(app, []))
+        said = set(permissions) | set(confirm) | earlier
+        return [c for c in used if c not in said]
+
+    def _clean_permissions(self, perms):
+        out = {}
+        for k, v in (perms or {}).items():
+            if k not in PERMISSION_CLASSES or v not in CHOICES:
+                raise ValueError("permissions: %s must be one of %s, set to %s" % (k, "/".join(CHOICES), "/".join(PERMISSION_CLASSES)))
+            out[k] = v
+        return out
+
+    async def m_install(self, a):
+        r = await self._install(a)
+        r.setdefault("needs_confirm", [])
+        return r
+
+    async def _install(self, a):
+        name, app = a["node"], a["app"]
+        nid, cap, bad = self._gate(a)
+        if bad:
+            return bad
+        target = a.get("target") or "sd"
+        if target not in TARGETS:
+            return _reply(False, "bad_target", "target is sd or internal")
+        try:
+            permissions = self._clean_permissions(a.get("permissions"))
+        except ValueError as e:
+            return _reply(False, "bad_permissions", str(e))
+        try:
+            sha, d, vdir = await self._source_dict(app, a.get("version"))
+        except SRC.SourceError as e:
+            return _reply(False, "bad_version" if a.get("version") else "no_such_app", str(e))
+        except (apppack.PackError, AppError) as e:
+            return _reply(False, "blocked", "the app cannot be installed: %s" % e)
+        spec = d["spec"]
+        reasons = self.fit(spec, name)
+        if reasons:
+            return _reply(False, "does_not_fit", "%s cannot take %s" % (name, app), reasons)
+        try:
+            files = await asyncio.to_thread(apppack.pack, vdir, sha, app)
+        except apppack.PackError as e:
+            return _reply(False, "blocked", "the app cannot be packed: %s" % e)
+        used = self.permissions_used(spec, name)
+        confirm = [c for c in (a.get("confirm") or []) if c in PERMISSION_CLASSES]
+        need = self._confirmed(name, app, used, permissions, confirm)
+        if need:
+            return _reply(False, "needs_confirm", "%s uses %s: choose automatic, ask or deny for each (permissions), or confirm the default (ask)" % (app, ", ".join(need)),
+                          ["permission %s needs an answer" % c for c in need], needs_confirm=need)
+        async with self._lock(name):
+            return await self._push(name, nid, cap, app, sha, files, target, permissions, used, confirm)
+
+    async def _push(self, name, nid, cap, app, sha, files, target, permissions, used, confirm):
+        order = list(files)
+        listing = [{"p": p, "n": len(files[p]), "h": _sha(files[p])} for p in order]
+        args = {"id": app, "rev": sha, "target": target, "files": listing}
+        if permissions:
+            args["perms"] = permissions
+        try:
+            b = await self._call(nid, cap, "begin", args)
+            if not b.get("ok"):
+                return _reply(False, "device_refused", "%s refused the install: %s" % (name, b.get("error")), [str(b.get("error"))])
+            stream = b"".join(files[p] for p in order)
+            step = max(512, min(CHUNK, int(b.get("chunk_max") or CHUNK)))
+            for off in range(0, len(stream), step):
+                r = await self._call(nid, cap, "chunk", {"offset": off, "data": stream[off:off + step]})
+                if not r.get("ok"):
+                    return _reply(False, "transfer_failed", "the transfer to %s failed: %s" % (name, r.get("error")), [str(r.get("error"))])
+            c = await self._call(nid, cap, "commit")
+            if not c.get("ok"):
+                return _reply(False, "device_refused", "%s refused the package: %s" % (name, c.get("error")), [str(c.get("error"))])
+            st = await self._wait_done(nid, cap)
+            if st.get("state") != "done":
+                return _reply(False, "install_failed", "%s could not put the app in place: %s" % (name, st.get("error")), [str(st.get("error"))])
+            rows, sd = await self._read_list(nid, cap)
+        except (RuntimeError, asyncio.TimeoutError) as e:
+            await self._abort(nid, cap)
+            return _reply(False, "transfer_failed", "the install on %s stopped: %s" % (name, e), [str(e)])
+        apps = self._store(name, rows, sd, {app: sha})
+        got = apps.get(app)
+        if got is None or got["rev"] != sha:
+            return _reply(False, "readback_failed", "%s does not report %s at the revision that was sent" % (name, app), [json.dumps(got)])
+        approved = self.record[name].setdefault("approved", {})
+        approved[app] = sorted(set(approved.get(app, [])) | set(permissions) | set(confirm) | set(used))      # asked once for this app on this device
+        self.d.save()
+        where = got["store"] + (" (the card is not there: the internal storage was used)" if target == "sd" and got["store"] == "internal" else "")
+        self.hub.trace.emit("app_installed", node=name, app=app, short=sha[:8], store=got["store"])
+        return _reply(True, None, "%s is on %s (%s)" % (app, name, where), installed=dict(got, id=app, short=sha[:8], fallback=target == "sd" and got["store"] == "internal"))
+
+    async def m_remove(self, a):
+        name, app = a["node"], a["app"]
+        nid, cap, bad = self._gate(a)
+        if bad:
+            return bad
+        async with self._lock(name):
+            return await self._simple(name, nid, cap, app, "remove")
+
+    async def m_rollback(self, a):
+        name, app = a["node"], a["app"]
+        nid, cap, bad = self._gate(a)
+        if bad:
+            return bad
+        async with self._lock(name):
+            return await self._simple(name, nid, cap, app, "rollback")
+
+    async def _simple(self, name, nid, cap, app, method):
+        try:
+            before, _ = await self._read_list(nid, cap)
+            was = next((r for r in before if r["id"] == app), None)
+            r = await self._call(nid, cap, method, {"id": app})
+            if not r.get("ok"):
+                err = str(r.get("error"))
+                code = err.split(":")[0] if ":" in err else "device_refused"
+                return _reply(False, code if code in ("no_previous", "not_installed", "system", "busy") else "device_refused", "%s: %s" % (name, err), [err])
+            st = await self._wait_done(nid, cap)
+            if st.get("state") != "done":
+                return _reply(False, "%s_failed" % method, "%s could not %s %s: %s" % (name, method, app, st.get("error")), [str(st.get("error"))])
+            rows, sd = await self._read_list(nid, cap)
+        except (RuntimeError, asyncio.TimeoutError) as e:
+            return _reply(False, "transfer_failed", "the %s on %s stopped: %s" % (method, name, e), [str(e)])
+        apps = self._store(name, rows, sd)
+        got = apps.get(app)
+        if method == "remove":
+            if got is not None:
+                return _reply(False, "readback_failed", "%s still reports %s after the removal" % (name, app), [json.dumps(got)])
+            self.record[name].get("approved", {}).pop(app, None)
+            self.d.save()
+            self.hub.trace.emit("app_removed", node=name, app=app)
+            return _reply(True, None, "%s was removed from %s" % (app, name))
+        if got is None or (was and got["rev"] == was["rev"] and got["version"] == was["version"]):
+            return _reply(False, "readback_failed", "%s did not go back to another version on %s" % (app, name))
+        self.hub.trace.emit("app_rolled_back", node=name, app=app, rev=got["rev"][:8])
+        return _reply(True, None, "%s is back to %s on %s" % (app, got["version"] or got["rev"][:8], name), installed=dict(got, id=app, short=got["rev"][:8]))
+
+    # ------------------------------------------------------------------ RPC entry (hub.control's extensions hand requests here)
+
+    def handle_rpc(self, ep, req):
+        h = self.hub
+        mdef = self.c["capabilities"]["hub.apps"]["methods"].get(req["method"])
+        err, args = None, {}
+        if self.d.data is None:
+            err = "unavailable: the Hub's state is not started yet"
+        elif mdef is None:
+            err = "no_such_method: hub.apps has no method %s" % req["method"]
+        else:
+            try:
+                args = self.ck.fields(mdef["args"], req["args"], "args")
+            except ValueError as e:
+                err = "bad_args: %s" % e
+        if err is None:
+            if req["method"] in READ_ONLY:
+                allowed = h.policy.decide("control")[0] == "allow"
+            else:
+                allowed = h._permit(ep.name, "control", "hub.apps", req["method"], "hub")
+            if not allowed:
+                err = "permission_denied: %s" % self.c["permissions"]["control"]
+        if err is not None:
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            return M.ACK_ACCEPTED
+        self.d._spawn(self._run(ep, req, args))
+        return M.ACK_ACCEPTED
+
+    async def _run(self, ep, req, args):
+        h = self.hub
+        try:
+            result = json.loads(json.dumps(await getattr(self, "m_" + req["method"])(args), ensure_ascii=False, default=str))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+
+
+def _sha(data):
+    from runtime import app_manifest
+    return app_manifest.sha256_hex(data)

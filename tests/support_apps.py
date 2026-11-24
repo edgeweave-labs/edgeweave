@@ -51,3 +51,30 @@ def place(store_dir, app_dir, rev="", name=None):
     dest = Path(store_dir) / "apps" / (name or Path(app_dir).name)
     apppack.write(app_dir, dest, rev)
     return dest
+
+
+def push(host, files, app_id, rev="", target="sd", perms=None, chunk=3000, tamper=None, listed=None):
+    """Drive a push the way the Hub does (hub/appinstall.py): begin, chunks, commit, then let the device's ui task run and read the status. Returns (begin reply, commit reply or None, status).
+    `tamper(offset, data)` may change a chunk on the way (a damaged transfer); `listed` replaces the file list sent in begin (a lying sender)."""
+    from runtime import app_manifest
+    order = list(files)
+    listing = listed if listed is not None else [{"p": p, "n": len(files[p]), "h": app_manifest.sha256_hex(files[p])} for p in order]
+    args = {"id": app_id, "rev": rev, "target": target, "files": listing}
+    if perms:
+        args["perms"] = perms
+    b = host.install_call("begin", args)
+    if not b["ok"]:
+        return b, None, host.install_call("status")
+    stream = b"".join(files[p] for p in order)
+    off = 0
+    while off < len(stream):
+        data = stream[off:off + chunk]
+        if tamper is not None:
+            data = tamper(off, data)
+        r = host.install_call("chunk", {"offset": off, "data": data})
+        if not r["ok"]:
+            return b, r, host.install_call("status")
+        off += len(data)
+    c = host.install_call("commit")
+    host.step(10)
+    return b, c, host.install_call("status")
