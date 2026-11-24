@@ -12,7 +12,7 @@ WHOLE = [0, 0, 480, 800]
 
 def lat_logs(h):
     """系統層每次輸入造成的刷新寫一行 lat（含原因、改變面積、債）。"""
-    return [l for l in h.logs if l.startswith("lat ") and not l.startswith("lat summary")]
+    return [l for l in h.logs if l.startswith("lat ")]
 
 
 def presents(events):

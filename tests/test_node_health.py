@@ -130,7 +130,7 @@ class HealthCli(unittest.TestCase):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "task_wdt"))
         d = health.as_json(self.run_health(since="09:00:00"))
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
-                                  "uptime_s", "uptime_online", "uptime_since", "power"})
+                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
         self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record"})
         self.assertEqual(d["abnormal"], 1)
@@ -198,6 +198,151 @@ class HealthCli(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["node"], NODE)
         a.node = "nobody"
         self.assertEqual(health.run(a, self.fx.dir), 1)
+
+
+def entry(kind, phase, *samples, bounds=None):
+    """一筆 PowerRecord.lat 條目：這些毫秒樣本的直方圖（桶界讀契約，獨立於 Hub 的實作）。"""
+    bounds = nodehealth.lat_bounds() if bounds is None else bounds
+    hist = [0] * (len(bounds) + 1)
+    for ms in samples:
+        hist[sum(1 for b in bounds if ms >= b)] += 1
+    return {"kind": kind, "phase": phase, "hist": hist, "max": max(samples)}
+
+
+def lat_of(kind, draw, queue, epd):
+    """一個種類三個階段的 lat 條目；draw、queue、epd 各是一串毫秒樣本。"""
+    return [entry(kind, "draw", *draw), entry(kind, "queue", *queue), entry(kind, "epd", *epd)]
+
+
+def power(lat=None):
+    p = {"mv": 4000, "awake_ms": [0, 0, 0, 0], "asleep_ms": 0, "ticks": 0, "syncs": 0}
+    if lat is not None:
+        p["lat"] = lat
+    return p
+
+
+class LatencyAggregation(unittest.TestCase):
+    """合併與百分位（hub/nodehealth.py 的純函式）。"""
+
+    def test_bounds_are_the_contracts(self):
+        import contract
+        self.assertEqual(nodehealth.lat_bounds(), contract.base()["latency"]["bounds_ms"])
+
+    def test_percentile_is_the_upper_edge_of_the_bucket_of_the_nearest_rank_sample(self):
+        b = nodehealth.lat_bounds()
+        hist = [0] * (len(b) + 1)
+        hist[0], hist[1], hist[2] = 5, 4, 1                    # 10 個樣本：5 個 <b0，4 個在 [b0,b1)，1 個在 [b1,b2)
+        top = b[2] - 1                                         # 最長的那一個
+        self.assertEqual(nodehealth.lat_percentile(hist, top, 50, b), b[0])       # 第 5 個還在第 0 桶
+        self.assertEqual(nodehealth.lat_percentile(hist, top, 51, b), b[1])       # 第 6 個起進第 1 桶
+        self.assertEqual(nodehealth.lat_percentile(hist, top, 90, b), b[1])       # 第 9 個
+        self.assertEqual(nodehealth.lat_percentile(hist, top, 91, b), top)        # 第 10 個在第 2 桶，上緣超過最長：取最長
+        self.assertEqual(nodehealth.lat_percentile(hist, top, 100, b), top)
+
+    def test_the_last_bucket_has_no_upper_edge_so_the_percentile_there_is_the_max(self):
+        b = nodehealth.lat_bounds()
+        hist = [0] * (len(b) + 1)
+        hist[-1] = 3
+        self.assertEqual(nodehealth.lat_percentile(hist, 3600, 50, b), 3600)
+        self.assertEqual(nodehealth.lat_percentile(hist, 3600, 90, b), 3600)
+
+    def test_a_single_sample_and_an_empty_histogram(self):
+        b = nodehealth.lat_bounds()
+        self.assertEqual(nodehealth.lat_percentile(entry("tap", "draw", 7)["hist"], 7, 50, b), 7)    # 上緣比最長大：不報比實際更長的
+        self.assertIsNone(nodehealth.lat_percentile([0] * (len(b) + 1), 0, 50, b))
+
+    def test_records_are_added_and_the_max_is_the_largest(self):
+        a = lat_of("tap", [10, 20], [30], [650])
+        b = lat_of("tap", [5000], [40], [700, 710])
+        got = nodehealth.merge_lat([a, None, b])
+        self.assertEqual(got[("tap", "draw")]["max"], 5000)
+        self.assertEqual(sum(got[("tap", "draw")]["hist"]), 3)
+        self.assertEqual(sum(got[("tap", "epd")]["hist"]), 3)
+        self.assertNotIn(("key", "draw"), got)
+
+    def test_malformed_entries_are_skipped_not_fatal(self):
+        good = entry("tap", "draw", 10)
+        junk = [{"kind": "scroll", "phase": "draw", "hist": good["hist"], "max": 1}, {"kind": "tap", "phase": "paint", "hist": good["hist"], "max": 1},
+                {"kind": "tap", "phase": "draw", "hist": [1, 2], "max": 1}, {"kind": "tap", "phase": "draw", "hist": [-1] + good["hist"][1:], "max": 1},
+                {"kind": "tap", "phase": "draw"}, "x", None]
+        got = nodehealth.merge_lat([junk + [good], "nope", 5])
+        self.assertEqual(list(got), [("tap", "draw")])
+        self.assertEqual(sum(got[("tap", "draw")]["hist"]), 1)
+
+    def test_summary_is_one_row_per_kind_in_contract_order(self):
+        rows = nodehealth.summarize_lat([lat_of("swipe", [10], [20], [650]), lat_of("tap", [10] * 4, [20] * 4, [650] * 4) + lat_of("key", [3600], [30], [650])])
+        self.assertEqual([r["kind"] for r in rows], ["tap", "key", "swipe"])
+        self.assertEqual([r["count"] for r in rows], [4, 1, 1])
+        self.assertEqual(list(rows[0]["phases"]), ["draw", "queue", "epd"])
+        self.assertEqual(rows[1]["phases"]["draw"], {"p50": 3600, "p90": 3600, "max": 3600})
+        self.assertIsNone(nodehealth.summarize_lat([None, []]))
+        self.assertIsNone(nodehealth.summarize_lat([]))
+
+
+class HealthLatency(unittest.TestCase):
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.cleanup)
+
+    def run_health(self, since="10:00:00", now="12:59:59"):
+        return health.build(self.fx.dir, NODE, at(since), now=at(now))
+
+    def trace(self, *records):
+        """每筆 (時間, lat 或 None)：同一次開機（boot 5）的 check-in，電源紀錄帶不帶 lat。"""
+        ev = []
+        for hms, lat in records:
+            ev += wake(at(hms), 5, power=power(lat))
+        self.fx.trace("08:59:00", ev)
+
+    def test_the_records_in_the_window_are_added_and_the_one_before_it_is_not(self):
+        self.trace(("09:00:00", lat_of("tap", [10] * 100, [10], [650])),                         # 視窗之前
+                   ("10:05:00", lat_of("tap", [10, 20, 30], [20], [650, 650, 700])),
+                   ("11:05:00", lat_of("tap", [3000], [40], [900]) + lat_of("key", [3600], [30], [650])),
+                   ("12:05:00", None))                                                           # 這段時間沒有互動：不帶 lat
+        r = self.run_health()
+        by = {row["kind"]: row for row in r["lat"]}
+        self.assertEqual(by["tap"]["count"], 4)
+        self.assertEqual(by["tap"]["phases"]["draw"]["max"], 3000)
+        self.assertEqual(by["key"]["count"], 1)
+        self.assertNotIn("swipe", by)
+
+    def test_firmware_without_lat_has_no_section(self):
+        self.trace(("10:05:00", None), ("11:05:00", None))
+        r = self.run_health()
+        self.assertIsNone(r["lat"])
+        self.assertNotIn("互動延遲", "\n".join(health.render(r)))
+        self.assertIsNone(health.as_json(r)["lat"])
+
+    def test_the_table_has_one_row_per_kind_and_a_cell_per_phase(self):
+        self.trace(("10:05:00", lat_of("tap", [10, 20, 30, 40], [20], [650] * 4) + lat_of("key", [3600], [300], [700])))
+        text = health.render(self.run_health())
+        i = next(n for n, line in enumerate(text) if line.startswith("互動延遲"))
+        head, tap, key = text[i + 1:i + 4]
+        for word in ("種類", "次數", "輸入→畫完", "畫完→刷新開始", "刷新開始→結束"):
+            self.assertIn(word, head)
+        self.assertTrue(tap.strip().startswith("輕點"), tap)
+        self.assertTrue(key.strip().startswith("按鍵"), key)
+        self.assertIn("40/40/40", tap)                           # draw：4 個樣本都在第一桶，桶上緣（50）比最長（40）大，所以取最長
+        self.assertIn("3600/3600/3600", key)
+        self.assertEqual(len(text[i + 1:i + 4]), 3)
+        self.assertNotIn("UTC", "\n".join(text))
+
+    def test_the_columns_line_up_with_chinese_labels(self):
+        import unicodedata
+        self.trace(("10:05:00", lat_of("tap", [10], [10], [650]) + lat_of("swipe", [10], [10], [650]) + lat_of("unlock", [10], [10], [650])))
+        text = health.render(self.run_health())
+        i = next(n for n, line in enumerate(text) if line.startswith("互動延遲"))
+        rows = text[i + 1:i + 5]
+        width = lambda s: sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+        starts = [width(r[:r.index("/")]) if "/" in r else None for r in rows[1:]]
+        self.assertEqual(len({s for s in starts}), 1, rows)       # 第一格的 p50 都在同一欄開始（用顯示寬度算）
+
+    def test_json_carries_the_summary(self):
+        self.trace(("10:05:00", lat_of("tap", [10], [20], [650])))
+        d = health.as_json(self.run_health())
+        self.assertEqual(d["lat"][0]["kind"], "tap")
+        self.assertEqual(d["lat"][0]["phases"]["epd"]["max"], 650)
+        json.dumps(d)
 
 
 class FakeNodeRpc:

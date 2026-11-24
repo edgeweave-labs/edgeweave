@@ -29,6 +29,7 @@ updates is offline most of the time, so the sequence is reversed: **the device w
    | `offline` | whether the offline marker is on the screen right now |
    | `reset` (optional) | why the chip **booted**: `power_on`, `deep_sleep`, `panic`, `task_wdt`, `brownout`, ... |
    | `boot` (optional) | boot counter; the RTC memory that holds it is lost when power is cut, so it starts again at 1 |
+   | `power` (optional) | the power record (`PowerRecord`): battery, awake and asleep time, and the interaction latency; see [power record](#power-record-and-interaction-latency) |
 
    `reset` and `boot` describe the boot, not the round: a wired device that checks in again during the same boot repeats the same values,
    and a jump in `boot` between two rounds means it rebooted in between. Older firmware leaves both out.
@@ -229,6 +230,44 @@ The host build and the simulated device cannot prove these; do not replace them 
 - Whether a BOOT press during wake-up is taken by the ROM as download mode; whether USB Serial/JTAG works as the console on a given board.
 - Whether the main task stack (12 KB) is enough; real reads and writes of non-volatile storage and `fbstore`.
 - Touch wake from deep sleep (see above) and the battery current of an early refresh with Wi-Fi on.
+
+## Power record and interaction latency
+
+A device that measures its own power use sends a `PowerRecord` in `woke.power` at every check-in. The Hub keeps it in the trace with the `woke` event (nothing else stores it), and
+[`weave device health`](cli.md#weave-device) reads it from there. The fields are in `contract/capabilities.toml` (`PowerRecord`); firmware that does not measure leaves `power` out.
+
+| field | meaning |
+| --- | --- |
+| `mv`, `pct`, `vbus` | battery voltage (mV), charge (%, optional), external power present (optional) |
+| `awake_ms` | list of four: milliseconds awake since boot, by tier (clock minute, sync, user, maintenance such as OTA) |
+| `asleep_ms`, `ticks`, `syncs` | milliseconds asleep, clock redraws and syncs, all since boot |
+| `lat` (optional) | the interaction latency since the last record that was sent; see below |
+
+Everything above `lat` is a **running total since boot**: two records of the same boot are subtracted. `lat` is the opposite: it is **the amount since the last report**, so the Hub adds the
+records of a period instead of subtracting them. A device that did not interact since its last report leaves `lat` out, and so does older firmware.
+
+`lat` is a list of `LatEntry`, one for each interaction kind and phase that has at least one sample:
+
+| field | meaning |
+| --- | --- |
+| `kind` | `tap`, `key` (a physical key, click or long press), `swipe` (a drag: its moves and the release after them) or `unlock` (the slider or the power key on the lock screen) |
+| `phase` | `draw`: input to the app's picture in the frame buffer; `queue`: drawn to the panel refresh starting; `epd`: the panel refresh itself |
+| `hist` | the number of samples in each bucket; the bucket edges are `[latency] bounds_ms` in the contract (now 50, 100, 200, 400, 800 and 1600 ms, so seven buckets, the last one open-ended) |
+| `max` | the longest sample, in milliseconds |
+
+For example (one key press whose picture took 3.6 s to draw, then a normal tap):
+
+```
+{"kind": "key", "phase": "draw", "hist": [0, 0, 0, 0, 0, 0, 1], "max": 3600}
+{"kind": "tap", "phase": "draw", "hist": [1, 0, 0, 0, 0, 0, 0], "max": 40}
+```
+
+The device keeps one accumulator for this in the system layer (`firmware/ew_system/ew_latency.c`) and takes it when it builds the record. It clears it only after the `woke` has been sent: when the
+send fails, the next record carries the old samples together with the new ones, so nothing is lost and nothing is counted twice. It does not compute percentiles, because a histogram can be added
+across records and a percentile cannot; the Hub does that (`hub/nodehealth.py`). The device still writes one `lat` line per interaction to its log for USB debugging (`docs/design/metalio-ui.md`).
+
+Compatibility: `lat` is an optional field of an existing type, so records without it stay valid on a new Hub. The contract check is strict about unknown fields, as it was when `power` itself was added:
+**update the Hub before the firmware that sends `lat`**, because an older Hub refuses a `woke` that carries a field it does not know.
 
 ## Diagnosing resets and boots
 

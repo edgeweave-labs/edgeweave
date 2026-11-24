@@ -5,6 +5,10 @@
 連同韌體版本與槽一起存進 `<狀態目錄>/nodes/<節點名>/resets.jsonl`；`weave device health`（cli/health.py）再把它和 trace 裡的
 woke 事件拼起來。
 
+互動延遲（woke.power.lat，契約 PowerRecord.lat）：節點每次 check-in 帶「自上一次成功回報以來」的直方圖（不是累計值），Hub 不另存、也不讀節點的 log：
+trace 裡 woke 事件的 value 就帶著它（通過契約驗證的整個值都進 trace），`weave device health` 把視窗內各筆的直方圖相加、再算百分位（lat_percentile、summarize_lat 是純函式，
+在這個檔案；百分位不能相加，所以節點只送直方圖）。桶界讀契約的 [latency]，不抄數字。
+
 不開第二套事件或 log：資料來源只有既有的 woke 數據點（reset、boot）、Molt 的遠端 log（sys.log.tail）與 sys.firmware.status。
 同一個（節點、boot）只處理一次（Hub 重啟後也一樣：先讀 resets.jsonl 裡已經有的 boot）。每個節點最多留 MAX_ENTRIES 筆。
 正常的開機原因（power_on、software、deep_sleep、external、usb…）不讀 log：重開機次數 `weave device health` 直接從 trace 算。
@@ -19,6 +23,8 @@ import os
 import re
 import time
 from pathlib import Path
+
+import contract
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 MAX_ENTRIES = 200            # 每個節點最多留幾筆
@@ -187,3 +193,66 @@ def _find_marker(texts, marker):
         if texts[i].startswith(marker):
             return i
     return None
+
+
+# ---- 互動延遲（PowerRecord.lat）的合併與百分位：純函式，不讀檔、不連 Hub
+
+def lat_bounds():
+    """直方圖的桶界（毫秒，契約 [latency] bounds_ms）：第 i 桶是 [bounds[i-1], bounds[i])，最後一桶（共 len+1 桶）沒有上界。"""
+    return list(contract.base()["latency"]["bounds_ms"])
+
+
+def lat_percentile(hist, max_ms, q, bounds=None):
+    """直方圖的第 q 百分位（q 為 1 到 100 的整數；最近順位法：第 ceil(n*q/100) 個樣本所在的桶）。
+    回傳那一桶的上緣（毫秒），不超過 max_ms；最後一桶沒有上緣，回 max_ms。所以它是「不超過」的值，解析度是桶的寬度；沒有樣本回 None。"""
+    bounds = lat_bounds() if bounds is None else bounds
+    n = sum(hist)
+    if n <= 0:
+        return None
+    rank = max(1, -(-n * q // 100))
+    seen = 0
+    for i, c in enumerate(hist):
+        seen += c
+        if seen >= rank:
+            return max_ms if i >= len(bounds) else min(bounds[i], max_ms)
+    return max_ms
+
+
+def merge_lat(lats):
+    """把很多筆 PowerRecord.lat（list<LatEntry>；None 略過）相加：{(kind, phase): {"hist": [...], "max": n}}。
+    種類或階段不在契約裡、桶數對不上、有負數的條目整筆略過（節點與 Hub 的契約版本不同時不會讓 health 壞掉）。"""
+    c = contract.base()
+    kinds, phases, nb = c["enums"]["LatKind"], c["enums"]["LatPhase"], len(c["latency"]["bounds_ms"]) + 1
+    out = {}
+    for lat in lats:
+        for e in lat if isinstance(lat, list) else ():
+            try:
+                kind, phase, hist, mx = e["kind"], e["phase"], list(e["hist"]), int(e["max"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if kind not in kinds or phase not in phases or len(hist) != nb or min(hist) < 0 or mx < 0:
+                continue
+            cur = out.setdefault((kind, phase), {"hist": [0] * nb, "max": 0})
+            cur["hist"] = [a + b for a, b in zip(cur["hist"], hist)]
+            cur["max"] = max(cur["max"], mx)
+    return out
+
+
+def summarize_lat(lats):
+    """合併之後每個種類一列：[{"kind", "count", "phases": {階段: {"p50", "p90", "max"}}}]，種類與階段照契約的順序；沒有任何樣本回 None。
+    count 是這個種類的互動次數（三個階段的次數一樣；對不上時取最大的）。"""
+    c = contract.base()
+    merged = merge_lat(lats)
+    bounds = lat_bounds()
+    rows = []
+    for kind in c["enums"]["LatKind"]:
+        phases = {}
+        for phase in c["enums"]["LatPhase"]:
+            m = merged.get((kind, phase))
+            if m is not None and sum(m["hist"]) > 0:
+                phases[phase] = {"count": sum(m["hist"]), "p50": lat_percentile(m["hist"], m["max"], 50, bounds),
+                                 "p90": lat_percentile(m["hist"], m["max"], 90, bounds), "max": m["max"]}
+        if phases:
+            rows.append({"kind": kind, "count": max(p["count"] for p in phases.values()),
+                         "phases": {k: {x: v[x] for x in ("p50", "p90", "max")} for k, v in phases.items()}})
+    return rows or None

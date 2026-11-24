@@ -107,6 +107,15 @@ class SysHost:
     def info(self):
         return [e for e in self.cmd("info") if e["event"] == "info"][0]
 
+    def lat_take(self):
+        """電源紀錄取走的互動延遲：{(kind, phase): {"hist": [...], "max": n}}（只有有次數的）。沒有 commit 之前再取一次，會連同新量的一起回來。"""
+        e = [e for e in self.cmd("lat_take") if e["event"] == "lat"][0]
+        return {(x["kind"], x["phase"]): {"hist": x["hist"], "max": x["max"]} for x in e["entries"]}
+
+    def lat_commit(self):
+        """woke 送出之後：已取走的那一份歸零。"""
+        return self.cmd("lat_commit")
+
     def lock(self):
         """鎖定狀態：state 0 沒鎖、1 請求中（待機頁還沒畫好）、2 鎖著；since＝這一次鎖定的開始時間；saved＝平台最後存下的鎖定狀態。"""
         return [e for e in self.cmd("lock") if e["event"] == "lock"][0]
