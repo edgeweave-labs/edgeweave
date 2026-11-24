@@ -1,0 +1,144 @@
+# Metalio E-Ink 4: power architecture
+
+Status: design, approved direction 2026-11-24 (owner). Replaces the "wake every 10 minutes and stay up about 45 s"
+standby of v0.2.x. The current rules live in `firmware/ew_system/power_policy.h`; this document is what they move to.
+
+## Why
+
+Measured on v0.2.6 to v0.2.9:
+
+- About 9 % battery in 1.5 h of light use. Part of that was the idle wrap bug (fixed in v0.2.9), which kept the
+  device bouncing in and out of standby and never sleeping.
+- In standby the device wakes every 10 minutes and stays awake about 42 s with Wi-Fi up, because
+  `EW_POWER_WAKE_GRACE_MS` is 45 s. That is about 7 % duty at Wi-Fi current, only to redraw a clock.
+- The CPU runs at a fixed 240 MHz whenever it is awake. The factory firmware enables `CONFIG_PM_ENABLE`, tickless
+  idle and per-state CPU frequency; our port left that out.
+- The lock screen clock only changes every 10 minutes (`時間每 10 分鐘更新一次`). The owner wants minute accuracy.
+
+The owner's rule: **the clock on the lock screen updates every minute; Wi-Fi, Hub sync and status do not have to.**
+
+## Principle: separate what the screen needs from what the network needs
+
+Every wake has exactly one *reason*. Each reason has its own budget, and the cheap reasons never pay for the
+expensive ones.
+
+| Tier | Reason | Radio | Target awake time | Default period |
+|------|--------|-------|-------------------|----------------|
+| T0 | clock tick: redraw only the time region | off | under 1 s, mostly EPD busy | every minute, on the minute |
+| T1 | sync: connect, announce, drain the Hub queue, disconnect | on | 2 to 5 s, plus queued work | every 15 min (setting) |
+| T2 | user: a key, the unlock slider, an app in the foreground | on demand | as long as used | n/a |
+| T3 | maintenance: full clean refresh, OTA, battery bookkeeping | as needed | bounded | hourly clean; OTA only on sync |
+
+Wi-Fi is **not** part of the clock path. A minute tick that brings up the radio is a bug.
+
+## States
+
+```
+ active (T2) --idle standby_min--> standby --(light sleep loop: T0 every minute, T1 every sync period)--+
+    ^                                  |                                                                |
+    +---- key / slider / USB ----------+<---------------------------------------------------------------+
+ standby --battery < 15 % or idle > long_idle--> deep sleep (screen shows "clock paused", key wakes = reboot)
+ any --battery < 3200 mV, not charging--> shutdown (factory rule, unchanged)
+```
+
+- **Active.** CPU frequency scaling through `esp_pm_configure`, with the same per-state frequencies as the factory
+  firmware. Wi-Fi stays connected with `WIFI_PS_MIN_MODEM` while the user is interacting, so Hub apps are live.
+- **Standby.** Explicit light sleep. The wake timer is set to the next minute boundary or to the next sync,
+  whichever is first. GPIO wake covers keys and touch as today.
+- **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern.
+- **Deep sleep.** Only when it pays off: below 15 % battery, or after `long_idle`. The default is 8 h, so a night on
+  the desk still ends in deep sleep. The clock cannot tick in deep sleep, so before sleeping the screen says so.
+
+## T0: the minute tick
+
+Budget per tick: wake from light sleep (about 1 ms), lay out the time string, one partial refresh of the time
+rectangle only, then sleep again.
+
+- **Region.** Only the clock glyph box is refreshed (`epd plan mode=partial rect=<clock box>`). The date line is
+  redrawn only when the date changes. Widget snapshots on the lock screen are redrawn only when a T1 sync brought new
+  ones.
+- **Waiting on the EPD.** The CPU does not spin on the panel's BUSY line. It light-sleeps with BUSY as a GPIO wake
+  source (or with a timer for the known busy time, about 560 ms) and then powers the panel down, matching the
+  factory sequence.
+- **CPU.** The lowest factory frequency that renders comfortably; layout plus render measured 58 ms at 240 MHz.
+- **No Lua on the tick.** The time region is drawn by the system layer in C, the same way the shutdown screen is
+  drawn, so a tick does not run the standby app. The standby app draws the full page once on entry and after a T1
+  sync.
+- **Ghosting.** Sixty partial refreshes an hour on one spot will ghost. A T3 clean (a fast full refresh of the lock
+  screen) runs on the hour, which keeps it out of the way. Its cost is one full refresh an hour.
+- **Time source.** The RTC (PCF8563) and the system clock are kept in sync at boot and after each SNTP sync during
+  T1. A tick needs no network.
+
+## T1: the sync window
+
+A sync is a short transaction, not a grace period.
+
+1. Bring Wi-Fi up. Associate, DHCP, connect to the Hub.
+2. Announce. The Hub replies with what it has queued for this node: notifications, widget snapshots, app data and an
+   OTA offer.
+3. Drain the queue.
+4. Once the Hub has said it has nothing more queued and nothing is in flight, sleep immediately. The Hub sends an
+   explicit end-of-queue marker after the announce burst, so the node does not have to wait for silence.
+5. Hard cap per window, for example 20 s, unless an OTA download is running.
+
+Rules:
+
+- **Period.** A setting under `省電`: `即時`, `每 15 分鐘` (default), `每小時`.
+  - `即時` keeps Wi-Fi associated in modem/light sleep. It is the most expensive option and is labelled that way.
+- **Waking early.** A user wake (T2) starts a sync at once if the last one is older than 5 minutes.
+- **OTA.** Applied only during a sync with battery above 30 % or on USB. It never runs during a T0 tick.
+- **Status.** The status shown in standby (`主機已連上`, Wi-Fi) becomes "as of the last sync". The lock screen
+  shows the time of the last sync instead of a live indicator.
+
+## T2: active use
+
+- CPU frequency scaling stays on all the time. EPD transfers and other timing-sensitive drivers hold a PM lock for
+  their duration, in whatever way the factory firmware does.
+- The radio connects on the first interaction that needs the Hub, not on every key.
+- Periodic Lua timers in system apps must not run while the screen is in standby. Today home relaunches every 60 s
+  and standby has a 600 s timer. The system layer owns timekeeping for the clock; apps get "the minute changed"
+  and "sync finished" events instead of polling.
+
+## T3: maintenance
+
+- An hourly clean refresh, as above.
+- Battery bookkeeping on each sync: voltage, percent, VBUS, and the awake/asleep milliseconds per tier since the
+  last sync.
+- Charger task: kick recharge only with VBUS present, with backoff (deviation 45), already done.
+
+## Measurement first
+
+Each sync sends a power record that the Hub stores in the trace:
+`{mv, pct, vbus, awake_ms[t0,t1,t2,t3], asleep_ms, ticks, syncs}`.
+
+- `weave device health` shows the drain per hour and the share of each tier.
+- Targets are judged against these numbers, not estimates.
+
+Rough budget to aim for in standby on battery:
+
+- light-sleep floor of about 1 mA (to be measured);
+- T0 adds about 1 s a minute at a reduced CPU clock;
+- T1 adds about 5 s every 15 minutes with the radio on.
+
+## Implementation phases
+
+1. **Base and telemetry.**
+   - Factory PM: `CONFIG_PM_ENABLE`, tickless idle, per-state CPU frequency, and PM locks around the EPD.
+   - Power record per sync.
+   - Remove the 45 s wake grace and replace it with the T1 end-of-queue rule.
+2. **Minute clock.**
+   - T0 in C with the clock region only.
+   - Wake timer aligned to the minute.
+   - BUSY-wait in light sleep.
+   - Hourly clean.
+   - The standby app stops drawing the time itself.
+3. **Sync policy.**
+   - The sync period setting.
+   - Status shown "as of last sync".
+   - OTA battery gate.
+   - Deep sleep rule (15 % or long idle).
+4. **Tune from data.** Adjust periods and frequencies from the power records. This also prepares the later
+   "automatic power optimisation" item.
+
+Each phase ships on its own and is verified on the device against the power records before the next one starts.
+Deviations from the factory firmware are recorded in `firmware/idf/metalio/components/metalio_board/SOURCE.md`.
