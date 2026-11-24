@@ -18,9 +18,9 @@ def Host(*opts, **kw):
 
 
 VECTORS = json.loads((ROOT / "tests" / "data" / "settings_vectors.json").read_text(encoding="utf-8"))
-ROW = {"sort": (100, 50), "every_bad": (300, 50), "vol": (100, 150), "side": (100, 250), "afterimage": (100, 350), "standby": (100, 450),
+ROW = {"sort": (100, 50), "every_bad": (300, 50), "vol": (100, 150), "clear": (100, 250), "afterimage": (100, 350), "standby": (100, 450),
        "notify": (100, 550), "home": (100, 650), "reset": (100, 750), "other": (100, 850), "bogus": (100, 950), "info": (100, 1050),
-       "perm": (100, 1150), "text_long": (100, 1250), "text_ok": (100, 1350), "open": (100, 1450)}
+       "perm": (100, 1150), "text_long": (100, 1250), "text_ok": (100, 1350), "open": (100, 1450), "side": (100, 1550), "keys": (100, 1650)}
 MIN = 60000
 
 
@@ -161,7 +161,7 @@ class SystemSettings(unittest.TestCase):
         with Host(fonts=False) as h:
             h.cmd("start")
             inf = h.info()
-            self.assertEqual(inf["sysset"], [0, 0, 1, 1, 0])
+            self.assertEqual(inf["sysset"], [0, 1, 1, 0])
             self.assertEqual((inf["standby_min"], inf["partial_max"]), (3, 4))
 
     def test_volume_key_setting_changes_routing(self):
@@ -177,17 +177,39 @@ class SystemSettings(unittest.TestCase):
             events_ = [x.split("key ")[1] for x in h.logs if " key " in x]
             self.assertEqual(events_, ["VOL+ click", "VOL- click", "PREV click"])      # 音量鍵變成 app 自己的鍵；中鍵照舊
 
-    def test_side_key_setting_opens_the_notification_center_instead_of_refreshing(self):
+    def test_there_is_no_side_key_setting_any_more(self):
+        """側上鍵固定是個人助理：系統設定裡沒有「side」這一項，要設它就被拒絕、什麼都不變。"""
         with Host(fonts=False) as h:
             h.cmd("start")
             h.cmd("launch t_settings")
+            tap(h, "keys")
+            self.assertIn("app t_settings: system keys vol,afterimage,standby,notify", h.logs)
             tap(h, "side")
-            h.cmd("launch t_keys")
+            self.assertTrue(any("set side -> false" in x for x in h.logs), h.logs)
+            self.assertEqual(h.info()["sysset"], [0, 1, 1, 0])
+
+    def test_clear_afterimage_button_does_one_full_refresh(self):
+        """設定頁的「清除殘影」：點一下做一次整頁刷新（FULL）；其他時候不會。"""
+        with Host(fonts=False) as h:
+            h.cmd("start")
+            h.cmd("launch t_settings")
+            before = h.info()
+            tap(h, "clear")
+            self.assertIn("app t_settings: clear afterimage -> true nil", h.logs)
+            after = h.info()
+            self.assertEqual(after["full_refreshes"], before["full_refreshes"] + 1)
+            self.assertEqual(after["full"], before["full"] + 1)
+            self.assertEqual(after["partial_max"], before["partial_max"])          # 自動清殘影的設定不動
+            h.step(1000)
+            self.assertEqual(h.info()["full"], after["full"])                       # 只有一次
+
+    def test_clear_afterimage_is_for_system_apps_only(self):
+        with Host(fonts=False) as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
             before = h.info()["full_refreshes"]
-            h.key("side")
-            self.assertEqual(h.info()["full_refreshes"], before)               # 不再整頁刷新
-            self.assertFalse([x for x in h.logs if "key SIDE" in x])           # app 也看不到這顆鍵
-            self.assertEqual(h.info()["fg_id"], "notify")                      # 側上鍵改成打開通知（通知中心是 T8 的 notify app）
+            h.touch(5, 5)
+            self.assertEqual(h.info()["full_refreshes"], before)
 
     def test_standby_minutes_setting_reaches_power_policy(self):
         with Host(fonts=False) as h:
@@ -225,12 +247,12 @@ class SystemSettings(unittest.TestCase):
         with Host(fonts=False) as h:
             h.cmd("start")
             h.cmd("launch t_settings")
-            for name in ("vol", "side", "afterimage", "standby", "notify"):
+            for name in ("vol", "afterimage", "standby", "notify"):
                 tap(h, name)
-            self.assertEqual(h.info()["sysset"], [1, 1, 2, 2, 1])
+            self.assertEqual(h.info()["sysset"], [1, 2, 2, 1])
             h.reboot()
             inf = h.info()
-            self.assertEqual(inf["sysset"], [1, 1, 2, 2, 1])
+            self.assertEqual(inf["sysset"], [1, 2, 2, 1])
             self.assertEqual((inf["standby_min"], inf["partial_max"], inf["partial_override"]), (10, 2, 2))
 
     def test_unknown_value_is_refused_and_changes_nothing(self):
@@ -239,13 +261,38 @@ class SystemSettings(unittest.TestCase):
             h.cmd("launch t_settings")
             tap(h, "bogus")
             self.assertTrue(any("set bogus -> false" in x for x in h.logs), h.logs)
-            self.assertEqual(h.info()["sysset"], [0, 0, 1, 1, 0])
+            self.assertEqual(h.info()["sysset"], [0, 1, 1, 0])
 
     def test_corrupt_stored_system_settings_fall_back_to_defaults(self):
         with Host(fonts=False) as h:
             h.kv_put("sys", "set", cbor.dumps({"vol": 9, "side": "x", "standby": 2}))
             h.reboot()
-            self.assertEqual(h.info()["sysset"], [0, 0, 1, 2, 0])             # 不合的丟掉、合的留下
+            self.assertEqual(h.info()["sysset"], [0, 1, 2, 0])                # 不合的丟掉、合的留下
+
+    def test_an_old_side_value_in_storage_is_ignored_without_error(self):
+        """舊版把「側上鍵」存成 side（0＝重新整理、1＝打開通知）：讀到時忽略，其他設定照讀，側上鍵照樣是個人助理，下一次存檔就不再寫它。"""
+        for old in (0, 1, "打開通知"):
+            with Host(fonts=False) as h:
+                h.kv_put("sys", "set", cbor.dumps({"vol": 1, "side": old, "afterimage": 2}))
+                h.reboot()
+                inf = h.info()
+                self.assertEqual((inf["sysset"], inf["failures"]), ([1, 2, 1, 0], 0), old)
+                h.key("side")
+                self.assertEqual(h.info()["fg_id"], "assistant", old)               # 不論舊值是什麼：側上鍵都是個人助理
+                h.cmd("launch t_settings")
+                tap(h, "standby")                                                    # 存一次檔：照常成功
+                self.assertEqual(h.info()["sysset"], [1, 2, 2, 0])
+                h.reboot()
+                self.assertEqual(h.info()["sysset"], [1, 2, 2, 0])
+
+    def test_an_old_side_value_does_not_matter_when_no_assistant_is_installed(self):
+        with Host(fonts=False, shots=True) as h:
+            h.kv_put("sys", "set", cbor.dumps({"side": 1}))
+            h.reboot()
+            h.cmd("launch about")
+            h.key("side")
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["failures"], inf["sysset"]), ("about", 0, [0, 1, 1, 0]))
 
     def test_a_missing_clock_does_not_break_settings(self):
         with Host(fonts=False) as h:

@@ -199,10 +199,14 @@ void do_light_sleep(uint32_t timer_s) {
     system_timer_wake();   // 計時器醒來：待機頁重畫時鐘（每 10 分鐘一次）
     S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
   }
-  if (by != 0) {
-    S.in_standby = false;   // 人叫醒的：離開待機（輸入活動已經由板子層記下）
-    // 待機頁：系統層自己看到那一下觸控或按鍵就離開並吃掉它；這裡等 300 ms 才補一次「離開」，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
-    // 先等是為了順序：太早叫會比那一下接觸先到，接觸就漏給 app。系統層已經離開時這一次什麼都不做。
+  if (by == ML_WAKE_TOUCH) {
+    // 只有觸控叫醒：待機頁（鎖定畫面）要往上滑才解鎖，這一下接觸是滑動的起點（板子層沒有吃掉它），所以這裡不離開待機、也不補「離開」。
+    // 沒有滑成（輕點、短拖）就還在待機：電源迴圈照舊在醒來的保護時間（EW_POWER_WAKE_GRACE_MS）過後再睡；滑成了由系統層離開待機，下面的「有新的輸入」那一步接手。
+    ESP_LOGI(kTag, "woke by touch: standby stays until a swipe up");
+  } else if (by != 0) {
+    S.in_standby = false;   // 按鍵叫醒的：離開待機（輸入活動已經由板子層記下）
+    // 待機頁：系統層自己看到那一下按鍵就離開並吃掉它；這裡等 300 ms 才補一次「離開」，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
+    // 先等是為了順序：太早叫會比那一下按鍵先到，按鍵就漏給 app。系統層已經離開時這一次什麼都不做。
     vTaskDelay(pdMS_TO_TICKS(300));
     system_standby(0);
     ESP_LOGI(kTag, "standby exit (woken by %s)", wake_name(by));
@@ -284,7 +288,8 @@ void power_task(void *) {
 
     // 2. 有新的輸入就離開待機
     const uint32_t last_act = board::input_last_activity_ms();
-    if (S.in_standby && static_cast<int32_t>(last_act - S.standby_enter_ms) > 0) {
+    // 觸控沒有解鎖（輕點、短拖）時系統層還在待機頁：那不算離開待機（system_in_standby）；實體鍵、滑動解鎖之後系統層已經離開，這裡跟著離開。
+    if (S.in_standby && static_cast<int32_t>(last_act - S.standby_enter_ms) > 0 && !system_in_standby()) {
       S.in_standby = false;
       ESP_LOGI(kTag, "standby exit (input)");
     }

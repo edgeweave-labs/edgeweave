@@ -1,4 +1,4 @@
-"""設定 app 每一頁的畫面回歸（Metalio 第二波 T9）：和 docs/metalio-ui/v0.2.7/ 存的參考圖逐像素相同。
+"""設定 app 每一頁的畫面回歸（Metalio 第二波 T9）：和 docs/design/metalio-ui/v0.2.7/ 存的參考圖逐像素相同。
 參考圖由同一個工具產生、人工檢視過才存；改了畫面就 EW_UPDATE_REFS=1 重產、再看一次。
 選單與各子頁用只有 firmware/sysapps 的版本（和韌體正式版同一組 app）；App 設定頁需要一個有宣告的 app，用測試 app（tests/sysapps/t_settings，名字叫「待辦」）。"""
 import os
@@ -19,7 +19,9 @@ def Host(*opts, **kw):
     return SysHost(*opts, **kw)
 
 
-REFS = ROOT / "docs" / "metalio-ui" / "v0.2.7"
+REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.7"
+REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"      # 側上鍵固定是個人助理、顯示頁多了「清除殘影」按鈕之後重產的三頁
+V029 = {"settings", "settings-keys", "settings-display", "settings-power"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -31,9 +33,10 @@ def shot(h):
 
 
 def same_as_ref(case, im, name):
-    ref = REFS / (name + ".png")
+    refs = REFS_V029 if name in V029 else REFS
+    ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        REFS.mkdir(parents=True, exist_ok=True)
+        refs.mkdir(parents=True, exist_ok=True)
         im.save(ref)
         if os.environ.get("EW_UPDATE_REFS") != "1":
             case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
@@ -99,6 +102,25 @@ class SettingsPages(unittest.TestCase):
             same_as_ref(self, shot(h), "settings")
             h.key("left")
             self.assertEqual(h.info()["fg_id"], "home")
+
+    def test_display_page_clear_afterimage_button_does_one_full_refresh(self):
+        """顯示頁的「清除殘影」按鈕（真的設定 app）：點一下整頁刷新一次，之後不再自己刷。"""
+        with Host(shots=True) as h:
+            open_sub(h, "display")
+            before = h.info()
+            h.touch(120, 380)
+            after = h.info()
+            self.assertEqual((after["full"], after["full_refreshes"]), (before["full"] + 1, before["full_refreshes"] + 1))
+            self.assertEqual(after["fg_id"], "settings")
+            h.step(1000)
+            self.assertEqual(h.info()["full"], after["full"])
+
+    def test_keys_page_has_no_side_key_choice_and_names_the_assistant(self):
+        with Host(shots=True) as h:
+            open_sub(h, "keys")
+            before = h.info()
+            h.touch(240, 520)                                # 原本「側上鍵（4）」分段按鈕的位置：現在是說明文字，點了沒事
+            self.assertEqual(h.info()["sysset"], before["sysset"])
 
     def test_settings_pages_cost_no_failures_or_oversize_scenes(self):
         with Host(shots=True) as h:

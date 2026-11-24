@@ -1,6 +1,6 @@
 """動態關機畫面與低電量畫面（wave2 T10）：firmware/ew_system/shutdown_screen.c。
 
-在 edgeweave-sys-host 上跑（和韌體同一份原始碼、同一組字型、同一個場景渲染器），畫面輸出 PNG，和 docs/metalio-ui/v0.2.8/ 存的參考圖逐像素相同
+在 edgeweave-sys-host 上跑（和韌體同一份原始碼、同一組字型、同一個場景渲染器），畫面輸出 PNG，和 docs/design/metalio-ui/v0.2.8/ 存的參考圖逐像素相同
 （參考圖由同一個工具產生、人工檢視過才存；改了畫面就 EW_UPDATE_REFS=1 重產、再看一次）。版面來自介面設計稿 Shutdown 與原廠 tools/a2i1/bg_shutdown.png（座標待真機核對，
 SOURCE.md「還沒在真機驗過」）。原廠兩個 QR code 與品牌字樣拿掉（owner 2026-11-23）。
 """
@@ -17,7 +17,7 @@ from cli import imaging
 from tests.support import ROOT
 from tests.support_sys import SysHost
 
-REFS = ROOT / "docs" / "metalio-ui" / "v0.2.8"
+REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"     # 側上鍵改成「助理」之後重產（舊版在 v0.2.8）
 PALETTE = ["white", "black"]
 SRC = ROOT / "firmware" / "ew_system" / "shutdown_screen.c"
 FORBIDDEN = ("owner", "Metalio", "metalio", "E-INK", "E-Ink", "CloudZao", "CLOUD ZAO", "小程序", "使用说明", "使用說明", "QR", "二維碼", "二维码", "掃碼")
@@ -87,8 +87,8 @@ class ShutdownScreen(unittest.TestCase):
             default, im_d = render(h, **FULL)
             own, im_o = render(h, keymap="vol_own", **FULL)
         # 順序：左、中、右（蓋板）、音量＋、音量－、側上、電源
-        self.assertEqual(default["labels"], ["主畫面", "上一頁", "下一頁", "下一頁", "上一頁", "重新整理", "電源"])
-        self.assertEqual(own["labels"], ["主畫面", "上一頁", "下一頁", "音量+", "音量-", "重新整理", "電源"])
+        self.assertEqual(default["labels"], ["主畫面", "上一頁", "下一頁", "下一頁", "上一頁", "助理", "電源"])
+        self.assertEqual(own["labels"], ["主畫面", "上一頁", "下一頁", "音量+", "音量-", "助理", "電源"])
         self.assertNotEqual(im_d.tobytes(), im_o.tobytes())                # 畫面真的跟著變
         for label in own["labels"][:3] + own["labels"][3:5]:
             self.assertIn(label, own["texts"])                             # 標籤都真的畫在畫面上

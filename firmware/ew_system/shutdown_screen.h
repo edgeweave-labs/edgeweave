@@ -26,7 +26,7 @@ extern "C" {
 #define EW_SHUTDOWN_WORK_BYTES (48u * 1024u)   /* 工作區大小（元素表＋文字點陣）；最壞情況實測不到四分之三 */
 #define EW_SHUTDOWN_MAX_TODOS 3                /* 待辦最多印三件 */
 #define EW_SHUTDOWN_MAX_ELEMENTS 96            /* 場景元素上限（螢幕規格是 128，留餘裕給之後的版面） */
-#define EW_SHUTDOWN_KEYS 7                     /* 左、中、右（蓋板）、音量＋、音量－、側上，加電源鍵 */
+#define EW_SHUTDOWN_KEYS 7                     /* 左、中、右（蓋板）、音量＋、音量－、側上（個人助理），加電源鍵 */
 #define EW_SHUTDOWN_KEY_POWER 6                /* 實體鍵的編號沿用 EW_PKEY_*（0–5）；電源鍵排在最後 */
 
 /* 回傳碼 */

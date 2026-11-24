@@ -227,7 +227,7 @@ local function menu_blocks()
   local function v(k) return it[k] and it[k].value or "" end
   return {
     b_row("網路", conn .. " · 4G、借網路 還沒開放", function() go("net") end),
-    b_row("按鍵", "音量鍵：" .. v("vol") .. " · 側上鍵：" .. v("side"), function() go("keys") end),
+    b_row("按鍵", "音量鍵：" .. v("vol") .. " · 側上鍵：個人助理", function() go("keys") end),
     b_row("顯示", "殘影清除：" .. v("afterimage"), function() go("display") end),
     b_row("省電", "待機 " .. v("standby") .. ((s.ok and s.battery and s.battery >= 0) and (" · 電量 " .. s.battery .. "%") or ""), function() go("power") end),
     b_row("通知", "要我決定的：" .. v("notify") .. " · 其他：只列出", function() go("notify") end),
@@ -274,12 +274,11 @@ end
 local function keys_blocks()
   local it = sys_items()
   local vol_own = index_of(it.vol) == 2
-  local side_notify = index_of(it.side) == 2
   local legend = {
     "1 左　回主畫面；長按＝通知",
     "2 中　上一頁；長按＝跳到第一頁",
     "3 右　下一頁；長按＝連續翻頁",
-    side_notify and "4 側上　打開通知" or "4 側上　重新整理",
+    "4 側上　個人助理（預留）",
     vol_own and "5 音量＋　給 App 用（調音量）" or "5 音量＋　下一頁",
     vol_own and "6 音量－　給 App 用（調音量）" or "6 音量－　上一頁",
     "7 電源　待機；長按關機",
@@ -298,8 +297,7 @@ local function keys_blocks()
       end
     end },
     b_choice("音量鍵", it.vol and it.vol.options or {}, index_of(it.vol), function(i) set_system("vol", it.vol.options[i]) go("keys") end),
-    b_choice("側上鍵（4）", it.side and it.side.options or {}, index_of(it.side), function(i) set_system("side", it.side.options[i]) go("keys") end),
-    b_note("只有 2、3、5、6 能給 App 換頁。左鍵和電源鍵永遠是系統的，所以一定回得了主畫面。"),
+    b_note("只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的：左鍵一定回得了主畫面，側上鍵打開個人助理（還沒安裝時按了沒有反應）。"),
   }
 end
 
@@ -313,14 +311,29 @@ local function simple_choice_blocks(key, intro, note)
   return blocks
 end
 
+-- 動作按鈕：點一下做一件事（不是設定值）
+local function b_action(label, fn)
+  return { h = 76, draw = function(y)
+    box(M, y + 12, 200, 52)
+    ui:draw_text(M + 100, y + 12 + (52 - text_h(label, 16)) // 2, label, 16, { center = true })
+    add_hit(M, y + 12, 200, 52, fn)
+  end }
+end
+
 local function display_blocks()
-  return simple_choice_blocks("afterimage", "電子紙畫面用久了會留下淡淡的殘影。",
+  local blocks = simple_choice_blocks("afterimage", "電子紙畫面用久了會留下淡淡的殘影。",
     "清除得越多，畫面越乾淨，但更常整頁閃一下、也比較耗電。「平衡」是建議值。")
+  blocks[#blocks + 1] = b_section("現在就清", "整頁刷新一次")
+  blocks[#blocks + 1] = b_action("清除殘影", function()
+    local res = set:clear_afterimage()           -- 這一輪處理完系統就整頁刷新一次（FULL），這一頁不用重畫
+    if not res.ok then weave.log("清不了殘影：" .. tostring(res.error)) end
+  end)
+  return blocks
 end
 
 local function power_blocks()
   local s = status and status:get() or {}
-  local blocks = simple_choice_blocks("standby", "閒置這麼久，畫面停在最後一頁，進入待機。碰一下螢幕或按任何一顆鍵就醒來，剛才的畫面還在。")
+  local blocks = simple_choice_blocks("standby", "閒置這麼久，畫面停在最後一頁，進入待機。往上滑螢幕或按任何一顆鍵就解鎖，剛才的畫面還在。")
   if s.ok and s.battery and s.battery >= 0 then
     blocks[#blocks + 1] = b_section("電量")
     blocks[#blocks + 1] = b_kv("目前", s.battery .. "%", true)

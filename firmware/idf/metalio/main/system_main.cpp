@@ -40,7 +40,6 @@ int board_key_of_role(int role) {
     case EW_ROLE_NEXT: return ML_KEYIDX_NEXT;
     case EW_ROLE_VOL_UP: return ML_KEYIDX_VOL_UP;
     case EW_ROLE_VOL_DOWN: return ML_KEYIDX_VOL_DOWN;
-    case EW_ROLE_SIDE: return ML_KEYIDX_SIDE;
     default: return -1;
   }
 }
@@ -114,6 +113,10 @@ void system_standby(int on) {
   if (g_sys != nullptr) {
     ew_system_standby(g_sys, on);
   }
+}
+
+int system_in_standby(void) {
+  return g_sys != nullptr ? ew_system_in_standby(g_sys) : 0;
 }
 
 void system_timer_wake(void) {

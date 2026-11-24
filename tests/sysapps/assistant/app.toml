@@ -1,0 +1,13 @@
+id = "assistant"
+name = "助理"
+mark = "助"
+order = 501
+summary = "測試用：假的個人助理（只有測試版模擬帶；側上鍵有裝個人助理時會打開它）。"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.text]
+kind  = "raster.text"
+count = "one"

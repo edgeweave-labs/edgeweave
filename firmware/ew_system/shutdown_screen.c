@@ -3,7 +3,7 @@
  * 版面（直向 480×800，座標單位是像素）：
  *   上面：裝置名稱的黑底標籤（設計稿 Shutdown 的左上角；名稱由呼叫者給，預設 "PDA"，不是原廠品牌）。
  *   左側：一張圓角卡片（已關機、關機時間、關機時電量）、一張待辦卡片（骨架：沒有待辦就沒有）、「按住電源鍵開機」。
- *   右側四顆標籤（由上而下：側上、音量＋、音量－、電源）與底部三顆（左、中、右）：黑色圓角標籤＋白色圖示，旁邊（標籤上方）印目前的用途。
+ *   右側四顆標籤（由上而下：側上＝助理、音量＋、音量－、電源）與底部三顆（左、中、右）：黑色圓角標籤＋白色圖示，旁邊（標籤上方）印目前的用途。
  * 標籤的位置取自計畫給的參考座標（原廠 bg_shutdown.png 與設計稿；要對準實體鍵，真機核對，SOURCE.md「還沒在真機驗過」）。 */
 #include <stdio.h>
 #include <string.h>
@@ -260,7 +260,7 @@ static const char *role_label(int role)
     case EW_ROLE_NEXT: return "下一頁";
     case EW_ROLE_VOL_UP: return "音量+";
     case EW_ROLE_VOL_DOWN: return "音量-";
-    case EW_ROLE_SIDE: return "重新整理";
+    case EW_ROLE_ASSISTANT: return "助理";
     default: return "未設定";
     }
 }
@@ -280,9 +280,6 @@ const char *ew_shutdown_key_label(const ew_keymap *km, int key)
     }
     if (km == NULL || key < 0 || key >= EW_PKEY_COUNT) {
         return "";
-    }
-    if (key == EW_PKEY_SIDE && km->side_notify) {
-        return "通知";                           /* 系統設定「側上鍵」選了打開通知 */
     }
     return role_label(key_role(km, key));
 }
@@ -314,11 +311,12 @@ static void icon(ctx *c, int role, int power, int cx, int cy)
         poly(c, xy, 3u, 3, WHITE);
         break;
     }
-    case EW_ROLE_SIDE:                        /* 重新整理：缺口在右上的圓弧＋箭頭 */
-        arc(c, cx, cy, 11, 0, 18, 3, WHITE);
-        line(c, cx, cy - 11, cx - 7, cy - 17, 3, WHITE);
-        line(c, cx, cy - 11, cx - 7, cy - 5, 3, WHITE);
+    case EW_ROLE_ASSISTANT: {                 /* 個人助理：四角星（閃光） */
+        const int xy[18] = {cx, cy - 14, cx + 4, cy - 4, cx + 14, cy, cx + 4, cy + 4, cx, cy + 14,
+                            cx - 4, cy + 4, cx - 14, cy, cx - 4, cy - 4, cx, cy - 14};
+        poly(c, xy, 9u, 3, WHITE);
         break;
+    }
     case EW_ROLE_VOL_UP:
         line(c, cx - 10, cy, cx + 10, cy, 3, WHITE);
         line(c, cx, cy - 10, cx, cy + 10, 3, WHITE);

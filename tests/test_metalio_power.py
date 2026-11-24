@@ -748,7 +748,7 @@ class LightSleep(unittest.TestCase):
     def test_a_timer_wake_is_not_user_activity(self):
         body = self.body()
         i = body.index("if (gpio_wake) {")
-        self.assertIn("input_after_wake();", body[i:i + 120])
+        self.assertIn("input_after_wake(by != ML_WAKE_TOUCH);", body[i:i + 160])      # 只有觸控叫醒時不吃那一下接觸：待機頁要靠它當上滑的起點
         self.assertIn("touch_after_wake(false);", body[i:i + 300])       # 計時器叫醒：只恢復觸控中斷的邊緣設定，不記活動、不吃輸入
 
     def test_clock_does_not_touch_esp_netif_before_wifi_is_initialised(self):

@@ -44,6 +44,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [firmware-layers.md](design/firmware-layers.md) | The firmware layers and the rules for BorrowLink and Molt |
 | [deploy-and-ota.md](design/deploy-and-ota.md) | The two update paths and the install rules |
 | [agent-workflow.md](design/agent-workflow.md) | The working principles for AI-assisted development |
+| [metalio-ui.md](design/metalio-ui.md) | The Metalio PDA interface: pages, keys, the swipe-up unlock, refresh strategy, reference pictures |
 
 ## Device-specific notes
 

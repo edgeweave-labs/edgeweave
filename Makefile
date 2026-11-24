@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean check-docs
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
 gen:
 	$(PY) contract/gen.py
 
@@ -175,6 +175,11 @@ build/libmetalio_logic.so: $(METALIO_DIR)/metalio_logic.c $(METALIO_DIR)/metalio
 
 # The power policy of the system layer (firmware/ew_system/power_policy.c, a portable pure function): compiled into a .so for tests/test_metalio_power.py; on the device main/power_main.cpp connects it to the hardware
 build/libew_power.so: firmware/ew_system/power_policy.c firmware/ew_system/power_policy.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
+
+# The swipe-up unlock gesture of the standby page (firmware/ew_system/ew_swipe.c, a portable pure function): compiled into a .so for tests/test_ew_swipe.py; the system layer (ew_system.c) builds the same source
+build/libew_swipe.so: firmware/ew_system/ew_swipe.c firmware/ew_system/ew_swipe.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
 
