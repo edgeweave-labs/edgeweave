@@ -2,6 +2,7 @@
 
 The single source for the user interface of the Metalio E-Ink 4 PDA: what every page is for, how it is laid out, what the seven keys do, how the lock screen unlocks, and how the e-paper is refreshed.
 Decisions (why the device is built this way) are in [SPEC-METALIO.md](../../SPEC-METALIO.md); this page holds the interface details, so they are written once.
+The overall direction (visual language, copy rule, structure, icons) and which screens of the owner's design canvas exist on the device are in [metalio-design-direction.md](metalio-design-direction.md); UI work follows that page and this one.
 Screen texts are shown in `code` because the device UI is in Traditional Chinese.
 
 The pages are system apps written in Lua (`firmware/sysapps/`), so a new interface does not need new firmware. The shutdown and low-battery screens are the exception: they are drawn by C code (`firmware/ew_system/shutdown_screen.c`) because shutting down must not depend on a Lua runtime that may be broken or out of memory.
