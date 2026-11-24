@@ -5,6 +5,7 @@
 
 #include "board_keys.hpp"
 #include "board_power.hpp"
+#include "board_sd.hpp"
 #include "board_touch.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -223,6 +224,9 @@ int system_keep_awake(void) {
   return g_sys != nullptr ? ew_system_keep_awake(g_sys) : 0;
 }
 
+// microSD（板子層）：系統層的 ui task 開機時呼叫，掛好之後才掃描 app；掛不上就只有內建與內建儲存的 app
+int sd_mount_cb(const char *mount_point) { return board::sd_mount(mount_point) ? 0 : -1; }
+
 int system_start(node *n, const node_platform *plat) {
   g_plat = plat;
   ew_system_idf_cfg cfg = {};
@@ -232,6 +236,7 @@ int system_start(node *n, const node_platform *plat) {
   cfg.lock_load = lock_load;
   cfg.lock_store = lock_store;
   cfg.haptic = haptic_cb;
+  cfg.sd_mount = sd_mount_cb;
   g_sys = ew_system_idf_start(&cfg);
   if (g_sys == nullptr) {
     return -1;

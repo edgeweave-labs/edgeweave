@@ -129,7 +129,7 @@ Lifecycle and the app's own facts. The device has one foreground app and stops t
 |---|---|
 | `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen. Sent after `main` finished, so every handler you registered exists. |
 | `app:on("background", fn)` | `{ reason }`: the system is about to stop the app. `home`, `switch` (another app opens) or `lock` (standby). The handler gets one turn to save state with `weave.store`; calls it makes (drawing, network) are not executed. |
-| `app:get()` | `{ id, name, system, chrome, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). |
+| `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. |
 | `app:keep_awake(seconds)` | Asks the system not to enter standby for `seconds` (1 to 600, larger is cut to 600); `0` cancels. Each call restarts the timer (no adding up); it ends by itself and when the app leaves the foreground. Returns `{ ok, seconds }` with the granted seconds. Use it while something is happening (a countdown, a transfer), never permanently. |
 
 When a background-capable app model arrives, `background` will stop meaning "about to be stopped"; handlers written as above keep working.
@@ -199,7 +199,7 @@ must be declared in `app.toml` as `[widget] sizes = ["small", "wide"]`. The scen
 
 ### `sys.apps`
 
-`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }`; `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
+`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }` (`tag` is `SD` for an app on the SD card, `""` otherwise); `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
 icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system.
 
 ### `sys.settings`
@@ -258,7 +258,7 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 
 | Key | Meaning |
 |---|---|
-| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name. |
+| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](../design/metalio-apps.md). |
 | `icon` | `icon = "icon.png"`: a 48 x 48 black and white picture, see [App icons](#app-icons). |
 | `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |
 | `[refresh] min_seconds, max_seconds` | How often the data needs refreshing at the fastest and at the slowest. Accepted and stored now (`app:get()` reads it back); the automatic power scheduler (PWR-4) will use it, the app only declares. |

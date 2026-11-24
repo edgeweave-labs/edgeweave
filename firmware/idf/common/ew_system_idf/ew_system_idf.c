@@ -9,9 +9,13 @@
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "ew_fonts.h"
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -20,6 +24,7 @@
 #define UI_STACK_BYTES 24576
 
 static const char *TAG = "sys";
+#define SD_MOUNT "/sdcard"
 static SemaphoreHandle_t s_mutex;
 static SemaphoreHandle_t s_wake;
 static ew_system *s_sys;
@@ -66,13 +71,15 @@ static const ew_font *sys_font(void *ctx, int px)
  * 掛不上（分區壞了、第一次格式化失敗）就沒有持久化：快照只活到重開機，其他功能照常。 */
 #define SYS_MOUNT "/sys"
 static int s_fat_ok;
+static int s_sd_ok;                 /* SD 卡掛上了（cfg->sd_mount 成功）；只在開機時掛，沒有插拔偵測（這塊板子沒有卡偵測腳） */
+static int (*s_sd_mount)(const char *mount);
 
 static void sys_mount(void)
 {
     esp_vfs_fat_mount_config_t cfg = {0};
     wl_handle_t wl = WL_INVALID_HANDLE;
     cfg.format_if_mount_failed = true;      /* 第一次開機分區是空的：格式化一次 */
-    cfg.max_files = 4;
+    cfg.max_files = 8;                   /* 安裝（net task 寫暫存）與 app 載入（ui task 讀）同時開檔 */
     cfg.allocation_unit_size = 4096;
     const esp_err_t e = esp_vfs_fat_spiflash_mount_rw_wl(SYS_MOUNT, "sys", &cfg, &wl);
     s_fat_ok = e == ESP_OK;
@@ -139,6 +146,149 @@ static int sys_kv_del(void *ctx, const char *key)
     kv_path(key, path, sizeof(path));
     return remove(path);
 }
+
+/* ---- 儲存（ew_fs）：SD 卡（/sdcard）與內建儲存（sys 分區，/sys）都是掛好的 FAT，用 POSIX 呼叫讀寫；系統層給相對路徑（"apps/<id>/app.cbor"），這裡接在根後面。
+ * app 資料夾與 .prev 的名字比 8.3 長，所以要開 FATFS 長檔名（sdkconfig.defaults 的 CONFIG_FATFS_LFN_HEAP）。 */
+typedef struct {
+    const char *root;
+    int (*mounted)(void);
+} posix_fs;
+
+static int pf_path(const posix_fs *f, const char *rel, char *out, size_t cap)
+{
+    return snprintf(out, cap, "%s/%s", f->root, rel) < (int)cap ? 0 : -1;
+}
+
+static int pf_present(void *ctx)
+{
+    const posix_fs *f = (const posix_fs *)ctx;
+    return f->mounted();
+}
+
+static int pf_list(void *ctx, const char *dir, ew_fs_visit visit, void *user)
+{
+    char p[160];
+    DIR *d;
+    struct dirent *e;
+
+    if (pf_path((const posix_fs *)ctx, dir, p, sizeof(p)) != 0 || (d = opendir(p)) == NULL) {
+        return -1;
+    }
+    while ((e = readdir(d)) != NULL) {
+        char q[400];
+        struct stat st;
+        if (snprintf(q, sizeof(q), "%s/%s", p, e->d_name) >= (int)sizeof(q) || stat(q, &st) != 0) {
+            continue;
+        }
+        if (visit(user, e->d_name, S_ISDIR(st.st_mode))) {
+            break;
+        }
+    }
+    closedir(d);
+    return 0;
+}
+
+static int pf_stat(void *ctx, const char *path, int *is_dir, size_t *len)
+{
+    char p[160];
+    struct stat st;
+
+    if (pf_path((const posix_fs *)ctx, path, p, sizeof(p)) != 0 || stat(p, &st) != 0) {
+        return -1;
+    }
+    *is_dir = S_ISDIR(st.st_mode);
+    *len = S_ISDIR(st.st_mode) ? 0 : (size_t)st.st_size;
+    return 0;
+}
+
+static int pf_read(void *ctx, const char *path, size_t offset, void *buf, size_t cap, size_t *len)
+{
+    char p[160];
+    FILE *fp;
+    size_t n;
+
+    if (pf_path((const posix_fs *)ctx, path, p, sizeof(p)) != 0 || (fp = fopen(p, "rb")) == NULL) {
+        return -1;
+    }
+    if (offset > 0 && fseek(fp, (long)offset, SEEK_SET) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    n = fread(buf, 1, cap, fp);
+    fclose(fp);
+    *len = n;
+    return 0;
+}
+
+static int pf_mkdir(void *ctx, const char *path)
+{
+    char p[160];
+
+    if (pf_path((const posix_fs *)ctx, path, p, sizeof(p)) != 0) {
+        return -1;
+    }
+    return mkdir(p, 0775) == 0 || errno == EEXIST ? 0 : -1;
+}
+
+static int pf_write(void *ctx, const char *path, size_t offset, const void *data, size_t len)
+{
+    char p[160];
+    FILE *fp;
+    size_t n = 0;
+
+    if (pf_path((const posix_fs *)ctx, path, p, sizeof(p)) != 0) {
+        return -1;
+    }
+    if (offset != 0) {                                  /* 接在檔尾：offset 要等於現在的大小 */
+        struct stat st;
+        if (stat(p, &st) != 0 || (size_t)st.st_size != offset) {
+            return -1;
+        }
+    }
+    fp = fopen(p, offset == 0 ? "wb" : "ab");
+    if (fp == NULL) {
+        return -1;
+    }
+    if (len > 0) {
+        n = fwrite(data, 1, len, fp);
+    }
+    return fclose(fp) == 0 && n == len ? 0 : -1;
+}
+
+static int pf_rename(void *ctx, const char *from, const char *to)
+{
+    char a[160], b[160];
+
+    if (pf_path((const posix_fs *)ctx, from, a, sizeof(a)) != 0 || pf_path((const posix_fs *)ctx, to, b, sizeof(b)) != 0) {
+        return -1;
+    }
+    return rename(a, b);
+}
+
+static int pf_remove(void *ctx, const char *path)
+{
+    char p[160];
+
+    if (pf_path((const posix_fs *)ctx, path, p, sizeof(p)) != 0) {
+        return -1;
+    }
+    return unlink(p) == 0 || rmdir(p) == 0 ? 0 : -1;
+}
+
+static int sd_mounted(void)
+{
+    return s_sd_ok;
+}
+
+static int sys_mounted(void)
+{
+    return s_fat_ok;
+}
+
+static posix_fs s_sd_fs = {SD_MOUNT, sd_mounted};
+static posix_fs s_sys_fs = {SYS_MOUNT, sys_mounted};
+static ew_fs s_fs_sd = {&s_sd_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove};
+static ew_fs s_fs_sys = {&s_sys_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove};
 
 /* 現在的 UTC 秒；系統時間還沒對過（SNTP／RTC 之前）就不可信 */
 static int sys_epoch(void *ctx, int64_t *epoch_s)
@@ -303,6 +453,10 @@ static void ui_task(void *arg)
 {
     (void)arg;
     const int64_t t0 = esp_timer_get_time();
+    if (s_sd_mount != NULL) {                           /* 卡要先掛好：app 目錄在 ew_system_start 掃描 */
+        s_sd_ok = s_sd_mount(SD_MOUNT) == 0;
+        ESP_LOGI(TAG, "sd card: %s", s_sd_ok ? "mounted at " SD_MOUNT : "not mounted");
+    }
     if (ew_system_start(s_sys) != 0) {
         ESP_LOGE(TAG, "no home app in this image");
     }
@@ -352,6 +506,9 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.epoch = sys_epoch;
     s_plat.http = sys_http;
     s_plat.haptic = cfg->haptic != NULL ? sys_haptic : NULL;       /* 板子沒有馬達就沒有 haptic.pulse */
+    s_plat.fs[EW_STORE_SD] = cfg->sd_mount != NULL ? &s_fs_sd : NULL;   /* 板子沒有 SD 槽就沒有這個儲存 */
+    s_plat.fs[EW_STORE_INTERNAL] = &s_fs_sys;
+    s_sd_mount = cfg->sd_mount;
     s_haptic = cfg->haptic;
     s_sys = ew_system_new(&s_plat, cfg->node);
     if (s_sys == NULL) {

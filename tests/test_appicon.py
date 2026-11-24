@@ -98,10 +98,13 @@ class Packager(unittest.TestCase):
         self.assertIsNone(apps["home"]["icon"])
 
     def test_the_generated_table_has_the_icon_bytes(self):
-        text = embed_sysapps.generate([ROOT / "firmware" / "sysapps"])
-        self.assertIn("ic_settings", text)
-        self.assertIn("ic_about", text)
-        self.assertNotIn("ic_home", text)
+        from contract import cbor
+        from runtime import app_manifest
+        apps = embed_sysapps.load_apps([ROOT / "firmware" / "sysapps"])
+        icons = {k: cbor.loads(app_manifest.manifest(a, a["files"])).get("icon") for k, a in apps.items()}     # the icon is in the manifest the device reads
+        self.assertEqual(len(icons["settings"]), 288)
+        self.assertEqual(len(icons["about"]), 288)
+        self.assertIsNone(icons["home"])
 
     def test_a_bad_icon_stops_the_build_with_the_file_name(self):
         with tempfile.TemporaryDirectory(dir="/var/tmp") as d:

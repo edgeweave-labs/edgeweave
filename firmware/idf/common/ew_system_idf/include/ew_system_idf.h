@@ -18,6 +18,7 @@ typedef struct {
     int (*lock_load)(void *ctx);                         /* 重開機前最後的鎖定狀態（1／0／-1 不知道）；可為 NULL */
     void (*lock_store)(void *ctx, int locked);           /* 鎖定狀態變了就存（要撐過軟體重開機）；可為 NULL */
     int (*haptic)(int ms);                               /* 震動馬達（板子有才給；NULL＝沒有 haptic.pulse）；回 0＝成功 */
+    int (*sd_mount)(const char *mount_point);            /* SD 卡掛到 mount_point（板子有 SD 槽才給；NULL＝沒有 SD）；回 0＝掛上了。在 ui task 開機時呼叫一次，卡不在回非 0 也沒關係 */
 } ew_system_idf_cfg;
 
 /* 建立系統層並啟動 ui task（內部 RAM 堆疊 24 KB；Lua 的 C 堆疊深度不能放 PSRAM，Lua heap 與緩衝放 PSRAM）。ui task 開首頁之後

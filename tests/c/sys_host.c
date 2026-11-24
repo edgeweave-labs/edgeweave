@@ -34,6 +34,10 @@
  *   check <decl 的十六進位 CBOR> <值的十六進位 CBOR>   一筆設定值驗證（和 tests/data/settings_vectors.json 比對）
  *   link wifi|cellular|borrow|none   用哪條網路（wifi 走 ew_system_wifi_changed；其他兩種之後由平台的 status 回報，這裡下一次讀狀態時生效）
  *   http_set <網址前綴> <狀態碼|err:代碼> <內容>   假的網路回覆（net.http 的 plat.http）：網址以前綴開頭就回這個（同一個前綴再設一次＝換掉）；err:timeout 之類＝失敗；沒有符合的回 dns。內容裡的 \n 換成換行
+ *   apps                        目錄裡的 app：{"event":"apps","apps":[{"id","version","rev","src"（0 內建、1 SD、2 內建儲存）,"system","hidden","prev"}…]}
+ *   storage_changed             ew_system_storage_changed（SD 插拔；平台偵測到之後呼叫）
+ *   sd on|off                   SD 卡在不在（present；不會自己通知，要再下 storage_changed）
+ *   install <方法> <args 的十六進位 CBOR>   Hub 經節點呼叫 sys.install（ew_system_ext_call）：印 {"event":"install","rc":0,"result":"<十六進位 CBOR>"}；之後照常 step，ui task 會做 commit／remove／rollback
  *   app_removed <id>            ew_system_app_removed
  *   sync_done <請求數> <失敗數>   電源迴圈那邊的同步窗口結束（ew_system_sync_done）
  *   lat_take                    ew_system_latency_take：印 {"event":"lat","entries":[{"kind","phase","hist":[…],"max"}…]}（只列有次數的；電源紀錄的 lat 就是這份）
@@ -45,13 +49,17 @@
  *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
  * 選項：--net（有網路提供者：net.http 出現）、--haptic（有震動馬達：haptic.pulse 出現；每次震動印一行 haptic 事件）、--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
- *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
+ *       --sd DIR（SD 卡的模擬：這個目錄是卡的根，apps/<id>/ 在它下面）、--internal DIR（內建儲存的模擬，同上）、--kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
  */
+#include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "ew_system.h"
 #include "shutdown_screen.h"
@@ -497,8 +505,96 @@ static void cmd_shutdown(const char *line)
     free(work);
 }
 
+/* ---- 儲存的模擬（ew_fs）：一個目錄當根，SD 與內建儲存各一個；SD 可以用 `sd off` 拔掉 */
+typedef struct { char root[512]; int present; } hostfs;
+static hostfs HFS[EW_STORE_COUNT];
+static ew_fs EFS[EW_STORE_COUNT];
+
+static int hf_path(const hostfs *h, const char *rel, char *out, size_t cap)
+{
+    return snprintf(out, cap, "%s/%s", h->root, rel) < (int)cap ? 0 : -1;
+}
+static int hf_present(void *c) { return ((hostfs *)c)->present; }
+static int hf_list(void *c, const char *dir, ew_fs_visit visit, void *user)
+{
+    char p[1024];
+    DIR *d;
+    struct dirent *e;
+    if (hf_path((hostfs *)c, dir, p, sizeof(p)) != 0 || (d = opendir(p)) == NULL) { return -1; }
+    while ((e = readdir(d)) != NULL) {
+        char q[1400];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
+        snprintf(q, sizeof(q), "%s/%s", p, e->d_name);
+        if (stat(q, &st) != 0) { continue; }
+        if (visit(user, e->d_name, S_ISDIR(st.st_mode))) { break; }
+    }
+    closedir(d);
+    return 0;
+}
+static int hf_stat(void *c, const char *path, int *is_dir, size_t *len)
+{
+    char p[1024];
+    struct stat st;
+    if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0 || stat(p, &st) != 0) { return -1; }
+    *is_dir = S_ISDIR(st.st_mode);
+    *len = S_ISDIR(st.st_mode) ? 0 : (size_t)st.st_size;
+    return 0;
+}
+static int hf_read(void *c, const char *path, size_t off, void *buf, size_t cap, size_t *len)
+{
+    char p[1024];
+    FILE *f;
+    size_t n;
+    if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0 || (f = fopen(p, "rb")) == NULL) { return -1; }
+    if (fseek(f, (long)off, SEEK_SET) != 0) { fclose(f); return -1; }
+    n = fread(buf, 1, cap, f);
+    fclose(f);
+    *len = n;
+    return 0;
+}
+static int hf_mkdir(void *c, const char *path)
+{
+    char p[1024];
+    if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0) { return -1; }
+    return mkdir(p, 0755) == 0 || errno == EEXIST ? 0 : -1;
+}
+static int hf_write(void *c, const char *path, size_t off, const void *data, size_t len)
+{
+    char p[1024];
+    FILE *f;
+    struct stat st;
+    size_t n;
+    if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0) { return -1; }
+    if (off != 0 && (stat(p, &st) != 0 || (size_t)st.st_size != off)) { return -1; }
+    f = fopen(p, off == 0 ? "wb" : "ab");
+    if (f == NULL) { return -1; }
+    n = len > 0 ? fwrite(data, 1, len, f) : 0;
+    return fclose(f) == 0 && n == len ? 0 : -1;
+}
+static int hf_rename(void *c, const char *from, const char *to)
+{
+    char a[1024], b[1024];
+    if (hf_path((hostfs *)c, from, a, sizeof(a)) != 0 || hf_path((hostfs *)c, to, b, sizeof(b)) != 0) { return -1; }
+    return rename(a, b);
+}
+static int hf_remove(void *c, const char *path)
+{
+    char p[1024];
+    if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0) { return -1; }
+    return remove(p);
+}
+static void hf_setup(int which, const char *root)
+{
+    snprintf(HFS[which].root, sizeof(HFS[which].root), "%s", root);
+    HFS[which].present = 1;
+    EFS[which] = (ew_fs){&HFS[which], hf_present, hf_list, hf_stat, hf_read, hf_mkdir, hf_write, hf_rename, hf_remove};
+    SP.fs[which] = &EFS[which];
+}
+
 int main(int argc, char **argv)
 {
+    const char *sd_root = NULL, *internal_root = NULL;
     node_config cfg;
     node_platform plat;
     ew_sysplat sp;
@@ -515,6 +611,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--heap-limit") && i + 1 < argc) { sp.heap_limit = (size_t)strtoull(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--home") && i + 1 < argc) { sp.home_id = argv[++i]; }
         else if (!strcmp(argv[i], "--kv") && i + 1 < argc) { kv_dir = argv[++i]; }
+        else if (!strcmp(argv[i], "--sd") && i + 1 < argc) { sd_root = argv[++i]; }
+        else if (!strcmp(argv[i], "--internal") && i + 1 < argc) { internal_root = argv[++i]; }
         else if (!strcmp(argv[i], "--net")) { sp.http = s_http; }
         else if (!strcmp(argv[i], "--haptic")) { sp.haptic = s_haptic; }
         else if (!strcmp(argv[i], "--epd-ms") && i + 2 < argc) { epd_partial_ms = (unsigned)atoi(argv[i + 1]); epd_full_ms = (unsigned)atoi(argv[i + 2]); i += 2; }
@@ -556,6 +654,8 @@ int main(int argc, char **argv)
     sp.remote = &REMOTE;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
     sp.boot = EW_BOOT_POWER_ON; sp.lock_load = s_lock_load; sp.lock_store = s_lock_store;
+    if (sd_root != NULL) { hf_setup(EW_STORE_SD, sd_root); sp.fs[EW_STORE_SD] = SP.fs[EW_STORE_SD]; }
+    if (internal_root != NULL) { hf_setup(EW_STORE_INTERNAL, internal_root); sp.fs[EW_STORE_INTERNAL] = SP.fs[EW_STORE_INTERNAL]; }
     SP = sp;
     SYS = ew_system_new(&sp, &N);
     if (SYS == NULL) {
@@ -640,6 +740,42 @@ int main(int argc, char **argv)
                     if (slot == n_http_rules) { ++n_http_rules; }
                 }
             }
+        } else if (!strcmp(line, "apps")) {
+            unsigned k;
+            ew_app_info ai;
+            printf("{\"event\":\"apps\",\"apps\":[");
+            for (k = 0; ew_system_app_info(SYS, k, &ai); ++k) {
+                printf("%s{\"id\":", k ? "," : "");
+                jstr(ai.id);
+                printf(",\"version\":");
+                jstr(ai.version);
+                printf(",\"rev\":");
+                jstr(ai.rev);
+                printf(",\"src\":%d,\"system\":%d,\"hidden\":%d,\"prev\":%d}", ai.src, ai.system, ai.hidden, ai.has_prev);
+            }
+            printf("]}\n");
+        } else if (!strcmp(line, "storage_changed")) {
+            ew_system_storage_changed(SYS);
+            run_steps();
+        } else if (sscanf(line, "sd %63s", a) == 1) {
+            HFS[EW_STORE_SD].present = !strcmp(a, "on");
+        } else if (sscanf(line, "install %63s %*s", a) == 1) {
+            char hex[400000];
+            uint8_t *args = (uint8_t *)malloc(200000), *res = (uint8_t *)malloc(4096);
+            size_t an = 0, rn = 0, h;
+            int rc;
+            if (sscanf(line, "install %63s %399999s", a, hex) != 2) { hex[0] = '\0'; }
+            for (h = 0; hex[h] != '\0' && hex[h + 1] != '\0' && an < 200000; h += 2) {
+                unsigned v;
+                sscanf(hex + h, "%2x", &v);
+                args[an++] = (uint8_t)v;
+            }
+            rc = ew_system_ext_call(SYS, "sys.install", a, args, an, res, 4096, &rn);
+            printf("{\"event\":\"install\",\"rc\":%d,\"result\":\"", rc);
+            for (h = 0; rc == 0 && h < rn; ++h) { printf("%02x", res[h]); }
+            printf("\"}\n");
+            free(args);
+            free(res);
         } else if (sscanf(line, "app_removed %63s", a) == 1) {
             ew_system_app_removed(SYS, a);
             run_steps();

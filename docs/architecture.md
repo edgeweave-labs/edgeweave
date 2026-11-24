@@ -165,6 +165,8 @@ Firmware and apps are updated by different mechanisms with different failure mod
 
 Details are in [design/deploy-and-ota.md](design/deploy-and-ota.md) and [guides/deploy-an-app.md](guides/deploy-an-app.md).
 
+A device that runs apps itself (the Metalio PDA) keeps them on its SD card or internal storage; the Hub packs and pushes them, and keeps the one record of what is where, from what the device reports: [design/metalio-apps.md](design/metalio-apps.md). That is neither of the two paths above: not a firmware write, and not an app that runs on the Hub.
+
 ### Firmware layering and external libraries
 
 The device firmware is split into a board layer, a thin glue layer, a portable core (`node_core`) and two external libraries (BorrowLink, Molt) that do not know

@@ -1003,17 +1003,16 @@ class Contract(unittest.TestCase):
             with self.assertRaises(AppError):
                 load_widget(bad)
 
-    def test_embed_apps_carries_widget_sizes(self):
-        import subprocess
-        import sys
-        out = Path(tempfile.mkdtemp(prefix="embed-", dir="/var/tmp"))
-        self.addCleanup(shutil.rmtree, out, True)
-        t = out / "t.c"
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "embed_sysapps.py"), str(t), str(ROOT / "firmware" / "sysapps")],
-                           capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        line = [x for x in t.read_text().splitlines() if x.startswith('    {"about"')][0]
-        self.assertIn("1, 1, NULL, 0, 0, 0, 0, ic_about, 288},", line)   # small、pass；沒有宣告式設定
+    def test_the_manifest_carries_widget_sizes(self):
+        """The built-in apps are embedded as their compiled manifest (runtime/app_manifest.py): the widget sizes, the pass flag and the icon are in it."""
+        from contract import cbor
+        from tools import embed_sysapps
+        apps = embed_sysapps.load_apps([str(ROOT / "firmware" / "sysapps")])
+        from runtime import app_manifest
+        m = cbor.loads(app_manifest.manifest(apps["about"], apps["about"]["files"]))
+        self.assertEqual(m["widget"], {"sizes": 1, "pass": True})        # small, pass
+        self.assertEqual(m["decls"], [])
+        self.assertEqual(len(m["icon"]), 288)
 
     def test_rescue_image_does_not_carry_the_system_apps(self):
         text = (ROOT / "firmware" / "idf" / "metalio" / "main" / "CMakeLists.txt").read_text(encoding="utf-8")

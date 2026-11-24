@@ -80,6 +80,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
   `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
+- `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
 A damaged state file is **not** silently rebuilt, because that would make everything that is live disappear: the Hub stops with an error.
 Back the file up, then fix it.
@@ -153,6 +154,22 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../contr
 (`no_such_app`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
 a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
 check point.
+
+## Apps on devices (`hub.apps`)
+
+`hub.apps` (`hub/appinstall.py`; the live Hub mounts it) is the Hub's side of the apps that live on a device such as the Metalio PDA. The design is in
+[apps on the device](../design/metalio-apps.md); the command line is `weave app install|remove|rollback|on`.
+
+- `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
+  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
+  the device's built-in apps are not offered.
+- `install` (also the update), `remove`, `rollback`: push through the device's `sys.install` and read the list back; they succeed only when the device
+  reports the new state. The device must be online. A device that sleeps is not woken for an install.
+- `installed`: ask the device what it has and record it.
+- The record, `device_apps.<device>`: `apps.<id>` with `version`, `rev` (the version id that was pushed), `store` (`sd` or `internal`), `prev` (a previous
+  version can be rolled back to), `source` (`hub` when the Hub pushed that revision, `device` for anything else, such as an app copied to the card by hand), `at`;
+  `builtin` (the ids of the device's own apps); `approved` (the permission classes the owner has answered for each app); `sd` (the card was there at the last read).
+  It is rewritten from every read-back; an app that is gone from the device is gone from the record. For an offline device the replies say `stale`.
 
 ## My devices (`hub.devices`)
 

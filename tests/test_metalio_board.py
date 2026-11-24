@@ -101,7 +101,7 @@ class BoardData(unittest.TestCase):
              ("prev", "input.button"), ("next", "input.button"),     # 左鍵（HOME）不宣告：永遠屬於系統層（T7）
              ("vol_up", "input.button"), ("vol_down", "input.button"), ("side", "input.button"),
              ("battery", "sense.battery"), ("sleep", "node.sleep"), ("fw", "sys.firmware"), ("log", "sys.log"), ("clock", "sys.clock"),
-             ("widget", "ui.widget")])
+             ("install", "sys.install"), ("widget", "ui.widget")])
         s = caps["screen"]["spec"]
         self.assertEqual((s["width"], s["height"]), (480, 800))
         self.assertEqual(s["palette"], ["white", "black"])

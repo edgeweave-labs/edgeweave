@@ -178,6 +178,25 @@ first, then `examples/`) or a folder. Everything after it goes to `unittest`. Th
 bin/weave app test photo-frame -k web -v
 ```
 
+### `weave app pack APP --to ROOT [--rev REV]`
+
+Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [apps on the device](../design/metalio-apps.md)).
+`ROOT` is the SD card's folder (or any storage root); the device loads what it finds there at boot. `--rev` is the version id recorded in the manifest (default: the app repository's HEAD commit).
+An app id longer than 27 characters, more than 16 files or more than 1 MB is refused.
+
+```
+bin/weave app pack examples/metalio-brief --to /run/media/me/SDCARD
+```
+
+### `weave app install|remove|rollback APP --device DEVICE`, `weave app on --device DEVICE`
+
+For a device that keeps apps itself (the Metalio PDA): the live Hub packs the app, pushes it to the device's SD card (or internal storage), and reads the list back
+([apps on the device](../design/metalio-apps.md); the Hub side is `hub.apps`). `install` is also the update; `--version` picks a commit, `--target sd|internal` the storage
+(default `sd`; without the card the internal storage is used and the answer says so), `--perm net=auto` (also `notify`, `control`; `auto`, `ask` or `deny`) chooses a permission now,
+`--confirm net` leaves one at the default (the device asks on first use). An app that uses a permission class nobody has answered is not installed until it is chosen or confirmed.
+`rollback` goes back to the version the device kept (`.prev`); `remove` takes the app and its data off; `on` lists what the device reports. They need `weave hub --production`
+and a device that is connected. Not `weave deploy`: that runs the app on the Hub.
+
 ### `weave app run DIR`
 
 See above: a Hub with that one app, in the foreground.
