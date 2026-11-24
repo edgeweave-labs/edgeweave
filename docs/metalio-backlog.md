@@ -55,7 +55,7 @@
 
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
-| PWR-2 | 鎖定畫面時鐘每分鐘更新（T0） | EPD-1、LOCK-1 合併後 | `feat/metalio-minute-clock` | 可撿（依賴完成後） |
+| PWR-2 | 鎖定畫面時鐘每分鐘更新（T0），並且鎖定畫面盡量用區域刷新（owner 2026-11-24）：進待機、時鐘、解鎖回原頁都走局部，只有殘影債超過硬門檻才整頁 | EPD-1、LOCK-1（已合併） | `feat/metalio-minute-clock` | 主控（等 fw-audit-slim 合併後開工） |
 | PWR-3 | 同步政策 | PWR-2 | `feat/metalio-sync-policy` | 可撿（依賴完成後） |
 | PWR-4 | 功耗自動優化（SPEC §11-11） | PWR-3 | `feat/metalio-auto-power` | 可撿（依賴完成後） |
 
