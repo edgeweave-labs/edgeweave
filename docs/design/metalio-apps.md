@@ -98,3 +98,12 @@ there for the capabilities the app borrows (`control`), per app.
 ### What the device tells apps
 
 `sys.app.get` returns `version`, `rev` and `store`, so an app knows what it is and where it lives. An installed app finds its own data where it always did (`weave.store`); an update keeps it, a removal deletes it.
+
+### What apps take (SYS-RES)
+
+An app's footprint is its program (`apps/<id>/`, plus `apps/<id>.prev/` when there is a previous version) and its `weave.store` record (key `store.<id>` in the internal storage), and while it runs its Lua heap. Apps can read these numbers
+([Resources](../reference/app-api.md#resources)); `firmware/ew_system/resources.c` is the only owner. Choices:
+
+- **Measured, not counted.** Every install, update, rollback, removal, card change and store write marks the cache dirty; the numbers are measured again the next time an app asks, one storage or one app per round of the ui task, never on the lock screen and never inside the app's call. A measurement walks at most 24 entries per folder, three levels deep, and reads one `weave.store` record (a 16 KB buffer in PSRAM that is freed afterwards). The card's size and free space come from the platform (`ew_fs.space`; on the device `esp_vfs_fat_info`, which FatFS answers from the free-cluster count it keeps).
+- **Lua peak.** When the foreground app stops the system records the highest Lua memory of that run next to the app's id (a table of up to 40 ids, in PSRAM, pruned when an app is removed); it is "since boot", not stored.
+- **What is not there.** Wake-ups per app: nothing records them (an app cannot wake the device; the power record has no owner), so nothing is offered.
