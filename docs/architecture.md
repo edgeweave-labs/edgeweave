@@ -109,7 +109,8 @@ The Hub forwards RPC requests and fills in the verified source of each message, 
 
 - **Directory.** The Hub merges the capability declarations of every connected device and answers queries by kind and specification.
 - **Binding.** An app declares what it needs (`needs` in `app.toml`); on install the Hub binds those needs to real capabilities. A single match binds
-  automatically; several matches ask once. When a device goes offline the Hub rebinds in the declared order.
+  automatically; several matches ask once. When a device goes offline the Hub rebinds in the declared order. The rule lives in one place (`hub/binding.py`) and also binds the apps that run on a
+  device: the node's own providers come first ([design](design/metalio-remote.md)).
 - **Derived capabilities.** An app can provide a capability itself (for example, "comfort" computed from several devices' temperature and humidity) and publish it back
   to the pool, so higher-level features stack up.
 - **Permissions.** Four categories, each either automatic or ask: read data, control outputs (lights, screens, speakers), microphone and camera, borrow the network.

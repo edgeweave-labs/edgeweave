@@ -90,6 +90,11 @@ An app uses the permission classes derived from its needs (`net` for `net.http`,
 `auto`, `ask` or `deny` for it now (the device applies it at the swap), `confirm` leaves it at the default (`先問我`: the device asks on first use). Without an answer the Hub does not install and returns `needs_confirm`
 with the classes. The answers are remembered per app and device, so an update does not ask again. The store app puts these choices on its detail page; the command line uses `--perm` and `--confirm`.
 
+### What an installed app can use
+
+An app that was put on the device uses the device's own capabilities and, when the Hub is reachable, the Hub's: [apps that use the Hub](metalio-remote.md). The permission classes above are checked
+there for the capabilities the app borrows (`control`), per app.
+
 ### What the device tells apps
 
 `sys.app.get` returns `version`, `rev` and `store`, so an app knows what it is and where it lives. An installed app finds its own data where it always did (`weave.store`); an update keeps it, a removal deletes it.

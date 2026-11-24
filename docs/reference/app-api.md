@@ -8,8 +8,9 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 
 ## Conventions
 
-- **One concept, one capability.** An app asks for capabilities with `weave.need("name")` (declared in `app.toml`) and never touches a board. A device without a capability simply does not
-  offer it: a required need that cannot be met stops the launch with a notice, an `optional = true` need gives `nil`.
+- **One concept, one capability.** An app asks for capabilities with `weave.need("name")` (declared in `app.toml`) and never touches a board. A capability the device does not have itself comes
+  from the Hub when the Hub is reachable ([Capabilities from the Hub](#capabilities-from-the-hub)); when no one provides it, a required need stops the launch with a notice and an
+  `optional = true` need gives `nil`. When the Hub cannot be asked, the capability is there but offline.
 - **Calls.** `cap:method(arg1, arg2, ...)` takes the arguments in the order of the contract, waits for the answer (the coroutine yields, other callbacks keep running) and returns a table.
   `ok` is always there: `true` on success, `false` with `error` otherwise. Only calls from `main` or from a callback may wait; calling from anywhere else raises.
 - **Errors.** `error` is a string that starts with a code, then a colon and a human sentence: `bad_args: url must start with http`. The codes are in [Error codes](#error-codes).
@@ -207,6 +208,32 @@ icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system
 A normal app reads and writes only its own settings through the system settings page; it reads them with `weave.settings`. The methods (`system`, `set`, `app`, `app_set`, `app_reset`, `app_home`,
 `app_perm`, `open`, `info`, `clear_afterimage`) are for the system apps (settings, home, ask) and answer `denied` to others.
 
+## Capabilities from the Hub
+
+An app on the device may need capabilities the device does not have: another node's sensor, a screen on the desk, and the Hub's own `hub.apps` (the catalogue and the installer; the store app uses it).
+The app declares them like any other need (`kind = "sense.temperature"`, `kind = "hub.apps"`) and uses them the same way. The Hub does the binding ([the design](../design/metalio-remote.md)): the
+device's own providers come first, `count = "all"` means every match in the pool, the same words as for an app that runs on the Hub.
+
+```lua
+local apps = weave.need("apps")                    -- [needs.apps] kind = "hub.apps"
+apps:on_link(function(online) weave.log("hub is " .. tostring(online)) end)
+local r = apps:catalog("my-pda")                   -- the same shape as a local call: a table with ok
+if r.ok then weave.log(#r.apps .. " apps") else weave.log(r.error) end
+```
+
+| | Local capability | Capability from the Hub |
+|---|---|---|
+| Call | answers a result table with `ok` | the same shape; waits for the network, other callbacks keep running |
+| Gone (Hub unreachable, node asleep) | does not happen | `cap.online` is `false`; calls answer `offline: ...`; the app keeps running |
+| Back | n/a | `cap.online` is `true` again, the same handle; `found` may carry a new provider (`cap.node`, `cap.id`, `cap.spec` are updated) |
+| Started while the Hub is unreachable | n/a | the capability is there, offline (not `nil`) |
+| Permission | the three classes below | `control` and `net` classes are checked by the Hub, per app; reading data needs no answer |
+
+`cap:on_link(fn)` calls `fn(online)` each time the capability goes offline (`false`) or comes back (`true`); it is available on every capability. A call can also answer `denied: ...` (the owner said
+no), `ask: ...` (the owner is being asked; the app is restarted after the answer), `not_bound: ...`, `timeout: ...`, `too_large: ...` and `busy: ...`.
+
+The arguments of one call are at most 3600 bytes (CBOR); an answer is limited by the receive buffer of the node (128 KiB on the Metalio).
+
 ## Settings
 
 An app declares its options in `app.toml` and the system draws the settings page, always the same way (the app never makes one). Four kinds: `choice`, `toggle`, `number`, `text`.
@@ -307,7 +334,8 @@ Each input widget returns the height it used, so a page is `y = y + ui:row(...)`
 | `not_supported` | The capability has no such method (an older firmware, or a method that does not exist). |
 | `denied` | The app may not do this (permission, or a system-only method). |
 | `ask` | The permission is `先問我`; the system is asking the owner and restarts the app after the answer. |
-| `offline` | No network, or the capability's source is gone. |
+| `offline` | No network, or the capability's source is gone (the Hub is unreachable, the node that provides it is gone). |
+| `not_bound` | The Hub does not know this app as the one bound on this device (a request that skipped the binding). |
 | `timeout` | The request did not finish in `timeout_s`. |
 | `dns`, `tls` | Name resolution or TLS failed. |
 | `too_large` | A limit (request, headers, answer, store) was exceeded. |
