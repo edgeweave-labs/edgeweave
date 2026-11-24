@@ -29,5 +29,5 @@ Rules for an app (examples and your own):
 | --- | --- |
 | `comfort` | temperature and humidity of one node on every screen, any button changes the page |
 | `layout-demo` | `weave.layout` page layouts drawn from fake data, for design review |
-| `metalio/brief` | An app for the Metalio PDA (`examples/metalio/` holds device apps): system status bar, soft keys, list, `net.http`, store, settings, a notification, the minute event, a widget, an icon. Runs on the simulated device; `bin/weave app test examples/metalio/brief` |
+| `metalio-brief` | An app for the Metalio PDA (`examples/metalio-*` are device apps): system status bar, soft keys, list, `net.http`, store, settings, a notification, the minute event, a widget, an icon. Runs on the simulated device; `bin/weave app test examples/metalio-brief` |
 | `photo-example` | `photo.library` on a slow six-colour panel: palette conversion, a slow refresh, and no redraw when nothing changed |

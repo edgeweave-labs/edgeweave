@@ -227,7 +227,7 @@ Every input that makes the panel refresh writes one log line with four timestamp
 
 ## Reference images
 
-All pages above, by the folder of the release that last changed them. The tests compare the simulator output with these images pixel for pixel; after a change, regenerate with `EW_UPDATE_REFS=1` on `tests/test_sys_home.py`, `tests/test_softkeys.py`, `tests/test_settings_screens.py`, `tests/test_shutdown_screen.py`, `tests/test_sysapps_host.py`, `tests/test_app_api.py`, `tests/test_ui_kit.py` and the example (`bin/weave app test examples/metalio/brief`; a changed picture is written to the newest folder, an unchanged one is not copied), then look at every changed picture before committing.
+All pages above, by the folder of the release that last changed them. The tests compare the simulator output with these images pixel for pixel; after a change, regenerate with `EW_UPDATE_REFS=1` on `tests/test_sys_home.py`, `tests/test_softkeys.py`, `tests/test_settings_screens.py`, `tests/test_shutdown_screen.py`, `tests/test_sysapps_host.py`, `tests/test_app_api.py`, `tests/test_ui_kit.py` and the example (`bin/weave app test examples/metalio-brief`; a changed picture is written to the newest folder, an unchanged one is not copied), then look at every changed picture before committing.
 
 | Folder | Pictures |
 |---|---|

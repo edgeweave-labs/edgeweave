@@ -48,6 +48,18 @@ class BuiltInSourcesTests(Case):
                          [("workspace", "Mine", "mine", "builtin"), ("example", "Example", "example", "builtin")])
         self.assertTrue(all(isinstance(s, AppSource) for s in srcs))
 
+    def test_every_folder_under_examples_with_an_app_toml_is_listed_by_the_examples_source(self):
+        """Examples are one folder per app directly under examples/ (no groups): a nested folder would be invisible to every app source."""
+        want = sorted(p.parent.name for p in (ROOT / "examples").glob("*/app.toml"))
+        self.assertIn("metalio-brief", want)
+        self.assertEqual([p.parent.name for p in (ROOT / "examples").rglob("app.toml")].count("brief"), 0)
+        self.assertEqual(len(list((ROOT / "examples").rglob("app.toml"))), len(want), "an app.toml deeper than examples/<app>/")
+        src = plugin_sources.examples_source()
+        self.assertEqual(sorted(d.name for d in src.app_dirs()), want)
+        self.assertEqual(sorted(r["id"] for r in src.list_apps()), want)
+        for name in want:
+            self.assertIsNotNone(src.locate(name), name)
+
     def test_an_example_has_a_version_and_its_files_come_out_of_that_version(self):
         src = plugin_sources.examples_source()
         rows = {r["id"]: r for r in src.list_apps()}
