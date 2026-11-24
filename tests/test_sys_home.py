@@ -591,14 +591,80 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("post_standby on")                                           # 重複請求：不重複投遞
             h.cmd("step 0")
             lk2 = h.lock()
-            self.assertEqual((lk2["state"], lk2["since"]), (2, lk["since"]))                       # 開始時間是請求的那一刻
+            self.assertEqual((lk2["state"], lk2["saved"], lk2["since"]), (2, 1, lk["since"]))      # 存給重開機規則；開始時間是請求的那一刻
             self.assertEqual(h.info()["launches"] - n0, 1)                     # 只開了一次待機頁
             h.cmd("step 5000")
             h.cmd("standby on")
             self.assertEqual(h.lock()["since"], lk["since"])                   # 已經鎖著再請求：開始時間不變
             h.key("right")
             lk3 = h.lock()
-            self.assertEqual(lk3["state"], 0)
+            self.assertEqual((lk3["state"], lk3["saved"]), (0, 0))
+
+    def boot_as(self, h, kind, saved=None):
+        h.cmd("boot " + kind)
+        if saved is not None:
+            h.cmd("lock_saved %d" % saved)
+        h.reboot()
+        return h.info()
+
+    def test_boot_rule_is_a_pure_table(self):
+        """ew_boot_locked：只有兩種例外不鎖——斷電後上電、重開機之前就沒鎖的軟體重開機；其餘（深睡、當機、不明、鎖著時重開機、鎖定狀態不可信）一律鎖。"""
+        import ctypes
+        from tests.support import build
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_boot_locked.argtypes = [ctypes.c_int, ctypes.c_int]
+        UNKNOWN, POWER_ON, SOFTWARE, DEEP_SLEEP, CRASH = range(5)
+        table = {
+            (POWER_ON, -1): 0, (POWER_ON, 0): 0, (POWER_ON, 1): 0,            # 使用者關機後第一次開機：不鎖，不看之前的狀態
+            (SOFTWARE, 0): 0,                                                   # 韌體更新的重開機：更新前沒鎖才不鎖
+            (SOFTWARE, 1): 1, (SOFTWARE, -1): 1,                                # 鎖著的時候重開機、或鎖定狀態不可信：鎖
+        }
+        for kind in (DEEP_SLEEP, CRASH, UNKNOWN):
+            for saved in (-1, 0, 1):
+                table[(kind, saved)] = 1                                        # 深睡醒來、當機、不明：不管之前怎樣，一律鎖
+        for (kind, saved), want in table.items():
+            self.assertEqual(L.ew_boot_locked(kind, saved), want, (kind, saved))
+
+    def test_boot_after_power_on_goes_to_home(self):
+        with self.host() as h:
+            inf = self.boot_as(h, "power_on")
+            self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))
+            self.assertEqual(h.lock()["state"], 0)
+
+    def test_deep_sleep_wake_and_crash_boot_locked_without_drawing_home_first(self):
+        for kind in ("deep_sleep", "crash", "unknown"):
+            with self.subTest(kind=kind), self.host() as h:
+                h.cmd("start")
+                n_presents = h.info()["presents"]
+                inf = self.boot_as(h, kind, saved=0)                            # 就算重開機前沒鎖，也鎖
+                self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1), kind)
+                self.assertEqual(h.lock()["state"], 2)
+                self.assertEqual(h.lock()["saved"], 1)
+                self.assertFalse(h.log_has("home"), "首頁不先畫一次再鎖")
+
+    def test_software_restart_keeps_the_lock_state_it_had(self):
+        with self.host() as h:
+            self.standby_in(h)                                                  # 鎖著
+            inf = self.boot_as(h, "software")                                   # 平台存的狀態是 1
+            self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1))
+            h.cmd("boot software")
+            h.key("right")                                                      # 解鎖（存 0）
+            inf = self.boot_as(h, "software")
+            self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))       # 沒鎖時重開機（韌體更新）：不鎖
+
+    def test_a_boot_that_lands_locked_unlocks_with_the_slider_and_goes_home(self):
+        with self.host() as h:
+            self.boot_as(h, "deep_sleep")
+            self.slide(h)
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))
+            self.assertEqual(h.lock()["saved"], 0)
+
+    def test_the_power_key_wake_path_a_locked_boot_is_released_by_a_physical_key_too(self):
+        with self.host() as h:
+            self.boot_as(h, "crash")
+            h.key("right")
+            self.assertEqual(h.info()["standby"], 0)
 
     def test_the_slider_unlock_clears_the_lock(self):
         with self.host() as h:

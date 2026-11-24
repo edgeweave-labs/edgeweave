@@ -81,7 +81,7 @@ class SysHost:
         return [e for e in self.cmd("info") if e["event"] == "info"][0]
 
     def lock(self):
-        """鎖定狀態：state 0 沒鎖、1 請求中（待機頁還沒畫好）、2 鎖著；since＝這一次鎖定的開始時間。"""
+        """鎖定狀態：state 0 沒鎖、1 請求中（待機頁還沒畫好）、2 鎖著；since＝這一次鎖定的開始時間；saved＝平台最後存下的鎖定狀態。"""
         return [e for e in self.cmd("lock") if e["event"] == "lock"][0]
 
     def fb(self, path):

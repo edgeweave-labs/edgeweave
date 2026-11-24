@@ -179,7 +179,14 @@ The gesture is judged in C, so the slider rectangle is a set of fixed constants 
 - Physical keys still unlock with any key, as before. The power key unlocks too.
 - Whatever was in the foreground before standby comes back, including a remote app (`~remote`).
 - Firmware wiring (one drag from light sleep must be enough). The system layer is the only owner of the lock (`ew_system_lock_state`: off, pending, on; `since`); the power loop asks every tick and keeps no copy. A touch (or a wake source that has already gone away again, which is almost always the short touch interrupt) does not unlock and does not bring up Wi-Fi; the board layer starts reading the touch chip at once, at the factory rate (every 10 ms, 5 bytes from register `0x02`), and keeps reading for 150 ms after the last interrupt or contact even when the chip does not answer yet (it needs a few tens of ms to wake). Every point goes to the slider rule above. Nothing is swallowed on wake. A contact that is not a slider drag lets the device go back to sleep 4 seconds after the last touch (`EW_POWER_TOUCH_IDLE_MS`, it was 15 s) without Wi-Fi ever coming up; unlocking brings Wi-Fi up. A key wake unlocks.
+- Boot is locked: see [Locked at boot](#locked-at-boot).
 - The track corners use the contract's largest rectangle radius (8), so the track is a rounded rectangle rather than a pill.
+
+## Locked at boot
+
+A deep sleep wake is a reboot, and it used to land on home, which skipped the lock. One rule decides it, in one place (`ew_boot_locked` in `firmware/ew_system/power_policy.c`, used by `ew_system_start` when it picks the first foreground app): **the device always boots locked** (the standby page, the slider), with two exceptions where the owner is present: the first power-on after a shutdown (reset reason power-on), and a software restart (a firmware update) when the device was not locked before the restart. Deep sleep wake, panic, watchdog, brown-out, an unknown reason, a restart while locked, and a lock state that cannot be trusted all boot locked. A locked boot goes straight to the standby page (home is not drawn first); sliding then opens home. After a deep sleep wake the device stays awake at least 15 seconds (`EW_POWER_BOOT_LOCK_MS`) so the slider can be seen and used.
+
+The lock state that survives a restart is one word in RTC no-init memory (magic plus one bit), written by the system layer whenever the lock changes; a power loss makes it invalid, which reads as "unknown". When the device is powered by USB at the time of a shutdown, the power-off pulses cannot cut the power and the device deep-sleeps instead; its next wake is then a deep sleep wake and boots locked.
 
 ## Refresh strategy
 

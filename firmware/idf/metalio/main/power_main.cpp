@@ -12,6 +12,7 @@
 #include "charger.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "clock_main.h"
@@ -220,6 +221,9 @@ struct State {
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
 
+// 從深睡醒來的開機（落在鎖定畫面）：不是計時器醒來，使用者要看得到滑桿；政策給它 EW_POWER_BOOT_LOCK_MS，這段時間從開機算起。第一次 light sleep 之後就是一般的醒來。
+bool g_boot_from_deep_sleep = false;
+
 // 把醒著的時間結算進現在這一層。
 void acct_flush(uint32_t now) {
   const uint32_t dt = ew_power_elapsed_ms(now, S.acct_at_ms);
@@ -308,7 +312,7 @@ uint32_t standby_ms(uint32_t now, uint32_t lock_since_ms) {
 
 // 深睡（醒來＝重開機）：和 light sleep 一樣先關掉到 Hub 的連線、停 Wi-Fi，然後板子層做完剩下的。成功不回來；沒睡成（被拒絕）就恢復 Wi-Fi、過一陣子再試。
 void do_deep_sleep() {
-  ESP_LOGI(kTag, "deep sleep: standby for %u min on battery; the power key or a touch wakes it (reboot)", static_cast<unsigned>(kDeepSleepMin));
+  ESP_LOGI(kTag, "deep sleep: standby for %u min on battery; the power key or a touch wakes it (reboot, and the boot lands on the lock screen)", static_cast<unsigned>(kDeepSleepMin));
   radio_down();
   board::deep_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH);
   radio_up();
@@ -379,8 +383,9 @@ void power_task(void *) {
     // 2. 政策
     // 2a. 電源紀錄：醒著的時間結算進現在這一層；層變了就換 CPU 頻率；醒著時每 10 分鐘印一行統計
     const uint32_t last_act = board::input_last_activity_ms();
+    const bool boot_wake = g_boot_from_deep_sleep && !S.slept;   // 深睡醒來之後、第一次 light sleep 之前：開機落在鎖定畫面，使用者要看得到滑桿
     acct_flush(now);
-    S.tier = ew_power_tier(locked ? 1 : 0, S.wake != EW_WAKE_TIMER ? 1 : 0, ota ? 1 : 0);
+    S.tier = ew_power_tier(locked ? 1 : 0, (S.wake != EW_WAKE_TIMER || boot_wake) ? 1 : 0, ota ? 1 : 0);
     const int want_mhz = ew_power_cpu_mhz(S.tier, EW_CPU_MHZ_IDLE_DEFAULT);
     if (want_mhz != S.cpu_mhz && board::cpu_freq_set(want_mhz) == 0) {
       S.cpu_mhz = want_mhz;
@@ -391,14 +396,14 @@ void power_task(void *) {
     ew_power_input in;
     memset(&in, 0, sizeof(in));
     in.idle_ms = ew_power_elapsed_ms(now, last_act);   // 輸入 task 可能在 now 之後才更新時間戳：不能讓差值繞成 4294967 秒（v0.2.6 真機被踢進待機）
-    in.since_wake_ms = S.slept ? ew_power_elapsed_ms(now, S.last_wake_ms) : EW_POWER_NEVER_SLEPT;
+    in.since_wake_ms = (S.slept || g_boot_from_deep_sleep) ? ew_power_elapsed_ms(now, S.last_wake_ms) : EW_POWER_NEVER_SLEPT;   // 深睡開機：從開機算（last_wake_ms 是 0）
     in.standby_min = system_standby_min();   // 系統設定「省電 › 待機時間」（T9）
     in.on_usb = board::usb_present() ? 1 : 0;
     in.ota_active = ota ? 1 : 0;
     in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
     in.in_standby = locked ? 1 : 0;
     in.lock_ready = lock == EW_LOCK_ON ? 1 : 0;   // 鎖定畫面還沒畫好（請求中）不能睡
-    in.wake = S.wake;
+    in.wake = boot_wake ? EW_WAKE_BOOT : S.wake;
     in.hub_settled = (S.slept && g_node != nullptr && node_hub_settled(g_node)) ? 1 : 0;
     in.power_click = click ? 1 : 0;
     in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
@@ -444,6 +449,8 @@ void power_main_start(const node_board *board, node *n, void (*drop_link)(void),
   g_drop_link = drop_link;
   g_nudge = nudge_reconnect;
   S.sleep_retry_at_ms = 0;
+  g_boot_from_deep_sleep = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+  S.last_wake_ms = 0;   // 深睡開機：醒來窗口從開機（esp_timer 的 0）算
   S.acct_at_ms = now_ms();
   S.stats_at_ms = S.acct_at_ms;
   if (xTaskCreate(power_task, "power", kStackBytes, nullptr, 4, nullptr) != pdPASS) {

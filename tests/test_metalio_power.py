@@ -215,7 +215,7 @@ class PowerDecision(ctypes.Structure):
 
 
 STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP = 0, 1, 2, 3
-WAKE_TIMER, WAKE_USER = 0, 1
+WAKE_TIMER, WAKE_USER, WAKE_BOOT = 0, 1, 2
 NEVER = 0xFFFFFFFF
 
 
@@ -338,6 +338,13 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=30000, idle_ms=4000)[0], LIGHT_SLEEP)
         # 輸入的時間戳沒更新（idle 很大）也不能一醒來就睡：醒來本身要滿
         self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=1000, idle_ms=99 * MIN)[0], STAY)
+
+    def test_boot_from_deep_sleep_stays_awake_long_enough_for_the_user_to_see_the_slider(self):
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=5000, idle_ms=5000)[0], STAY)             # 開機、畫待機頁要幾秒
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=14999, idle_ms=14999)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000), (LIGHT_SLEEP, 600))
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=3000)[0], STAY)            # 15 秒之後有人碰：照 4 秒的規則
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=4000)[0], LIGHT_SLEEP)
 
     def test_the_lock_screen_must_be_up_before_the_chip_sleeps(self):
         """請求了鎖定、待機頁還沒畫好：睡著會把畫面卡在一半（電子紙刷新到一半、或根本還沒畫）。"""

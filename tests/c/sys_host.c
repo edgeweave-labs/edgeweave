@@ -15,7 +15,6 @@
  *   boot <power_on|software|deep_sleep|crash|unknown>   下一次 reboot 的開機原因（預設 power_on）
  *   lock_saved <-1|0|1>         重開機前存下的鎖定狀態（預設：系統層自己存的，起始 -1＝不知道）
  *   lock                        印鎖定狀態：{"event":"lock","state":0 沒鎖／1 請求中／2 鎖著,"since":鎖定開始的時間,"saved":最後存的鎖定狀態}
- *   lock                        印鎖定狀態：{"event":"lock","state":0 沒鎖／1 請求中／2 鎖著,"since":鎖定開始的時間}
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
  *   standby on|off              電源政策進／出待機（ew_system_standby）
@@ -561,10 +560,6 @@ int main(int argc, char **argv)
             uint32_t since = 0;
             const int st = ew_system_lock_state(SYS, &since);
             printf("{\"event\":\"lock\",\"state\":%d,\"since\":%u,\"saved\":%d}\n", st, (unsigned)since, g_lock_saved);
-        } else if (!strcmp(line, "lock")) {
-            uint32_t since = 0;
-            const int st = ew_system_lock_state(SYS, &since);
-            printf("{\"event\":\"lock\",\"state\":%d,\"since\":%u}\n", st, (unsigned)since);
         } else if (sscanf(line, "sensor battery %d", &x) == 1) {
             battery = x;
         } else if (!strncmp(line, "clock ", 6)) {
