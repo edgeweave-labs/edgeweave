@@ -300,24 +300,6 @@ class Keys(unittest.TestCase):
             h.key("side")
             self.assertEqual(h.info()["fg_id"], "~remote")
 
-    def test_wake_touch_is_swallowed(self):
-        with SysHost() as h:
-            h.cmd("start")
-            h.cmd("launch t_hello")
-            h.cmd("woke touch")
-            h.touch(100, 100)
-            self.assertFalse(h.log_has("touch tap"))
-            h.touch(100, 100)
-            self.assertTrue(h.log_has("touch tap 100 100"))
-
-    def test_wake_by_key_does_not_swallow_touch(self):
-        with SysHost() as h:
-            h.cmd("start")
-            h.cmd("launch t_hello")
-            h.cmd("woke key")
-            h.touch(100, 100)
-            self.assertTrue(h.log_has("touch tap 100 100"))
-
 
 class RemoteApp(unittest.TestCase):
     def test_remote_scene_stashed_until_opened(self):

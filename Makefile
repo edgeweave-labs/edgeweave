@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean check-docs
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
 gen:
 	$(PY) contract/gen.py
 
@@ -185,6 +185,11 @@ build/libew_swipe.so: firmware/ew_system/ew_swipe.c firmware/ew_system/ew_swipe.
 
 # The pivot panel swipe gesture of the home page (firmware/ew_system/ew_pivot.c, a portable pure function, next to ew_swipe): compiled into a .so for tests/test_ew_pivot.py; the system layer builds the same source
 build/libew_pivot.so: firmware/ew_system/ew_pivot.c firmware/ew_system/ew_pivot.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
+
+# The text of the last panic after a reboot (firmware/ew_system/panic_record.c, a portable pure function): compiled into a .so for tests/test_ew_panic.py; on the device main/panic_main.cpp feeds it the core dump summary
+build/libew_panic.so: firmware/ew_system/panic_record.c firmware/ew_system/panic_record.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
 

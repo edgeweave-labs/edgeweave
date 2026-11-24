@@ -203,6 +203,9 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.unlock = sys_unlock;
     s_plat.wake = sys_wake;
     s_plat.remote = cfg->remote;
+    s_plat.boot = cfg->boot;
+    s_plat.lock_load = cfg->lock_load;
+    s_plat.lock_store = cfg->lock_store;
     sys_mount();
     s_plat.kv_get = sys_kv_get;
     s_plat.kv_put = sys_kv_put;

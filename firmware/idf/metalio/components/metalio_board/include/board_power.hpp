@@ -25,8 +25,10 @@ bool battery_current_ma(int16_t *ma);
 // 偏差見 SOURCE.md 46。
 int cpu_freq_set(int mhz);
 
-// 有沒有外部供電（USB 或充電器）：CX25601N REG 0x1E bits[2:0]（VBUS_STAT）≠ 0（原廠 cx25601n.cc:724-741）。
-// 結果快取 1 秒；讀不到時沿用上一次的值，從沒讀到過（晶片沒掛上）當作「有」——寧可不睡，也不要在不確定時把 USB 序列埠睡斷。
+// 有沒有外部供電（USB 或充電器）：唯一的判斷（偏差 51）。證據有三種，任一種成立就算：充電晶片 VBUS_STAT≠0（REG 0x1E bits[2:0]）、
+// 充電狀態 CHG_STAT≠0（正在充）、USB-Serial/JTAG 收得到主機的 SOF（usb_serial_jtag_is_connected）；證據消失後撐 300 秒（metalio_logic.h 的 ml_usb_step）。
+// 原廠關了 DPDM 自動偵測，VBUS_STAT 常為 0；充飽終止後 CHG_STAT 也是 0；所以單看 VBUS_STAT 會在接著電腦時回「沒有」。
+// 結果快取 1 秒。
 bool usb_present();
 
 // light sleep（SPEC-METALIO §4.2；偏差見 SOURCE.md 22）。wake_mask 是 ML_WAKE_* 的組合（電源鍵 GPIO3、觸控 INT GPIO1、TCA9555 INT GPIO2、側鍵 GPIO0，全部低電位叫醒），

@@ -112,6 +112,7 @@
 | APP-DEV | 裝置 App（SPEC §11-7、畫布 Devices） | API-1 | `feat/metalio-devices-app` | 可撿（依賴完成後） |
 | APP-NOTIFY | 通知來源（SPEC §11-6） | API-1 | `feat/metalio-notify-sources` | 可撿（依賴完成後） |
 | APP-READ | 閱讀（SPEC §11-3），優先度低 | APP-2 | `feat/metalio-reader` | 可撿（依賴完成後） |
+| APP-TODAY | 「今天」App（畫布 Today）：首頁最上面整排小工具顯示日期＋天氣（天氣來自主機的 HA 預報），點進去看今天和接下來幾天；首頁本身不再自己畫日期（同一個變更拿掉） | API-1 | `feat/metalio-today-app` | 可撿（依賴完成後） |
 | APP-ASSIST | 個人助理 App（id `assistant`，側上鍵打開） | — | — | 需要 owner 定義，先問主控 |
 
 - **APP-DEV 細節**

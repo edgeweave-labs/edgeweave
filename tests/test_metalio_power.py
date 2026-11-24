@@ -190,10 +190,23 @@ class LightSleepWakePlan(unittest.TestCase):
         self.assertEqual((r, en, st), (0, 1 | 2 | 8, 4))
 
 
+class WakeKind(unittest.TestCase):
+    """叫醒的是鍵還是觸控（ml_wake_is_key）：醒來讀 GPIO 位準推來源（S3 沒有狀態暫存器）。觸控 INT 的脈衝很短，醒來讀的時候常常已經放開（ML_WAKE_UNKNOWN），
+    那種情況是觸控的可能性最高（按鍵至少按幾十毫秒）：鍵 → 解鎖；觸控與不明 → 鎖定畫面等滑桿。"""
+
+    def test_keys_unlock_and_touch_or_unknown_does_not(self):
+        L = logic()
+        L.ml_wake_is_key.restype = ctypes.c_int
+        L.ml_wake_is_key.argtypes = [ctypes.c_uint32]
+        POWER, TOUCH, EXP, SIDE, UNKNOWN = 1, 2, 4, 8, 16
+        self.assertEqual([L.ml_wake_is_key(b) for b in (POWER, EXP, SIDE, POWER | TOUCH, TOUCH | SIDE, EXP | UNKNOWN)], [1] * 6)
+        self.assertEqual([L.ml_wake_is_key(b) for b in (0, TOUCH, UNKNOWN, TOUCH | UNKNOWN)], [0] * 4)       # 0＝計時器
+
+
 class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("wake_user", ctypes.c_int), ("hub_settled", ctypes.c_int), ("power_click", ctypes.c_int),
+                ("in_standby", ctypes.c_int), ("wake", ctypes.c_int), ("lock_ready", ctypes.c_int), ("hub_settled", ctypes.c_int), ("power_click", ctypes.c_int),
                 ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
 
 
@@ -202,6 +215,7 @@ class PowerDecision(ctypes.Structure):
 
 
 STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP = 0, 1, 2, 3
+WAKE_TIMER, WAKE_USER, WAKE_BOOT = 0, 1, 2
 NEVER = 0xFFFFFFFF
 
 
@@ -209,7 +223,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake_user=0, hub_settled=0, power_click=0, standby_ms=0, deep_sleep_min=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, power_click=0, standby_ms=0, deep_sleep_min=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_s
@@ -252,8 +266,8 @@ class ElapsedNeverNegative(unittest.TestCase):
         c = code(MAIN / "power_main.cpp")
         self.assertIn("in.idle_ms = ew_power_elapsed_ms(now, last_act);", c)
         self.assertIn("ew_power_elapsed_ms(now, S.last_wake_ms)", c)
-        self.assertIn("ew_power_elapsed_ms(now, S.standby_enter_ms)", func_body(c, "uint32_t standby_ms("))
-        self.assertNotRegex(c, r"=\s*now\s*-\s*(last_act|S\.last_wake_ms|S\.standby_enter_ms)")      # 不准再有裸的 now - X 當經過時間
+        self.assertIn("ew_power_elapsed_ms(now, lock_since_ms)", func_body(c, "uint32_t standby_ms("))
+        self.assertNotRegex(c, r"=\s*now\s*-\s*(last_act|S\.last_wake_ms|lock_since)")      # 不准再有裸的 now - X 當經過時間
         self.assertNotRegex(c, r"\?\s*now\s*-\s*S\.last_wake_ms")
 
     def test_board_activity_stamps_are_not_subtracted_unsigned(self):
@@ -312,16 +326,32 @@ class PowerPolicy(unittest.TestCase):
         for since in (0, 4000, 20000, 600000):
             self.assertEqual(policy(in_standby=1, since_wake_ms=since, hub_settled=1, ota_active=1, idle_ms=99 * MIN)[0], STAY, since)
 
-    def test_user_wake_ignores_the_marker_and_waits_for_the_user_to_stop(self):
-        # 觸控叫醒、沒滑成：使用者可能還在滑，Hub 的標記不能讓它睡
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=5000, idle_ms=5000, hub_settled=1)[0], STAY)
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=14999, idle_ms=14999, hub_settled=1)[0], STAY)
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=15000, idle_ms=15000)[0], LIGHT_SLEEP)
+    def test_touch_wake_ignores_the_marker_and_goes_back_to_sleep_four_seconds_after_the_last_input(self):
+        """觸控叫醒、沒解鎖（沒拖成滑桿）：不等 Hub 的標記；最後一次輸入之後閒置 4 秒就回去睡（舊版 15 秒）。一次拖動解鎖不需要更久。"""
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=1500, idle_ms=1500, hub_settled=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=3999, idle_ms=3999, hub_settled=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=4000, idle_ms=4000), (LIGHT_SLEEP, 600))
+        self.assertLess(4000, 5000)                                                     # 3 到 5 秒（要求）
+        self.assertLess(4000, 15000)
         # 醒來之後又碰了一下：從最後一次輸入重算
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=30000, idle_ms=2000)[0], STAY)
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=30000, idle_ms=15000)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=30000, idle_ms=2000)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=30000, idle_ms=4000)[0], LIGHT_SLEEP)
         # 輸入的時間戳沒更新（idle 很大）也不能一醒來就睡：醒來本身要滿
-        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=1000, idle_ms=99 * MIN)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=1000, idle_ms=99 * MIN)[0], STAY)
+
+    def test_boot_from_deep_sleep_stays_awake_long_enough_for_the_user_to_see_the_slider(self):
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=5000, idle_ms=5000)[0], STAY)             # 開機、畫待機頁要幾秒
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=14999, idle_ms=14999)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000), (LIGHT_SLEEP, 600))
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=3000)[0], STAY)            # 15 秒之後有人碰：照 4 秒的規則
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=4000)[0], LIGHT_SLEEP)
+
+    def test_the_lock_screen_must_be_up_before_the_chip_sleeps(self):
+        """請求了鎖定、待機頁還沒畫好：睡著會把畫面卡在一半（電子紙刷新到一半、或根本還沒畫）。"""
+        self.assertEqual(policy(in_standby=1, lock_ready=0)[0], STAY)
+        self.assertEqual(policy(in_standby=1, lock_ready=0, standby_ms=99 * MIN)[0], STAY)          # 到了深睡的時間也要等畫面
+        self.assertEqual(policy(in_standby=1, lock_ready=1)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=0, power_click=1, lock_ready=0)[0], ENTER_STANDBY)     # 還沒鎖：照常進待機
 
     def test_a_touch_during_a_timer_wake_turns_it_into_a_user_wake(self):
         self.assertEqual(policy(in_standby=1, since_wake_ms=10000, idle_ms=3000, hub_settled=1)[0], STAY)
@@ -496,14 +526,17 @@ class DeepSleepFirmware(unittest.TestCase):
 
     def test_power_main_drops_the_link_and_wifi_before_deep_sleep(self):
         body = func_body(read(MAIN / "power_main.cpp"), "void do_deep_sleep()")
-        order = [body.index(sname) for sname in ("g_drop_link()", "wifi_pause()", "board::deep_sleep(", "wifi_resume()")]
+        order = [body.index(sname) for sname in ("radio_down()", "board::deep_sleep(", "radio_up()")]
         self.assertEqual(order, sorted(order))
+        r = read(MAIN / "power_main.cpp")
+        down = func_body(r, "void radio_down()")
+        self.assertLess(down.index("g_drop_link()"), down.index("wifi_pause()"))     # 先關到 Hub 的連線，再停 Wi-Fi
         self.assertIn("ML_WAKE_POWER | ML_WAKE_TOUCH", body)
         self.assertIn("sleep_retry_at_ms", body)                                          # 沒睡成就過一陣子再試
 
     def test_power_main_feeds_the_policy_and_obeys_the_kconfig(self):
         c = read(MAIN / "power_main.cpp")
-        self.assertIn("in.standby_ms = standby_ms(now);", c)
+        self.assertIn("in.standby_ms = locked ? standby_ms(now, lock_since) : 0;", c)
         self.assertIn("in.deep_sleep_min = kDeepSleepMin;", c)
         self.assertIn("d.action == EW_POWER_DEEP_SLEEP", c)
         i = c.index("d.action == EW_POWER_DEEP_SLEEP")
@@ -847,7 +880,8 @@ class LightSleep(unittest.TestCase):
     def test_a_timer_wake_is_not_user_activity(self):
         body = self.body()
         i = body.index("if (gpio_wake) {")
-        self.assertIn("input_after_wake(by != ML_WAKE_TOUCH);", body[i:i + 160])      # 只有觸控叫醒時不吃那一下接觸：待機頁要靠它當上滑的起點
+        self.assertIn("input_after_wake();", body[i:i + 200])            # 人叫醒的：觸控 task 立刻追蹤、不吃那一下接觸（待機頁的滑桿判斷靠它的點）
+        self.assertNotIn("ML_WAKE_TOUCH", body[i:i + 200])
         self.assertIn("touch_after_wake(false);", body[i:i + 300])       # 計時器叫醒：只恢復觸控中斷的邊緣設定，不記活動、不吃輸入
 
     def test_clock_does_not_touch_esp_netif_before_wifi_is_initialised(self):
@@ -871,8 +905,11 @@ class LightSleep(unittest.TestCase):
     def test_power_main_stops_wifi_and_drops_the_link_around_the_sleep(self):
         c = read(MAIN / "power_main.cpp")
         body = func_body(c, "void do_light_sleep(")
-        order = [body.index(s) for s in ("g_drop_link()", "wifi_pause()", "board::light_sleep(", "wifi_resume()")]
+        order = [body.index(s) for s in ("radio_down()", "board::light_sleep(", "radio_up()")]
         self.assertEqual(order, sorted(order))
+        down = func_body(c, "void radio_down()")
+        self.assertLess(down.index("g_drop_link()"), down.index("wifi_pause()"))     # 先關到 Hub 的連線，再停 Wi-Fi
+        self.assertIn("if (g_wifi_off) {", down)                                      # 已經停著（碰螢幕叫醒沒解鎖）就不再停一次
         self.assertIn("esp_wifi_stop()", c)
         self.assertIn("esp_wifi_start()", c)
         self.assertNotIn("esp_wifi_deinit", c)
@@ -906,10 +943,15 @@ class TouchInterrupt(unittest.TestCase):
         self.assertNotIn("touch_step", keys)                                  # 輸入任務不再每 10 ms 驅動觸控
         self.assertNotIn("touch_step", (BOARD / "include" / "board_touch.hpp").read_text())
 
-    def test_the_wake_touch_is_swallowed_and_the_swallow_is_bounded(self):
+    def test_the_wake_touch_is_tracked_at_once_and_never_swallowed(self):
+        """偏差 52：叫醒的接觸不吃（沒有 g_swallow）；人叫醒就記活動、立刻叫觸控 task 讀，之後每 10 ms 追蹤到最後一次中斷或接觸之後 kLingerMs。"""
         c = read(BOARD / "board_touch.cpp")
-        self.assertRegex(c, r"kSwallowMaxMs = 3000;")
+        self.assertNotIn("swallow", c.lower())
+        self.assertRegex(c, r"kLingerMs = 150;")
+        self.assertIn("< kLingerMs", func_body(c, "void touch_task("))
         body = func_body(c, "void touch_after_wake(")
+        self.assertIn("if (user_wake) {", body)
+        self.assertLess(body.index("g_last_act_ms.store("), body.index("xTaskNotifyGive(g_task)"))
         self.assertIn("GPIO_INTR_NEGEDGE", body)                              # gpio_wakeup_enable 把 INT 改成低電位，醒來要改回下降沿
         self.assertIn("xTaskNotifyGive(g_task)", body)                        # 手指還壓著：INT 沒有新的邊緣，要主動讀一次
         self.assertIn("gpio_intr_disable", func_body(c, "void touch_before_sleep("))
@@ -957,10 +999,18 @@ class Vbus(unittest.TestCase):
         self.assertRegex(c, r"REG_STATUS1 = 0x1E;")
         self.assertRegex(func_body(c, "esp_err_t get_vbus_stat("), r"read_bits\(REG_STATUS1, 0x07, 0, stat\)")      # bits[2:0]（原廠 cx25601n.cc:735-741）
         self.assertIn("get_vbus_stat(&v)", func_body(c, "bool charger_vbus_stat("))
+
+    def test_usb_present_is_one_function_with_three_pieces_of_evidence(self):
+        """偏差 50：VBUS_STAT 單獨不可靠（原廠關了 DPDM）；唯一的判斷 board::usb_present 把三種證據交給純函式 ml_usb_step。"""
         p = read(BOARD / "board_power.cpp")
         u = func_body(p, "bool usb_present()")
-        self.assertIn("last = stat != 0", u)                                  # ≠ 0 就是有輸入
-        self.assertIn("last = true", u)                                       # 從沒讀到過 → 當作有（不睡）
+        self.assertIn("charger_vbus_stat(&vbus)", u)                          # 充電晶片的輸入狀態
+        self.assertIn("charger_chg_stat(&chg)", u)                            # 正在充電
+        self.assertIn("usb_serial_jtag_is_connected()", u)                    # 主機的 SOF（接著電腦、枚舉成序列埠）
+        self.assertIn("ml_usb_step(", u)                                      # 判斷在純函式裡，主機上測（tests/test_metalio_board.py UsbPresent）
+        self.assertNotIn("stat != 0", u)                                      # 不能再只看 VBUS_STAT
+        self.assertIn("esp_driver_usb_serial_jtag", read(BOARD / "CMakeLists.txt"))
+        self.assertEqual(len(re.findall(r"\busb_present\(\)", read(MAIN / "power_main.cpp"))), 3)   # 呼叫端都經它：政策輸入、統計 log、電源紀錄
 
     def test_every_runtime_i2c_transfer_goes_through_the_gate(self):
         raw = re.compile(r"i2c_master_(?:transmit|transmit_receive|receive)\(")

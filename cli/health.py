@@ -79,7 +79,7 @@ def _hub_running(state_dir, trace_path):
 
 def _abnormal_detail(state_dir, node, at, reset, boot):
     """最近一次異常的細節：版本、槽、重開機前的 log（從 resets.jsonl 找同一次開機）。"""
-    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None}
+    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": []}
     entry = None
     for r in nodehealth.read_resets(state_dir, node):
         if r.get("boot") == boot:
@@ -88,6 +88,7 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         out["log_note"] = "沒有留下重開機前的 log（那時 Hub 還沒開始記錄，或當時讀不到）"
         return out
     out["version"], out["slot"] = entry.get("version"), entry.get("slot")
+    out["panic_record"] = [_panic_text(t) for t in entry.get("panic") or []]
     lines = entry.get("log") or []
     if entry.get("log_error"):
         out["log_note"] = "沒有留下重開機前的 log：%s" % entry["log_error"]
@@ -103,6 +104,11 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         out["log_before_reboot"] = lines[-LOG_SHOWN:]
         out["log_note"] = "沒有讀到重開機前的 log（開機後寫得太多，舊的已被擠出）；下面是讀到的最後幾行"
     return out
+
+
+def _panic_text(line):
+    """遠端 log 的一行 `W (812) lastpanic: task=ui …` 去掉時間與 tag，只留內容。"""
+    return line.split(nodehealth.PANIC_TAG, 1)[-1].strip()
 
 
 TIER_NAMES = ("時鐘每分鐘", "同步", "使用者", "維護")
@@ -254,6 +260,12 @@ def render(r):
         ver.append("槽 %s" % la["slot"])
     if ver:
         out.append("  當時的" + "、".join(ver))
+    if la["panic_record"]:
+        out.append("  當機紀錄（節點重開機後自己讀 core dump 回報，不用接 USB）：")
+        out += ["    " + t for t in la["panic_record"]]
+        out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
+    elif la["reset"] in ("panic", "int_wdt", "task_wdt", "other_wdt"):
+        out.append("  沒有當機紀錄（這個版本之前的韌體不會留；或 core dump 沒寫成）")
     if la["log_note"]:
         out.append("  " + la["log_note"])
     if la["log_before_reboot"]:

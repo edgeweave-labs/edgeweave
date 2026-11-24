@@ -16,6 +16,11 @@ bool charger_ready();
 // 目前有沒有外部供電輸入：REG 0x1E bits[2:0]（VBUS_STAT）原值寫進 *stat（0＝無輸入；原廠 cx25601n_get_vbus_stat）。讀不到（沒掛上、逾時）回 false，*stat 不動。
 bool charger_vbus_stat(uint8_t *stat);
 
+// 充電狀態：REG 0x1E bits[4:3]（CHG_STAT）原值（0＝沒在充或已終止、1＝涓流／預充／恆流、2＝恆壓、3＝補電；原廠 cx25601n_get_chrg_stat）。讀不到回 false，*stat 不動。
+bool charger_chg_stat(uint8_t *stat);
+// REG 0x1E 整個位元組（只給記錄用：看 VBUS_STAT 之外還有沒有可靠的輸入位元；偏差 51）。讀不到回 false。
+bool charger_status_raw(uint8_t *raw);
+
 // light sleep 前後（原廠 cx25601n_vreg_suspend_for_sleep／resume_after_sleep）：維護任務暫停，不在睡眠前後做 I2C 與再充判斷；醒來後下一輪照常。
 void charger_suspend_for_sleep();
 void charger_resume_after_sleep();

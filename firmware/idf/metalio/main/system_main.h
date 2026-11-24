@@ -21,11 +21,13 @@ int system_start(node *n, const node_platform *plat);
 int system_poll_remote_key(int *board_key, int *code);
 int system_poll_remote_touch(int *kind, int *x, int *y);
 
-// 電源迴圈（T4 的 power_main）通知系統層：進／出待機（待機頁）、light sleep 的計時器醒來（待機頁重畫時鐘）。
+// 電源迴圈（T4 的 power_main）與系統層：鎖定（待機頁）的唯一擁有者是系統層，電源迴圈只請求、只問，不自己記。
+// system_standby(1)＝請求鎖定（畫面換成待機頁；重複請求不重複投遞）、(0)＝請求解鎖（電源鍵；實體鍵與滑桿由系統層自己解鎖）；system_timer_wake＝light sleep 的計時器醒來（待機頁重畫時鐘）。
 void system_standby(int on);
 void system_timer_wake(void);
-// 系統層現在是不是還在待機頁：待機中碰一下沒有解鎖（只有拖滑桿才解鎖）就還在，電源迴圈不能因為「有輸入」就當成離開待機。系統層還沒起來回 0。
-int system_in_standby(void);
+// 鎖定狀態：EW_LOCK_OFF／EW_LOCK_PENDING（已請求、待機頁還沒畫好：不能睡）／EW_LOCK_ON；*since_ms（可為 NULL）＝這一次鎖定的開始時間（esp_timer 毫秒，和電源迴圈同一條時間軸）。
+// 系統層還沒起來回 EW_LOCK_OFF。任何 task 都可以呼叫。
+int system_lock_state(uint32_t *since_ms);
 // 目前的按鍵對照表（實體鍵 → 語意）：電源迴圈畫關機畫面時讀它，標籤跟著用途變。系統層還沒起來就給預設。任何 task 都可以呼叫。
 void system_keymap(ew_keymap *out);
 

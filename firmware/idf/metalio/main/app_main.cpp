@@ -58,6 +58,9 @@ extern "C" {
 #include "weave_contract.h" /* WEAVE_ELEM_*（測試圖用場景渲染器畫） */
 }
 #include "board_metalio.h" /* 由 firmware/tools/gen_board.py 從 boards/metalio-e-ink4.toml 產生 */
+#if !CONFIG_EW_RESCUE_IMAGE
+#include "panic_main.h"   /* 上一次當機的摘要：開機第一件事寫進遠端 log（Hub 讀走，weave device health 顯示） */
+#endif
 #if CONFIG_EW_RESCUE_IMAGE
 extern "C" {
 #include "rescue_main.h" /* factory 救援映像：只宣告 screen／sleep／fw／log，畫面是「救援模式」；見 rescue_main.h */
@@ -158,6 +161,9 @@ void wifi_event(void *, esp_event_base_t base, int32_t id, void *) {
     xEventGroupClearBits(S.events, kGotIp);
 #if !CONFIG_EW_RESCUE_IMAGE
     system_wifi_changed(0);  // 狀態列與首頁「本機」小格馬上改成「沒有 Wi-Fi」
+    if (power_main_radio_off()) {
+      return;  // 電源迴圈故意停的 Wi-Fi（睡前、碰螢幕叫醒還沒解鎖）：不重連；開的時候由 STA_START 重連
+    }
 #endif
     esp_wifi_connect();
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -541,6 +547,9 @@ int m0_present(void *, int partial, m0_present_stats *out) {
 
 extern "C" void app_main(void) {
   ew_compat_init();  // 先於任何 log：遠端 log 緩衝掛上 ESP_LOG，並報告 OTA 分區（兼容層→Molt）
+#if !CONFIG_EW_RESCUE_IMAGE
+  panic_main_report();  // 緊接在開機分隔行之後：上一次當機的 core dump 摘要（task、例外、PC、回溯）寫進遠端 log，Hub 才讀得到
+#endif
   drill_panic_at_boot();  // OTA 演練情境 3（Kconfig EW_DRILL_PANIC_AT_BOOT，預設關）：開機就 panic，驗證新映像開不起來會自動退回
   board::power_init();  // 最前面：TCA9555（USB_MUX_SEL 高）、電源腳、觸控重置、電量計、充電
   board::display_init();
