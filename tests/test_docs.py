@@ -38,7 +38,7 @@ class StructureTests(unittest.TestCase):
         self.assertTrue(CC.ROOT_DOCS <= names, sorted(CC.ROOT_DOCS - names))
 
     def test_the_documentation_tree_has_its_places(self):
-        for rel in ("docs/README.md", "docs/architecture.md", "docs/capability-contract.md", "docs/guides", "docs/reference", "docs/design"):
+        for rel in ("docs/README.md", "docs/architecture.md", "docs/guides", "docs/reference", "docs/design"):
             self.assertTrue((ROOT / rel).exists(), rel)
 
     def test_no_phase_codes_in_file_names(self):

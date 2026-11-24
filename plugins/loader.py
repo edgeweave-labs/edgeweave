@@ -318,6 +318,13 @@ def _discover(paths):
     kinds = set(base["capabilities"])
     type_names = set(base["types"]) | set(base["enums"])
     boards = {p.stem for p in (ROOT / "boards").glob("*.toml")}
+    from contract import boardlib
+    for folder in board_pack_paths():            # the core's boards: the platform's own and those of the `boards` setting (a pack: the id in its board.toml; a plain folder: <id>.toml)
+        for f in boardlib.board_files(Path(folder).expanduser()):
+            try:
+                boards.add(tomllib.loads(f.read_text(encoding="utf-8")).get("id") or f.stem)
+            except (OSError, tomllib.TOMLDecodeError):
+                boards.add(f.stem)
     for raw in paths:
         root = Path(raw).expanduser()
         pid = None

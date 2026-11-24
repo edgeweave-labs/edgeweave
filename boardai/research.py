@@ -32,6 +32,7 @@ from vibe import agent as vagent
 from vibe import config as vconfig
 
 ROOT = Path(__file__).resolve().parent.parent
+from sdk_path import SDK_ROOT  # noqa: E402
 GUARD = ROOT / "boardai" / "guard.py"
 UPLOAD_EXT = {".pdf", ".txt", ".md", ".html", ".htm", ".json", ".csv", ".toml", ".png", ".jpg", ".jpeg", ".webp"}
 OUT_NAME = "draft.toml"
@@ -208,9 +209,9 @@ class Research:
         (self.work / "ref").mkdir()
         (self.work / "uploads").mkdir()
         (self.work / "out").mkdir()
-        ref = self.code_root / "docs" / "reference" / "board-profile.md"
+        ref = SDK_ROOT / "docs" / "reference" / "board-profile.md"          # the board profile format and its schema are the SDK's
         shutil.copy(ref, self.work / "ref" / "board-profile.md")
-        shutil.copy(self.code_root / "contract" / "board-profile.schema.json", self.work / "ref" / "board-profile.schema.json")
+        shutil.copy(SDK_ROOT / "contract" / "board-profile.schema.json", self.work / "ref" / "board-profile.schema.json")
         (self.work / "ref" / "capability-kinds.md").write_text(prompt.capability_kinds_text(), encoding="utf-8")
         (self.work / "ref" / "example.toml").write_text(prompt.EXAMPLE, encoding="utf-8")
         for fname, data in uploads:

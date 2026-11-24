@@ -51,7 +51,7 @@ class BuiltInSourcesTests(Case):
     def test_every_folder_under_examples_with_an_app_toml_is_listed_by_the_examples_source(self):
         """Examples are one folder per app directly under examples/ (no groups): a nested folder would be invisible to every app source."""
         want = sorted(p.parent.name for p in (ROOT / "examples").glob("*/app.toml"))
-        self.assertIn("metalio-brief", want)
+        self.assertNotIn("metalio-brief", want)          # the device examples belong to the device product
         self.assertEqual([p.parent.name for p in (ROOT / "examples").rglob("app.toml")].count("brief"), 0)
         self.assertEqual(len(list((ROOT / "examples").rglob("app.toml"))), len(want), "an app.toml deeper than examples/<app>/")
         src = plugin_sources.examples_source()

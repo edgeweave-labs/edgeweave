@@ -223,11 +223,12 @@ class E1002Board(Tmp):
     def test_boards_entry_matches_the_measured_chip(self):
         key, info = device.board_info("e1002")
         self.assertEqual(key, "e1002")
-        self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
-                         ("seeed-reterminal-e1002", "firmware/idf/e1002", "esp32s3", 0x2000000, "68:9d:d2", "edgeweave-e1002-1.env"))
+        self.assertEqual((info["board"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("seeed-reterminal-e1002", "esp32s3", 0x2000000, "68:9d:d2", "edgeweave-e1002-1.env"))
         self.assertEqual(device.board_info("seeed-reterminal-e1002")[0], "e1002")             # 板子 id 也認得
         self.assertTrue((TEST_BOARDS / (info["board"] + ".toml")).is_file())
-        self.assertTrue((ROOT / info["project"] / "CMakeLists.txt").is_file())
+        from tests.test_firmware_ota import fake_board_packs
+        fake_board_packs(self, (("e1002", "seeed-reterminal-e1002"),))          # the project name is read from a board pack: a small fake one
         self.assertEqual(device.project_name_for("e1002"), "edgeweave_e1002")                # OTA 公告的專案名要和映像的一致
         self.assertEqual(device.default_env("e1002").name, "edgeweave-e1002-1.env")          # 不和別的板子共用 secrets 檔
 
@@ -354,7 +355,7 @@ class SdkOpts(Tmp):
         src = (ROOT / "cli" / "device.py").read_text()
         self.assertIn('"--sdk-opt", action="append"', src)
         self.assertIn("sdk_opts=a.sdk_opt", src)
-        self.assertIn('"-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else "")', src)   # 專案的 defaults 在前、覆蓋在後；沒有覆蓋時也明寫（CMake 快取）
+        self.assertIn('"-DSDKCONFIG_DEFAULTS=%s" % (project / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else "")', src)   # 專案的 defaults 在前、覆蓋在後；沒有覆蓋時也明寫（CMake 快取）
 
     def test_an_image_built_with_sdk_opts_cannot_be_published_for_ota(self):
         bd = device.build_dir("metalio")
@@ -378,8 +379,8 @@ class MetalioBoard(Tmp):
     def test_boards_entry_matches_the_measured_chip(self):
         key, info = device.board_info("metalio")
         self.assertEqual(key, "metalio")
-        self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
-                         ("metalio-e-ink4", "firmware/idf/metalio", "esp32s3", 0x1000000, "10:20:ba", "edgeweave-metalio-1.env"))
+        self.assertEqual((info["board"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("metalio-e-ink4", "esp32s3", 0x1000000, "10:20:ba", "edgeweave-metalio-1.env"))
         self.assertEqual(device.board_info("metalio-e-ink4")[0], "metalio")                   # 板子 id 也認得
         self.assertTrue((TEST_BOARDS / (info["board"] + ".toml")).is_file())
         self.assertNotIn("usb_by_id", info)                                                   # 內建 USB-Serial/JTAG：序號就是 MAC，不需要名字提示

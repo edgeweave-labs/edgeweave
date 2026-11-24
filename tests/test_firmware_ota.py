@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -513,15 +514,10 @@ class OtaBatteryGate(unittest.TestCase):
                 await hub.stop()
         run(go())
 
-    def test_the_gate_is_a_platform_hook_and_the_rule_is_the_policys(self):
+    def test_node_core_asks_the_gate_before_it_touches_the_slot(self):
+        # (the board side of the gate, the power policy it calls, is a device product's test: it reads that product's sources)
         import re
-        from tests.test_metalio_power import MAIN, read
-        pm = read(MAIN / "power_main.cpp")
-        body = pm[pm.index("int power_main_ota_gate("):]
-        body = body[:body.index("\n}\n")]
-        self.assertIn("ew_power_ota_allowed(&METALIO_POWER, pct, board::usb_present() ? 1 : 0)", body)
-        self.assertIn("ew_compat_set_ota_gate(power_main_ota_gate);", read(MAIN / "app_main.cpp"))
-        core = (Path(__file__).resolve().parent.parent / "firmware" / "node_core" / "node_core.c").read_text()
+        core = (Path(__file__).resolve().parent.parent / "deps" / "edgeweave-sdk" / "firmware" / "node_core" / "node_core.c").read_text()
         i = core.index("n->plat.ota_gate(")
         self.assertLess(i, core.index("n->plat.ota_begin(n->plat.ctx"))                       # asked before the slot is touched
         self.assertIsNone(re.search(r"battery|pct|usb", core[i - 200:i + 400].replace("ota_deferred", "").replace("why", "")), "node_core does not know batteries")
@@ -677,7 +673,37 @@ class ReceivedOnMismatch(unittest.TestCase):
         run(go())
 
 
+def fake_board_packs(case, keys=(("epd154g", "waveshare-esp32-s3-epaper-1.54g"), ("lcd349", "waveshare-esp32-s3-touch-lcd-3.49"))):
+    """The ESP-IDF project name of a board is read from its board pack (`idf/CMakeLists.txt`, found through the `boards` setting). The platform has no board pack:
+    the tests make small ones (a board profile copied from the fixtures and a one-line CMakeLists)."""
+    import plugins
+    root = Path(tempfile.mkdtemp(prefix="edgeweave-packs-", dir="/var/tmp"))
+    case.addCleanup(shutil.rmtree, root, True)
+    fixtures = Path(__file__).resolve().parent / "fixtures" / "boards"
+    packs = []
+    for key, board_id in keys:
+        d = root / key
+        (d / "idf").mkdir(parents=True)
+        shutil.copy(fixtures / (board_id + ".toml"), d / "board.toml")
+        (d / "idf" / "CMakeLists.txt").write_text("project(edgeweave_%s)\n" % key, encoding="utf-8")
+        packs.append(str(d))
+    old = os.environ.get("EDGEWEAVE_BOARDS")
+    os.environ["EDGEWEAVE_BOARDS"] = os.pathsep.join(packs)
+    plugins.reset()
+
+    def restore():
+        if old is None:
+            os.environ.pop("EDGEWEAVE_BOARDS", None)
+        else:
+            os.environ["EDGEWEAVE_BOARDS"] = old
+        plugins.reset()
+    case.addCleanup(restore)
+
+
 class DeviceOtaCli(unittest.TestCase):
+    def setUp(self):
+        fake_board_packs(self)
+
     def test_publish_and_status(self):
         from cli import device
         with tempfile.TemporaryDirectory(dir="/var/tmp") as td:

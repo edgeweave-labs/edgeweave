@@ -96,7 +96,7 @@ default = "我的"
             self.assertEqual(values, raw, str(p))
             self.assertEqual(decls, {}, str(p))
             found += 1
-        self.assertGreater(found, 10)
+        self.assertGreater(found, 3)          # the platform keeps few apps of its own (the system apps and the device examples belong to a device product)
         for d in (ROOT / "examples" / "layout-demo", ROOT / "examples" / "comfort"):
             self.assertIsInstance(load_app(d)["settings"], dict)
 

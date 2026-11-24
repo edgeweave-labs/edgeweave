@@ -8,4 +8,5 @@ allowed_emails = []
 public_submodule_urls = [
   "github.com/edgeweave-labs/borrowlink",
   "github.com/edgeweave-labs/molt",
+  "github.com/edgeweave-labs/edgeweave-sdk",
 ]

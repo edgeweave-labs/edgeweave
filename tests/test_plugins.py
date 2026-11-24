@@ -131,7 +131,7 @@ class DemoPluginTests(PluginCase):
 
     def test_board_of_the_plugin_is_found_next_to_the_core_ones(self):
         self.assertEqual(board_path("demo-node"), DEMO / "boards" / "demo-node.toml")
-        self.assertEqual(board_path(EPAPER), TEST_BOARDS / (EPAPER + ".toml"))
+        self.assertEqual(board_path(EPAPER).resolve(), (TEST_BOARDS / (EPAPER + ".toml")).resolve())          # a fixture
 
     def test_a_plugin_without_app_sources_adds_none_so_apps_come_from_examples_and_the_workspace(self):
         plugins.configure(plugins=[DEMO], workspace=self.tmp / "ws")
@@ -427,9 +427,9 @@ class ConfigTests(PluginCase):
     def setUp(self):
         super().setUp()
         self.cfg = self.tmp / "edgeweave.toml"
-        self.saved = {k: os.environ.get(k) for k in ("EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY")}
+        self.saved = {k: os.environ.get(k) for k in ("EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_BOARDS", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY")}
         os.environ["EDGEWEAVE_CONFIG"] = str(self.cfg)
-        for k in ("EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY"):
+        for k in ("EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_BOARDS", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY"):
             os.environ.pop(k, None)
         plugins.configure()
 
@@ -446,7 +446,7 @@ class ConfigTests(PluginCase):
 
     def test_every_key_has_a_value_and_a_source(self):
         keys = [r["key"] for r in plugins.effective_settings()]
-        self.assertEqual(keys, ["plugins", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets", "clean_deny"])
+        self.assertEqual(keys, ["plugins", "boards", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets", "clean_deny"])
         for r in plugins.effective_settings():
             self.assertEqual(r["source"], "default", r)
         self.assertEqual(self.row("workspace")["value"], str(Path.home() / ".local/share/edgeweave/apps"))

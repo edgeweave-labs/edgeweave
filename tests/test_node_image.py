@@ -22,7 +22,7 @@ from tests.paths import TEST_BOARDS  # noqa: E402
 
 BOARD_SRC = TEST_BOARDS / "sim-spectra6-800x480.toml"
 W, H = 64, 40
-BL = "deps/borrowlink"
+BL = str(SDK_ROOT / "deps" / "borrowlink")
 PAL6 = ["white", "black", "red", "yellow", "green", "blue"]
 
 
@@ -44,15 +44,15 @@ class CImageNodeTests(unittest.TestCase):
         cls.board = d / "test-image-64x40.toml"
         cls.board.write_text(text, encoding="utf-8")
         hdr = d / "board_img.h"
-        subprocess.run(["/usr/bin/python3", "firmware/tools/gen_board.py", str(cls.board), str(hdr)], cwd=ROOT, check=True)
+        subprocess.run(["/usr/bin/python3", str(SDK_ROOT / "firmware" / "tools" / "gen_board.py"), str(cls.board), str(hdr)], cwd=ROOT, check=True)
         srcs = sorted(str(p) for p in (SDK_ROOT / "firmware" / "node_core").glob("*.c"))
-        srcs += ["deps/molt/src/logring.c", "scene/weave_scene.c", "scene/font_data.c",
+        srcs += [str(SDK_ROOT / x) for x in ("deps/molt/src/logring.c", "scene/weave_scene.c", "scene/font_data.c")] + [
                  BL + "/src/wire.c", BL + "/src/session.c", BL + "/src/binding.c", BL + "/profiles/message.c",
-                 BL + "/adapters/common/bl_driver.c", "firmware/host/host_node.c"]
+                 BL + "/adapters/common/bl_driver.c", str(SDK_ROOT / "firmware" / "host" / "host_node.c")]
         cls.bin = d / "node-host-img"
         subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic", "-DBOARD_HEADER=\"board_img.h\"",
-                        "-I" + str(d), "-Ifirmware/node_core", "-Iscene", "-Ibuild/gen", "-I" + BL + "/include", "-I" + BL + "/adapters/common",
-                        "-Ideps/molt/include"] + srcs + ["-o", str(cls.bin)], cwd=ROOT, check=True)
+                        "-I" + str(d), "-I" + str(SDK_ROOT / "firmware" / "node_core"), "-I" + str(SDK_ROOT / "scene"), "-Ibuild/gen", "-I" + BL + "/include", "-I" + BL + "/adapters/common",
+                        "-I" + str(SDK_ROOT / "deps" / "molt" / "include")] + srcs + ["-o", str(cls.bin)], cwd=ROOT, check=True)
 
     @classmethod
     def tearDownClass(cls):

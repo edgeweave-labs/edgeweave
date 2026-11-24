@@ -17,8 +17,11 @@ for _k, _v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.i
                ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
     os.environ.setdefault(_k, _v)
 
-import sdk_path  # noqa: E402  (the SDK: deps/edgeweave-sdk; and the repositories next to this one, for the tests that read their sources)
-# the board packs next to this repository (edgeweave-board-<id>, edgeweave-metalio) are the boards the tests use; a test that wants none sets its own
-os.environ.setdefault("EDGEWEAVE_BOARDS", os.pathsep.join(str(p) for p in sdk_path.DEV.values()))
+import sdk_path  # noqa: E402,F401  (the SDK: deps/edgeweave-sdk)
+from tests.paths import FIXTURE_BOARDS, TEST_BOARDS  # noqa: E402
+
+# the real boards the tests use as examples come from the fixtures of this repository (tests/fixtures/boards): no other repository is looked at
+os.environ.setdefault("EDGEWEAVE_BOARDS", str(FIXTURE_BOARDS))
+os.environ.setdefault("EDGEWEAVE_BOARD_DIRS", str(TEST_BOARDS))          # the SDK's firmware/tools/gen_board.py finds boards by id here
 
 import plugins  # noqa: E402,F401  registers the plugins' contract fragments with `contract` (platform entry points do the same)

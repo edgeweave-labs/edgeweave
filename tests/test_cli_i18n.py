@@ -86,7 +86,7 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         import json
         data = json.loads(r.stdout)
-        self.assertEqual([s["key"] for s in data["settings"]][:2], ["plugins", "workspace"])          # keys are never translated
+        self.assertEqual([s["key"] for s in data["settings"]][:2], ["plugins", "boards"])          # keys are never translated
         self.assertIn("完整輸出", weave("config", EDGEWEAVE_LANG="zh-TW").stdout)
         self.assertIn("Full output", weave("config", EDGEWEAVE_LANG="en").stdout)
 

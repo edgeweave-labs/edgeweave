@@ -61,10 +61,11 @@ class Case(unittest.TestCase):
 
 class Folders(Case):
     def test_my_models_come_last_and_only_when_the_folder_exists(self):
-        self.assertEqual([o for _, o in sources.board_sources()], ["builtin"])
+        self.assertEqual(sources.board_sources()[0][1], "builtin")
+        self.assertEqual({o for _, o in sources.board_sources()}, {"builtin"})
         self.mine.mkdir()
         self.assertEqual(sources.board_sources()[-1], (self.mine, "mine"))
-        self.assertEqual(sources.board_dirs()[0], TEST_BOARDS)
+        self.assertEqual(sources.board_dirs()[0], ROOT / "boards")
         self.assertEqual(sources.board_dirs()[-1], self.mine)
 
     def test_a_model_in_my_folder_is_found_by_the_simulator(self):
