@@ -139,9 +139,9 @@ class Lifecycle(unittest.TestCase):
             h.cmd("launch t_hello")
             self.assertEqual(lines(h, "background")[-1], "background switch")
             h.cmd("launch t_life")
-            h.cmd("standby on")
+            h.cmd("lock_request")
             self.assertEqual(lines(h, "background")[-1], "background lock")
-            h.cmd("standby off")
+            h.cmd("power_click")
             self.assertEqual(lines(h, "foreground")[-1].split(" runs")[0], "foreground unlock")
 
     def test_minute_event_is_aligned_and_not_sent_at_launch(self):

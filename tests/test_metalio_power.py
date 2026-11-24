@@ -198,7 +198,7 @@ class LightSleepWakePlan(unittest.TestCase):
 class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("wake", ctypes.c_int), ("lock_ready", ctypes.c_int), ("hub_settled", ctypes.c_int), ("power_click", ctypes.c_int),
+                ("in_standby", ctypes.c_int), ("wake", ctypes.c_int), ("lock_ready", ctypes.c_int), ("hub_settled", ctypes.c_int),
                 ("screen_busy", ctypes.c_int), ("sync_window", ctypes.c_int), ("lock_redrawn", ctypes.c_int), ("ms_to_minute", ctypes.c_uint32),
                 ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
 
@@ -216,7 +216,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, power_click=0, screen_busy=0, sync_window=0, lock_redrawn=0, ms_to_minute=NEVER, standby_ms=0, deep_sleep_min=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, screen_busy=0, sync_window=0, lock_redrawn=0, ms_to_minute=NEVER, standby_ms=0, deep_sleep_min=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_ms
@@ -290,14 +290,18 @@ class PowerPolicy(unittest.TestCase):
     def test_ota_blocks_sleep_and_standby(self):
         self.assertEqual(policy(ota_active=1, idle_ms=99 * MIN)[0], STAY)
         self.assertEqual(policy(ota_active=1, in_standby=1, idle_ms=99 * MIN)[0], STAY)
-        self.assertEqual(policy(ota_active=1, power_click=1)[0], STAY)              # 原廠：OTA 中電源鍵短按被擋（boot_key_handler.cc）
 
     def test_keep_awake_blocks_sleep_and_standby(self):
         self.assertEqual(policy(keep_awake=1, idle_ms=99 * MIN)[0], STAY)
         self.assertEqual(policy(keep_awake=1, in_standby=1)[0], STAY)
 
-    def test_power_click_enters_standby_now(self):
-        self.assertEqual(policy(power_click=1, idle_ms=0)[0], ENTER_STANDBY)        # 原廠 boot_key_handler.cc:176
+    def test_the_policy_has_no_power_key_input(self):
+        """電源鍵短按是系統層的輸入（ew_system_power_click，tests/test_sys_home.py），不是政策的輸入：政策只因閒置進待機，剛有輸入（idle 0）不進。"""
+        names = {name for name, _ in PowerInput._fields_}
+        self.assertFalse({"power_click", "click"} & names)
+        self.assertEqual(policy(idle_ms=0)[0], STAY)
+        self.assertEqual(policy(idle_ms=3 * MIN)[0], ENTER_STANDBY)                 # 閒置鎖定照舊
+        self.assertEqual(policy(idle_ms=3 * MIN, keep_awake=1)[0], STAY)            # 規則 1 只擋政策自己的閒置鎖定，不擋使用者按電源鍵
 
     def test_standby_timer_is_ten_minutes(self):
         self.assertEqual(policy(in_standby=1)[1], 600000)
@@ -404,7 +408,7 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual(policy(in_standby=1, lock_ready=0)[0], STAY)
         self.assertEqual(policy(in_standby=1, lock_ready=0, standby_ms=99 * MIN)[0], STAY)          # 到了深睡的時間也要等畫面
         self.assertEqual(policy(in_standby=1, lock_ready=1)[0], LIGHT_SLEEP)
-        self.assertEqual(policy(in_standby=0, power_click=1, lock_ready=0)[0], ENTER_STANDBY)     # 還沒鎖：照常進待機
+        self.assertEqual(policy(in_standby=0, lock_ready=0, idle_ms=3 * MIN)[0], ENTER_STANDBY)   # 還沒鎖：照常進待機
 
     def test_a_touch_during_a_timer_wake_turns_it_into_a_user_wake(self):
         self.assertEqual(policy(in_standby=1, since_wake_ms=10000, idle_ms=3000, hub_settled=1)[0], STAY)

@@ -35,7 +35,7 @@ constexpr int kBusyPollMs = 20;                  // while the system layer draws
 constexpr int kStackBytes = 8192;   // 關機時在這個 task 裡跑場景渲染器
 constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核心結束這一輪的時間（有上限）
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
-constexpr uint32_t kStandbyRetryMs = 1000;      // 請求鎖定之後至少隔這麼久才再請求（待機頁起不來時不要每個 tick 都請求；一次成功的請求下一輪就是「請求中」，不會走到這裡）
+constexpr uint32_t kStandbyRetryMs = 1000;      // 閒置鎖定請求之後至少隔這麼久才再請求（只管閒置這條路，電源鍵不經這裡；待機頁起不來時不要每個 tick 都請求；一次成功的請求下一輪就是「請求中」，不會走到這裡）
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）
 #if CONFIG_METALIO_DEEP_SLEEP
 constexpr uint32_t kDeepSleepMin = CONFIG_METALIO_DEEP_SLEEP_MIN;   // 待機之後再閒置多久深睡
@@ -222,8 +222,7 @@ struct State {
   uint32_t last_wake_ms = 0;
   bool slept = false;             // 睡過至少一次（since_wake 才有意義）
   uint32_t sleep_retry_at_ms = 0;
-  uint32_t standby_retry_at_ms = 0;   // 這個時間以後才可以再請求鎖定（kStandbyRetryMs）
-  bool power_down_in_standby = false;   // 這一次電源鍵按壓是在鎖著時開始的：它的 click 只是「叫醒」，不再算「進待機」
+  uint32_t standby_retry_at_ms = 0;   // 這個時間以後才可以再請求閒置鎖定（kStandbyRetryMs）
   uint32_t slept_in_standby_ms = 0;     // 這一次鎖定以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）；沒鎖就歸零
   bool was_locked = false;              // last iteration was locked (to see the moment the lock begins)
   bool sync_window = false;             // the wake that is going on opened a sync window (the radio is on); a tick-only wake leaves it false
@@ -325,10 +324,8 @@ void do_light_sleep(uint32_t timer_ms) {
   }
   S.wake = EW_WAKE_USER;
   if ((by & ML_WAKE_POWER) != 0) {
-    // 電源鍵叫醒：電源鍵不經系統層的輸入路徑，所以這裡等 300 ms 才補一次「解鎖」請求，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
-    // 先等是為了順序：太早叫會比那一下按鍵先到。系統層已經解鎖時這一次什麼都不做。別的鍵不叫醒，也不解鎖。
-    vTaskDelay(pdMS_TO_TICKS(300));
-    system_standby(0);
+    // 電源鍵叫醒：叫醒的那一次按壓，板子層吞掉它的 click（board_keys 的 swallow），所以不會有短按事件；這一下按壓就是「解鎖」，直接交給系統層（沒鎖就什麼都不做）。別的鍵不叫醒，也不解鎖。
+    system_power_wake();
   }
   // 觸控（或醒來時已經放開、不明來源）叫醒：什麼都不做。觸控板子層已經開始追蹤叫醒的接觸，第一批點照常進系統層的滑桿判斷；解鎖與否是系統層的事。
   // Wi-Fi 也不開：沒解鎖就 EW_POWER_TOUCH_IDLE_MS 之後回去睡（政策），解鎖了由 power_task 的「沒鎖就開 Wi-Fi」那一步開。
@@ -388,19 +385,12 @@ void power_task(void *) {
     }
     S.was_locked = locked;
 
-    // 1. 電源鍵事件（系統專用）
-    bool click = false, long_press = false;
+    // 1. 電源鍵事件（系統專用）：短按是系統層的輸入（鎖或解由它依當下的鎖定狀態決定，這裡不看 locked）；長按（關機）留在這裡
+    bool long_press = false;
     int key = 0, code = 0;
     while (board::sys_key_poll(&key, &code)) {
-      if (code == ML_KEY_EV_DOWN) {
-        S.power_down_in_standby = locked;
-      } else if (code == ML_KEY_EV_CLICK) {
-        if (S.power_down_in_standby) {
-          S.power_down_in_standby = false;   // 鎖著時按下的那一次：只是叫醒，不算「進待機」
-          system_standby(0);                 // 電源鍵不經系統層的輸入路徑（只給電源政策），待機頁要靠這裡請系統層解鎖、回到原來那一頁
-        } else {
-          click = true;
-        }
+      if (code == ML_KEY_EV_CLICK) {
+        system_power_click();
       } else if (code == ML_KEY_EV_LONG) {
         long_press = true;
       }
@@ -440,7 +430,6 @@ void power_task(void *) {
     in.lock_ready = lock == EW_LOCK_ON ? 1 : 0;   // 鎖定畫面還沒畫好（請求中）不能睡
     in.wake = boot_wake ? EW_WAKE_BOOT : S.wake;
     in.hub_settled = (S.slept && g_node != nullptr && node_hub_settled(g_node)) ? 1 : 0;
-    in.power_click = click ? 1 : 0;
     in.screen_busy = system_busy();   // the minute is not drawn yet, or the redraw after a sync window, or input: not yet
     in.sync_window = S.sync_window ? 1 : 0;
     in.lock_redrawn = S.redraw_asked ? 1 : 0;
@@ -452,8 +441,8 @@ void power_task(void *) {
     S.busy_prev = in.screen_busy != 0 && locked;
     if (d.action == EW_POWER_ENTER_STANDBY && static_cast<int32_t>(now - S.standby_retry_at_ms) >= 0) {
       S.standby_retry_at_ms = now + kStandbyRetryMs;
-      system_standby(1);   // 請求鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
-      ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
+      system_request_lock();   // 閒置鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
+      ESP_LOGI(kTag, "standby enter (idle %u s, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), in.on_usb);
     } else if (d.action == EW_POWER_END_SYNC) {
       S.redraw_asked = true;
       system_lock_redraw();   // the sync window is over: the lock screen is drawn again from what it brought (nothing is drawn when nothing changed); the next look finds the system busy, then it sleeps

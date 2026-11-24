@@ -141,9 +141,21 @@ int ext_call(void *, const char *kind, const char *method, const uint8_t *args, 
 
 extern "C" {
 
-void system_standby(int on) {
+void system_request_lock(void) {
   if (g_sys != nullptr) {
-    ew_system_standby(g_sys, on);
+    ew_system_request_lock(g_sys);
+  }
+}
+
+void system_power_click(void) {
+  if (g_sys != nullptr) {
+    ew_system_power_click(g_sys);
+  }
+}
+
+void system_power_wake(void) {
+  if (g_sys != nullptr) {
+    ew_system_power_wake(g_sys);
   }
 }
 

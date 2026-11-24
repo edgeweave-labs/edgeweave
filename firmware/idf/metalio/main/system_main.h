@@ -22,11 +22,16 @@ int system_poll_remote_key(int *board_key, int *code);
 int system_poll_remote_touch(int *kind, int *x, int *y);
 
 // 電源迴圈（T4 的 power_main）與系統層：鎖定（待機頁）的唯一擁有者是系統層，電源迴圈只請求、只問，不自己記。
-// system_standby(1)＝請求鎖定（畫面換成待機頁；重複請求不重複投遞）、(0)＝請求解鎖（只有電源鍵走這裡；滑桿由系統層自己判斷，其他鍵在鎖定時被丟掉）。
+// system_request_lock: the idle timeout asks for the lock (the screen becomes the lock screen; a repeated request is not queued again).
+// system_power_click: a short press of the power key. It is an input of the system layer like every other, judged when it is handled: it locks when the lock is off and unlocks (back to the previous page) when the lock is requested or on.
+// It always toggles (keep_awake and OTA do not veto it). The power loop keeps no copy of the lock state for it. system_power_wake: the power key woke the CPU from light sleep: unlock if locked, never lock.
+// The slider is judged by the system layer itself; the other keys are dropped while locked.
 // system_timer_wake: the CPU woke at a minute boundary; the system layer draws the minute of the lock screen (C only: no app runs, no radio is needed).
 // system_lock_redraw: a sync window ended; the lock screen app is started again so its widgets and battery show what the window brought.
 // system_busy: the system layer still has a tick, a redraw or input to handle: the power loop does not sleep yet. system_lock_ticks: the minute ticks drawn since boot (the T0 count of the power record).
-void system_standby(int on);
+void system_request_lock(void);
+void system_power_click(void);
+void system_power_wake(void);
 void system_timer_wake(void);
 void system_lock_redraw(void);
 int system_busy(void);

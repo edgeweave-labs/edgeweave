@@ -204,12 +204,27 @@ class FirmwareWiring(unittest.TestCase):
         return "\n".join(l.split("//")[0] for l in text.splitlines())
 
     def test_a_touch_wake_leaves_the_lock_to_the_system_layer(self):
-        """A touch (or an unknown source that was already gone when it was read) wakes the device: the power loop does not unlock and asks for nothing; only the power key (after 300 ms) asks the system layer to unlock."""
+        """A touch (or an unknown source that was already gone when it was read) wakes the device: the power loop does not unlock and asks for nothing; only the power key tells the system layer (system_power_wake: unlock, never lock)."""
         c = self.code("main/power_main.cpp")
         i = c.index("if ((by & ML_WAKE_POWER) != 0) {")
-        j = c.index("}", c.index("system_standby(0)", i))
-        self.assertIn("system_standby(0)", c[i:j])
-        self.assertNotIn("system_standby(0)", c[:i][c[:i].index("void do_light_sleep("):])      # 在這之前（觸控分支、睡前）沒有解鎖請求
+        j = c.index("}", c.index("system_power_wake()", i))
+        self.assertIn("system_power_wake()", c[i:j])
+        self.assertNotIn("system_power_wake()", c[:i][c[:i].index("void do_light_sleep("):])      # 在這之前（觸控分支、睡前）沒有解鎖請求
+        self.assertNotIn("vTaskDelay", c[i:j])                                                    # no timing guess about the order of events: the event is ordered by the system layer's queue
+
+    def test_the_power_key_short_press_is_forwarded_and_never_decided_in_the_power_loop(self):
+        """A short press goes to the system layer as an input (ew_system_power_click); the power loop reads no lock state for it, has no policy input for it, and the long press stays a shutdown."""
+        c = self.code("main/power_main.cpp")
+        loop = c[c.index("while (board::sys_key_poll("):]
+        loop = loop[:loop.index("const bool ota")]
+        self.assertIn("system_power_click()", loop)
+        self.assertNotIn("locked", loop)
+        self.assertIn("long_press = true", loop)
+        for gone in ("power_down_in_standby", "in.power_click", "click = true", "system_standby("):
+            self.assertNotIn(gone, c, gone)
+        self.assertIn("system_request_lock()", c)                                                 # the idle lock is the only lock the power loop asks for
+        self.assertNotIn("system_standby(", self.code("main/system_main.h"))
+        self.assertIn("ew_system_power_click(g_sys)", self.code("main/system_main.cpp"))
 
     def test_the_power_loop_keeps_no_copy_of_the_lock(self):
         """鎖定只有系統層擁有：電源迴圈每一輪問 system_lock_state，沒有自己的 in_standby／進待機時間。"""
