@@ -41,7 +41,9 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 
 Reference images (pixel-exact, produced by the simulator and compared byte for byte in the tests) are linked per page and listed at the end.
 
-### Home
+### Home (current, v0.2.x)
+
+This is the home as it is built today; the owner has decided its next form, see [Home pivot](#home-pivot-next-not-implemented-yet).
 
 Widget home: today's information, one card per widget. See [home.png](metalio-ui/v0.2.9/home.png).
 
@@ -100,6 +102,40 @@ After a shutdown the panel keeps one picture, drawn by the system just before it
 ### Low battery
 
 Below 3.2 V and not charging, the device shows a full-screen notice (a battery with one cell left, `電量過低`, `即將關機，請充電`, and the percentage), holds it for two seconds, then shuts down with [the low-battery variant of the shutdown picture](metalio-ui/v0.2.9/shutdown-lowbatt.png) (`電量過低，已關機`, `請先充電，再按住電源鍵開機`). The notice itself: [lowbatt.png](metalio-ui/v0.2.9/lowbatt.png).
+
+## Home pivot (next, not implemented yet)
+
+Status: **design decided by the owner on 2026-11-24; nothing of this is built.** Today's home (above, "Home (current, v0.2.x)") stays as it is until a separate implementation task replaces it. The reference images for this layout will be added when it is implemented.
+
+The home becomes a three-panel pivot, in the style of Windows Phone: notifications, widgets and the app list sit side by side and the user moves between them.
+
+```
++--------------------------------------+
+| 14:05                  (bell) wifi 55%|   shared status bar
++--------------------------------------+
+|  通知     [ 首頁 ]     App          |   pivot header: the current title is bold and large
++--------------------------------------+
+|                                      |
+|   (the content of the current panel) |
+|                                      |
+|   首頁:  widgets, `設定` at top right |
+|   通知:  the notification list        |
+|   App:   the grid of all apps         |
+|                                      |
++--------------------------------------+
+|               o  (*)  o              |   page dots: 通知 | 首頁 | App
++--------------------------------------+
+```
+
+- **Panels.** Three panels in a fixed order, with no wrap-around: `通知` (the notification list), `首頁` (the widgets) and `App` (all apps). The device boots into the centre panel, `首頁`. The left key (home) always returns to the centre panel.
+- **Header.** The shared status bar stays on top. Below it a pivot header shows the three titles; the current one is bold and large, the others lighter. Tapping a title jumps to that panel. A page-dot indicator at the bottom shows where you are (`○ ● ○`).
+- **Navigation.** A horizontal swipe of at least about 100 px that is horizontal-dominant (`|dx| > 2 * |dy|`) moves one panel; swiping left goes to the panel on the right. There is no swipe animation: each switch is one partial refresh of the panel, about 0.65 s on the e-ink screen.
+- **Overflow.** When a panel has more content than fits on one screen, a vertical swipe or the middle and right keys page within the panel. The right key on the last page of a panel moves to the next panel.
+- **Per panel.**
+  - The bell in the status bar jumps to the `通知` panel.
+  - The `設定` button stays at the top right of the `首頁` panel.
+  - On the `App` panel a long press on an app opens that app's settings, as today.
+- **Standby.** Standby recognises only the unlock slider (see [Unlock by the slider](#unlock-by-the-slider)), so the slider never conflicts with the pivot swipe: the pivot swipe is only read on the home panels, never on the lock screen.
 
 ## Unlock by the slider
 
