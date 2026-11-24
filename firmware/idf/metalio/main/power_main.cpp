@@ -53,7 +53,10 @@ struct Acct {
   std::atomic<uint32_t> awake_ms[4];
   std::atomic<uint32_t> asleep_ms;
   std::atomic<uint32_t> syncs;
+  std::atomic<uint32_t> wakes;      // light sleeps that ended (timer, power key, touch): the wakes of the power record
+  std::atomic<uint32_t> wifi_ms;    // Wi-Fi radio time of the intervals that already closed; the one that is open is added when the record is read (g_wifi_on_at)
 } A;
+std::atomic<uint32_t> g_wifi_on_at{0};   // when the radio came up (the boot, or radio_up); meaningful while g_wifi_off is false
 
 // ---- Wi-Fi：light sleep 前停、醒來重連（原廠 PauseForLp／ResumeFromLp 同樣做法；只 stop／start，不 deinit、不毀 netif）。
 // 電源迴圈是 Wi-Fi 睡眠的唯一擁有者（g_wifi_off）：計時器醒來（同步窗口）馬上開；使用者叫醒（碰螢幕、按鍵）在鎖定畫面等滑桿的時候不開，解鎖了才開——
@@ -87,6 +90,7 @@ void radio_down() {
     g_drop_link();
     vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
   }
+  A.wifi_ms.fetch_add(ew_power_elapsed_ms(now_ms(), g_wifi_on_at.load()), std::memory_order_relaxed);   // the radio time of the interval that closes now
   g_wifi_off = true;   // 先設：esp_wifi_stop 之後的 DISCONNECTED 事件在 app_main 的處理函式裡看到它，就不再叫 esp_wifi_connect()
   wifi_pause();
 #if CONFIG_METALIO_LIGHT_SLEEP
@@ -102,6 +106,7 @@ void radio_up() {
 #if CONFIG_METALIO_LIGHT_SLEEP
   board::display_busy_sleep(false);   // before Wi-Fi starts (see radio_down)
 #endif
+  g_wifi_on_at = now_ms();
   g_wifi_off = false;    // 先清再開：開了之後任何斷線事件（連不上 AP）都要由處理函式重連；STA_START 事件由它接手第一次 esp_wifi_connect()
   wifi_resume();
   if (g_node != nullptr) {
@@ -297,6 +302,9 @@ void do_light_sleep(uint32_t timer_ms) {
     slept_ms = timer_ms;   // 計時器叫醒：至少睡了這麼久（esp_timer 沒有算進睡眠時間時的保險，和 slept_in_standby_ms 同一個理由）
   }
   A.asleep_ms.fetch_add(slept_ms, std::memory_order_relaxed);
+  if (rc == 0) {
+    A.wakes.fetch_add(1, std::memory_order_relaxed);
+  }
   S.last_wake_ms = now_ms();
   S.acct_at_ms = S.last_wake_ms;
   S.slept = true;
@@ -483,7 +491,7 @@ int power_main_ota_gate(void *, char *why, size_t cap) {
   return -1;
 }
 
-void power_main_record(node_power_record *out) {
+void power_main_counters(node_power_record *out) {
   const uint32_t mv = board::battery_millivolts();
   out->mv = mv;
   out->pct = ml_battery_pct(mv);
@@ -494,6 +502,12 @@ void power_main_record(node_power_record *out) {
   out->asleep_ms = A.asleep_ms.load(std::memory_order_relaxed);
   out->ticks = system_lock_ticks();   // the minute ticks of the lock screen (T0)
   out->syncs = A.syncs.load(std::memory_order_relaxed);
+  out->wakes = A.wakes.load(std::memory_order_relaxed);
+  out->wifi_ms = A.wifi_ms.load(std::memory_order_relaxed) + (g_wifi_off.load() ? 0u : ew_power_elapsed_ms(now_ms(), g_wifi_on_at.load()));
+}
+
+void power_main_record(node_power_record *out) {
+  power_main_counters(out);
   system_latency_take(&out->lat);     // 互動延遲：自上一次成功回報以來的直方圖（送出之後 node 核心呼叫 power_record_sent，app_main 轉給 system_latency_commit）
 }
 
