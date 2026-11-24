@@ -48,7 +48,7 @@ DEFAULT_BOARDS = "~/.local/share/edgeweave/boards"
 DEFAULT_SECRETS_DIR = "~/.config/edgeweave"
 
 # Every key of edgeweave.toml: how it is read, which environment variable (if any) overrides the file, the default.
-# `weave config` prints this table with the effective value and where it came from; docs/configuration.md describes it.
+# `weave config` prints this table with the effective value and where it came from; docs/reference/configuration.md describes it.
 SETTINGS = {
     "plugins":    {"kind": "list", "env": PLUGINS_ENV, "default": [],
                    "doc": "folders of plugins (each has a plugin.toml); the environment variable holds paths separated by `:` and replaces the file's list"},
@@ -355,7 +355,7 @@ def _load_one(root, base, reserved):
             raise PluginError("`%s` must be a list of module names" % key)
     if (root / "apps").exists():
         raise PluginError("a plugin does not carry apps any more: move each app out of %s into its own git repository in the workspace "
-                          "(see docs/plugins.md)" % (root / "apps"))
+                          "(see docs/guides/write-a-plugin.md)" % (root / "apps"))
     fragment = _load_fragment(root / "contract.toml", pid, base)
     return Plugin(root, meta, fragment)
 

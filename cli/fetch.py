@@ -1,7 +1,8 @@
-"""weave fetch：把網路上的圖片素材抓進 <app>/assets/。
+"""weave fetch: fetch a picture from the web into <app>/assets/.
 
-防線：只准 http/https、不連內網（含解析結果與每次轉址）、只存內容真的是 svg/png/jpg/webp、單檔 2MB、只寫 <app>/assets/。
-check_url 是內網位址清單的唯一主人（vibe guard 之後直接呼叫它）。
+Defences: only http/https, no internal network (including the resolution and every redirect), only content that really is svg/png/jpg/webp,
+2 MB per file, written only into <app>/assets/.
+check_url is the one owner of the list of internal addresses (the vibe guard calls it directly).
 """
 import http.client
 import ipaddress
@@ -41,44 +42,44 @@ def _internal(ip):
 
 
 def check_url(url, resolve=None):
-    """通過回傳 (host, port, [ip…])；否則 raise FetchError。"""
+    """Returns (host, port, [ip, ...]) when the URL passes; otherwise raises FetchError."""
     try:
         u = urllib.parse.urlsplit(url or "")
         host, port = u.hostname, u.port
     except ValueError:
-        raise FetchError("網址格式不對")
+        raise FetchError(T("cli.fetch.err.bad_url"))
     if u.scheme not in ("http", "https"):
-        raise FetchError("只准 http/https 網址")
+        raise FetchError(T("cli.fetch.err.scheme"))
     if not host:
-        raise FetchError("網址沒有主機名")
+        raise FetchError(T("cli.fetch.err.no_host"))
     h = host.lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
-        raise FetchError("不連內網位址：%s" % host)
+        raise FetchError(T("cli.fetch.err.internal", host=host))
     try:
         addrs = [str(ipaddress.ip_address(h.split("%")[0]))]
     except ValueError:
         try:
             addrs = list((resolve or _default_resolve)(host))
         except Exception as e:  # noqa: BLE001
-            raise FetchError("解析不到主機 %s：%s" % (host, e))
+            raise FetchError(T("cli.fetch.err.resolve", host=host, err=e))
     if not addrs:
-        raise FetchError("解析不到主機 %s" % host)
+        raise FetchError(T("cli.fetch.err.resolve_none", host=host))
     for a in addrs:
         try:
             ip = ipaddress.ip_address(str(a).split("%")[0])
         except ValueError:
-            raise FetchError("主機 %s 解析結果不正常：%s" % (host, a))
+            raise FetchError(T("cli.fetch.err.bad_resolution", host=host, ip=a))
         if _internal(ip):
-            raise FetchError("不連內網位址：%s（%s）" % (host, a))
+            raise FetchError(T("cli.fetch.err.internal_ip", host=host, ip=a))
     return host, port or (443 if u.scheme == "https" else 80), addrs
 
 
 def _check_out(out):
     p = Path(os.path.realpath(os.path.abspath(os.path.expanduser(str(out)))))
     if p.parent.name != "assets" or not (p.parent.parent / "app.toml").is_file():
-        raise FetchError("只能存進 <app>/assets/（app 資料夾裡要有 app.toml）：%s" % out)
+        raise FetchError(T("cli.fetch.err.out_dir", out=out))
     if not p.name or p.name.startswith(".") or p.name == "SOURCES.md":
-        raise FetchError("檔名不可用：%s" % p.name)
+        raise FetchError(T("cli.fetch.err.file_name", name=p.name))
     return p
 
 
@@ -93,7 +94,7 @@ def _sniff(data):
     if head[:1] == b"<":
         low = data.lower()
         if b"<!doctype" in low or b"<!entity" in low:
-            raise FetchError("SVG 含 DTD／實體宣告，不收")
+            raise FetchError(T("cli.fetch.err.svg_dtd"))
         try:
             root = ET.fromstring(data)
         except ET.ParseError:
@@ -102,28 +103,28 @@ def _sniff(data):
             return None
         for el in root.iter():
             if el.tag.rpartition("}")[2].lower() in ("script", "foreignobject"):
-                raise FetchError("SVG 含 script／foreignObject，不收")
+                raise FetchError(T("cli.fetch.err.svg_script"))
             for k in el.attrib:
                 if k.rpartition("}")[2].lower().startswith("on"):
-                    raise FetchError("SVG 含事件屬性（%s），不收" % k)
+                    raise FetchError(T("cli.fetch.err.svg_event", name=k))
         return "svg"
     return None
 
 
 def save_image(data, out, source):
-    """驗證內容與路徑後原子寫入，並在 SOURCES.md 記一行。回傳實際路徑。"""
+    """Check the content and the path, write atomically and add a line to SOURCES.md. Returns the real path."""
     path = _check_out(out)
     if len(data) > MAX_BYTES:
-        raise FetchError("檔案超過 2MB 上限")
+        raise FetchError(T("cli.fetch.err.too_big"))
     kind = _sniff(data)
     if kind is None:
-        raise FetchError("內容不是 svg/png/jpg/webp 圖片")
+        raise FetchError(T("cli.fetch.err.not_image"))
     ext = path.suffix.lower().lstrip(".")
     ext = {"jpeg": "jpg"}.get(ext, ext)
     if ext != kind:
-        raise FetchError("副檔名（.%s）和內容（%s）不符" % (ext or "無", kind))
+        raise FetchError(T("cli.fetch.err.ext_mismatch", ext=ext or T("cli.fetch.err.no_ext"), kind=kind))
     if not path.parent.is_dir():
-        raise FetchError("資料夾不存在：%s" % path.parent)
+        raise FetchError(T("cli.fetch.err.no_folder", path=path.parent))
     fd, tmp = tempfile.mkstemp(prefix=".fetch-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -170,35 +171,35 @@ def _get(url, host, port, ip):
 
 
 def download(url, resolve=None):
-    """下載圖片位元組；自己處理轉址（每跳重驗、最多 3 跳），超過 MAX_BYTES 立刻停。"""
+    """Download the picture bytes; redirects are handled here (every hop is checked again, at most 3 hops) and it stops at once beyond MAX_BYTES."""
     cur = url
     for _ in range(MAX_REDIRECTS + 1):
         host, port, addrs = check_url(cur, resolve)
         try:
             conn, resp = _get(cur, host, port, addrs[0])
         except (OSError, http.client.HTTPException) as e:
-            raise FetchError("連線失敗：%s" % e)
+            raise FetchError(T("cli.fetch.err.connect", err=e))
         try:
             if resp.status in (301, 302, 303, 307, 308):
                 loc = resp.getheader("Location")
                 if not loc:
-                    raise FetchError("轉址沒有 Location")
+                    raise FetchError(T("cli.fetch.err.no_location"))
                 cur = urllib.parse.urljoin(cur, loc)
                 continue
             if resp.status != 200:
-                raise FetchError("對方回應 HTTP %d" % resp.status)
+                raise FetchError(T("cli.fetch.err.http", status=resp.status))
             cl = resp.getheader("Content-Length")
             if cl and cl.isdigit() and int(cl) > MAX_BYTES:
-                raise FetchError("檔案超過 2MB 上限")
+                raise FetchError(T("cli.fetch.err.too_big"))
             data = resp.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
-                raise FetchError("檔案超過 2MB 上限")
+                raise FetchError(T("cli.fetch.err.too_big"))
             return data
         except (OSError, http.client.HTTPException) as e:
-            raise FetchError("下載中斷：%s" % e)
+            raise FetchError(T("cli.fetch.err.interrupted", err=e))
         finally:
             conn.close()
-    raise FetchError("轉址超過 %d 次" % MAX_REDIRECTS)
+    raise FetchError(T("cli.fetch.err.redirects", n=MAX_REDIRECTS))
 
 
 def add_parser(sub):

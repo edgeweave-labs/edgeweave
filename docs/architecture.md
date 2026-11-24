@@ -1,0 +1,221 @@
+# Architecture
+
+EdgeWeave turns different ESP32 boards into one platform. Every device registers what it can do as **capabilities**, and all
+capabilities go into one **capability pool**. An app is written against the pool, never against a board, so the same app runs on
+different boards, on several devices at once, and in the simulator.
+
+This page explains the pieces and how they fit. Words follow the [glossary](reference/glossary.md).
+
+## Names
+
+Each name stands for one thing.
+
+| Name | What it is |
+|---|---|
+| **EdgeWeave** | The brand and the whole project. |
+| **EdgeWeave platform** | This repository (`edgeweave`): the Hub, the workbench, the simulator, deployment and vibe mode. Its command line is `weave`. |
+| **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It is planned to move to its own repository, `edgeweave-sdk`; today it lives in this repository. |
+| **BorrowLink** | The transport protocol between a device and the Hub (`deps/borrowlink`, a submodule). |
+| **Molt** | The OTA update and rescue library for devices (`deps/molt`, a submodule). |
+| **Plugin** | Extra capability kinds, providers and boards that live in their own repository and are loaded from a list ([guide](guides/write-a-plugin.md)). |
+| **App workspace** | A plain folder where a user's own apps live, each app a git repository of its own ([configuration](reference/configuration.md)). |
+
+## The idea in one picture
+
+```mermaid
+flowchart TB
+    subgraph user["People and agents"]
+        cli["weave CLI"]
+        ui["Workbench (browser)"]
+        vibe["Vibe mode: one sentence, one app"]
+    end
+
+    subgraph platform["EdgeWeave platform (this repository)"]
+        hub["Hub: capability pool, bindings, permissions, RPC routing, evidence"]
+        rt["App runner (Lua)"]
+        sim["Simulator: simulated devices"]
+        dep["Deploy: install, roll back, OTA"]
+    end
+
+    subgraph sdk["EdgeWeave SDK"]
+        contract["Capability contract (contract/capabilities.toml)"]
+        devrt["Device runtime: node_core, scene renderer, Lua runner"]
+    end
+
+    ws["App workspace (one git repository per app)"]
+    plug["Plugins (extra capabilities, providers, boards)"]
+    bl["BorrowLink (transport)"]
+    molt["Molt (OTA and rescue)"]
+
+    dev1["Device: e-paper board"]
+    dev2["Device: touch LCD board"]
+    svc["Host services: text rendering, photos, usage readers"]
+
+    cli --> hub
+    ui --> hub
+    vibe --> ws
+    ws --> rt
+    rt --> hub
+    plug --> hub
+    contract --> hub
+    contract --> devrt
+    hub <--> bl
+    bl <--> dev1
+    bl <--> dev2
+    hub --- svc
+    sim --- hub
+    dep --> hub
+    devrt --> dev1
+    devrt --> dev2
+    molt --> dev1
+    molt --> dev2
+    dep -. firmware updates .-> molt
+```
+
+## Principles
+
+- **A device registers capabilities; an app asks the pool.** The pool merges what every device declares. An app that needs "all screens"
+  and "one temperature sensor" gets whatever matches, from any board.
+- **The contract is the generic layer.** `contract/capabilities.toml` is the single definition of capability kinds, methods, data points and
+  topics. Boards differ only in which capabilities they provide and with what specification.
+- **The simulator is a device.** A simulated device provides the same capabilities over the same connection, so an app does not change between the
+  simulator and hardware, and the renderer is the same C code on both.
+- **Smart things happen on the computer.** Devices are thin capability providers. Apps and agents run on the Hub's computer by default; devices do not call language
+  models.
+- **One thing, one owner.** The wire format lives in BorrowLink, capability definitions in `contract/`, board data in `boards/`, updates in Molt.
+
+## The layers
+
+### Transport: BorrowLink
+
+[BorrowLink](https://github.com/edgeweave-labs/borrowlink) is a small C protocol (sessions, frames, a message profile, and a stream binding for TCP;
+GATT for Bluetooth LE). The platform needs two things on top of the base protocol, both described in
+[stream-binding.md](reference/stream-binding.md): a **stream binding** (TCP, one frame per message) and a **reserved topic range**
+(`0x0001`-`0x00FF`) for the aggregation layer. Authentication of devices on a LAN is described in [auth.md](reference/auth.md); Bluetooth LE devices
+reach the Hub through the [BLE bridge](reference/ble-bridge.md).
+
+Three kinds of sharing map onto three profiles:
+
+| What is shared | Profile | Example |
+|---|---|---|
+| Data | Message (publish/subscribe; a `LATEST` mailbox for devices that sleep) | temperature, button events, battery |
+| Interfaces | Request/reply on Message (RPC) | ask an e-paper screen to show a scene |
+| Network | HTTP | a device without Wi-Fi borrows the computer's network |
+
+The Hub forwards RPC requests and fills in the verified source of each message, so permissions can be enforced in one place.
+
+### Aggregation: the capability pool
+
+- **Directory.** The Hub merges the capability declarations of every connected device and answers queries by kind and specification.
+- **Binding.** An app declares what it needs (`needs` in `app.toml`); on install the Hub binds those needs to real capabilities. A single match binds
+  automatically; several matches ask once. When a device goes offline the Hub rebinds in the declared order.
+- **Derived capabilities.** An app can provide a capability itself (for example, "comfort" computed from several devices' temperature and humidity) and publish it back
+  to the pool, so higher-level features stack up.
+- **Permissions.** Four categories, each either automatic or ask: read data, control outputs (lights, screens, speakers), microphone and camera, borrow the network.
+  The category of each capability kind is declared in the contract, and an app's permissions are derived from its `needs` instead of being written twice.
+- **Sleeping devices.** A device that sleeps cannot be called while it sleeps. It wakes, connects, declares itself and announces that it woke; the app then answers with a new scene or a
+  "nothing changed, wake me again in N seconds" hint. See [sleep-cycle.md](reference/sleep-cycle.md) for the wake-up sequence.
+- **Payloads** are CBOR; the codecs are generated from the contract.
+
+### The capability contract
+
+`contract/capabilities.toml` generates the Lua API reference for app authors, the C headers and CBOR codecs for firmware, the topic table, and the
+simulator's interface. See [capability-contract.md](capability-contract.md). The kinds that exist today include the screen (`display.scene`), input
+(`input.button`, `input.touch`), sensors (`sense.temperature`, `sense.humidity`, `sense.battery`), simple outputs (`actuator.led`, `audio.tone`), host-provided
+services (`raster.text`, `photo.library`, `host.status`, `host.actions`, `ai.llm`, `net.http`) and `node.sleep` and `sys` for sleep, time and logs.
+
+Text for scripts that a device font cannot hold (Chinese, for example) comes from the `raster.text` capability: the provider can be the host or a device. A device's fallback font is compiled into the firmware image, so the device can still show text offline, and the font is updated and rolled back together with the firmware.
+
+The screen capability takes a declarative **scene**: text, rectangles, polylines, one-bit masks and indexed-pixel images, validated against the screen's specification
+(size, palette, font tiers, element limits, refresh behaviour). A scene that fails validation is rejected as a whole, never trimmed or clamped. The renderer and the
+validator are pure C functions shared by the simulator and the firmware.
+
+### Apps
+
+An app is an `app.toml` (what it needs, where it runs) plus a `main.lua`. The language is Lua 5.4 because the VM is small enough for chips without PSRAM,
+coroutines make "wait a second, then continue" natural, and it is easy to sandbox. By default an app runs on the Hub; because a local call and a remote call have the
+same API, the same Lua can later run on a device with enough memory.
+
+```lua
+local weave = require "weave"
+local screens = weave.need("screen")      -- declared in app.toml: all display.scene
+local temp = weave.need("temp")           -- any sense.temperature
+
+temp:on("value", function(c)
+  for _, s in ipairs(screens) do
+    s:show(weave.layout.big_number(s.spec, { title = "Temp", value = c, unit = "C" }))
+  end
+end)
+```
+
+Apps live in the [workspace](reference/configuration.md), each as a git repository of its own; `examples/` holds a few maintained examples. See
+[write-an-app.md](guides/write-an-app.md).
+
+### Two update paths
+
+Firmware and apps are updated by different mechanisms with different failure modes. Keep them apart.
+
+| | Firmware OTA | App install |
+|---|---|---|
+| What changes | Device firmware: connection, drivers, capability providers, the scene renderer | An app's `app.toml` and `main.lua` |
+| Who writes | Only the reserved update and rescue mechanism (Molt with a factory partition), always through `weave` | The Hub installs and starts the new version; takes effect in seconds, no reboot |
+| A bad update | The device might not boot, so rescue comes first: stop on the old version or fall back to factory | The app is stopped and rolled back; the board is untouched |
+| Evidence | Live node id, a new boot id, the capability declaration, an expected behaviour read back | A read-back from the target device or a simulated device, plus the version and commit |
+
+Details are in [design/deploy-and-ota.md](design/deploy-and-ota.md) and [guides/deploy-an-app.md](guides/deploy-an-app.md).
+
+### Firmware layering and external libraries
+
+The device firmware is split into a board layer, a thin glue layer, a portable core (`node_core`) and two external libraries (BorrowLink, Molt) that do not know
+the platform. Dependencies only point downward. The rules for each layer are in [design/firmware-layers.md](design/firmware-layers.md).
+
+### Simulator, workbench and vibe mode
+
+- The **simulator** is a fake device built from a board profile (`boards/*.toml`). It runs the same renderer, produces PNGs and event traces, and supports several devices at once.
+- The **workbench** (`weave ui`) is a browser client of the Hub: devices and their live pictures, apps, a debugging timeline, a design check and the model library
+  ([guide](guides/workbench.md)).
+- **Vibe mode** lets a person say what they want and watch the result; an agent writes the app in the workspace and verifies it in the simulator
+  ([guide](guides/vibe-mode.md)). The principles behind it are in [design/agent-workflow.md](design/agent-workflow.md).
+
+### Plugins and host services
+
+Plugins add capability kinds, providers and boards from outside the platform repository; the platform never refers to a plugin by name
+([guide](guides/write-a-plugin.md)). Host services (text rendering, photo folders, usage readers, host actions) are devices in the protocol that run on the computer
+itself; they have no screen and are listed apart from screens.
+
+## Repository layout
+
+```
+contract/        the capability contract (single source of truth) and its generators
+deps/borrowlink  BorrowLink (submodule; the wire format is changed only upstream)
+deps/molt        Molt (submodule)
+deps/lua         Lua 5.4, vendored
+link/            the Hub-side implementation of BorrowLink (stream binding, session, Message profile)
+hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence
+scene/           scene types, validator and renderer (C, shared by the simulator and the firmware)
+runtime/         weave-rt: the Lua VM and the weave API
+sim/             simulated devices (generated from boards/*.toml) and host-service providers
+boards/          board profiles: chip, capabilities, specification, sources
+firmware/        device firmware (ESP-IDF); see design/firmware-layers.md
+workbench/       the browser workbench
+vibe/            vibe mode: agent runner, guard, versions
+plugins/         the plugin loader
+cli/, bin/weave  the command line, the single entry point for people and agents
+examples/        maintained example apps
+i18n/            message catalogs (English, Traditional Chinese)
+docs/            documentation
+```
+
+## What the platform does not do
+
+- It does not put an agent on a board or let a device call a language model.
+- It does not invent a language, a VM, a mesh network or a UI toolkit.
+- Sensor-only or switch-only nodes without a screen are better served by ESPHome and Home Assistant; a Home Assistant bridge brings their data into the pool.
+- The simulator works at the capability level (app logic and pictures); it does not emulate a whole chip.
+
+## Open points
+
+- The Bluetooth LE side of BorrowLink has only been exercised in tests and short bench runs; connection parameters, power use and phone background limits need
+  measuring on hardware.
+- Running Lua on a device (the memory budget, offline updates and rollback) is not specified until it has been measured.
+- A device that sleeps between wake-ups cannot serve an interactive app in real time: it only reacts when it wakes (a button wake or a timer).

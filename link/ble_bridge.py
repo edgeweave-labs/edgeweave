@@ -29,7 +29,7 @@ CONTROL_UUID = "2558681a-40d2-4932-90bc-1dd18b5871ec"
 RELIABLE_UUID = "b809c14e-36ed-4d47-8df7-6da79e181b19"
 REALTIME_UUID = "c4f31099-2dfa-452a-8024-5f8f7c885e4f"
 
-# stream binding 的 channel（docs/stream-binding.md）<-> GATT characteristic。
+# stream binding 的 channel（docs/reference/stream-binding.md）<-> GATT characteristic。
 CHANNEL_UUID = {0: CONTROL_UUID, 1: RELIABLE_UUID, 2: REALTIME_UUID}
 UUID_CHANNEL = {v: k for k, v in CHANNEL_UUID.items()}
 
@@ -404,7 +404,7 @@ def _need_dbus():
 class Bridge:
     """BlueZ 中央＋Hub TCP 之間的位元組橋。跑起來就不停，直到其中一邊斷線。
 
-    一定要是已經配對過的裝置（先用 bluetoothctl pair 好；見 docs/ble-bridge.md）。
+    一定要是已經配對過的裝置（先用 bluetoothctl pair 好；見 docs/reference/ble-bridge.md）。
     """
 
     def __init__(self, addr, hub_host, hub_port, scan_seconds=30, connect_timeout=30, write_mode="request"):
@@ -499,7 +499,7 @@ class Bridge:
                 time.sleep(1.0)
         raise BridgeError(
             "連線失敗：%s。反覆失敗多半是板子那邊沒有 bond（例如 bond 沒存進 NVS、或板子被重燒過）："
-            "bluetoothctl remove %s 後重新 pair＋trust（見 docs/ble-bridge.md）" % (last, self.addr))
+            "bluetoothctl remove %s 後重新 pair＋trust（見 docs/reference/ble-bridge.md）" % (last, self.addr))
 
     # ---- 主流程
 

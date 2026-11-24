@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES_DIR = ROOT / "examples"
 
 EXAMPLE, WORKSPACE = "example", "workspace"
-LABELS = {EXAMPLE: "範例", WORKSPACE: "我的"}
+LABELS = {EXAMPLE: "Example", WORKSPACE: "Mine"}          # English; the command line writes them in its own language (cli.source.*)
 
 
 class AppLoc:

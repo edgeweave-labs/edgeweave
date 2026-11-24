@@ -1,79 +1,80 @@
-# Waveshare ESP32-S3-Touch-LCD-3.49（V2）實測資料
+# Waveshare ESP32-S3-Touch-LCD-3.49 (V2): measured notes
 
-腳位與出處：`boards/waveshare-esp32-s3-touch-lcd-3.49.toml`（唯一來源，這裡不重抄）。
-韌體平台層：`firmware/idf/lcd349/components/lcd_board/`，查證紀錄與撤回原因在同目錄的 `SOURCE.md`。
-以下是 2026-11-19 在這塊實體板上量到、看到的事實。
+Pins and sources: `boards/waveshare-esp32-s3-touch-lcd-3.49.toml` (the only source; not copied here).
+Firmware platform layer: `firmware/idf/lcd349/components/lcd_board/`; the verification record and the reasons for retractions are in `SOURCE.md` in that folder.
+The facts below were measured or observed on a physical unit of this board.
 
-## 身分
+## Identity
 
-| 項目 | 值 |
+| Item | Value |
 | --- | --- |
-| 版次 | V2（官方 repo `waveshareteam/ESP32-S3-Touch-LCD-3.49-V2`）。V1 repo 的資料不能用 |
-| USB | `303a:1001` USB-Serial-JTAG，MAC 前綴 `28:84:85` |
-| owner 的實測 repo | GitHub `edgeweave-labs/esp32-s3-touch-lcd-3.49`；Mac `~/Projects/esp32/esp32-s3-touch-lcd-3.49`（有未 commit 的改動，比 GitHub 新） |
-| owner 的 SKILL | 上面那個 repo 的 `.agents/skills/esp32-s3-touchlcd349-dev/SKILL.md`（面板顯示的必要條件清單、擴充器只驅動兩條線、撤回紀錄） |
+| Revision | V2 (official repo `waveshareteam/ESP32-S3-Touch-LCD-3.49-V2`). Data from the V1 repo must not be used |
+| USB | `303a:1001` USB-Serial-JTAG, MAC prefix `28:84:85` |
+| Cross-check | A bench repository run on a physical V2 unit exists (see the sources in the board's `.toml`); its list of "what the panel needs to show anything", the fact that the expander drives only two lines, and its retractions agree with this note |
 
-## 上電（最重要）
+## Power-up (the most important part)
 
-- **只插 USB 時面板不供電。** 這時任何韌體，包括官方 V1/V2、出廠 dump、owner 自己的韌體，都只會亮背光、沒有像素。
-- **長按 PWR 開機。** 拔掉 USB 時長按 PWR，會先出現雜訊畫面，繼續按住才進入正常畫面。
-- **按 RESET 會關掉背光。** 要再長按 PWR 才會回來。
-- 韌體開機後要把 TCA9554 EXIO6（SYS_EN）拉高，當作電池鎖存，否則靠電池時一放開 PWR 就斷電。官方出貨韌體不驅動 SYS_EN，這條做法來自 owner 的實測。
-- 結論：測顯示之前，先確認 owner 已經長按 PWR 開機。「只有背光」不能拿來判斷韌體對錯。
+- **With only USB plugged in, the panel has no power.** Any firmware, including the official V1/V2 firmware, a factory dump and the maintainers' own firmware, then lights only the backlight and shows no pixels.
+- **Long-press PWR to power on.** With USB unplugged, a long press first shows a noisy picture; keep holding until the normal picture appears.
+- **Pressing RESET turns the backlight off.** A long press of PWR brings it back.
+- After boot the firmware must pull TCA9554 EXIO6 (SYS_EN) high as a battery latch; otherwise the board loses power as soon as PWR is released while running on battery. The official firmware does not drive SYS_EN; this comes from a measurement on a real unit.
+- Consequence: before you test the display, make sure PWR was long-pressed. "Only the backlight" says nothing about whether the firmware is right.
 
-## 顯示能動的必要條件（全部都要）
+## Everything the display needs (all of it)
 
-和 owner 的 SKILL「whole list」一致，2026-11-19 已在真機看到測試圖與正式畫面：
+All of the following were seen working on a real unit (test pattern and normal screen):
 
-1. 開機最早把 GPIO42 設成輸出、下拉、拉低（最亮），緊接著交給 LEDC 調光（50 kHz、8 bit、低電位有效，duty = 255 - round(level×255/100)）。GPIO8 不是背光，不要跑 PWM 在它上面。~~「之後不再碰、不要在任何腳上跑 PWM」~~ 撤回，見下方「已撤回」。
-2. TCA9554（0x20）：TOUCH_INT 設輸入，只有 BL_EN（EXIO1）和 LCD_RST（EXIO5）設輸出。NS_MODE（EXIO7）不驅動。
-3. 建好面板物件之後、`esp_lcd_panel_init` 之前，用 EXIO5 重置：高 30 ms、低 250 ms、高 30 ms。`reset_gpio_num=-1`，不呼叫 `esp_lcd_panel_reset`（它會送 SWRESET）。
-4. `use_qspi_interface = 1`。漏掉的話驅動會默默改用 SPI，log 照樣顯示成功，但面板上沒有像素。
-5. 初始化指令只送 `0x11`、`0x29`，各等 100 ms。驅動內建的序列最後有 `0x22`（全部像素關閉）。
-6. RGB 順序、RGB565 位元組交換。
-7. QSPI 模式不送 RASET：`y_start==0` 用 RAMWR，之後用 RAMWRC。所以每次都送整幀，用全寬的條帶從第 0 行依序往下送（我們用 64 行一條，內部 DMA 緩衝）。
-8. 第一幀送完才打開 BL_EN（亮滅）；亮度走 GPIO42 的 PWM（契約能力 `display.backlight`，level 5–100，記在 RTC 變數、深睡醒來沿用）。~~「背光只有開和關，沒有調光」~~ 撤回，見下方。白底仍然刺眼，app 要依螢幕會不會自己發光選配色，也可以用調光壓低亮度。
+1. At the very start of boot, set GPIO42 as an output with pull-down and low (brightest), then hand it to LEDC dimming (50 kHz, 8 bit, active low, duty = 255 - round(level x 255 / 100)). GPIO8 is not the backlight; do not run PWM on it. (The older claim "touch it no more, no PWM on any pin" is retracted, see below.)
+2. TCA9554 (0x20): TOUCH_INT is an input; only BL_EN (EXIO1) and LCD_RST (EXIO5) are outputs. NS_MODE (EXIO7) is not driven.
+3. After the panel object is created and before `esp_lcd_panel_init`, reset through EXIO5: high 30 ms, low 250 ms, high 30 ms. Use `reset_gpio_num=-1` and do not call `esp_lcd_panel_reset` (it sends SWRESET).
+4. `use_qspi_interface = 1`. If it is missing the driver silently falls back to SPI, the log still reports success, and the panel shows no pixel.
+5. Init commands are only `0x11` and `0x29`, each followed by 100 ms. The driver's built-in sequence ends with `0x22` (all pixels off).
+6. RGB order and RGB565 byte swap.
+7. In QSPI mode no RASET is sent: `y_start==0` uses RAMWR and later strips use RAMWRC. So always send the whole frame, in full-width strips from row 0 downward (64 rows per strip, internal DMA buffer).
+8. Turn BL_EN on only after the first frame has been sent. Brightness is PWM on GPIO42 (contract capability `display.backlight`, level 5-100, kept in an RTC variable so it survives deep sleep). A white background is still glaring: an app should choose colours by whether the screen emits light, and may use dimming.
 
-面板驅動 `esp_lcd_axs15231b` 的 1.0.1 和 2.1.1 送像素的方式相同，我們鎖在 1.0.1，和 owner 的韌體一樣。
+The panel driver `esp_lcd_axs15231b` sends pixels the same way in 1.0.1 and 2.1.1; the firmware pins 1.0.1 like the reference firmware.
 
-## 已撤回、不能再用
+## Withdrawn and must not be used again
 
-- GPIO21 當重置、GPIO8 當背光 PWM：這是 V1 的接法。在 V2 上，GPIO21 是 LCD_TE，GPIO8 是 TCA9554 的中斷腳。
-- ~~「背光低電位有效，duty = 0xff - x」出自 aiken fork 和官方包裡沒被呼叫的 `lcd_bl_pwm_bsp`，所以 V2 沒有 PWM~~（2026-11-21 撤回）：極性和 `0xff - x` 在 V2 官方 repo 是真的。
-  `[V2] waveshareteam/ESP32-S3-Touch-LCD-3.49-V2@1c157e6 ESP-IDF/09_LVGL_V8_Test lcd_bl_pwm_bsp.c`（`lcd_bl_pwm_bsp_init`／`setUpduty`，`EXAMPLE_PIN_NUM_BK_LIGHT = GPIO_NUM_42`），
-  出貨韌體 `11_FactoryProgram/components/user_app/user_app.cpp` 的 `user_app_init` 和亮度滑桿也在呼叫它。舊結論只看了 `11_FactoryProgram/main/main.cpp`（它只做 `example_lcd_pwm_off_early` 拉低一次）。
-  只有 aiken fork 的腳是 V1 的 GPIO8，那個才是錯的。教訓：查「官方有沒有做 X」要搜整個 repo，不要只看入口檔。
-- 用 QSPI 讀回面板暫存器（0x03/0x0B 指令）判斷晶片死活：讀到全 0xFF，但讀取方式從沒驗證過，這不是證據。
-- 「NS_MODE 決定 AXS15231B 的工作模式」：owner 已撤回，那條線其實是喇叭功放的使能。
+- GPIO21 as reset and GPIO8 as backlight PWM: that is V1 wiring. On V2, GPIO21 is LCD_TE and GPIO8 is the TCA9554 interrupt line.
+- ~~"Backlight is active low, duty = 0xff - x, comes from a fork and from a `lcd_bl_pwm_bsp` that the official package never calls, so V2 has no PWM"~~ (withdrawn): the polarity and `0xff - x` are real on the V2 official repo.
+  `[V2] waveshareteam/ESP32-S3-Touch-LCD-3.49-V2@1c157e6 ESP-IDF/09_LVGL_V8_Test lcd_bl_pwm_bsp.c` (`lcd_bl_pwm_bsp_init` / `setUpduty`, `EXAMPLE_PIN_NUM_BK_LIGHT = GPIO_NUM_42`);
+  the shipped firmware's `11_FactoryProgram/components/user_app/user_app.cpp` also calls it (`user_app_init` and the brightness slider). The old conclusion looked only at `11_FactoryProgram/main/main.cpp`, which only pulls the pin low once (`example_lcd_pwm_off_early`).
+  Only the fork's pin is V1's GPIO8, and that one is wrong. Lesson: to find whether the official code does X, search the whole repository, not only the entry file.
+- Reading the panel registers back over QSPI (commands 0x03/0x0B) to decide whether the chip is alive: it returns all 0xFF, but the read method was never validated, so it is not evidence.
+- "NS_MODE selects the working mode of the AXS15231B": withdrawn; that line is actually the speaker amplifier's enable.
 
-## 觸控（未解）
+## Touch (unresolved)
 
-- 0x3B 在 17/18 上每個階段都 NACK，匯流排上也掃不到任何裝置（外部上拉存在）。
-- owner 自己的韌體在同一塊板子上一樣是 `touch_axs15231b_read_data: I2C write failed`，大約每 15 ms 一次。所以目前判斷不是 EdgeWeave 的問題。
-- 還沒在「長按 PWR 開機、官方韌體能顯示」的狀態下確認觸控能不能用。下一步先做這個對照。
+- Address 0x3B NACKs at every stage on lines 17/18, and a bus scan finds no device at all (external pull-ups are present).
+- The reference firmware on the same board fails the same way (`touch_axs15231b_read_data: I2C write failed`, about every 15 ms), so this is currently judged not to be an EdgeWeave problem.
+- Not yet checked: whether touch works in the state "PWR long-pressed, official firmware displays". That control comes next.
 
-## 序列埠與燒錄
+## Serial port and flashing
 
-- `bin/weave device flash lcd349 --backup ~/.local/state/edgeweave/backups/lcd349-20261118-043257-a.bin --port <埠> --execute`。結尾的 hard reset 在這塊板子上會正常開機。
-- 讀 log：pyserial `dtr=False, rts=False`。用 termios 直接開會拉動 DTR/RTS，板子會重開，有時停在 `waiting for download`。
-- 要抓開機 log，先用 esptool `--before default_reset --after hard_reset chip_id` 重開，0.3 秒內開始讀。esptool 在 `~/.espressif/python_env/idf5.5_py3.14_env/bin/python -m esptool`，系統 python 沒有。
-- 板子可能在 ttyACM0 和 ttyACM1 之間換來換去，用 glob 找。
+- `bin/weave device flash lcd349 --backup <backup .bin> --port <port> --execute`. The final hard reset on this board boots normally.
+- Reading a log: pyserial with `dtr=False, rts=False`. Opening with raw termios toggles DTR/RTS, the board reboots, and sometimes stops at `waiting for download`.
+- To capture the boot log, reboot with esptool `--before default_reset --after hard_reset chip_id` and start reading within 0.3 s. Use the Python environment of the ESP-IDF install (`python -m esptool`); the system Python has no esptool.
+- The board may move between ttyACM0 and ttyACM1; find it with a glob.
 
-## 對照用的韌體（都是 0600，含機密的不要外傳）
+## Reference images
 
-| 檔案 | 內容 | 分區（NVS 都在 0x9000，24K） |
+| Image | Content | Partitions (NVS is at 0x9000, 24K in all) |
 | --- | --- | --- |
-| `~/.local/state/edgeweave/backups/lcd349-20261118-043257-a.bin` | 接手時板子上的 owner 韌體 `lcd349`（2026-09-02 build）的完整 dump | ota_0 0x20000（4M）、ota_1、storage 0x820000 |
-| `~/.local/state/edgeweave/backups/lcd349-waveshare-factory-2026-08-22.bin` | Waveshare 出廠完整 dump（sha256 `57075ade…e7ae`，和 owner 的 SKILL 記錄一致） | factory 0x10000（8M） |
-| 官方 V2 repo 的 `Firmware/ESP32-S3-Touch-LCD-3.49-V2.bin` | 合併映像（從 0x0 開始） | factory 0x10000（8M） |
+| A full dump of the application firmware that was on the board before EdgeWeave firmware was flashed | A bench firmware with two OTA slots | ota_0 0x20000 (4M), ota_1, storage 0x820000 |
+| A full dump of the vendor factory firmware | Waveshare factory image | factory 0x10000 (8M) |
+| `Firmware/ESP32-S3-Touch-LCD-3.49-V2.bin` in the official V2 repo | A merged image starting at 0x0 | factory 0x10000 (8M) |
 
-要保留 NVS（BLE bond）時，只寫 `[0x0, 0x9000)` 和 `[0xF000, 結尾)` 這兩段：
+Backups may hold credentials: keep them private (mode 0600) and never commit or share them.
+
+To keep NVS (BLE bonds) while writing a vendor image, write only `[0x0, 0x9000)` and `[0xF000, end)`:
 
 ```
 dd if=<img> of=low.bin  bs=4096 count=9
-dd if=<img> of=high.bin bs=4096 skip=15 [count=<到 app 結尾的 4K 塊數>]
-python -m esptool --chip esp32s3 --port <埠> --before default_reset --after hard_reset \
+dd if=<img> of=high.bin bs=4096 skip=15 [count=<number of 4K blocks to the end of the app>]
+python -m esptool --chip esp32s3 --port <port> --before default_reset --after hard_reset \
   write_flash 0x0 low.bin 0xF000 high.bin
 ```
 
-序列埠被別的程式開著時，esptool 會中途失敗（`The chip stopped responding`）。燒錄前先關掉所有讀 log 的程式。
+When another program has the serial port open, esptool fails half way (`The chip stopped responding`): close every log reader before flashing.

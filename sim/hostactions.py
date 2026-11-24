@@ -1,6 +1,6 @@
 """host.actions 的提供者核心：讀主機設定檔裡的動作目錄、列出（含即時狀態 sub）、執行其中一個。純標準函式庫。
 
-規矩（SPEC-HOST-ACTIONS.md）：
+規矩（docs/reference/host-actions.md）：
 - 動作只能由設定檔定義：固定的 argv，不經 shell；呼叫端只能傳 id，不能傳參數或指令。
 - 設定驗證不過就整份拒絕（ConfigError，白話訊息），不部分載入。沒有設定檔：一個動作都沒有，不猜預設。
 - 命令的 stdout／stderr 不寫進 log、不傳給呼叫端（可能含私人資訊）：status 的輸出只用來抓那 ≤8 字的 sub，

@@ -1,5 +1,5 @@
 # A service node on the machine that runs the Hub: not a physical board, but it declares its capabilities like one,
-# so it lives next to the boards. A starting point for your own service node (a plugin ships its own, see docs/plugins.md).
+# so it lives next to the boards. A starting point for your own service node (a plugin ships its own, see docs/guides/write-a-plugin.md).
 id   = "host-services"
 name = "Host service node"
 chip = "host"

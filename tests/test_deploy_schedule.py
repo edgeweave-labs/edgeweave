@@ -398,7 +398,7 @@ class ClaimTests(Base):
                 r = await env.deploy("intruder", ["e1"])
                 self.assertFalse(r["ok"])
                 self.assertEqual(r["code"], "conflict")
-                self.assertIn("排程 e1/screen", r["conflicts"][0]["used_by"])
+                self.assertIn("schedule e1/screen", r["conflicts"][0]["used_by"])
                 r = await env.deploy("intruder", ["e1"], replace=True)             # 取代＝整個排程拆掉
                 self.assertTrue(r["ok"], r)
                 self.assertEqual(env.deployer.data["schedules"], {})

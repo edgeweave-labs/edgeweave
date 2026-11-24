@@ -1,72 +1,72 @@
-# host.actions 提供者的設定（主機服務節點讀）。複製到 ~/.config/edgeweave/host-actions.toml 再改，
-# 或用環境變數 EDGEWEAVE_HOST_ACTIONS_CONFIG 指到別的檔案。這個檔案可以進版控；真正的設定檔如果夾帶私人路徑就不要進版控。
-# 規格與理由見 SPEC-HOST-ACTIONS.md。
+# Settings of the host.actions provider (read by the host services device). Copy this to ~/.config/edgeweave/host-actions.toml and edit it,
+# or point the environment variable EDGEWEAVE_HOST_ACTIONS_CONFIG at another file. This file may be versioned; a real configuration that carries private paths should not be.
+# The specification and the reasons are in docs/reference/host-actions.md.
 #
-# 這份檔案是「觸控鍵能在這台主機上做什麼」的唯一定義：
-#   - 呼叫端（觸控鍵之類的 app）只能傳 id，不能傳參數或指令；所以借到這個能力也不能在主機上跑任意東西。
-#   - 命令是固定的 argv，不經 shell：`;`、`$()`、`*`、`~` 都只是普通字元。要用 shell 就得自己寫 ["/bin/sh", "-c", "..."]，
-#     請想清楚再這樣做（那等於把整段 shell 交給這個動作）。命令請寫絕對路徑（systemd 啟動的服務 PATH 很短）。
-#   - 命令的 stdout／stderr 不會寫進 log、也不會傳給 app；只有你指定的那 ≤8 個 ASCII 字會變成鍵上的小字（sub）。
-#   - 設定有任何一處不合格就整份拒絕（不會只載入好的那幾個），原因會寫在服務節點的 stderr。
-#   - 沒有這個檔案：一個動作都沒有（鍵區顯示 NO ACTIONS）。不會猜預設。
+# This file is the one definition of "what a touch key can do on this computer":
+#   - The caller (an app such as a touch bar) can only pass an id, never arguments or a command; so an app that borrows this capability cannot run anything it likes on the computer.
+#   - A command is a fixed argv and does not go through a shell: `;`, `$()`, `*` and `~` are ordinary characters. For a shell you have to write ["/bin/sh", "-c", "..."] yourself,
+#     so think it over (it hands the whole shell text to that action). Write commands with absolute paths (the PATH of a service that systemd starts is short).
+#   - The stdout and stderr of a command are neither written to a log nor passed to an app; only the (at most 8) ASCII characters you name become the small text of the key (sub).
+#   - If anything in the file is invalid the whole file is refused (it never loads just the good ones); the reason is written to the stderr of the host services device.
+#   - Without this file there is no action at all (the key area shows NO ACTIONS). Nothing is guessed.
 
-refresh_seconds = 30   # 建議 app 多久重問一次清單；也是各動作狀態的預設快取壽命（秒）
-wait_seconds    = 3    # 清單最多等狀態命令多久就先回快取（慢的命令做完後，下一次才拿得到新值）
+refresh_seconds = 30   # how often an app is advised to ask for the list again; also the default cache life of each action's status (seconds)
+wait_seconds    = 3    # how long a list call waits for the status commands before it answers from the cache (the next call gets the new value of a slow command)
 
-# 一個 [[action]] 就是觸控條上的一個鍵，順序就是鍵的順序。
+# One [[action]] is one key of the touch bar; their order is the order of the keys.
 #
-# id              必填。1–24 個小寫英數字或 -，不能重複。
-# label           必填。鍵上的大字：1–8 個 ASCII 大寫字元（A–Z、0–9、空格、. _ + -）。
-# zh              選填。中文標題（app 有中文排版能力時用），最多 16 字。
-# run             選填。按下鍵時執行的 argv（字串清單）。沒有 run＝純顯示鍵（點了只會重讀狀態）。
-# status          選填。取得即時狀態的 argv：跑完讀 stdout。結束碼不是 0、逾時、讀不到都算「讀不到」（鍵上顯示 ?）。
-# status_builtin  選填。不跑命令，向同一個服務節點上的外掛提供者要狀態（小寫名稱，例如 "vendor.gauge"；沒有人認領就讀不到、鍵上顯示 ?）。和 status 二選一。
-# status_map      選填。[[action.status_map]] 清單：match（正規表示式）→ text（固定的字，1–8 個 ASCII 大寫）。
-#                 第一個吻合 stdout 的贏，用在「輸出裡有某個詞就顯示某個字」（例如含 [MUTED] 就顯示 MUTED）。
-# status_regex    選填。從 stdout 抓第一個括號 group（沒有括號就用整段吻合）當狀態。
-# status_scale    選填。抓到的數字乘上這個倍數、四捨五入成整數（0.45 × 100 → 45）。
-# sub_prefix／sub_suffix  選填。最多 4 個字元，接在抓到的值前後（例如 "Q"＋31、45＋"%"）。status_map 的固定字不加前後綴。
-#   狀態的解析順序：status_map → status_regex → stdout 第一個非空行；最後會清成 ASCII 大寫、最多 8 字。
-# timeout_seconds 選填。單一命令最久等多久（預設 6、上限 8，因為 Hub 的 RPC 逾時是 10 秒）；
-#                 逾時會砍掉整個行程群組（包含它生出來的子行程）。
-# refresh_seconds 選填。這個動作的狀態快取壽命，預設用上面的。很重的命令（例如要 3 秒的）請調大。
-# confirm         選填。true＝建議要長按或二次點擊才執行；目前只是旗標，app 可以不理。
+# id              required. 1-24 lower-case letters, digits or -, unique.
+# label           required. The big text of the key: 1-8 upper-case ASCII characters (A-Z, 0-9, space, . _ + -).
+# zh              optional. A Chinese title (used when an app has Chinese typesetting), at most 16 characters.
+# run             optional. The argv (a list of strings) that runs when the key is pressed. Without run = a display-only key (a press only reads the status again).
+# status          optional. The argv that gets the live status: its stdout is read when it ends. An exit code other than 0, a timeout or nothing to read means "cannot read" (the key shows ?).
+# status_builtin  optional. Instead of running a command, ask a plugin's provider on the same host services device for the status (a lower-case name such as "vendor.gauge"; with no provider that claims it the status cannot be read and the key shows ?). Either this or status.
+# status_map      optional. A list of [[action.status_map]]: match (a regular expression) -> text (a fixed word, 1-8 upper-case ASCII characters).
+#                 The first one that matches the stdout wins; use it for "when the output has a certain word show a certain text" (for example [MUTED] shows MUTED).
+# status_regex    optional. Take the first parenthesised group of the stdout (the whole match when there is no group) as the status.
+# status_scale    optional. Multiply the number that was taken by this and round it to an integer (0.45 x 100 -> 45).
+# sub_prefix / sub_suffix  optional. At most 4 characters put before and after the value that was taken (for example "Q" + 31, 45 + "%"). The fixed word of status_map gets no prefix or suffix.
+#   The status is resolved in this order: status_map -> status_regex -> the first non-empty line of stdout; at the end it is cleaned to upper-case ASCII, at most 8 characters.
+# timeout_seconds optional. How long a single command may take (default 6, at most 8, because the Hub's RPC timeout is 10 seconds);
+#                 on a timeout the whole process group (children included) is killed.
+# refresh_seconds optional. The cache life of this action's status; the default is the one above. Raise it for a heavy command (one that takes 3 seconds, say).
+# confirm         optional. true = advises a long press or a second tap before it runs; for now only a flag that an app may ignore.
 
-# 例 1：純顯示鍵。用命令輸出的一個數字當狀態。
+# Example 1: a display-only key. A number of the command's output is the status.
 [[action]]
 id    = "queue"
 label = "QUEUE"
 zh    = "排隊"
 status       = ["/usr/bin/some-tool", "status"]
-status_regex = "queued (\\d+)"        # 抓第一個括號裡的數字
-sub_prefix   = "Q"                    # 鍵上顯示 Q31
+status_regex = "queued (\\d+)"        # take the number in the first parentheses
+sub_prefix   = "Q"                    # the key shows Q31
 refresh_seconds = 60
 
-# 例 2：按下就執行，狀態有兩種寫法（固定字優先）。
+# Example 2: runs when pressed; the status can be written in two ways (the fixed word wins).
 [[action]]
 id    = "mute"
 label = "MUTE"
 zh    = "靜音"
 run   = ["/usr/bin/wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
-status       = ["/usr/bin/wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]   # 輸出像 "Volume: 0.45" 或 "Volume: 0.45 [MUTED]"
+status       = ["/usr/bin/wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]   # the output looks like "Volume: 0.45" or "Volume: 0.45 [MUTED]"
 status_regex = "Volume: ([0-9.]+)"
-status_scale = 100                    # 0.45 → 45
-sub_suffix   = "%"                    # 鍵上顯示 45%
+status_scale = 100                    # 0.45 -> 45
+sub_suffix   = "%"                    # the key shows 45%
 [[action.status_map]]
-match = "\\[MUTED\\]"                 # 輸出含 [MUTED] 時鍵上顯示 MUTED（優先於上面的 regex）
+match = "\\[MUTED\\]"                 # when the output has [MUTED] the key shows MUTED (it wins over the regex above)
 text  = "MUTED"
 
-# 例 3：狀態向外掛的提供者要（提供者實作 status_builtins()，見 SPEC-HOST-ACTIONS.md §4）。
+# Example 3: the status is asked from a plugin's provider (the provider implements status_builtins(), see docs/reference/host-actions.md).
 [[action]]
 id    = "gauge"
 label = "GAUGE"
 zh    = "儀表"
 status_builtin = "vendor.gauge"
 
-# 例 4：重啟 Hub（edgeweave-hub，使用者層 systemd 服務）。會中斷所有節點的連線約幾秒，所以要確認（confirm）。
-# 不能直接 `systemctl restart`：Hub 重啟的同時會連這個動作所在的節點一起斷掉，呼叫端收不到回覆。
-# 所以用 systemd-run 排一個兩秒後才執行的計時器就立刻回（回覆先送出去），重啟由計時器去做。
-# 命令全用絕對路徑（服務的 PATH 很短）；systemd-run 本身一下就結束，不會碰到逾時。
+# Example 4: restart the Hub (edgeweave-hub, a user-level systemd service). It cuts the connection of every device for a few seconds, so it needs confirmation (confirm).
+# A plain `systemctl restart` does not work: the Hub restarts together with the device this action is on, and the caller would never get its reply.
+# So systemd-run sets a timer for two seconds later and returns at once (the reply is sent first); the timer does the restart.
+# All commands use absolute paths (the service's PATH is short); systemd-run itself ends at once and never runs into the timeout.
 [[action]]
 id    = "hub-restart"
 label = "HUB RST"

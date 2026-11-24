@@ -1,30 +1,35 @@
-"""螢幕排程的執行期（SPEC-SCREEN-SCHEDULE §1）：一個螢幕依時段換 app，一個時段有兩頁以上時用兩顆鍵換頁。
+"""The run-time of screen schedules: one screen changes app by time of day, and a slot with two or more pages changes page with two keys.
 
-純邏輯（時段驗證、現在是哪個時段、離交界幾秒、夾 next_wake）在 hub/schedule.py；這裡是接到正式場 Hub 的部分：
+The pure logic (validating slots, which slot is it now, seconds to the next boundary, clamping next_wake) is in hub/schedule.py; this is
+the part that hangs on the Live Hub:
 
-- **誰在畫**（Hub 的 RPC 檢查點 rpc_gates）：只有「目前時段的目前頁」那個 app 的 display.scene.show 會送到節點；其他頁的 app
-  照常收資料、算好畫面，但 show 在平台被擋下來（回 {ok=true, held=true}，不算錯誤、不送節點），平台記住它最後一張。
-  換頁、換時段時平台把新頁記住的最後一張重畫一次（不用 app 配合）；會睡的螢幕醒來時，目前頁的 app 只回 hint（內容沒變）而螢幕上
-  不是它的畫面時，平台把 hint 換成「它最後一張 show」。
-- **換頁鍵**（deliver_filters）：平台訂閱節點的兩顆鍵（預設是板子宣告的第一組 LEFT／RIGHT），click 換頁；被借走的鍵不送給頁面 app，
-  其他鍵只送給目前這頁的 app。一個時段只有一頁時不借鍵。
-- **next_wake_seconds** 夾在不超過下一個時段交界（只有一個時段＝沒有交界，不夾）。
-- **凍結時段**（slot 的 freeze＝true，沒有頁面）：沒有任何 app 可以 show（一律擋，同上的 held）；螢幕停在最後一張。會睡的節點醒來時，排程裡任何 app 的
-  show／hint 都被換成一個「睡到這個時段結束」的 hint（node.sleep.hint），所以節點直接睡到交界、不會每個間隔醒來空轉。不會睡的節點什麼都不用做。
-- **換頁提示音**：按鍵換頁（確定要換、而且真的換到另一頁）時，先對同一個節點的 audio.tone 送一個短音（上一頁低、下一頁高），再送新頁的 show，
-  所以刷新要 20 秒也能馬上聽到「按到了」。排程設定 page_sound（--page-sound on|off）；沒設＝節點有 audio.tone 就響。節點沒有 audio.tone 就略過、不報錯；
-  只有一頁的時段（不借鍵）與凍結時段按鍵不會換頁，也就不會響。
-- **頁碼**存在正式場狀態（schedules[<節點>/<能力>].page）：Hub 重啟後還在；換時段時回到第一頁。
+- **Who draws** (the Hub's RPC gate rpc_gates): only the app of the current page of the current slot has its display.scene.show sent to the
+  device. The apps of the other pages receive data and compute their pictures as usual, but their show is held back on the platform (the reply is
+  {ok=true, held=true}: not an error, not sent) and the platform remembers its last one. On a page or slot change the platform redraws the
+  newly current page's last picture (the app does not have to cooperate); when a sleeping screen wakes and the current page's app only answers
+  with a hint (nothing changed) while the screen shows something else, the platform swaps the hint for that app's last show.
+- **Page keys** (deliver_filters): the platform subscribes to two keys of the device (by default the first LEFT/RIGHT pair the board declares) and a
+  click changes page. A lent key is not delivered to the page apps; other keys only go to the app of the current page. A slot with one page lends nothing.
+- **next_wake_seconds** is clamped to the next slot boundary (one slot = no boundary = no clamping).
+- **Freeze slots** (a slot with freeze = true has no pages): no app may show (all held, as above) and the screen stays on its last picture. When a
+  sleeping device wakes, any show/hint of an app in the schedule is replaced by a "sleep until the end of this slot" hint (node.sleep.hint), so the
+  device sleeps straight to the boundary instead of waking every interval for nothing. A device that does not sleep needs nothing.
+- **Page-change sound**: when a key changes the page (really to another page), a short tone goes to the same device's audio.tone first (lower for
+  previous, higher for next) and then the new page's show, so even a 20-second refresh gives an immediate "I felt that". The schedule's
+  page_sound (--page-sound on|off) decides; unset = the device sounds if it has audio.tone. A device without audio.tone skips it without an error;
+  single-page slots (no lent keys) and freeze slots never change page and so never sound.
+- The **page number** is kept in the Live Hub's state (schedules[<device>/<capability>].page): it survives a restart and goes back to the first page on a slot change.
 
-排程存在狀態目錄的 state.json（schedules），用 weave deploy schedule 改，不手改檔。
+Schedules are stored in state.json of the state folder (schedules) and edited with `weave deploy schedule`, never by hand.
 """
 import asyncio
 
 from contract import cbor
+from hub import msg
 from hub import schedule as S
 from link import message as M
 
-PREFIX = "排程 "                 # 佔用者的名字（claims／conflicts 的 used_by）：「排程 e1002-1/screen」
+PREFIX = "schedule "             # the name of the owner (used_by of claims/conflicts): "schedule e1002-1/screen"
 WAKE_GRACE = 30                  # 會深睡的節點比交界早醒這麼多秒，仍算新時段（它的計時器不準）
 WAKE_REPLAY_DELAY = 4.0          # 節點醒來後等 app 自己畫這麼久；還是沒畫目前這頁，平台把記住的最後一張重畫
 HOLD_ON_SWITCH = 40              # 會深睡的節點被按鍵換頁後，請它多醒這麼久讓新頁畫完
@@ -302,7 +307,7 @@ class Scheduler:
             delta = {rec["keys"].get("prev"): -1, rec["keys"].get("next"): 1}.get(cap)
             if delta is None:
                 continue
-            self.turn(key, delta, "按鍵 %s" % cap)
+            self.turn(key, delta, "key %s" % cap)
 
     def turn(self, key, delta, why):
         """換頁（上一頁／下一頁，頭尾相接；跳過沒在線上的頁），然後把新頁最後一張重畫。回傳新的 app。"""
@@ -320,7 +325,7 @@ class Scheduler:
         self.d.save()
         self.hub.trace.emit("schedule_turn", schedule=key, slot=si, page=pages[idx], why=why)
         tone = None
-        if why.startswith("按鍵") and pages[idx] != pages[old] and self.page_sound(key):
+        if why.startswith("key") and pages[idx] != pages[old] and self.page_sound(key):
             tone = self.tone_next_hz if delta > 0 else self.tone_prev_hz
         self.d._spawn(self._switch(key, why, tone))
         return pages[idx]
@@ -353,7 +358,7 @@ class Scheduler:
     def _replay_due(self, key):
         self._replay_timers.pop(key, None)
         if self._started and key in self.table and self.owner.get(key) != self.current(key)[2]:
-            self.d._spawn(self._switch(key, "節點上線"))
+            self.d._spawn(self._switch(key, "device online"))
 
     def tick(self):
         """時間到了就看看有沒有換時段；換了就重畫。測試手動叫它（假時鐘不會自己走）；正式場由計時器叫。"""
@@ -362,7 +367,7 @@ class Scheduler:
         for key in list(self.table):
             si, _, app = self.current(key)
             if self.applied.get(key) != (si, app):
-                self.d._spawn(self._switch(key, "換時段"))
+                self.d._spawn(self._switch(key, "slot change"))
         self._arm()
 
     def _arm(self):
@@ -394,7 +399,7 @@ class Scheduler:
         if tone is not None and nid is not None:
             await self._beep(node, nid, tone)
         mem = self.last.get((app, node, cap))
-        if nid is None or mem is None or (self.owner.get(key) == app and not why.startswith("按鍵")):
+        if nid is None or mem is None or (self.owner.get(key) == app and not why.startswith("key")):
             return                                  # 螢幕上已經是這頁的畫面（按鍵換頁才一定重畫）
         args = {**mem["args"], **self.page_change_args}
         try:
@@ -404,7 +409,7 @@ class Scheduler:
             return
         self.owner[key] = app
         self.hub.trace.emit("schedule_redraw", schedule=key, app=app, why=why)
-        if self._sleepy(node) and why.startswith("按鍵"):
+        if self._sleepy(node) and why.startswith("key"):
             nid_cap = self.d._cap_id(node, "node.sleep")
             if nid_cap:
                 try:
@@ -419,7 +424,7 @@ class Scheduler:
         try:
             await self.d.caller.call(nid, cap, "play", {"hz": hz, "ms": self.tone_ms})
         except RuntimeError as e:
-            self.hub.trace.emit("schedule_error", node=node, msg="換頁提示音：%s" % e)
+            self.hub.trace.emit("schedule_error", node=node, msg="page-change sound: %s" % e)
 
     # ================================================================ 認領（上線時的佔用判斷）
 
@@ -467,7 +472,7 @@ class Scheduler:
         self.applied.pop(key, None)
         for app in self._pages_of_rec(rec):
             if app != by and app in self.d.data["deployments"]:
-                await self.d._displace(app, {rec["node"]}, by or "排程清除")
+                await self.d._displace(app, {rec["node"]}, by or "schedule cleared")
         self.d.save()
 
     @staticmethod
@@ -483,7 +488,7 @@ class Scheduler:
         keys = sorted(self.table)
         if a.get("node"):
             keys = [k for k in keys if self.table[k]["node"] == a["node"] and (not a.get("cap") or self.table[k]["cap"] == a["cap"])]
-        return {"ok": True, "message": "%d 個螢幕有排程" % len(keys), "schedules": [self.view(k) for k in keys],
+        return {"ok": True, "message": msg.M("schedule.count", n=len(keys)), "schedules": [self.view(k) for k in keys],
                 "now": self.d.clock()}
 
     async def m_schedule_set(self, a):
@@ -494,11 +499,11 @@ class Scheduler:
             caps = d._known()
             if not any(c.node_name == node and c.id == cap and c.kind == "display.scene" for c in caps):
                 have = sorted("%s/%s" % (c.node_name, c.id) for c in caps if c.kind == "display.scene")
-                return d._fail("bad_target", "正式場沒有螢幕 %s（有：%s）" % (key, "、".join(have) or "沒有"))
+                return d._fail("bad_target", msg.M("schedule.no_screen", key=key, have=have or msg.M("settings.none")))
             try:
                 slots = S.normalize(a["slots"])
             except S.ScheduleError as e:
-                return d._fail("bad_schedule", "時段不合規則：" + e.reasons[0] + ("（還有 %d 項）" % (len(e.reasons) - 1) if len(e.reasons) > 1 else ""),
+                return d._fail("bad_schedule", msg.M("schedule.bad_slots", first=e.reasons[0], more=msg.M("check.more", n=len(e.reasons) - 1) if len(e.reasons) > 1 else ""),
                                e.reasons)
             keys = {}
             if any(len(s["pages"]) >= 2 for s in slots):
@@ -508,14 +513,14 @@ class Scheduler:
                 have = {c.id for c in caps if c.node_name == node and c.kind == "input.button"}
                 bad = [x for x in ("prev", "next") if keys.get(x) not in have]
                 if bad or keys["prev"] == keys["next"]:
-                    why = ("%s 沒有標 LEFT／RIGHT 的按鍵，也沒指定要借哪兩顆（--prev-key／--next-key）；它的按鍵：%s"
-                           % (node, "、".join(sorted(have)) or "沒有") if not self.default_keys(node) and not (a.get("prev_key") and a.get("next_key"))
-                           else "換頁鍵要是 %s 上兩顆不同的 input.button（有：%s）" % (node, "、".join(sorted(have)) or "沒有"))
+                    why = (msg.M("schedule.no_default_keys", node=node, have=sorted(have) or msg.M("settings.none"))
+                           if not self.default_keys(node) and not (a.get("prev_key") and a.get("next_key"))
+                           else msg.M("schedule.bad_keys", node=node, have=sorted(have) or msg.M("settings.none")))
                     return d._fail("bad_keys", why, [why])
             old = self.table.get(key)
             sound = a.get("page_sound")
             if sound is not None and not isinstance(sound, bool):
-                return d._fail("bad_schedule", "page_sound 要是 true 或 false", ["page_sound 要是 true 或 false"])
+                return d._fail("bad_schedule", msg.M("schedule.bad_sound"), [msg.M("schedule.bad_sound")])
             new = {"node": node, "cap": cap, "slots": S.public(slots), "keys": keys, "page": {"slot": 0, "index": 0},
                    "set_at": d.clock(), **({"page_sound": sound} if sound is not None else {})}
             if old is not None:                      # 舊頁面在換完之前還佔著螢幕：先算在這個排程裡，才不會和新頁面互相衝突
@@ -536,20 +541,20 @@ class Scheduler:
                         self.table[key] = old
                     self._norm.pop(key, None)
                     r = dict(r)
-                    r["message"] = "排程沒有設定：頁面 %s 上不了線。%s" % (app, r["message"])
-                    r["reasons"] = ["頁面 %s：%s" % (app, x) for x in r.get("reasons") or []] or [r["message"]]
+                    r["message"] = msg.M("schedule.page_failed", app=app, message=r["message"])
+                    r["reasons"] = [msg.M("schedule.page_reason", app=app, why=x) for x in r.get("reasons") or []] or [r["message"]]
                     return r
                 applied.append(app)
             for app in new.pop("leaving", []):        # 改排程：不再用到的舊頁面撤下（不然它們還佔著螢幕）
                 if app in d.data["deployments"]:
-                    await d._displace(app, {node}, "新的排程 " + key)
+                    await d._displace(app, {node}, "new schedule " + key)
             self.applied.pop(key, None)
             d.save()
             self.on_directory()                      # 節點已經在線：馬上訂閱換頁鍵
             d.hub.trace.emit("schedule_set", schedule=key, slots=new["slots"], keys=keys, deployed=applied)
-            self.d._spawn(self._switch(key, "排程設定"))
+            self.d._spawn(self._switch(key, "schedule set"))
             self._arm()
-            return {"ok": True, "message": "已設定 %s 的排程（%d 個時段、%d 個頁面）" % (key, len(slots), len(self.pages_of(key))),
+            return {"ok": True, "message": msg.M("schedule.set", key=key, slots=len(slots), pages=len(self.pages_of(key))),
                     "reasons": [], "conflicts": [], "needs_confirm": [], "schedule": self.view(key), "deployed": applied}
 
     async def m_schedule_clear(self, a):
@@ -559,20 +564,20 @@ class Scheduler:
         async with d._mut:
             rec = self.table.get(key)
             if rec is None:
-                return d._fail("no_schedule", "%s 沒有排程" % key)
+                return d._fail("no_schedule", msg.M("schedule.none", key=key))
             pages = self.pages_of(key)
             keep = a.get("keep") or self.current(key)[2] or pages[0]
             if keep not in pages:
-                return d._fail("bad_keep", "要留下的 %s 不是這個排程的頁面（有：%s）" % (keep, "、".join(pages)))
+                return d._fail("bad_keep", msg.M("schedule.bad_keep", keep=keep, have=pages))
             old = self.table.pop(key)
             self._norm.pop(key, None)
             self.owner.pop(key, None)
             self.applied.pop(key, None)
             for app in self._pages_of_rec(old):
                 if app != keep and app in d.data["deployments"]:
-                    await d._displace(app, {node}, "清除排程 " + key)
+                    await d._displace(app, {node}, "schedule cleared " + key)
             d.save()
             d.hub.trace.emit("schedule_clear", schedule=key, keep=keep)
             self._arm()
-            return {"ok": True, "message": "已清除 %s 的排程，回到只跑 %s（其他頁面已撤下）" % (key, keep), "reasons": [],
+            return {"ok": True, "message": msg.M("schedule.cleared", key=key, keep=keep), "reasons": [],
                     "conflicts": [], "needs_confirm": [], "keep": keep}

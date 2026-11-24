@@ -1,6 +1,6 @@
-"""weave app new：從範本在工作區（edgeweave.toml 的 workspace；見 weave config）產生 <name>/，並把它做成自己的 git repo
-（範本、.gitignore 含 .vibe/、第一個 commit；commit 的身分用使用者自己的 git 設定）。
-已存在就拒絕覆蓋；--dry-run 只列出會建立的檔案。使用者的 app 不寫進平台 repo。"""
+"""weave app new: make <name>/ from a template in the workspace (edgeweave.toml's `workspace`; see weave config) and turn it into a git repository of its own
+(template, a .gitignore containing .vibe/, a first commit; the commit uses the user's own git settings).
+An existing folder is never overwritten; --dry-run only lists the files that would be made. A user's app is never written into the platform repository."""
 import re
 import shutil
 import subprocess
@@ -11,34 +11,34 @@ from cli.lang import T
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-RESERVED = {"bin", "out"}        # 工作區裡這兩個名字是 vibe 用的（平台工具的連結、驗證輸出）
-GITIGNORE = ".vibe/\n"            # 工作台（vibe）的對話與版本紀錄，不進版控
+RESERVED = {"bin", "out"}        # these two names in the workspace belong to vibe mode (links to the platform tools, verification output)
+GITIGNORE = ".vibe/\n"            # the workbench's conversation and version records (vibe mode) are not versioned
 
 APP_TOML = '''id = "{name}"
-summary = "一句白話：這個 app 做什麼（平台的 app 清單會顯示它）"
+summary = "One plain sentence: what this app does (the app list shows it)"
 tags = ["display"]
-# interval_minutes = 15   # 需要定時更新的 app：多久做一次（main.lua 用 weave.settings.interval_minutes 讀）
-# [settings]              # app 自己的設定，main.lua 用 weave.settings.<名字> 讀
+# interval_minutes = 15   # for an app that updates on a timer: how often (main.lua reads weave.settings.interval_minutes)
+# [settings]              # the app's own settings, main.lua reads weave.settings.<name>
 
-[needs.screen]            # 所有螢幕（沒有螢幕就啟動失敗）
+[needs.screen]            # all screens (with no screen the app fails to start)
 kind  = "display.scene"
 count = "all"
 
-# 想要別的能力就加一段，例如溫度計：
+# add a section for any other capability, a thermometer for example:
 # [needs.temp]
 # kind  = "sense.temperature"
-# count = "one"           # "one"＝一個；"all"＝全部
-# optional = true         # 選用：沒有就是 nil
+# count = "one"           # "one" = one of them; "all" = every one
+# optional = true         # optional: when there is none the value is nil
 '''
 
-MAIN_LUA = '''-- {name}：最小可跑的範本。只對「能力」寫：不要出現板子名稱或寬高數字，尺寸從 .spec 讀。
+MAIN_LUA = '''-- {name}: the smallest app that runs. Write against capabilities only: no board names and no width or height numbers, read the size from .spec.
 local weave = require "weave"
 local screens = weave.need("screen")
 
 for _, s in ipairs(screens) do
   local res = s:show(weave.layout.big_number(s.spec, { title = "{name}", value = 0, unit = "" }))
   if not res.ok then
-    weave.log("螢幕 " .. s.node .. " 拒絕了場景：", res.error)
+    weave.log("screen " .. s.node .. " refused the scene:", res.error)
   end
 end
 '''
@@ -65,8 +65,8 @@ def _check_identity(base):
 
 
 def create(name, dry_run=False, base=None):
-    """建立 <工作區>/<name>/ 並把它做成一個 git repo（範本＋.gitignore＋第一個 commit）。回傳 (目錄, 檔案清單)。
-    名稱不合法或已存在時丟 ValueError。"""
+    """Make <workspace>/<name>/ and turn it into a git repository (template + .gitignore + a first commit). Returns (folder, file list).
+    A name that is not valid, or exists already, raises ValueError."""
     if not NAME_RE.match(name) or name in RESERVED:
         raise ValueError(T("cli.scaffold.bad_name", reserved=T("cli.list_sep").join(sorted(RESERVED)), name=name))
     try:
@@ -76,7 +76,7 @@ def create(name, dry_run=False, base=None):
     if d.exists():
         raise ValueError(T("cli.scaffold.exists", path=d))
     if not dry_run:
-        root = Path(base) if base else plugins.workspace_dir()          # 第一次用：建立工作區資料夾
+        root = Path(base) if base else plugins.workspace_dir()          # first use: make the workspace folder
         root.mkdir(parents=True, exist_ok=True)
         _check_identity(root)
         d.mkdir(parents=True)

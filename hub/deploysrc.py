@@ -1,9 +1,11 @@
-"""上線的版本從 git 取出來：版本＝app 自己 repo 的 git commit，取出的是那個 commit 裡 app 的內容，不是工作目錄。
+"""Installed versions are taken out of git: a version is a git commit of the app's own repository, and what is taken out is the app as it is in that
+commit, not the working folder.
 
-每個 app 一個 repo（工作區）：app.toml 在 repo 根目錄，路徑是空的。範例 app 在平台 repo 的 examples/<name>/ 底下，路徑是 examples/<name>。
-只用 `git rev-parse／log／archive／status`，這些都不會動到工作目錄與索引（SPEC-DEPLOY「上線的是版本」）。
-第一個參數是 plugins.sources.AppLoc（.repo＝git repo 路徑、.path＝app 在 repo 裡的位置、.app＝名稱）。
-取出的檔案放進狀態目錄（hub/deploystate.py），之後工作目錄怎麼改都不影響線上。
+One repository per app (the workspace): app.toml is at the repository's root and the path is empty. Example apps live in the platform
+repository under examples/<name>/, and their path is examples/<name>.
+Only `git rev-parse / log / archive / status` are used; none of them touches the working folder or the index.
+The first argument is a plugins.sources.AppLoc (.repo = the repository's path, .path = where the app is in it, .app = the name).
+The files taken out go into the state folder (hub/deploystate.py), so whatever happens to the working folder later does not touch what is live.
 """
 import io
 import os
@@ -14,9 +16,11 @@ import tarfile
 import tomllib
 from pathlib import Path
 
+from hub import msg
+
 APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-EXCLUDE_DIRS = {"shots", "design", "fixtures", "tests", ".vibe"}        # 驗收圖、設計稿、測試資料、app 自己的測試、對話紀錄：上線不需要
-EXCLUDE_TOP = {".git", ".gitignore"}                                      # repo 本身的東西
+EXCLUDE_DIRS = {"shots", "design", "fixtures", "tests", ".vibe"}        # screenshots, designs, fixtures, the app's own tests, vibe records: not needed when installed
+EXCLUDE_TOP = {".git", ".gitignore"}                                      # the repository itself
 MAX_FILE = 4 * 1024 * 1024
 GIT_TIMEOUT = 30
 
@@ -27,17 +31,17 @@ class SourceError(Exception):
 
 def check_app_name(name):
     if not isinstance(name, str) or not APP_NAME_RE.match(name):
-        raise SourceError("小專案名稱不合法：%r（只能是英數字、- _）" % (name,))
+        raise SourceError(msg.M("src.bad_name", name=repr(name)))
     return name
 
 
 def git(repo, *args, timeout=GIT_TIMEOUT, binary=False):
     try:
-        r = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, timeout=timeout)
+        r = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, timeout=timeout, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError) as e:
-        raise SourceError("git 執行失敗：%s" % e) from None
+        raise SourceError(msg.M("src.git_failed", err=e)) from None
     if r.returncode != 0:
-        raise SourceError("git %s 失敗：%s" % (args[0], r.stderr.decode("utf-8", "replace").strip()[:300]))
+        raise SourceError(msg.M("src.git_command_failed", command=args[0], err=r.stderr.decode("utf-8", "replace").strip()[:300]))
     return r.stdout if binary else r.stdout.decode("utf-8", "replace")
 
 
@@ -46,21 +50,21 @@ def _pathspec(loc):
 
 
 def _tree_path(loc, rel=""):
-    """repo 裡的路徑：<app 的位置>/<rel>（app 就是 repo 時沒有前綴）。"""
+    """The path inside the repository: <where the app is>/<rel> (no prefix when the app is the repository)."""
     return "/".join(x for x in (loc.path, rel) if x)
 
 
 def _check_repo(loc):
     if not Path(loc.dir).is_dir():
-        raise SourceError("找不到小專案 %s" % loc.app)
+        raise SourceError(msg.M("src.no_app", app=loc.app))
     if loc.path == "":                                   # 每個 app 自己一個 repo：資料夾本身要是 repo 的最上層，不然 git 會去用外面的 repo
         top = subprocess.run(["git", "-C", str(loc.repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         if top.returncode != 0 or Path(top.stdout.strip()).resolve() != Path(loc.repo).resolve():
-            raise SourceError("%s 不是 git repo：每個 app 要有自己的 repo（%s）" % (loc.app, "在 app 資料夾裡 git init、commit"))
+            raise SourceError(msg.M("src.not_a_repo", app=loc.app))
 
 
 def resolve(loc, version=None):
-    """回傳完整的 commit sha。沒指定版本＝最近一次動過這個 app 的 commit（範例 app 只算動過 examples/<name>/ 的 commit）。"""
+    """The full commit sha. No version = the latest commit that touched this app (for an example app only commits that touched examples/<name>/ count)."""
     check_app_name(loc.app)
     _check_repo(loc)
     if version in (None, ""):
@@ -69,18 +73,18 @@ def resolve(loc, version=None):
         except SourceError:
             sha = ""                                      # 剛 git init、還沒有 commit 時 git log 會失敗
         if not sha:
-            raise SourceError("%s 還沒有任何 commit（上線的是版本，請先 commit）" % loc.app)
+            raise SourceError(msg.M("src.no_commit", app=loc.app))
     else:
         if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}$", str(version)) or str(version).startswith("-"):
-            raise SourceError("版本寫法不合法：%r" % (version,))
+            raise SourceError(msg.M("src.bad_version", version=repr(version)))
         try:
             sha = git(loc.repo, "rev-parse", "--verify", "--quiet", str(version) + "^{commit}").strip()
         except SourceError:
-            raise SourceError("找不到版本 %s（要是這個 repo 裡的 commit）" % version) from None
+            raise SourceError(msg.M("src.no_version", version=version)) from None
     try:
         git(loc.repo, "cat-file", "-e", "%s:%s" % (sha, _tree_path(loc, "app.toml")))
     except SourceError:
-        raise SourceError("版本 %s 裡沒有 %s" % (sha[:8], _tree_path(loc, "app.toml"))) from None
+        raise SourceError(msg.M("src.no_file", short=sha[:8], path=_tree_path(loc, "app.toml"))) from None
     return sha
 
 
@@ -167,7 +171,7 @@ def list_apps(source):
             summary = meta.get("summary", "") if isinstance(meta.get("summary", ""), str) else ""
             tags = meta.get("tags", []) if isinstance(meta.get("tags", []), list) else []
         except (OSError, tomllib.TOMLDecodeError, ValueError):
-            summary = "（app.toml 讀不出來）"
+            summary = msg.M("src.unreadable_toml")
         try:
             rows = log(source.loc_for(d), 1)
             version = rows[0]["short"] if rows else None
@@ -198,10 +202,10 @@ def extract(loc, sha, dest):
                 if m.isdir() and (nm in (base, "", ".") or base.startswith(nm + "/")):       # the app's own folder and its parents in the repo
                     continue
                 if (prefix and not name.startswith(prefix)) or ".." in Path(name).parts:
-                    raise SourceError("版本裡有不合法的路徑：%s" % name)
+                    raise SourceError(msg.M("src.bad_path", name=name))
                 rel = Path(name[len(prefix):])
                 if m.issym() or m.islnk() or not (m.isreg() or m.isdir()):
-                    raise SourceError("版本裡有不是一般檔案的項目（符號連結等）：%s" % name)
+                    raise SourceError(msg.M("src.not_regular", name=name))
                 if rel.parts and _skipped(rel.as_posix()):
                     continue
                 target = tmp / rel
@@ -209,18 +213,18 @@ def extract(loc, sha, dest):
                     target.mkdir(parents=True, exist_ok=True)
                     continue
                 if m.size > MAX_FILE:
-                    raise SourceError("檔案太大（%d bytes）：%s" % (m.size, name))
+                    raise SourceError(msg.M("src.too_big", size=m.size, name=name))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(tf.extractfile(m).read())
                 target.chmod(0o644)
         if not (tmp / "app.toml").exists():
-            raise SourceError("版本 %s 裡沒有 app.toml" % sha[:8])
+            raise SourceError(msg.M("src.no_app_toml", short=sha[:8]))
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(dest, ignore_errors=True)          # 以前失敗留下的半份
         os.replace(tmp, dest)
     except (tarfile.TarError, OSError) as e:
         shutil.rmtree(tmp, ignore_errors=True)
-        raise SourceError("取出版本失敗：%s" % e) from None
+        raise SourceError(msg.M("src.extract_failed", err=e)) from None
     except SourceError:
         shutil.rmtree(tmp, ignore_errors=True)
         raise

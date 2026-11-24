@@ -1,4 +1,4 @@
-/* 安裝到裝置：把 App 的某一版送到 Live Hub 的實體裝置，並顯示安裝狀態（SPEC-DEPLOY）。
+/* 安裝到裝置：把 App 的某一版送到 Live Hub 的實體裝置，並顯示安裝狀態。
    資料都來自工作台的 /api/deploy/…（它只是把 Live Hub 的 hub.deploy 轉過來）；讀回的畫面是 Live Hub 從裝置讀回的圖，
    這裡不另外畫。接的不是 Live Hub 時整組停用，並用白話說明原因。所有字都經過 T()。 */
 (() => {

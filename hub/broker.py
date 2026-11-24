@@ -2,7 +2,7 @@
 
 純邏輯、同步、時間由呼叫者給，所以可以決定性地測試。真正送出訊息的是 hub.py。
 
-語義（含我們補的幾個文件沒寫的細節，見 docs/stream-binding.md §6）：
+語義（含我們補的幾個文件沒寫的細節，見 docs/reference/stream-binding.md §6）：
 - 訂閱是精確的 (subscriber, source, topic)；重複訂閱會取代舊的。
 - lease 0：link 結束就失效；非零：從訂閱當下起最多保留 lease 秒（重訂閱會重新計時）。
 - ONLINE_ONLY 不留離線訊息；LATEST 每個訂閱只留最新一筆；FIFO_BOUNDED 最多留 capacity 筆，

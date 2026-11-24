@@ -1,0 +1,216 @@
+# The live Hub (`weave hub --production`)
+
+The live Hub is the Hub that real devices use. It is separate from the simulated Hub that `weave ui` starts for development:
+
+- it runs **only apps that were installed on devices**, as one git commit each, never the files you are editing;
+- it keeps its state **outside the repository**, in a state folder, and picks everything up again after a restart;
+- there is no "restart on save".
+
+The words follow the [glossary](glossary.md): a *live* Hub, *simulated* devices, apps *installed on devices*. The RPC and capability names
+(`hub.deploy`, `weave deploy`) keep the older word.
+
+Before a real device is involved, a **simulated device** (`weave sim`) or the **Linux build of the device firmware**
+(`build/fw/edgeweave-node-host`) can stand in for it. Neither is a physical device: wherever the platform shows a result, it says which kind of
+device it came from, and a result from a simulated or host-built device never counts as a result from hardware.
+
+## Start it
+
+```
+weave hub --production [--state-dir DIR] [--workspace DIR] [--port N] [--listen-lan ADDRESS:PORT] [--secrets FILE]
+weave sim <model> --name <device> --hub-file <state folder>/hub.json     # a simulated device connects (local, token)
+weave deploy <app> --to <device>                                         # install an app (see below)
+```
+
+| option | meaning |
+| --- | --- |
+| `--state-dir DIR` | State folder. Default: `$EDGEWEAVE_STATE_DIR`, else `~/.local/state/edgeweave`. One state folder can have only one live Hub (lock file). |
+| `--workspace DIR` | Use another workspace of apps this time. Default: `workspace` in `edgeweave.toml` (see [configuration](configuration.md)). Plugins do not carry apps. |
+| `--port N` | Local port. Default `0`: the Hub picks one and writes it to `hub.json`. |
+| `--listen-lan ADDRESS:PORT` | Also accept devices on your network. Off by default, see below. |
+| `--secrets FILE` | Secrets file for the network keys. Default `~/.config/edgeweave/secrets.env`. |
+
+`weave deploy`, `weave device ...` and the other commands find the live Hub through `<state folder>/hub.json`; pass `--state-dir` (or set
+`EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave --hub-file <state folder>/hub.json ui`. Attached to a
+simulated Hub instead, the workbench disables "install on device" and says why.
+
+### Where apps come from
+
+An app has exactly two possible sources:
+
+1. **Your workspace** (`workspace` in `edgeweave.toml`): every app is its own git repository inside it, `app.toml` at the repository root.
+2. **`examples/`** of this repository (the sample apps, which move with the platform's version).
+
+When both have an app with the same name, the workspace one wins. The lists and `weave deploy status` show where each app comes from.
+The **version of an app is a commit of its own repository**.
+
+### Listening rules
+
+- The Hub always listens on `127.0.0.1` (the port is in `hub.json`). Tools and the workbench use it with a random token.
+- `--listen-lan` opens a **second** listener for physical devices. Only devices that pass the HMAC challenge-response of [auth](auth.md) are accepted.
+  The address must be a specific address of this computer: `0.0.0.0`, `::` and an empty string are refused. Without any device key the listener is
+  not opened. Keys come from the secrets file and from `pairing.json` in the state folder (written when a device is added by network pairing).
+- The Hub has no login of its own. Do not expose the local port, and keep the LAN address on a network you trust.
+
+## The state folder
+
+```
+<state>/state.json            the only state file (atomic writes): deployments, nodes, schedules
+<state>/hub.lock              single-instance lock (holds the process id)
+<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir
+                              (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
+<state>/pairing.json          keys made by network pairing (mode 0600)
+<state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
+                              (shots, design, fixtures, tests and .vibe are left out)
+<state>/evidence/<app>/       pictures read back from devices (<short sha>-<device>.png)
+<state>/checks/<key>.json     results of the simulated check (same version, same screen, same settings: not run again)
+<state>/logs/trace-*.jsonl    trace of each run (the last 7 are kept)
+<state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`)
+<state>/nodes-removed/        devices removed in the last 30 days, restorable
+<state>/firmware/latest.json  the firmware announcement for OTA
+<state>/nightwash.json        which screen had its nightly full refresh on which day
+<state>/appdata/              the apps' own data
+```
+
+`state.json` contains:
+
+- `deployments.<app>`: `version` (full sha), `targets` (device names), `state` (`active`, `stopped`, `faulted`), `fault`, `settings`
+  (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
+  first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
+- `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
+  `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
+- `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
+
+A damaged state file is **not** silently rebuilt, because that would make everything that is live disappear: the Hub stops with an error.
+Back the file up, then fix it.
+
+## Versions
+
+- A version is a git commit. By default the latest commit that touched the app is installed (for a workspace app that is its own repository's
+  latest commit; for an example only commits touching `examples/<app>/` count). `--version` picks any commit.
+- The Hub extracts it with `git archive`; your working tree and index are not touched. Uncommitted changes in the working tree are reported as
+  "they will not be installed".
+- The last 5 installed versions of each app are kept. Going back to the previous version does not run the simulated check again.
+- If a version folder in the state folder disappears, the Hub extracts it from git again at start. If the commit is gone too, the app is marked faulted with
+  the reason.
+
+## Checks before an install
+
+`weave deploy check <app> --to <device>` (`weave deploy <app> ...` runs the same checks first):
+
+1. The version exists, `app.toml` is valid and its `id` equals the folder name.
+2. **Does the device fit.** Each device reports `fits` and `reasons`. Every required `count = "all"` need (a screen, for example) must be provided by the
+   device itself, and at least one need must be something it can supply. A `count = "one"` need (usage, a thermometer) prefers this device and borrows from
+   another device in the capability pool when it has none.
+3. **Required capabilities exist.** A required `count = "one"` need that nothing in the live Hub provides blocks the install.
+4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
+   one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
+   devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
+5. **Permission classes** (`read`, `control`, `capture`, `network`). The first install lists and records the classes used; a later version that uses one more
+   gets `needs_confirm` and needs `--confirm <class>`.
+6. **Simulated check.** On a Hub that exists for a few seconds, simulated devices with the same model and screen spec (a sleeping target gets a sleeping
+   simulated device, woken once) run this version on a virtual clock. Borrowed capabilities (usage, Chinese text layout) come from stand-in providers
+   (usage uses built-in sample data). An `app_error`, an abnormal exit or a rejected picture blocks the install; no picture at all is only a warning, because
+   an app may be waiting for data. Without a previous run the check runs by itself; the same version, spec and settings reuse the old result
+   (`--recheck` forces a new run). **This is a simulated result, not a hardware result.**
+
+## After an install
+
+- Each app runs as its own process. After **3 errors in a row** (a runtime error, or a rejected picture; one good picture resets the count), an error
+  while loading, or a killed process, the Hub stops it, marks it `faulted` and leaves the last good picture on the device. It **never restarts
+  itself**; a person runs `weave deploy retry`.
+- **Sleeping devices.** If the device is asleep at install time the app is `waiting_wake` (the status shows the expected wake time from the last sleep
+  hint, or "wake time not known yet"). When the device wakes (`woke`) and the app draws its first picture, the app is `running` and the expected next
+  wake follows `next_wake_seconds`. The link is shown as `sleeping`, `overdue` (past the expected time) or `lost` (more than twice the expected
+  time). A target that appears later (for example one that just woke) is bound again. See [sleep cycle](sleep-cycle.md).
+- **Evidence.** After the first picture the Hub reads the screen back from the device (`display.scene.snapshot`): device id, `boot_id`, the pixel
+  sha256 (checked against the capability pool), saved as a PNG. For a sleeping device the Hub asks it to stay awake a few seconds on its first wake
+  (`node.sleep.hold`, 30 s) so it can read back; when that is not possible the status says `readback: unavailable` and why.
+  `weave deploy status --readback` reads back the screens that are online right now.
+- **Settings.** `weave deploy set <app> key=value` overrides a setting that exists in this version, with the same type. It creates no new version, and
+  the override survives a version change.
+
+## The RPC interface
+
+The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../contract/capabilities.toml)): the RPC target `to` is the Hub, `cap` is `deploy`.
+
+| method | does |
+| --- | --- |
+| `nodes` | every device the live Hub knows (asleep or offline too), their kind, wake times and who uses which capability |
+| `versions` | installable versions of an app; each has `same_content` (the content to install equals what is live, e.g. a new commit made by "go back to this version") |
+| `check` | the checks above, installs nothing |
+| `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop, restart, override settings |
+| `register_node` | mark a device as `fw-host`, `device` or `unknown` (simulated devices are recognised automatically); a label only, so screens and evidence tell simulated from physical |
+| `status`, `evidence` | live state; the last read-back picture of an app on a device (PNG, base64) |
+| `schedule_get`, `schedule_set`, `schedule_clear` | screen schedules: time slots, each with one or more app pages and keys to change page |
+
+`weave deploy` and the workbench's "install on device" call the same methods. A refusal is not an RPC error: it is `ok = false` with a `code`
+(`no_such_app`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
+a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
+check point.
+
+## My devices (`hub.devices`)
+
+`hub.devices` (`hub/devices.py`; the live Hub mounts it) has the methods `list`, `rename`, `remove`, `restore`, `pair` and `unpair`. The workbench's
+Devices page and `weave device list|show|rename|remove|undo-remove|add` call them. It has no registry of its own; it uses the per-device
+records of `state.json`.
+
+- `list`: every device the Hub knows (asleep and offline too): id, the renamed label, model, kind, online / asleep (next wake) / offline, last battery,
+  firmware version (asked from `sys.firmware.status` while online, then remembered), apps installed on it (`app_version` is the `version` of
+  `app.toml`, or null; `deployed_at` is when it was installed), whether it can be removed and why not; plus the recently removed devices that can still be
+  restored.
+- `rename`: changes only the name people see (1 to 40 characters, not equal to another device's name or id; empty = restore). The device's own
+  id never changes, because bindings, schedules and install records use it.
+- `remove`: moves the device's records (announcement, last seen, sleep hint, stability records in `<state>/nodes/<id>/`) to `removed_nodes` in
+  the state file and to `<state>/nodes-removed/<id>/`, **kept for 30 days**. `restore` puts everything back (if the device reconnects meanwhile,
+  the two are merged and what the device says now wins). After 30 days it is really deleted (checked at start, in `list` and on each removal). A
+  device that is online, is an install target of an app, or has a screen schedule cannot be removed (`ok = false`, `code` = `online`, `in_use`
+  or `scheduled`).
+- `pair` / `unpair`: make (and withdraw, before the device has connected) the HMAC key of a device that will connect over the network; the key
+  is shown once and kept in `pairing.json`. See [add a device](../guides/add-a-device.md).
+- Replies carry a stable `code` (`no_such_device`, `bad_name`, `name_taken`, `not_removed`, ...) and an English `message`; the workbench and the command line
+  translate the `code` into plain words in the current language.
+- Permissions: `list` is read-only, the others pass the "control output" check point.
+
+## Running it as a service
+
+[`weave-hub.service.example`](weave-hub.service.example) is a systemd **user** unit for the live Hub. Copy it, replace the placeholders and enable it:
+
+```
+mkdir -p ~/.config/systemd/user
+cp docs/reference/weave-hub.service.example ~/.config/systemd/user/weave-hub.service
+$EDITOR ~/.config/systemd/user/weave-hub.service        # replace every <...>
+systemctl --user daemon-reload
+systemctl --user enable --now weave-hub.service
+loginctl enable-linger "$USER"                           # only if it must run without a login session
+systemctl --user status weave-hub.service
+journalctl --user -u weave-hub.service -f
+```
+
+Notes:
+
+- Run it from a checkout that changes only when you update it on purpose, not from the working copy you develop in. Update by stopping the unit, pulling the
+  new version, starting the unit again: installed apps come back from the state folder.
+- `Restart=on-failure` restarts the Hub after a crash. It does not restart an app that was marked `faulted`; that stays a human decision.
+- Back up the state folder (`state.json`, `pairing.json`, `versions/`, `nodes/`). Keep the secrets file out of backups that others can read.
+- The unit does not open the LAN listener unless you add `--listen-lan <address>:<port>` to `ExecStart` (see "Listening rules").
+- A second Hub on the same state folder fails at start with a message naming the process that holds the lock.
+
+## The workbench "install on device"
+
+`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. The workbench only calls `hub.deploy`. It offers:
+
+- on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
+  confirmation, progress, the read-back picture);
+- the live state: whether it equals the vibe's current version, last update and read-back per device, faulted apps in red with retry, go back to the previous
+  version, stop;
+- on the home page: for every device the app and version it runs and the next wake time;
+- a shortcut on every version card in vibe.
+
+A simulated check that failed was refused by the Hub; the workbench can only "check again", not override it. The UI tests are in
+`tests/test_workbench_deploy.py` (acceptance pictures: `tests/accept_deploy_ui.py`).
+
+## Not covered yet
+
+- Results from simulated devices and from the Linux build of the firmware are not hardware results: the Linux build does not really deep sleep, and the Python
+  simulated device only returns the numbers. For what only hardware can show, see [sleep cycle](sleep-cycle.md).
+- Upgrading the platform itself (switching to a pinned copy and falling back when it does not start) is left to whatever runs the service.

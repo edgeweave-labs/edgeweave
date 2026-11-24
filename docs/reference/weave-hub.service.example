@@ -1,0 +1,36 @@
+# Example systemd user unit for the live EdgeWeave Hub (`weave hub --production`).
+#
+# This is only an example: nothing in the repository installs or starts it.
+# To use it:
+#   1. copy it to ~/.config/systemd/user/weave-hub.service
+#   2. replace every <...> placeholder below
+#   3. systemctl --user daemon-reload && systemctl --user enable --now weave-hub.service
+#   4. for a service that must start at boot without a login session: loginctl enable-linger <user>
+# Details: docs/reference/production-hub.md ("Running it as a service").
+
+[Unit]
+Description=EdgeWeave live Hub (weave hub --production)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Run a checkout that only changes when you decide to update it, not a working copy you edit every day.
+# `weave doctor` in that checkout reports what is missing (Python, Pillow, gcc, a font ...); the first start builds the native libraries.
+WorkingDirectory=<path to an EdgeWeave checkout>
+Environment=PYTHONDONTWRITEBYTECODE=1
+# State folder (state.json, installed versions, evidence, traces). %S is the user's state directory, normally ~/.local/state.
+Environment=EDGEWEAVE_STATE_DIR=%S/edgeweave
+# Without --listen-lan the Hub listens on 127.0.0.1 only. To accept physical devices on your network, add
+#   --listen-lan <this computer's LAN address>:<port>
+# The address must be a specific one (never 0.0.0.0) and the keys are read from ~/.config/edgeweave/secrets.env
+# (mode 0600) and from the pairing file in the state folder; see docs/reference/auth.md.
+ExecStart=/usr/bin/python3 <path to an EdgeWeave checkout>/bin/weave hub --production
+# Restart after a crash. Installed apps pick up again by themselves, because the state is in EDGEWEAVE_STATE_DIR.
+Restart=on-failure
+RestartSec=3
+# Give the Hub time to stop its processes cleanly.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

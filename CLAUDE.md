@@ -1,1 +1,1 @@
-見 [AGENTS.md](AGENTS.md)。
+See [AGENTS.md](AGENTS.md).

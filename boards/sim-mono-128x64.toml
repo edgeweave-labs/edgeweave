@@ -1,10 +1,10 @@
-# 虛構的測試板：128×64 單色 OLED，只用來驗證「加一塊新板子只要加一個檔案」。不對應任何真實硬體。
+# A fictional test board: a 128x64 monochrome OLED, only there to show that adding a board takes one file. It matches no real hardware.
 id   = "sim-mono-128x64"
-name = "假板子：128×64 單色"
+name = "Simulated board: 128x64 monochrome"
 chip = "none"
 flash_mb = 0
 psram_mb = 0
-source = "虛構（EdgeWeave P1 的第三塊假板子，不來自 esp32-bench，沒有腳位）"
+source = "Fictional (the third simulated board; it comes from no datasheet and has no pins)"
 
 [[capability]]
 id   = "screen"

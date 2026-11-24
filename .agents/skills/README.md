@@ -1,12 +1,15 @@
-# 給 agent 的技能（依任務載入）
+# Agent skills
 
-每個技能是一個資料夾，裡面的 `SKILL.md` 只在做那類工作時才讀；規則不互相依賴。
-技能裡寫的指令都是實際跑過的；還不存在的功能不會寫在這裡（寫了就是騙 agent）。
+Each skill is a folder with a `SKILL.md` that an AI coding agent reads only when it does that kind of work in this repository.
+The skills do not depend on each other. Every command in them is a command that exists in `bin/weave`
+(check with `bin/weave <command> --help`); a feature that does not exist yet is not described.
 
-| 技能 | 什麼時候讀 | 狀態 |
-| --- | --- | --- |
-| [`weave-app`](weave-app/SKILL.md) | 要寫、改、驗證一個 EdgeWeave app（`apps/<name>/`） | P1 可用（設計確認、模擬驗證）；真機驗證 P3 才有 |
-| [`weave-device`](weave-device/SKILL.md) | 要建置、燒錄、驗證節點韌體（`firmware/`、`bin/weave device`） | P3 A 段：build／doctor／ports 與真機指令的計畫可用；`--execute` 路徑還沒上過真機 |
-| [`board-bringup`](board-bringup/SKILL.md) | 接一塊新板子／新版次，或驅動說成功但硬體沒反應（黑屏、只有背光、I2C NACK）；動任何腳位前先讀 | 方法＋已建檔板子（3.49 V2）；來自 2026-11-19 黑屏一整天的教訓 |
+| Skill | Read it when you |
+| --- | --- |
+| [`weave-app`](weave-app/SKILL.md) | write, change or verify an EdgeWeave app (an `app.toml` plus `main.lua`), including inside the workbench's vibe mode |
+| [`weave-device`](weave-device/SKILL.md) | build, flash or verify device firmware (`firmware/`, `bin/weave device`) |
+| [`board-bringup`](board-bringup/SKILL.md) | connect a new board or a new board revision, or a driver reports success and the hardware does nothing (black screen, only a backlight, I2C NACK). Read it before you touch any pin |
 
-之後（還沒做，不要照著找）：新增一種能力（改契約、驗證規則、提供者要一起加）、環境安裝。
+Where the rules come from: [`docs/architecture.md`](../../docs/architecture.md), [`docs/capability-contract.md`](../../docs/capability-contract.md),
+[`docs/design/firmware-layers.md`](../../docs/design/firmware-layers.md), [`docs/design/agent-workflow.md`](../../docs/design/agent-workflow.md)
+and the guides in [`docs/guides/`](../../docs/guides/).

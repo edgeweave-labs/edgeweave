@@ -1,5 +1,5 @@
-"""weave icon：把 assets 裡的真圖（svg/png/jpg/webp）縮成 16x16 1-bit，印出 main.lua 能內嵌的一行
-`<名稱> = "<64 hex>",`（16 列 x 每列 2 bytes，row-major、MSB-first）。只用標準函式庫＋Pillow。"""
+"""weave icon: shrink a real picture from assets (svg/png/jpg/webp) to 16x16 1-bit and print the one line main.lua can embed:
+`<name> = "<64 hex>",` (16 rows x 2 bytes per row, row-major, MSB-first). Standard library and Pillow only."""
 import math
 import os
 import re
@@ -26,12 +26,12 @@ _ARGS = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7,
 
 
 def _tokens(d):
-    """產生 ('cmd', 字母) 或 ('num', 值)；弧線的 flag 要能黏在一起，所以由 parse_path 以位置驅動。"""
+    """Yields ('cmd', letter) or ('num', value); the flags of an arc can be glued together, so parse_path drives this by position."""
     return d
 
 
 def _parse_path(d):
-    """回傳多邊形清單（每個是 [(x, y), ...]，皆視為封閉）。"""
+    """Returns the list of polygons (each a [(x, y), ...], all treated as closed)."""
     polys, cur = [], []
     pos, n = 0, len(d)
     cmd = None
@@ -49,7 +49,7 @@ def _parse_path(d):
         skip()
         m = _NUM.match(d, pos)
         if not m:
-            raise IconError("path 的數字讀不懂：%r" % d[pos:pos + 12])
+            raise IconError(T("cli.icon.err.number", text=repr(d[pos:pos + 12])))
         pos = m.end()
         return float(m.group())
 
@@ -59,7 +59,7 @@ def _parse_path(d):
         if pos < n and d[pos] in "01":
             pos += 1
             return d[pos - 1] == "1"
-        raise IconError("path 的弧線旗標讀不懂")
+        raise IconError(T("cli.icon.err.arc_flag"))
 
     def flush():
         nonlocal cur
@@ -75,11 +75,11 @@ def _parse_path(d):
         ch = d[pos]
         if ch.isalpha():
             if ch.lower() not in _ARGS:
-                raise IconError("path 有不認得的指令 %s" % ch)
+                raise IconError(T("cli.icon.err.command", cmd=ch))
             cmd = ch
             pos += 1
             if first and cmd not in "Mm":
-                raise IconError("path 要從 M 開始")
+                raise IconError(T("cli.icon.err.start"))
             if cmd in "Zz":
                 if cur:
                     x, y = sx, sy
@@ -87,7 +87,7 @@ def _parse_path(d):
                 lastk = None
                 continue
         elif cmd is None or cmd in "Zz":
-            raise IconError("path 在 %r 附近不合法" % d[pos:pos + 12])
+            raise IconError(T("cli.icon.err.near", text=repr(d[pos:pos + 12])))
         elif cmd == "M":
             cmd = "L"           # 隱含的連續指令
         elif cmd == "m":
@@ -226,7 +226,7 @@ def _svg_polys(root):
 
 
 def _fill(polys, tf):
-    """偶奇規則掃描線填色，回傳 BIG*BIG 的 bytearray（1=有色）。"""
+    """Even-odd scanline fill; returns a BIG*BIG bytearray (1 = colored)."""
     sc, tx, ty = tf
     mask = bytearray(BIG * BIG)
     edges = []
@@ -255,9 +255,9 @@ def _from_svg(path):
     try:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError) as e:
-        raise IconError("讀不懂這個 SVG：%s" % e)
+        raise IconError(T("cli.icon.err.svg_read", err=e))
     if not str(root.tag).rsplit("}", 1)[-1] == "svg":
-        raise IconError("這不是 SVG（最外層不是 <svg>）")
+        raise IconError(T("cli.icon.err.not_svg"))
     vb = re.findall(_NUM.pattern, root.get("viewBox") or "")
     if len(vb) == 4:
         vx, vy, vw, vh = (float(v) for v in vb)
@@ -265,15 +265,15 @@ def _from_svg(path):
         vx = vy = 0.0
         vw, vh = _f(root.get("width")), _f(root.get("height"))
     if vw <= 0 or vh <= 0:
-        raise IconError("SVG 沒有 viewBox，也沒有 width／height")
+        raise IconError(T("cli.icon.err.no_size"))
     try:
         polys = _svg_polys(root)
     except IconError:
         raise
     except (ValueError, ZeroDivisionError) as e:
-        raise IconError("SVG 的形狀讀不懂：%s" % e)
+        raise IconError(T("cli.icon.err.shape", err=e))
     if not polys:
-        raise IconError("SVG 裡沒有可畫的 path／rect／circle／polygon")
+        raise IconError(T("cli.icon.err.empty"))
     sc = BIG / max(vw, vh)
     tf = (sc, (BIG - vw * sc) / 2 - vx * sc, (BIG - vh * sc) / 2 - vy * sc)
     mask = _fill(polys, tf)
@@ -298,7 +298,7 @@ def _from_raster(path):
             has_alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
             im = im.convert("RGBA")
     except Exception as e:
-        raise IconError("讀不懂這張圖：%s" % (e,))
+        raise IconError(T("cli.icon.err.image", err=e))
     w, h = im.size
     s = N / max(w, h)
     nw, nh = max(1, round(w * s)), max(1, round(h * s))
@@ -352,7 +352,7 @@ def preview(grid, orig, out, scale=16):
 
 def convert(path):
     if not os.path.isfile(path):
-        raise IconError("找不到檔案：%s" % path)
+        raise IconError(T("cli.icon.err.no_file", path=path))
     if path.lower().endswith(".svg"):
         return _from_svg(path)
     return _from_raster(path)

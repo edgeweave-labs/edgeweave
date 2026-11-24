@@ -365,7 +365,7 @@ class Workbench:
 
     def state_payload(self, lang=i18n.DEFAULT):
         return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
-                "deploy": self.deploy.payload(), "devices": self.devices.payload(), "lang": lang}
+                "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}
 
     # ------------------------------------------------------------------ 廣播
 

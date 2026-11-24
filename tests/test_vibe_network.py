@@ -146,7 +146,7 @@ class AgentNetworkTests(unittest.TestCase):
         self.assertIn("搜尋", system)
 
     def test_spec_documents_the_switch(self):
-        text = (ROOT / "SPEC-VIBE.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/guides/vibe-mode.md").read_text(encoding="utf-8")
         self.assertIn("[network]", text)
         self.assertIn("weave fetch", text)
 

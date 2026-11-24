@@ -1,8 +1,9 @@
-"""weave image：把一張照片轉成某個螢幕的 image 元素（SPEC-E1002 的 B2）。
+"""weave image: turn a photo into the image element of a screen.
 
-螢幕的規格有三種來源（擇一）：--node（連到執行中的 Hub，讀能力池裡該節點的 display.scene spec）、--board（板子 id 或 .toml，不用開 Hub）、
---palette（直接給色名；可再用 --panel-rgb 給實拍色，--size 給尺寸）。輸出：場景 JSON（背景＋這一個 image 元素，bits 用 bits_b64，
-可以直接給 `weave mock` 或貼進 app 的設計稿）和預覽 PNG（用實拍色畫，看起來就是面板上的樣子）。轉換的規則全在 cli/imageconv.py。
+The screen's specification has three sources (pick one): --node (connect to a running Hub and read that device's display.scene spec from the pool),
+--board (a model id or a .toml file, no Hub needed), --palette (give the color names directly; --panel-rgb gives the real panel colors and --size the size).
+Output: a scene JSON (background plus this one image element, bits as bits_b64, which `weave mock` takes as it is or which can be pasted into an app's design)
+and a preview PNG (drawn in the panel's real colors, so it looks like the panel). The conversion rules are all in cli/imageconv.py.
 """
 import base64
 import json
@@ -37,9 +38,9 @@ def _parse_size(text):
         w, h = text.lower().split("x")
         w, h = int(w), int(h)
     except ValueError:
-        raise ValueError("--size 要寫成 寬x高，例如 800x480（收到 %r）" % text) from None
+        raise ValueError(T("cli.image.err.size_format", text=repr(text))) from None
     if w < 1 or h < 1:
-        raise ValueError("--size 的寬高要是正數")
+        raise ValueError(T("cli.image.err.size_positive"))
     return w, h
 
 
@@ -49,7 +50,7 @@ def _parse_panel(text):
         if part.strip():
             k, sep, v = part.partition("=")
             if not sep:
-                raise ValueError("--panel-rgb 要寫成 色名=#rrggbb，逗號分隔（收到 %r）" % part)
+                raise ValueError(T("cli.image.err.panel_format", text=repr(part)))
             out[k.strip()] = v.strip()
     return out
 
@@ -58,9 +59,9 @@ def _screen_spec(caps, cap_id, where):
     import contract
     scr = [c for c in caps if c["kind"] == "display.scene" and cap_id in (None, c["id"])]
     if not scr:
-        raise LookupError("%s 沒有螢幕%s" % (where, "（id＝%s）" % cap_id if cap_id else ""))
+        raise LookupError(T("cli.image.err.no_screen", where=where, id=T("cli.image.err.screen_id", id=cap_id) if cap_id else ""))
     if len(scr) > 1:
-        raise LookupError("%s 有多個螢幕（%s），請用 --cap 指定" % (where, "、".join(c["id"] for c in scr)))
+        raise LookupError(T("cli.image.err.many_screens", where=where, list=T("cli.list_sep").join(c["id"] for c in scr)))
     cdef = contract.load()["capabilities"]["display.scene"]
     return contract.checker().fields(cdef["spec"], dict(scr[0].get("spec", {})), "spec")
 
@@ -83,25 +84,25 @@ def run(a, die, Report):
                 name, caps = asyncio.run(m._with_tool(a, fn))
             except hubfile.NoHub as e:
                 return die(str(e), a.json, 1)
-            spec = _screen_spec(caps, a.cap, "節點 %s" % name)
+            spec = _screen_spec(caps, a.cap, T("cli.image.where.node", name=name))
         elif a.board:
             from sim.node import load_board
             b = load_board(a.board)
-            spec = _screen_spec(b["capability"], a.cap, "板子 %s" % b["id"])
+            spec = _screen_spec(b["capability"], a.cap, T("cli.image.where.board", name=b["id"]))
         if spec is not None:
             palette, panel, size = list(spec["palette"]), spec.get("panel_rgb"), (spec["width"], spec["height"])
         else:
             if not a.palette:
-                return die("要用 --node、--board 或 --palette 其中一個說明螢幕", a.json, 2)
+                return die(T("cli.image.err.need_screen"), a.json, 2)
             palette, panel, size = [x.strip() for x in a.palette.split(",") if x.strip()], _parse_panel(a.panel_rgb), None
         if a.size:
             size = _parse_size(a.size)
         if size is None:
-            return die("--palette 要同時給 --size（寬x高）", a.json, 2)
+            return die(T("cli.image.err.need_size"), a.json, 2)
         with Image.open(a.file) as im:
             el = imageconv.convert(im, palette, panel, size, a.fit, a.dither)
     except (OSError, UnidentifiedImageError, ValueError, LookupError, FileNotFoundError, imageconv.ImageConvError) as e:
-        return die("轉圖失敗：%s" % e, a.json, 1)
+        return die(T("cli.image.err.convert", err=e), a.json, 1)
 
     if spec is not None:                                   # 有螢幕規格就用場景驗證器（和裝置同一份 C）驗一次，被拒絕要講
         from cli import main as m
@@ -109,7 +110,7 @@ def run(a, die, Report):
         from scene.binding import lib
         r, _ = lib().render(spec, {"background": "white" if "white" in palette else palette[0], "elements": [el]})
         if not r.ok:
-            rep.fail("這張圖在這個螢幕上會被拒絕：%s" % r.message)
+            rep.fail(T("cli.image.err.refused", msg=r.message))
             rep.data.update(rejected={"element": r.element, "rule": r.code, "message": r.message})
             return rep.finish()
     out = Path(a.out) if a.out else ROOT / "out" / "image.json"

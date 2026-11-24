@@ -1,94 +1,94 @@
 ---
 name: board-bringup
-description: 把一塊實體板子（新板子、新版次，或「驅動說成功、硬體沒反應」的板子）接進 EdgeWeave 時使用：確認版次、決定資料來源、上電與量測、用對照組判斷是軟體還是硬體，以及把結論登記到 boards/*.toml。內容來自 2026-11-19 Waveshare 3.49 觸控條黑屏一整天的教訓。
+description: Use when connecting a physical board to EdgeWeave - a new board, a new revision of a board, or a board whose driver reports success while the hardware does nothing (black screen, only a backlight, I2C NACK). Covers confirming the revision, choosing data sources, powering and measuring, using a control experiment to tell software from hardware, and recording the result in boards/*.toml.
 ---
 
-# 板子 bring-up：先確認事實，再寫程式
+# Board bring-up: establish the facts first, then write code
 
-這份技能講方法，不放腳位。腳位只登記在 `boards/<id>.toml`，每一筆都要寫出處；每塊板子實測得到的操作事實放在本資料夾的 `boards/<id>.md`。
-燒錄與備份照 [`weave-device`](../weave-device/SKILL.md) 做。
+This skill is a method; it holds no pin numbers. Pins are recorded only in `boards/<id>.toml`, every entry with its source. The measured, operational facts of each board (how it is powered, what its buttons do, known traps) are in this folder under `boards/<id>.md`.
+Flashing and backup follow [`weave-device`](../weave-device/SKILL.md). Where firmware code belongs: [`docs/design/firmware-layers.md`](../../../docs/design/firmware-layers.md). Profile format: [`docs/reference/board-profile.md`](../../../docs/reference/board-profile.md).
 
-## 為什麼有這份技能
+## Why this skill exists
 
-2026-11-19，3.49 觸控條在面板上一個像素都沒顯示，卡了一整天。事後拆開是四個錯誤疊在一起，每個都會把其他錯誤藏起來：
+A touch LCD bar showed not a single pixel and cost a whole day. It turned out to be four mistakes on top of each other, each hiding the others:
 
-| 錯誤 | 看起來像什麼 | 真正的原因 |
+| Mistake | What it looked like | The real cause |
 | --- | --- | --- |
-| 用了別的版次的腳位 | 「照原理圖寫的，有出處」 | Waveshare wiki 上沒標版次的原理圖是 V1 的；板子是 V2，重置和背光的腳不同 |
-| 照第三方 fork 推出背光極性 | 「範例寫 `0xff - x`，所以低電位有效」 | 那段程式碼在官方包裡根本沒被呼叫，owner 的 repo 早就撤回這個說法 |
-| 面板沒有電 | 「所有韌體都只有背光」，連官方韌體也一樣 | 只插 USB 時面板不供電，要長按 PWR；當時所有對照組都在沒電的狀態下測，全部無效 |
-| 從 log 推論硬體狀態 | `send init commands success`、`present ok` | QSPI 寫入沒有回應，驅動回報成功只代表位元組送出去了，不代表面板收到 |
+| Pins of another revision | "Written from the schematic, with a source" | The schematic on the vendor wiki without a revision label was V1's; the board was V2, whose reset and backlight pins differ |
+| Backlight polarity inferred from a third-party fork | "The example says `0xff - x`, so it is active low" | That code is never called in the official package, and a bench repo verified on the board had already withdrawn the claim |
+| The panel had no power | "Every firmware shows only the backlight", even the official one | With only USB plugged in the panel is unpowered; PWR must be long-pressed. Every control experiment was run unpowered, so all were invalid |
+| Hardware state inferred from a log | `send init commands success`, `present ok` | QSPI writes have no acknowledgement: a driver reporting success only means the bytes were sent, not that the panel received them |
 
-另外兩個被證明無效的推論：讀回面板暫存器得到全 0xFF，當成「晶片沒回應」，其實讀取方式本身沒驗證過；認為「framebuffer 讀得回來就代表面板有畫面」，其實 `weave shot` 讀的是節點記憶體，不是面板。
+Two more inferences were proven invalid: reading panel registers back and getting all 0xFF was taken as "the chip does not answer" (the read method itself was never validated), and "the framebuffer reads back, so the panel shows it" (`weave shot` reads node memory, not the panel).
 
-## 鐵則
+## Rules
 
-1. **先確認版次再找資料。** 絲印、SKU、出貨韌體的 app 描述（`esptool image_info` 或開機 log 的 `Project name`／`Compile time`）。同一個型號的不同版次可以換掉好幾支腳（3.49 的 V1→V2 就對調了 RST/TE 和 BL/EXIO_INT）。
-2. **資料來源有優先序，不能混用版次：**
-   1. 該版次的官方資料：官方 repo 裡對應版次的範例和出貨韌體（例如 `…-V2` repo 的 `11_FactoryProgram/main/user_config.h`、`main.cpp`），以及有標版次的原理圖與 wiki。
-   2. owner 在這塊實體板上實測過的 repo（GitHub `edgeweave-labs/*`、`edgeweave-labs/*`，或 Mac 上 `~/Projects/esp32/*` 的本機版本，本機可能比 GitHub 新）。用來交叉核對，裡面的撤回紀錄一定要遵守。
-   3. `~/Projects/esp32-bench/bench/boards.py` 核對過的資料。
-   4. 第三方 fork、部落格、AI 摘要：只能當線索，不能當出處。
-   沒標版次的資料等於沒有出處。
-3. **出處寫到檔案與版次。** `boards/<id>.toml` 每一段註解寫 `[V2] repo@commit 檔名：符號`。撤回的說法不要刪掉：劃掉後寫原因，免得下一個人重新推導一次。
-4. **上電是第一個要確認的前提。** 帶電池、PWR 鍵或電源鎖存（SYS_EN 一類）的板子，「插著 USB」不代表每一路電都有。對照組要在確定有電的狀態下才算數。
-5. **驅動說成功不算證據。** SPI/QSPI 寫入沒有回應；`ESP_OK`、`send init commands success` 都只代表送出去了。像素有沒有上面板，只有三種證據：人眼看、能驗證的讀回（讀取方式本身要先驗證）、量測。
-6. **每次真機實驗都要有對照組。** 換自己的韌體之前，先證明同一塊板子在同樣的上電條件下，官方或已知能動的韌體會動。對照組不動，就先查硬體和上電，不要改程式。
-7. **讓人眼一眼能判斷。** 要請 owner 看畫面時，畫一張不會跟正常畫面搞混的圖（全螢幕四段純色），並告訴他要看多久、看到什麼代表什麼。
-8. **板子是 owner 的。** 按鍵、拔插、斷電都請 owner 做；能用軟體重開就不請他動手。
+1. **Confirm the revision before you look for data.** Silkscreen, SKU, and the application description of the shipped firmware (`esptool image_info`, or `Project name` / `Compile time` in the boot log). Revisions of one model can change several pins (on the 3.49, V1 to V2 swapped RST/TE and BL/EXIO_INT).
+2. **Sources have an order, and revisions are never mixed:**
+   1. The official data of that revision: the examples and shipped firmware of the matching revision in the vendor's repository (for example `11_FactoryProgram/main/user_config.h` and `main.cpp` of a `...-V2` repo), and schematics and wiki pages that name the revision.
+   2. A repository that has been run on a physical unit of this board (a maintainer's bench repo), used to cross-check; its retractions must be honoured.
+   3. A board database already cross-checked against hardware (for example a bench simulator's board list).
+   4. Third-party forks, blog posts and AI summaries: leads only, never a source.
+   Data without a revision label has no source.
+3. **Write the source down to file and revision.** Each comment block in `boards/<id>.toml` says `[V2] repo@commit file: symbol`. Do not delete a retracted claim: strike it through and say why, so nobody derives it again.
+4. **Power is the first premise to confirm.** On a board with a battery, a PWR key or a power latch (SYS_EN and the like), "USB is plugged in" does not mean every rail is on. A control experiment counts only when power is certain.
+5. **A driver's success is not evidence.** SPI/QSPI writes have no acknowledgement; `ESP_OK` and `send init commands success` only mean "sent". Whether pixels reached the panel has three kinds of evidence: a human looking, a read-back whose method is itself validated, or a measurement.
+6. **Every real-device experiment needs a control.** Before you flash your own firmware, show that the official or a known-good firmware works on the same board under the same power conditions. If the control does not work, investigate the hardware and the power-up, not the code.
+7. **Make it obvious to a human.** When you ask someone to look at the screen, draw an image that cannot be mistaken for the normal picture (four solid colour bands over the full screen), and say how long to look and what each outcome means.
+8. **A board belongs to its owner.** Ask the owner to press keys, replug or cut power; do not ask when a software reboot works.
 
-## 流程
+## Procedure
 
-### 1. 識別（只讀）
-- `bin/weave device ports`：MAC 前綴、序列埠。
-- 讀出貨韌體的 app 描述：專案名、IDF 版本、編譯時間。用來判斷版次，也用來找 owner 自己的原始碼。
-- 先做完整備份（`weave device backup … --execute`，讀兩次比對），備份之前不寫入任何東西。
+### 1. Identify (read only)
+- `bin/weave device ports`: MAC prefix, serial port.
+- Read the application description of the shipped firmware (project name, IDF version, build time): it tells the revision, and it points to the vendor's source.
+- Make a complete backup first (`weave device backup ... --execute` reads twice and compares). Write nothing before that.
 
-### 2. 收集事實
-- 照鐵則 2 的順序打開實際的檔案，不要看摘要。把版次、腳位、開機順序、時序、要不要驅動的線（例如擴充器的輸出遮罩）逐條抄進 `boards/<id>.toml`，並附出處。
-- 和 owner 的 repo 逐條對照。不一致的地方先查清楚是誰錯，不要折衷。
-- 在本資料夾建 `boards/<id>.md`，記錄上電方式、按鍵行為、已知的坑。
+### 2. Collect facts
+- Open the actual files in the order of rule 2; do not rely on summaries. Copy revision, pins, boot order, timings and which lines must or must not be driven (for example the output mask of an I/O expander) into `boards/<id>.toml` one by one, each with its source.
+- Compare with a bench repo if there is one. Where they disagree, find out which is wrong; do not compromise.
+- Create `boards/<id>.md` in this folder: how it is powered, key behaviour, known traps.
 
-### 3. 建立對照組（換韌體之前）
-- 在確定有電的狀態下，燒官方或 owner 能動的韌體，請 owner 確認畫面和輸入正常。
-- 目前 `weave device` 只能寫整份備份或自己的映像。要燒官方 bin 又想保留 NVS（例如 BLE bond）時，只能直接用 esptool 寫 NVS 以外的區段（3.49 的寫法見 `boards/waveshare-esp32-s3-touch-lcd-3.49.md`）。這是 `weave-device` 鐵則 1 唯一的例外，要寫進回報，之後應該做成 `weave device` 的功能。
+### 3. Build a control (before changing firmware)
+- With power certain, flash the official or known-good firmware and have a human confirm the picture and the input.
+- `weave device` can write only a whole backup or your own image. To flash a vendor binary while keeping NVS (for example BLE bonds) you have to write the regions around NVS with esptool directly (the 3.49 recipe is in `boards/waveshare-esp32-s3-touch-lcd-3.49.md`). This is the only exception to rule 1 of `weave-device`: report it, and it should become a `weave device` feature.
 
-### 4. 移植
-- 照官方的順序移植：上電、擴充器、重置時序、初始化指令、送畫面的方式（整幀還是局部、條帶大小、位元組順序）。不要「改良」時序。
-- 開機先畫一張純色測試圖，再交給正常流程。送畫面加上計數 log（前幾幀每幀印、之後限頻）。
-- 用原始碼守衛測試把查證過的事實釘住，舊的錯誤行為要能讓測試失敗。
+### 4. Port
+- Follow the official order: power-up, expander, reset timing, init commands, how a frame is sent (whole frame or partial, strip size, byte order). Do not "improve" the timing.
+- Draw a solid-colour test image at boot first, then hand over to the normal drawing path. Add a counting log to frame sends (every frame for the first few, rate-limited afterwards).
+- Pin down the verified facts with source-guard tests (tests that read the source), and make the old wrong behaviour fail them.
 
-### 5. 真機驗證（由淺到深）
-1. 開機 log 和預期的順序一致。
-2. 測試圖出現（人眼看）。
-3. 正式畫面出現（人眼看）。
-4. 節點 id、boot id、`weave shot` 讀回的畫面和模擬一致。
-5. 閒置關螢幕、喚醒、深睡和電池行為。
+### 5. Verify on hardware (shallow to deep)
+1. The boot log matches the expected order.
+2. The test image appears (a human looks).
+3. The real screen appears (a human looks).
+4. Device id, boot id and the screen read back by `weave shot` match the simulation.
+5. Idle screen-off, wake-up, deep sleep and battery behaviour.
 
-哪一層沒驗到就照實寫，不要往上跳。
+Report the layers you did not verify as such; do not jump upward.
 
-## 讀序列埠
+## Reading the serial port
 
-- 不要用 `cat`。用 termios 115200，或 pyserial 並設 `dtr=False, rts=False`。開序列埠時拉動 DTR/RTS 會讓 USB-Serial-JTAG 重開板子，還可能停在 ROM 下載模式（log 只剩 `waiting for download`）。
-- 開機 log 只有在有人讀的時候才收得到：USB 主機沒在讀時，ESP 端的輸出會被丟掉。要抓開機過程，先用 `esptool --before default_reset --after hard_reset chip_id` 重開，0.3 秒內再開始讀。
-- USB 重新列舉後埠號可能換（ttyACM0 和 ttyACM1），用 glob 找。
-- 讀到的 log 是當時的狀態，不是現在的；先看時間戳和 uptime 再下結論。
+- Do not use `cat`. Use termios at 115200, or pyserial with `dtr=False, rts=False`. Toggling DTR/RTS on open makes a USB-Serial-JTAG reset the board and may leave it in the ROM download mode (the log shows only `waiting for download`).
+- The boot log arrives only when someone reads it: with no USB host reading, the ESP's output is dropped. To capture a boot, reboot with `esptool --before default_reset --after hard_reset chip_id` and start reading within 0.3 s.
+- The port name can change after USB re-enumeration (ttyACM0 and ttyACM1); find it with a glob.
+- A log shows the state at that time, not now: read the timestamps and uptime before concluding.
 
-## 症狀對照（先查最便宜的）
+## Symptoms (check the cheapest first)
 
-| 症狀 | 先查 |
+| Symptom | Check first |
 | --- | --- |
-| 所有韌體（含官方）都只有背光 | 上電：PWR 鍵、電池、鎖存；不要動程式 |
-| 官方韌體能顯示、我們的不行 | 逐行比對官方的開機順序、重置時序、擴充器遮罩、送畫面方式、驅動版本 |
-| 開機瞬間有雜訊或閃一下，然後全黑 | 面板有電、有被重置；之後送出的像素可能全是同一個值（色表、旋轉、索引） |
-| 測試圖出現，正式畫面是黑的 | 正式畫面的內容或時機（節點在連上 Hub 前畫的畫面、深睡關螢幕），不是面板 |
-| 顏色怪、邊緣有雜訊 | RGB565 位元組順序（QSPI 面板要高位元組在前） |
-| 觸控 I2C 在每個階段都 NACK | 先用官方韌體確認觸控本身會動，不會動就是硬體或上電問題 |
-| 重開後一直是 `waiting for download` | GPIO0 被拉低（BOOT 鍵、外殼壓到），或開序列埠時拉動了 DTR/RTS |
+| Every firmware (the official one too) shows only the backlight | Power: PWR key, battery, latch; do not touch the code |
+| The official firmware displays, ours does not | Compare line by line: boot order, reset timing, expander mask, how frames are sent, driver version |
+| A flash or noise at boot, then black | The panel has power and was reset; the pixels sent afterwards may all be one value (colour table, rotation, indices) |
+| The test image appears, the normal screen is black | The content or timing of the normal screen (a picture drawn before the node connected to the Hub, screen off in deep sleep), not the panel |
+| Wrong colours, noise at edges | RGB565 byte order (QSPI panels want the high byte first) |
+| Touch I2C NACKs at every stage | Confirm with the official firmware that touch works at all; if it does not, it is hardware or power |
+| `waiting for download` after every reboot | GPIO0 is held low (BOOT key, the case pressing on it), or DTR/RTS was toggled when the port was opened |
 
-## 已建檔的板子
+## Boards on file
 
-| 板子 | 實測資料 |
+| Board | Measured notes |
 | --- | --- |
 | Waveshare ESP32-S3-Touch-LCD-3.49 V2 | [`boards/waveshare-esp32-s3-touch-lcd-3.49.md`](boards/waveshare-esp32-s3-touch-lcd-3.49.md) |
 | Seeed reTerminal E1002 V1.2 | [`boards/seeed-reterminal-e1002.md`](boards/seeed-reterminal-e1002.md) |
