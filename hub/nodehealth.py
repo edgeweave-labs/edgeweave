@@ -8,6 +8,10 @@ woke 事件拼起來。
 不開第二套事件或 log：資料來源只有既有的 woke 數據點（reset、boot）、Molt 的遠端 log（sys.log.tail）與 sys.firmware.status。
 同一個（節點、boot）只處理一次（Hub 重啟後也一樣：先讀 resets.jsonl 裡已經有的 boot）。每個節點最多留 MAX_ENTRIES 筆。
 正常的開機原因（power_on、software、deep_sleep、external、usb…）不讀 log：重開機次數 `weave device health` 直接從 trace 算。
+
+當機本身的輸出（回溯）不會進遠端 log（panic 直接寫硬體）。裝置端的辦法是 core dump：當機時寫進 flash，下一次開機第一件事把摘要（當機的 task、例外原因、PC、回溯位址）
+用 tag `lastpanic` 寫進遠端 log（firmware/idf/metalio/main/panic_main.cpp、firmware/ew_system/panic_record.c）；這些行在開機分隔行「之後」，
+所以和重開機前的尾巴分開收：`entry["panic"]`。`weave device health` 顯示它們。
 """
 import asyncio
 import json
@@ -22,6 +26,8 @@ LOG_LINES = 40               # sys.log.tail 單次上限（和契約、node_core
 MAX_PAGES = 4                # 找不到本次開機的分隔行時，從最舊的往後最多再讀幾頁（每頁 40 行）
 RPC_TIMEOUT = 15.0
 BOOT_LINE = "=== boot #%d "  # 每次開機的第一行：`=== boot #N reset=<原因> kept=<保留的行數> ===`（契約 sys.log 的說明）
+PANIC_TAG = " lastpanic: "    # 節點開機時寫的上一次當機摘要，每行形如 `W (812) lastpanic: task=ui cause=28 …`（panic_main.cpp）
+MAX_PANIC_LINES = 8
 
 
 def node_dir(state_dir, name):
@@ -119,20 +125,20 @@ class NodeHealth:
     async def _capture(self, name, nid, woke, key):
         entry = {"at": time.time(), "node": name, "key": key, "reset": woke.get("reset"), "boot": woke.get("boot"),
                  "reason": woke.get("reason"), "version": None, "slot": None, "log": [], "boot_line_found": False,
-                 "log_error": None}
+                 "panic": [], "log_error": None}
         try:
             fw = await self.rpc(nid, "sys.firmware", "status", {})
             entry["version"], entry["slot"] = fw.get("version"), fw.get("slot")
         except Exception:  # noqa: BLE001 沒有 sys.firmware（或節點剛睡）：版本留空，log 照讀
             pass
         try:
-            entry["log"], entry["boot_line_found"] = await self._read_pre_boot_log(nid, woke.get("boot"))
+            entry["log"], entry["boot_line_found"], entry["panic"] = await self._read_pre_boot_log(nid, woke.get("boot"))
         except Exception as e:  # noqa: BLE001 節點離線、沒有 sys.log：留下「發生過」和原因，不重試
             entry["log_error"] = str(e)[:200]
         self._append(name, entry)
 
     async def _read_pre_boot_log(self, nid, boot):
-        """回 (最多 40 行, 有沒有找到本次開機的分隔行)。
+        """回 (最多 40 行, 有沒有找到本次開機的分隔行, 節點開機後自己報的上一次當機摘要)。
         先讀最後 40 行（一次 RPC）：找到本次的分隔行就取到它為止——它之後是新一次開機自己的行，之前才是當機前的尾巴。
         新開機已經寫了超過 40 行、分隔行被擠出視窗時，從最舊的往後讀（最多 MAX_PAGES 頁），讀到分隔行就停。"""
         marker = (BOOT_LINE % boot) if isinstance(boot, int) else None
@@ -140,21 +146,21 @@ class NodeHealth:
         texts = [l["text"] for l in r.get("lines", [])]
         cut = _find_marker(texts, marker)
         if cut is not None:
-            return texts[:cut + 1], True
+            return texts[:cut + 1], True, _panic_lines(texts[cut + 1:])
         if marker is None:
-            return texts, False
+            return texts, False, []
         window, after, epoch = [], 0, 0
         for _ in range(MAX_PAGES):
             r = await self.rpc(nid, "sys.log", "tail", {"after": after, "epoch": epoch, "lines": LOG_LINES})
             window += [l["text"] for l in r.get("lines", [])]
             cut = _find_marker(window, marker)
             if cut is not None:
-                return window[:cut + 1][-LOG_LINES:], True
+                return window[:cut + 1][-LOG_LINES:], True, _panic_lines(window[cut + 1:])
             window = window[-LOG_LINES:]
             if not r.get("more") or not r.get("lines"):
                 break
             after, epoch = r["next"], r["epoch"]
-        return texts, False
+        return texts, False, []
 
     # ---- 存
 
@@ -166,6 +172,11 @@ class NodeHealth:
         tmp = p.with_suffix(".tmp")
         tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         os.replace(tmp, p)
+
+
+def _panic_lines(texts):
+    """開機分隔行之後、節點自己寫的上一次當機摘要（tag lastpanic）；只收最前面的 MAX_PANIC_LINES 行（摘要在開機第一件事寫，緊接在分隔行後面）。"""
+    return [t for t in texts if PANIC_TAG in t][:MAX_PANIC_LINES]
 
 
 def _find_marker(texts, marker):

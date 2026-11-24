@@ -229,6 +229,19 @@ class FirmwareWiring(unittest.TestCase):
         t = c[c.index("void power_task("):]
         self.assertRegex(t, r"if \(!locked\) \{[^}]*radio_up\(\);")
 
+    def test_the_reconnect_handler_leaves_a_wifi_the_power_loop_stopped_alone(self):
+        """停 Wi-Fi 是電源迴圈的事：它先設旗標再 esp_wifi_stop，先清旗標再 esp_wifi_start；Wi-Fi 事件處理函式在旗標立著時不叫 esp_wifi_connect()。"""
+        c = self.code("main/power_main.cpp")
+        down = c[c.index("void radio_down()"):c.index("void radio_up()")]
+        self.assertLess(down.index("g_wifi_off = true;"), down.index("wifi_pause();"))
+        up = c[c.index("void radio_up()"):]
+        self.assertLess(up.index("g_wifi_off = false;"), up.index("wifi_resume();"))
+        a = self.code("main/app_main.cpp")
+        h = a[a.index("void wifi_event("):a.index("bool wifi_up()")]
+        d = h[h.index("WIFI_EVENT_STA_DISCONNECTED"):h.index("IP_EVENT_STA_GOT_IP")]
+        self.assertLess(d.index("power_main_radio_off()"), d.index("esp_wifi_connect()"))
+        self.assertIn("bool power_main_radio_off(void);", self.code("main/power_main.h"))
+
     def test_the_touch_that_woke_the_board_is_not_swallowed_by_the_board_layer(self):
         self.assertIn("input_after_wake();", self.code("components/metalio_board/board_power.cpp"))
         keys = self.code("components/metalio_board/board_keys.cpp")

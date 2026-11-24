@@ -35,6 +35,7 @@ constexpr int kTickMs = 250;
 constexpr int kStackBytes = 8192;   // 關機時在這個 task 裡跑場景渲染器
 constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核心結束這一輪的時間（有上限）
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
+constexpr uint32_t kStandbyRetryMs = 1000;      // 請求鎖定之後至少隔這麼久才再請求（待機頁起不來時不要每個 tick 都請求；一次成功的請求下一輪就是「請求中」，不會走到這裡）
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）
 #if CONFIG_METALIO_DEEP_SLEEP
 constexpr uint32_t kDeepSleepMin = CONFIG_METALIO_DEEP_SLEEP_MIN;   // 待機之後再閒置多久深睡
@@ -61,7 +62,7 @@ struct Acct {
 // ---- Wi-Fi：light sleep 前停、醒來重連（原廠 PauseForLp／ResumeFromLp 同樣做法；只 stop／start，不 deinit、不毀 netif）。
 // 電源迴圈是 Wi-Fi 睡眠的唯一擁有者（g_wifi_off）：計時器醒來（同步窗口）馬上開；使用者叫醒（碰螢幕、按鍵）在鎖定畫面等滑桿的時候不開，解鎖了才開——
 // 沒解鎖的碰觸 4 秒後回去睡，不為它付 Wi-Fi 重連的電。
-bool g_wifi_off = false;
+std::atomic<bool> g_wifi_off{false};   // 先於 esp_wifi_stop 設、先於 esp_wifi_start 清：停的過程中補上來的斷線事件不會被當成要重連（power_main_radio_off）
 
 void wifi_pause() {
   const esp_err_t e = esp_wifi_stop();
@@ -88,8 +89,8 @@ void radio_down() {
     g_drop_link();
     vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
   }
+  g_wifi_off = true;   // 先設：esp_wifi_stop 之後的 DISCONNECTED 事件在 app_main 的處理函式裡看到它，就不再叫 esp_wifi_connect()
   wifi_pause();
-  g_wifi_off = true;
 }
 
 // 醒來（計時器）或解鎖之後：開 Wi-Fi，叫核心立刻重連（不要等它睡眠的剩餘時間）；上一條連線留下的「沒有更多了」不算數。
@@ -97,8 +98,8 @@ void radio_up() {
   if (!g_wifi_off) {
     return;
   }
+  g_wifi_off = false;    // 先清再開：開了之後任何斷線事件（連不上 AP）都要由處理函式重連；STA_START 事件由它接手第一次 esp_wifi_connect()
   wifi_resume();
-  g_wifi_off = false;
   if (g_node != nullptr) {
     node_hub_settled_clear(g_node);
   }
@@ -216,6 +217,7 @@ struct State {
   uint32_t last_wake_ms = 0;
   bool slept = false;             // 睡過至少一次（since_wake 才有意義）
   uint32_t sleep_retry_at_ms = 0;
+  uint32_t standby_retry_at_ms = 0;   // 這個時間以後才可以再請求鎖定（kStandbyRetryMs）
   bool power_down_in_standby = false;   // 這一次電源鍵按壓是在鎖著時開始的：它的 click 只是「叫醒」，不再算「進待機」
   uint32_t slept_in_standby_ms = 0;     // 這一次鎖定以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）；沒鎖就歸零
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
@@ -409,7 +411,8 @@ void power_task(void *) {
     in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
     in.deep_sleep_min = kDeepSleepMin;
     const ew_power_decision d = ew_power_next(&in);
-    if (d.action == EW_POWER_ENTER_STANDBY) {
+    if (d.action == EW_POWER_ENTER_STANDBY && static_cast<int32_t>(now - S.standby_retry_at_ms) >= 0) {
+      S.standby_retry_at_ms = now + kStandbyRetryMs;
       system_standby(1);   // 請求鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
       ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
@@ -429,6 +432,8 @@ void power_task(void *) {
 }
 
 }  // namespace
+
+bool power_main_radio_off(void) { return g_wifi_off.load(); }
 
 void power_main_record(node_power_record *out) {
   const uint32_t mv = board::battery_millivolts();
