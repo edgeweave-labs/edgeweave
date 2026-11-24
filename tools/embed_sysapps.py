@@ -17,7 +17,6 @@ This is the platform half: it reads and validates app.toml. The embedding format
 not know the platform. The output is deterministic: the same input gives byte-identical output.
 """
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,10 +24,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(1, str(ROOT / "runtime"))
 
 sys.path.insert(2, str(ROOT / "tools"))
-import appicon  # noqa: E402
+
 import contract  # noqa: E402
 import plugins  # noqa: E402,F401  (the catalogue includes the plugins' capability kinds)
-from hub.apphost import AppError, load_app  # noqa: E402
+from hub import apppack  # noqa: E402
 import embed_apps  # noqa: E402  (runtime/embed_apps.py: the embedding format)
 from embed_apps import EmbedError  # noqa: E402
 
@@ -51,35 +50,12 @@ def load_apps(dirs):
             if not sub.is_dir() or sub.name.startswith("_") or sub.name.startswith("."):
                 continue
             try:
-                spec = load_app(sub)
-            except AppError as e:
-                raise EmbedError("%s：%s" % (sub, e)) from None
-            with open(sub / "app.toml", "rb") as f:
-                raw = tomllib.load(f)
-            if spec["id"] != sub.name:
-                raise EmbedError("%s：app.toml 的 id（%s）要和目錄名稱一樣" % (sub, spec["id"]))
-            if spec["id"] in apps:
-                raise EmbedError("app id %s 重複" % spec["id"])
-            icon = None
-            if spec.get("icon"):
-                try:
-                    icon = appicon.load(sub / spec["icon"])
-                except appicon.IconError as e:
-                    raise EmbedError("%s：%s" % (sub, e)) from None
-            files = dict(lib)
-            for p in sorted(sub.rglob("*.lua")):
-                files[p.relative_to(sub).as_posix()] = p.read_bytes()
-            name = raw.get("name", spec["id"])
-            mark = raw.get("mark", name[:1])
-            if not isinstance(name, str) or not isinstance(mark, str) or len(mark) != 1:
-                raise EmbedError("%s：name 要是文字、mark 要是一個字" % sub)
-            order = raw.get("order", 100)
-            heap_kb = raw.get("heap_kb", 0)
-            if isinstance(order, bool) or not isinstance(order, int) or isinstance(heap_kb, bool) or not isinstance(heap_kb, int) or heap_kb < 0:
-                raise EmbedError("%s：order、heap_kb 要是整數" % sub)
-            apps[spec["id"]] = {"spec": spec, "name": name, "mark": mark, "order": order, "heap_kb": heap_kb, "files": files,
-                                "system": raw.get("system", True) is True, "hidden": raw.get("hidden", False) is True,
-                                "widget": spec.get("widget"), "icon": icon}
+                a = apppack.load_app_dict(sub, lib)
+            except apppack.PackError as e:
+                raise EmbedError(str(e)) from None
+            if a["spec"]["id"] in apps:
+                raise EmbedError("app id %s 重複" % a["spec"]["id"])
+            apps[a["spec"]["id"]] = a
     return apps
 
 

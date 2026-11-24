@@ -47,6 +47,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [deploy-and-ota.md](design/deploy-and-ota.md) | The two update paths and the install rules |
 | [agent-workflow.md](design/agent-workflow.md) | The working principles for AI-assisted development |
 | [metalio-ui.md](design/metalio-ui.md) | The Metalio PDA interface: pages, keys, the unlock slider, refresh strategy, reference pictures |
+| [metalio-apps.md](design/metalio-apps.md) | Apps on the device: the SD card and internal storage, the manifest, which copy wins, how the Hub installs, updates, rolls back and removes them |
 | [metalio-power.md](design/metalio-power.md) | The Metalio power architecture: wake tiers (minute clock without radio, short sync windows), sleep states, telemetry |
 | [metalio-backlog.md](metalio-backlog.md) | Metalio work queue: features not built yet, with claim rules for agents (Chinese) |
 

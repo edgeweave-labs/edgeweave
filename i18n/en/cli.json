@@ -553,5 +553,10 @@
  "cli.vibe.h13": "Why it cannot be done now",
  "cli.vibe.h14": "See the processing state of this app (which round, queue, result of the last round; the same data the workbench shows)",
  "cli.vibe.h16": "Display name of this app",
- "cli.yes": "yes"
+ "cli.yes": "yes",
+ "cli.help.app.pack": "Write the package of an app (its files and the compiled manifest app.cbor) to <storage root>/apps/<id>/: what a device reads from its SD card or internal storage",
+ "cli.help.app.pack.app": "App name (workspace or example) or app folder path",
+ "cli.help.app.pack.to": "The root of the storage (the SD card's folder); the app goes to <root>/apps/<id>/",
+ "cli.help.app.pack.rev": "The version id to record (default: the app repository's HEAD commit, empty when there is none)",
+ "cli.pack.done": "Packed {app}: {files} files in {dest}"
 }

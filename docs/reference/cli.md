@@ -178,6 +178,16 @@ first, then `examples/`) or a folder. Everything after it goes to `unittest`. Th
 bin/weave app test photo-frame -k web -v
 ```
 
+### `weave app pack APP --to ROOT [--rev REV]`
+
+Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [apps on the device](../design/metalio-apps.md)).
+`ROOT` is the SD card's folder (or any storage root); the device loads what it finds there at boot. `--rev` is the version id recorded in the manifest (default: the app repository's HEAD commit).
+An app id longer than 27 characters, more than 16 files or more than 1 MB is refused.
+
+```
+bin/weave app pack examples/metalio-brief --to /run/media/me/SDCARD
+```
+
 ### `weave app run DIR`
 
 See above: a Hub with that one app, in the foreground.

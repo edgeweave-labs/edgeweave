@@ -553,5 +553,10 @@
  "cli.vibe.h13": "為什麼現在做不到",
  "cli.vibe.h14": "看這個App的處理狀態（第幾輪、排隊、上一輪結果；和工作台看到的是同一份）",
  "cli.vibe.h16": "這個App的顯示名稱",
- "cli.yes": "是"
+ "cli.yes": "是",
+ "cli.help.app.pack": "把 App 打包（它的檔案加上編譯好的清單 app.cbor）寫到 <儲存根目錄>/apps/<id>/：裝置從 SD 卡或內建儲存讀的就是這個資料夾",
+ "cli.help.app.pack.app": "App 名稱（工作區或範例）或 App 資料夾路徑",
+ "cli.help.app.pack.to": "儲存的根目錄（SD 卡的資料夾）；App 會放在 <根目錄>/apps/<id>/",
+ "cli.help.app.pack.rev": "要記下的版本識別（預設：App 自己 repo 的 HEAD commit，沒有 repo 就是空的）",
+ "cli.pack.done": "已打包 {app}：{files} 個檔案，放在 {dest}"
 }

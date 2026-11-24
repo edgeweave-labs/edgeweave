@@ -81,7 +81,7 @@
 
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
-| APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 進行中（feat/metalio-sd-apps，為 APP-STORE 鋪路） |
+| APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 待合併（feat/metalio-sd-apps）：SD 卡與內建儲存的 `apps/<id>/` 用同一支解析器載入；同名比 `version`（新的贏，一樣新 SD 贏，外部的比內建新才蓋過）；拔卡照常開機；`weave app pack`。設計見 `docs/design/metalio-apps.md`；SD 上的 `weave.store`（APP-2 剩下的）沒有搬，仍在 sys 分區 |
 | APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 待合併（feat/metalio-app-api，API-1 一起做完：sys 分區、每個 App 16 KB、一輪寫一次、`ew_system_app_removed` 清除）；SD 上的存放等 APP-1 |
 | APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 進行中（feat/metalio-app-install，接在 APP-1 之後） |
 | APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3＋畫布 `Store` |

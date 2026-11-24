@@ -230,8 +230,9 @@ class EmbedApps(unittest.TestCase):
         self.assertEqual((a.returncode, b.returncode), (0, 0), a.stderr)
         self.assertEqual(ta.read_bytes(), tb.read_bytes())
         text = ta.read_text()
-        self.assertIn('"home"', text)
-        self.assertIn('"about"', text)
+        self.assertIn("ew_builtin_apps_count = 6;", text)           # each app is its manifest (app.cbor) and its .lua files
+        self.assertIn("m_home[]", text)
+        self.assertIn("m_about[]", text)
         self.assertIn("ew_bytes_fields", text)
 
     def test_app_id_must_match_its_directory_and_needs_must_be_in_the_contract(self):

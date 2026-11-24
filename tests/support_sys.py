@@ -13,7 +13,6 @@ from tests.support import ROOT, build
 
 SYS_HOST = "build/fw/edgeweave-sys-host"               # 帶測試用的 app（tests/sysapps）
 SYS_HOST_SHOTS = "build/fw/edgeweave-sys-host-shots"   # 只有 firmware/sysapps，和韌體正式版同一組 app
-SYS_HOST_EXAMPLES = "build/fw/edgeweave-sys-host-examples"   # firmware/sysapps 加上 examples/metalio-* 的裝置範例 app（weave app test examples/metalio-<app> 用）
 _FONTS = {}
 
 
@@ -57,8 +56,28 @@ def check_ref(case, im, name, old_dir, new_dir=None):
 class SysHost:
     """一個模擬裝置。cmd() 送一行命令，收集到 done 之前的所有事件。"""
 
-    def __init__(self, *opts, fonts=True, shots=False, kv=False, examples=False):
-        args = [str(build(SYS_HOST_EXAMPLES if examples else SYS_HOST_SHOTS if shots else SYS_HOST))]
+    def __init__(self, *opts, fonts=True, shots=False, kv=False, examples=False, sd=None, internal=None):
+        """sd、internal：SD 卡與內建儲存的模擬資料夾（模擬裝置的 --sd、--internal）；True＝一個空的暫存資料夾（self.sd_dir、self.internal_dir）。
+        examples：firmware/sysapps 那一組 app，加上 SD 卡上的 examples/metalio-*（和真機一樣用 hub.apppack 打包放在 <SD>/apps/<id>/；weave app test examples/metalio-<app> 用）。"""
+        args = [str(build(SYS_HOST_SHOTS if (shots or examples) else SYS_HOST))]
+        self.sd_dir = self.internal_dir = None
+        self._tmp = []
+        if examples:
+            sd = True
+        for flag, want in (("--sd", sd), ("--internal", internal)):
+            if want:
+                d = Path(tempfile.mkdtemp(prefix="ew-store-", dir="/var/tmp"))
+                self._tmp.append(d)
+                (d / "apps").mkdir()
+                args += [flag, str(d)]
+                if flag == "--sd":
+                    self.sd_dir = d
+                else:
+                    self.internal_dir = d
+        if examples:
+            from hub import apppack
+            for app in sorted((ROOT / "examples").glob("metalio-*")):
+                apppack.write(app, self.sd_dir / "apps" / app.name)
         if fonts:
             args += ["--fonts", str(font_dir())]
         self.kv_dir = None
@@ -161,6 +180,8 @@ class SysHost:
         self.proc.stdin.close()
         if self.kv_dir:
             shutil.rmtree(self.kv_dir, True)
+        for d in self._tmp:
+            shutil.rmtree(d, True)
 
     def __enter__(self):
         return self
