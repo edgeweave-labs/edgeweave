@@ -36,7 +36,7 @@ local ROW_H = 74
 local cur = 2                                     -- 目前是第幾片（PANELS 的索引）
 do
   local want = weave.settings and weave.settings.panel
-  if want == "notify" then cur = 1 elseif want == "apps" then cur = 3 end
+  if want == "notify" then cur = 1 end
 end
 local page = { 1, 1, 1 }                          -- 每一片目前在第幾頁
 

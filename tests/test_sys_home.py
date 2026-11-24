@@ -316,18 +316,20 @@ class HomeBehavior(unittest.TestCase):
             long_press(h, *tile_xy(1))
             self.assertEqual(h.info()["fg_id"], "settings")   # 長按一個 App：設定 app 直接停在它的設定頁（T9 的 sys.settings.open）
 
-    def test_old_applist_and_notify_entries_are_aliases_of_the_home_panels(self):
-        """舊的入口（apps:launch("applist")、"notify"、左鍵長按）還能用，但沒有第二份畫面：都是開首頁、停在對應那一片。"""
+    def test_the_old_notify_and_applist_pages_are_gone_and_left_long_opens_the_notify_panel(self):
+        """通知與全部 App 併進首頁的面板，只剩這一份來源：舊的 app id（notify、applist）不存在了（repo 裡沒有任何呼叫端，沒有留別名）；
+        左鍵長按直接開首頁、停在通知那一片，只用一次；左鍵永遠回首頁那一片。"""
         with self.host() as h:
             h.cmd("start")
-            h.cmd("launch applist")
-            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "apps"))
-            h.cmd("launch notify")
-            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
-            h.key("left")
-            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "home"))          # 左鍵永遠回首頁那一片
+            for old in ("applist", "notify"):
+                h.cmd("launch " + old)
+                inf = h.info()
+                self.assertEqual(inf["fg_id"], "home", old)
+                self.assertIn("找不到 app", inf["notice"], old)
             h.key("left", "long")
             self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
+            h.key("left")
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "home"))
             h.cmd("launch home")
             self.assertEqual(panel(h)[0], "home")                                          # 只用一次
 
@@ -754,14 +756,14 @@ class Screens(unittest.TestCase):
             h.cmd("start")
             h.cmd("notify update 系統有新版 v0.2.7")
             h.cmd("notify info 圖片貼上功能已上線")
-            h.cmd("launch notify")
+            h.key("left", "long")
             self.assertEqual(panel(h)[0], "notify")
             same_as_ref(self, image(h), "notify")
 
     def test_notify_empty(self):
         with self.host() as h:
             h.cmd("start")
-            h.cmd("launch notify")
+            h.key("left", "long")
             same_as_ref(self, image(h), "notify-empty")
 
     def test_homeedit(self):

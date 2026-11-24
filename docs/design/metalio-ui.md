@@ -54,7 +54,7 @@ sk:clear()                                         -- both keys are global again
 
 - **Labels.** `set` replaces all labels; a key that is not given keeps its global function. A label is at most 8 characters (cut, never split inside a character). Call `set` before drawing; the strip only appears with the next `show`.
 - **The strip.** While at least one label is set, the system reserves the bottom 36 px (`y` = 764 to 800): on every `show` it appends, on top of the app's scene, a white rectangle that wipes the strip, a 1 px rule at `y` = 764, and the labels, centred at `x` = 240 (key 2) and `x` = 400 (key 3), directly above the physical keys. Anything the app draws into the strip is hidden. With no label, nothing is drawn and the app has the full 800 px. The strip is composed in C (`firmware/ew_system/softkeys.c`), so every app gets the same strip.
-- **Events.** A labelled key sends `press` (`click` or `long`) to the app instead of `PREV` or `NEXT`; its `down` and `up` are swallowed. If the app set a label but did not subscribe to `press`, the key stays global (a key never disappears). The volume keys stay global paging (or `VOL+`, `VOL-`), the 5 and 6 keys have no spot for a label on screen, so they are not part of this API.
+- **Events.** There is one routing path, `keyroute` (`firmware/ew_system/keyroute.c`): before each key event the system tells it which physical keys the foreground app has overridden (a label is set and the app subscribed to `press`); an overridden key becomes the action `EW_KACT_SOFTKEY` (the app gets `press`, `click` or `long`, instead of `PREV` or `NEXT`; its `down` and `up` are swallowed), every other key keeps its global action. No app id is special-cased in C. If the app set a label but did not subscribe to `press`, the key stays global (a key never disappears). The volume keys stay global paging (or `VOL+`, `VOL-`), the 5 and 6 keys have no spot for a label on screen, so they are not part of this API.
 - **Lifetime.** Labels belong to the foreground app and are cleared when it exits or another app comes to the front.
 - **Budget.** The strip adds three to five elements to a scene (the scene limit is 128), so an app that uses soft keys keeps a few elements spare.
 
@@ -64,7 +64,7 @@ Reference images (pixel-exact, produced by the simulator and compared byte for b
 
 ### Home (three panels)
 
-The home is a pivot in the style of Windows Phone: three panels side by side in a fixed order with no wrap-around, `通知 | 首頁 | App`. One system app (`firmware/sysapps/home`) draws all three. It is a single source: the old separate notifications page and all-apps page are not home destinations any more (`apps:launch("applist")` and `apps:launch("notify")` still work as aliases that open the home on that panel).
+The home is a pivot in the style of Windows Phone: three panels side by side in a fixed order with no wrap-around, `通知 | 首頁 | App`. One system app (`firmware/sysapps/home`) draws all three. It is a single source: the old separate notifications page and all-apps page are not home destinations any more. The ids `applist` and `notify` no longer exist and there is no alias: nothing in the repository, on the Hub or in the example apps launches them. The only system path that opens a panel directly is the long press of key 1 (`通知`).
 
 ```
 +--------------------------------------+
