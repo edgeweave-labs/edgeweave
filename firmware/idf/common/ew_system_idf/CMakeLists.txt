@@ -20,9 +20,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(SYS_TABLE "${CMAKE_CURRENT_BINARY_DIR}/sysapps_table.c")
     add_custom_command(
         OUTPUT "${SYS_TABLE}"
-        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1 "${EW_HOST_PYTHON}" "${EW_ROOT}/runtime/embed_apps.py" "${SYS_TABLE}" ${APP_DIRS}
-        DEPENDS "${EW_ROOT}/runtime/embed_apps.py" "${EW_ROOT}/contract/capabilities.toml" "${EW_ROOT}/hub/apphost.py" ${APP_FILES}
-        COMMENT "runtime/embed_apps.py：系統 app 與契約目錄轉成 C"
+        COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1 "${EW_HOST_PYTHON}" "${EW_ROOT}/tools/embed_sysapps.py" "${SYS_TABLE}" ${APP_DIRS}
+        DEPENDS "${EW_ROOT}/tools/embed_sysapps.py" "${EW_ROOT}/runtime/embed_apps.py" "${EW_ROOT}/contract/capabilities.toml" "${EW_ROOT}/hub/apphost.py" ${APP_FILES}
+        COMMENT "tools/embed_sysapps.py：系統 app 與契約目錄轉成 C"
         VERBATIM)
 endif()
 

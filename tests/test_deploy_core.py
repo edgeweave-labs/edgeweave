@@ -51,7 +51,7 @@ class SourceTests(TmpCase):
     def setUp(self):
         super().setUp()
         self.repo = Repo(Path(self.tmp) / "ws")
-        self.src = plugin_sources.AppSource(plugin_sources.WORKSPACE, self.repo.root)
+        self.src = plugin_sources.workspace_source(self.repo.root)
 
     def loc(self, app):
         return self.src.loc_for(self.repo.root / app)
@@ -89,7 +89,7 @@ class SourceTests(TmpCase):
         subprocess.run(["git", "-C", str(outer.root), "init", "-q"], check=True)
         (outer.root / "a").mkdir()
         (outer.root / "a" / "app.toml").write_text(SHOW_TOML % "a", encoding="utf-8")
-        loc = plugin_sources.AppSource(plugin_sources.WORKSPACE, outer.root).loc_for(outer.root / "a")
+        loc = plugin_sources.workspace_source(outer.root).loc_for(outer.root / "a")
         for fn in (lambda: SRC.resolve(loc), lambda: SRC.log(loc), lambda: SRC.dirty(loc)):
             with self.assertRaises(SRC.SourceError) as cm:
                 fn()

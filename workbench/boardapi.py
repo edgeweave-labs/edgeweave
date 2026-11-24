@@ -20,8 +20,10 @@ import binascii
 import i18n
 import plugins
 from boardai import research
+from cli import modelfetch
 from contract import boardlib, boardprofile as bp
-from plugins import sources
+from i18n import boardtext
+from plugins import library, sources
 from workbench.boardjobs import BoardJobs, result_view
 from workbench.httpd import HttpError, json_response
 
@@ -57,7 +59,7 @@ def _conflicts(data):
 
 
 def model_view(model_id, lang):
-    entry, data, problems = boardlib.find_model(model_id)
+    entry, data, problems = library.find_model(model_id)
     caps = []
     for c in data.get("capability") or []:
         kind = c.get("kind", "")
@@ -69,7 +71,7 @@ def model_view(model_id, lang):
     return {"id": entry["id"], "name": entry["name"], "chip": data.get("chip", ""), "origin": entry["origin"], "path": entry["path"],
             "status": entry["status"], "revision": data.get("revision", ""), "homepage": data.get("homepage", ""),
             "flash_mb": data.get("flash_mb"), "psram_mb": data.get("psram_mb"), "source": data.get("source", ""),
-            "valid": not problems, "problems": bp.explain_all(problems, lang), "screen": entry["screen"], "capabilities": caps,
+            "valid": not problems, "problems": boardtext.explain_all(problems, lang), "screen": entry["screen"], "capabilities": caps,
             "pins": _flatten_pins(data.get("pins")), "i2c_scan": data.get("i2c_scan", []), "sources": srcs,
             "todo": list(data.get("todo") or []), "editable": entry["origin"] == sources.MINE,
             "revision_uncertain": entry["revision_uncertain"], "conflicts": _conflicts(data)}
@@ -80,12 +82,12 @@ def mount(wb, get, post, jobs=None):
     jobs = jobs or getattr(wb, "board_jobs", None) or BoardJobs()
 
     def refuse(e, lang, status):
-        d = e.to_dict(lang)
+        d = boardtext.error_dict(e, lang)
         return json_response({"ok": False, "error": d["message"], "code": d["code"], "problems": d["problems"]}, status)
 
     @get("/api/models")
     async def models(req):
-        rows = boardlib.list_models()
+        rows = library.list_models()
         return json_response({"models": rows, "boards_dir": str(plugins.boards_dir()),
                               "ai_generate": {"available": jobs.available()}, "import_link": {"available": True}})
 
@@ -95,7 +97,7 @@ def mount(wb, get, post, jobs=None):
         try:
             return json_response({"model": model_view(model_id, lang)})
         except boardlib.LibraryError as e:
-            raise HttpError(404, e.to_dict(lang)["message"]) from None
+            raise HttpError(404, boardtext.error_dict(e, lang)["message"]) from None
 
     def text_of(a, lang):
         text = a.get("text")
@@ -112,13 +114,13 @@ def mount(wb, get, post, jobs=None):
             return refuse(e, lang, 400)
         d = data or {}
         return json_response({"ok": not problems, "id": d.get("id"), "status": bp.effective_status(d, sources.MINE) if d else None,
-                              "todo_count": len(d.get("todo") or []), "problems": bp.explain_all(problems, lang)})
+                              "todo_count": len(d.get("todo") or []), "problems": boardtext.explain_all(problems, lang)})
 
     @post("/api/models/import")
     async def import_(req):
         lang, a = lang_of(req), req.json()
         try:
-            r = boardlib.import_text(text_of(a, lang), a.get("id") or None, bool(a.get("force")))
+            r = library.import_text(text_of(a, lang), a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
         return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})
@@ -132,8 +134,8 @@ def mount(wb, get, post, jobs=None):
         if not isinstance(url, str) or not url.strip():
             return refuse(boardlib.LibraryError("url_refused"), lang, 400)
         try:
-            text = await asyncio.to_thread(boardlib.fetch_text, url.strip())
-            r = boardlib.import_text(text, a.get("id") or None, bool(a.get("force")))
+            text = await asyncio.to_thread(modelfetch.fetch_text, url.strip())
+            r = library.import_text(text, a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
         return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})

@@ -9,3 +9,13 @@ environment variable, and everything a plugin adds goes through the same registr
 """
 from plugins.loader import (Discovery, Plugin, PluginError, config_path, configure, discover, ensure_workspace, read_config, reset, secrets_dir, secrets_file,  # noqa: F401
                             workspace_dir, boards_dir, effective_settings, set_setting, unset_setting, SETTINGS)
+
+
+def _contract_fragments():
+    return [plugin.fragment for plugin in discover().loaded]
+
+
+# The contract (SDK) knows nothing about plugins: the platform hands it the plugins' fragments. Importing this package is
+# what makes `contract.load()` include them, so every platform entry point imports `plugins` (hub, cli, sim, ... __init__).
+import contract  # noqa: E402
+contract.set_extras(_contract_fragments)

@@ -19,10 +19,14 @@ extern "C" {
 void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void));
 // 電源紀錄（自開機起累計；契約 PowerRecord）：app_main 掛在 node 平台函式表的 power_record，每次發 woke 時讀。任何 task 都可以呼叫。
 void power_main_record(node_power_record *out);
+// Wi-Fi 現在是不是電源迴圈停著的（睡前停、解鎖或計時器醒來才開）：Wi-Fi 事件處理函式據此不去重連一個故意停著的 Wi-Fi（停的時候補上來的斷線事件、
+// 開的時候的 STA_START 事件各自只有一個負責重連的人）。任何 task 都可以呼叫。
+bool power_main_radio_off(void);
 #else
 // 救援映像沒有電源政策（要一直醒著等 OTA）：空函式，app_main 不用 #if。
 static inline void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void)) { (void)board; (void)n; (void)drop_link; (void)nudge_reconnect; }
 static inline void power_main_record(node_power_record *out) { (void)out; }
+static inline bool power_main_radio_off(void) { return false; }
 #endif
 
 #ifdef __cplusplus

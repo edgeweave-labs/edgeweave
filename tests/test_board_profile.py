@@ -9,6 +9,7 @@ from pathlib import Path
 
 import i18n
 from contract import boardprofile as bp
+from i18n import boardtext
 from tests.support import ROOT
 
 MIN = {"id": "my-board", "name": "My board", "chip": "none",
@@ -162,14 +163,14 @@ class Sentences(unittest.TestCase):
 
     def test_sentences_are_in_the_callers_language_and_filled_in(self):
         probs = bp.validate(prof(flash_mb="x", status="verified", todo=["a"]))
-        en = [bp.explain(p, "en") for p in probs]
-        zh = [bp.explain(p, "zh-TW") for p in probs]
+        en = [boardtext.explain(p, "en") for p in probs]
+        zh = [boardtext.explain(p, "zh-TW") for p in probs]
         self.assertEqual(en[0], "Should be a whole number, found text.")
         self.assertEqual(zh[0], "應該是整數，實際是文字。")
         for s in en + zh:
             self.assertNotIn("{", s)
         self.assertNotEqual(en, zh)
-        rows = bp.explain_all(probs, "en")
+        rows = boardtext.explain_all(probs, "en")
         self.assertEqual(sorted(rows[0]), ["code", "path", "reason"])
 
 
@@ -181,7 +182,7 @@ class ConflictTests(unittest.TestCase):
     def test_a_conflict_must_be_listed_in_todo(self):
         probs = bp.validate(self.BASE)
         self.assertEqual([(p["path"], p["code"]) for p in probs], [("conflicts[0].field", "conflict_not_in_todo")])
-        self.assertIn("pins.a.b", bp.explain(probs[0], "zh-TW"))
+        self.assertIn("pins.a.b", boardtext.explain(probs[0], "zh-TW"))
         self.assertEqual(bp.validate({**self.BASE, "todo": ["pins.a.b"]}), [])
 
     def test_the_shape_of_a_conflict_is_checked(self):

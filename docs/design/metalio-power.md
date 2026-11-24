@@ -45,7 +45,7 @@ Wi-Fi is **not** part of the clock path. A minute tick that brings up the radio 
   firmware. Wi-Fi stays connected with `WIFI_PS_MIN_MODEM` while the user is interacting, so Hub apps are live.
 - **Standby.** Explicit light sleep. The wake timer is set to the next minute boundary or to the next sync,
   whichever is first. GPIO wake covers keys and touch as today.
-- **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern.
+- **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern. "On USB" is one function (`board::usb_present`) with three pieces of evidence, any one of which is enough: the charger's input status, the charger's charging status, and the USB-Serial/JTAG seeing the host's frames; it holds for 300 s after the last evidence. The charger status alone is not reliable: the factory firmware turns the charger's input detection off, so the input status reads 0 even when plugged in, and it reads 0 again once a full battery stops charging (deviation 51).
 - **Deep sleep.** Only when it pays off: below 15 % battery, or after `long_idle`. The default is 8 h, so a night on
   the desk still ends in deep sleep. The clock cannot tick in deep sleep, so before sleeping the screen says so.
 
@@ -155,7 +155,7 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
   sync window below.
 - **No fixed wake grace.** `EW_POWER_WAKE_GRACE_MS` (45 s) is gone. A timer wake is a sync window that ends when the Hub
   says it has nothing more queued, after at least 4 s (the lock screen redraw), and never later than 20 s. A user wake
-  (touch without a swipe) ends 15 s after the last input; the marker does not count there.
+  (touch without a swipe) ends 4 s after the last input (`EW_POWER_TOUCH_IDLE_MS`), without Wi-Fi coming up; the marker does not count there. A deep sleep wake boots into the lock screen and keeps the device awake for at least 15 s.
 - **End-of-queue marker.** A new method `node.sleep.settled` (no arguments, replies `ok`). It is the least invasive
   place: `node.sleep` already owns "when does this node sleep", the method is additive, and a node only receives it if
   its manifest declares it, so old firmware is never sent a method it lacks. Old Hubs never send it and the node falls
@@ -179,3 +179,7 @@ The ghost-cleaning wash (`epd plan mode=full why=cap` or `why=budget`, a fast fu
 - **Energy.** In a fast burst (inputs less than 2 s apart) the wash is postponed to the end of the burst, so a burst of 24 refreshes drives the panel for 24 partials plus one full (about 14.5 s of BUSY) instead of 18 partials plus 6 fulls (about 16.2 s). When the user pauses longer than 2 s after every input, each fifth interaction costs one extra refresh (five partials plus one full, 3.8 s of BUSY, against four partials plus one full, 3.3 s): about 17 percent more panel time, which is a small part of the active-use budget (the CPU at 240 MHz and the radio dominate). If the owner would rather save that, the wash can be left to the standby page (a full refresh by nature) at the price of ghosting staying longer; that is one constant (`EW_QUIET_CLEAN_MS`, 0 turns the deferral off) and a policy decision, not made here.
 - **BUSY wait.** The wait for the panel's BUSY line polls every 1 ms for the first 100 ms and every 4 ms after that (`SOURCE.md` deviation 50): about 70 percent fewer wake-ups during a refresh. Not measured on the device (no current measurement is in the trace yet); the saving is an estimate from the wake-up count.
 - **No new background work.** The deferral adds no timer: the ui task's wait time includes the moment the owed wash becomes due, and nothing runs while nothing is owed.
+
+## Panic evidence
+
+A panic prints straight to the USB or UART hardware, not through `esp_log`, so the remote log (which the Hub reads after a reboot) never holds it: the Hub's record of the two v0.2.11 panics had only the last ordinary log line before the reset. The factory firmware already turns on ESP-IDF core dump to flash, and the partition table already has a 64 KB `coredump` partition (partition tables cannot be updated over the air, so this is the least invasive route: no table change, no change to the OTA slot sizes, about 20 KB of image). The device reads the summary on the next boot (`main/panic_main.cpp`), writes 2 to 4 lines to the remote log under the tag `lastpanic` (crashed task, exception cause, PC, up to 16 backtrace addresses, the image's ELF sha256 prefix; text made by the pure function `ew_panic_format`), and erases the dump so it is reported once. The Hub's `nodehealth` keeps the lines that follow the boot separator in `resets.jsonl` (`panic`), and `weave device health` prints them with the `addr2line` command to decode them. If a crash left no usable dump (it did not fit 64 KB, or it was never written), one line says so. Resets that never pass through the panic handler (power loss, brown-out) have no record.

@@ -132,7 +132,7 @@ class HealthCli(unittest.TestCase):
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
                                   "uptime_s", "uptime_online", "uptime_since", "power"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
-        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note"})
+        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record"})
         self.assertEqual(d["abnormal"], 1)
         json.dumps(d)
 
@@ -157,6 +157,30 @@ class HealthCli(unittest.TestCase):
         text = "\n".join(health.render(r))
         self.assertIn("old 24", text)
         self.assertNotIn("boot line 1", text)
+
+    def test_last_abnormal_shows_the_panic_record_the_node_reported_after_the_reboot(self):
+        """當機的輸出進不了遠端 log；節點開機第一件事把 core dump 的摘要寫進 log（tag lastpanic），Hub 讀走，health 顯示回溯位址。"""
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))
+        d = self.fx.dir / "nodes" / NODE
+        d.mkdir(parents=True)
+        panic = ["W (812) lastpanic: task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d",
+                 "W (815) lastpanic: bt 0x4200ab12 0x42001234 0x420099aa"]
+        (d / "resets.jsonl").write_text(json.dumps({"at": at("10:05:00"), "node": NODE, "reset": "panic", "boot": 6, "version": "v0.2.12", "slot": "ota_0",
+                                                   "log": ["old", "=== boot #6 reset=panic kept=1 ==="], "panic": panic, "log_error": None}) + "\n")
+        r = self.run_health(since="09:00:00")
+        self.assertEqual(r["last_abnormal"]["panic_record"], [
+            "task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d", "bt 0x4200ab12 0x42001234 0x420099aa"])
+        text = "\n".join(health.render(r))
+        self.assertIn("當機紀錄", text)
+        self.assertIn("bt 0x4200ab12 0x42001234 0x420099aa", text)
+        self.assertIn("addr2line", text)
+        self.assertNotIn("沒有當機紀錄", text)
+        json.dumps(health.as_json(r))
+
+    def test_a_panic_without_a_record_says_so(self):
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))
+        text = "\n".join(health.render(self.run_health(since="09:00:00")))
+        self.assertIn("沒有當機紀錄", text)
 
     def test_abnormal_without_a_saved_log_says_so(self):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "brownout"))
@@ -249,6 +273,32 @@ class Recorder(unittest.TestCase):
         self.run_loop(h2, lambda: self.feed(h2, 7, "panic"))
         self.assertEqual(rpc2.calls, [])
         self.assertEqual(len(self.resets()), 1)
+
+    def test_the_panic_summary_after_the_boot_line_is_kept_apart_from_the_pre_crash_tail(self):
+        after = ["W (812) lastpanic: task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d",
+                 "W (815) lastpanic: bt 0x4200ab12 0x42001234", "I (900) wifi:something else"]
+        rpc = FakeNodeRpc([page(["a", "b", "=== boot #7 reset=panic kept=2 ==="] + after)])
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertEqual(row["log"], ["a", "b", "=== boot #7 reset=panic kept=2 ==="])           # 重開機前的尾巴不變
+        self.assertEqual(row["panic"], after[:2])                                               # 只收 lastpanic 的行
+
+    def test_the_panic_summary_is_found_when_the_boot_line_was_pushed_out_of_the_window(self):
+        lines = ["old %d" % i for i in range(5)] + ["=== boot #7 reset=panic kept=5 ===", "W (1) lastpanic: task=ui cause=0 IllegalInstruction pc=0x42000000 vaddr=0x00000000 reset=panic app=ab",
+                                                    "W (2) lastpanic: bt 0x42000000"] + ["boot %d" % i for i in range(60)]
+        rpc = FakeNodeRpc([page(lines[-40:], first_seq=26, more=False), page(lines[:40], first_seq=1, more=True), page(lines[40:], first_seq=41)])
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertTrue(row["boot_line_found"])
+        self.assertEqual([t.split(" lastpanic: ")[1][:7] for t in row["panic"]], ["task=ui", "bt 0x42"])
+
+    def test_no_panic_lines_means_an_empty_record(self):
+        rpc = FakeNodeRpc([page(["a", "=== boot #7 reset=panic kept=1 ===", "boot line"])])
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        self.assertEqual(self.resets()[0]["panic"], [])
 
     def test_a_new_boot_with_abnormal_reset_fetches_again(self):
         rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="]), page(["=== boot #8 reset=int_wdt kept=1 ==="])])

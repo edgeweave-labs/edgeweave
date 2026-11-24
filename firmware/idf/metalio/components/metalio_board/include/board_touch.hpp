@@ -16,13 +16,14 @@ bool touch_poll(int *kind, int *x, int *y);
 
 // INT 腳現在是不是低電位（light sleep 前判斷「卡住的中斷」、醒來後判斷是不是它叫醒的）。
 bool touch_int_low();
-// 最近一次接觸（含被吃掉的）的時間（毫秒，單調時鐘）；從沒有過是 0。
+// 最近一次中斷或接觸的時間（毫秒，單調時鐘）；從沒有過是 0。
 uint32_t touch_last_activity_ms();
 
 // light sleep 前後：睡前關 GPIO1 的邊緣中斷（睡眠期間它是「低電位叫醒」腳，兩種模式不能同時用）；醒來後恢復下降沿並叫觸控 task 讀一次。
-// swallow＝1：這一次接觸是叫醒的那一下，放開之前不送給 app（最多 3 秒，免得晶片卡住接觸讓觸控永遠失效）。
+// user_wake＝1：人叫醒的（觸控、按鍵）：記成輸入活動，並立刻開始追蹤（每 10 ms 讀，到最後一次中斷或接觸之後 150 ms）；叫醒的那一下接觸照常成為觸控事件，
+// 沒有「吃掉」：待機頁的滑桿判斷（ew_swipe）靠它的點。user_wake＝0（計時器叫醒）只恢復中斷。
 void touch_before_sleep();
-void touch_after_wake(bool swallow);
+void touch_after_wake(bool user_wake);
 
 // 關機前讓觸控晶片睡（寫 0xA5＝0x03，原廠 BeginPowerOffLocked 的第一件事）。之後不再讀它。
 int touch_enter_sleep();

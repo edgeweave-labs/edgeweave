@@ -320,7 +320,7 @@ An unknown key or an unreadable settings file exits `2`.
 
 ### `weave plugins`
 
-Lists the loaded plugins (with their capability kinds and models), the plugins that were **refused** and why, and where apps come from.
+Lists the loaded plugins (with their capability kinds and models), the plugins that were **refused** and why, and every app source (the workspace, `examples/`, and those plugins add) with its name and how many apps it has.
 See [write a plugin](../guides/write-a-plugin.md).
 
 ### `weave doctor`

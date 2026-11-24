@@ -84,8 +84,9 @@ def find_device(listing, ref):
 
 def model_data(model_id):
     from contract import boardlib
+    from plugins import library
     try:
-        return boardlib.find_model(model_id)[1]
+        return library.find_model(model_id)[1]
     except boardlib.LibraryError:
         raise AddError("no_such_model", model=model_id) from None
 

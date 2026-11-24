@@ -14,6 +14,7 @@ from unittest import mock
 import plugins
 from cli import main as cli_main
 from contract import boardlib
+from plugins import library
 from plugins import sources
 from sim.node import board_path, load_board
 from tests.support import ROOT
@@ -79,7 +80,7 @@ class Folders(Case):
     def test_first_folder_wins_and_the_other_is_shown_as_hidden(self):
         self.mine.mkdir()
         (self.mine / "copy.toml").write_text(CLEAN.replace("my-test-board", "sim-mono-128x64"), encoding="utf-8")
-        rows = [r for r in boardlib.list_models() if r["id"] == "sim-mono-128x64"]
+        rows = [r for r in library.list_models() if r["id"] == "sim-mono-128x64"]
         self.assertEqual([(r["origin"], r["shadowed"], r["shadowed_by"]) for r in rows], [("builtin", False, None), ("mine", True, "builtin")])
         rc, out, _ = weave("board", "list")
         self.assertIn("hidden: the same id comes first in Built-in", out)
@@ -87,7 +88,7 @@ class Folders(Case):
     def test_a_broken_file_in_my_folder_does_not_break_listing_or_the_other_checks(self):
         self.mine.mkdir()
         (self.mine / "broken.toml").write_text("id = ", encoding="utf-8")
-        rows = boardlib.list_models()
+        rows = library.list_models()
         bad = [r for r in rows if r["origin"] == "mine"][0]
         self.assertEqual((bad["id"], bad["valid"]), ("broken", False))
         from hub import simcheck
@@ -163,13 +164,13 @@ class Import(Case):
         self.assertIn('status = "draft"', text)
         self.assertNotIn("verified", text)
         self.assertIn("# my board", text)                                     # comments survive
-        self.assertEqual(boardlib.find_model("my-test-board")[0]["status"], "draft")
+        self.assertEqual(library.find_model("my-test-board")[0]["status"], "draft")
 
     def test_trust_status_keeps_verified_only_for_a_clean_file(self):
         self.src.write_text(CLEAN, encoding="utf-8")
         rc, out, _ = weave("board", "import", str(self.src), "--trust-status")
         self.assertEqual(rc, 0)
-        self.assertEqual(boardlib.find_model("my-test-board")[0]["status"], "verified")
+        self.assertEqual(library.find_model("my-test-board")[0]["status"], "verified")
 
     def test_a_draft_with_todo_is_imported_and_told_what_to_do_next(self):
         self.src.write_text(GOOD.replace('status = "verified"   # the importer must not trust this\n', ""), encoding="utf-8")
@@ -198,7 +199,7 @@ class Import(Case):
     def test_id_option_renames_and_unsafe_ids_are_refused(self):
         self.src.write_text(CLEAN, encoding="utf-8")
         self.assertEqual(weave("board", "import", str(self.src), "--id", "renamed-board")[0], 0)
-        self.assertEqual(boardlib.find_model("renamed-board")[1]["id"], "renamed-board")
+        self.assertEqual(library.find_model("renamed-board")[1]["id"], "renamed-board")
         self.assertTrue((self.mine / "renamed-board.toml").exists())
         for bad in ("../evil", "UPPER", "a b", ""):
             if bad == "":
@@ -281,7 +282,7 @@ class FromLink(Case):
         with self.allow_loopback(base):
             rc, out, _ = weave("board", "import", base + "/ok.toml")
             self.assertEqual(rc, 0, out)
-            self.assertEqual(boardlib.find_model("my-test-board")[0]["status"], "draft")
+            self.assertEqual(library.find_model("my-test-board")[0]["status"], "draft")
             rc, out, _ = weave("board", "import", base + "/redirect", "--force")
             self.assertEqual(rc, 0, out)
 
@@ -313,7 +314,7 @@ class Verify(Case):
         rc, _, err = weave("board", "verify", "my-test-board")
         self.assertEqual(rc, 1)
         self.assertIn("still has 1 field(s) to confirm", err)
-        self.assertEqual(boardlib.find_model("my-test-board")[0]["status"], "draft")
+        self.assertEqual(library.find_model("my-test-board")[0]["status"], "draft")
         dest = self.mine / "my-test-board.toml"
         dest.write_text(dest.read_text(encoding="utf-8").replace('todo = ["pins.epd.busy"]\n', ""), encoding="utf-8")
         rc, out, _ = weave("board", "verify", "my-test-board")
@@ -323,7 +324,7 @@ class Verify(Case):
         self.assertIn('status = "verified"', text)
         self.assertIn("# my board", text)
         self.assertEqual(text.count("status"), 1)
-        self.assertEqual(boardlib.find_model("my-test-board")[0]["status"], "verified")
+        self.assertEqual(library.find_model("my-test-board")[0]["status"], "verified")
 
     def test_only_my_models_can_be_verified_and_unknown_ids_are_reported(self):
         rc, _, err = weave("board", "verify", "sim-mono-128x64")
@@ -338,7 +339,7 @@ class Verify(Case):
         dest = self.mine / "my-test-board.toml"
         dest.write_text(CLEAN.replace('status = "verified"   # the importer must not trust this\n', ""), encoding="utf-8")
         self.assertEqual(weave("board", "verify", "my-test-board")[0], 0)
-        self.assertEqual(boardlib.find_model("my-test-board")[1]["status"], "verified")
+        self.assertEqual(library.find_model("my-test-board")[1]["status"], "verified")
 
 
 class SetTopLevel(unittest.TestCase):

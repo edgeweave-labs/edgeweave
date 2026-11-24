@@ -2,7 +2,7 @@
 - 在裝置模擬（edgeweave-sys-host-shots，和韌體同一組 app）上跑，輸出和 docs/design/metalio-ui/v0.2.5/ 存的參考圖逐像素相同
   （參考圖由同一個工具產生、人工檢視過才存；改了畫面就 EW_UPDATE_REFS=1 重產、再看一次）。
 - 同一份 app 也在 Linux 的 weave-rt＋Hub 的 AppHost 上跑得起來（假的能力）：證明沒有只有裝置才能用的 API。
-- embed_apps.py 的產生是決定性的、拒絕壞的 app。"""
+- tools/embed_sysapps.py（嵌入格式在 runtime/embed_apps.py）的產生是決定性的、拒絕壞的 app。"""
 import asyncio
 import os
 import re
@@ -222,7 +222,7 @@ class EmbedApps(unittest.TestCase):
         out = Path(tempfile.mkdtemp(prefix="embed-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, out, True)
         target = out / "t.c"
-        r = subprocess.run([sys.executable, str(ROOT / "runtime" / "embed_apps.py"), str(target)] + [str(d) for d in dirs],
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "embed_sysapps.py"), str(target)] + [str(d) for d in dirs],
                            capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         return r, target
 

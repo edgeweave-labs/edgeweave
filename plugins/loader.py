@@ -10,9 +10,11 @@ import sys
 import tomllib
 from pathlib import Path
 
+from plugins import extensions
+
 ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers"}
+ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers", "extensions"}
 ALLOWED_CONTRACT_KEYS = {"types", "enums", "capability"}
 RESERVED_IDS = {"core", "plugin", "plugins", "sim", "hub", "weave"}
 CONFIG_ENV, PLUGINS_ENV, WORKSPACE_ENV = "EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE"
@@ -85,6 +87,7 @@ def reset():
     contract.reset()
     from plugins import registry
     registry.reset_plugins()
+    extensions.reset()
 
 
 def _raw(key):
@@ -262,6 +265,7 @@ class Plugin:
                                                else meta.get("python_path", ["."]))]
         self.fragment = fragment                     # {"types", "enums", "capabilities"} (already validated)
         self.boards_dir = root / "boards"
+        self.extensions = meta.get("extensions", {})      # {point: {id: declaration}} (already validated: plugins/extensions.py)
 
     def board_ids(self):
         return sorted(p.stem for p in self.boards_dir.glob("*.toml")) if self.boards_dir.is_dir() else []
@@ -273,7 +277,7 @@ class Plugin:
 
     def describe(self):
         return {"id": self.id, "name": self.name, "version": self.version, "path": str(self.root),
-                "kinds": sorted(self.fragment["capabilities"]), "boards": self.board_ids()}
+                "kinds": sorted(self.fragment["capabilities"]), "boards": self.board_ids(), "extensions": {p: sorted(items) for p, items in self.extensions.items()}}
 
 
 class Discovery:
@@ -355,6 +359,10 @@ def _load_one(root, base, reserved):
         v = meta.get(key, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise PluginError("`%s` must be a list of module names" % key)
+    try:
+        meta["extensions"] = extensions.check_declarations(meta.get("extensions", {}), pid)
+    except extensions.ExtensionError as e:
+        raise PluginError(str(e)) from None
     if (root / "apps").exists():
         raise PluginError("a plugin does not carry apps any more: move each app out of %s into its own git repository in the workspace "
                           "(see docs/guides/write-a-plugin.md)" % (root / "apps"))

@@ -16,3 +16,5 @@ os.environ.setdefault("EDGEWEAVE_BOARDS_DIR", "/nonexistent/edgeweave-test-board
 for _k, _v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
                ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
     os.environ.setdefault(_k, _v)
+
+import plugins  # noqa: E402,F401  registers the plugins' contract fragments with `contract` (platform entry points do the same)

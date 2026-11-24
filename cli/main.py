@@ -165,7 +165,7 @@ def cmd_doctor(a):
 
 def cmd_plugins(a):
     import plugins
-    from plugins import sources
+    from plugins import extensions, sources
     rep = Report("plugins", a.json)
     try:
         d = plugins.discover()
@@ -178,10 +178,22 @@ def cmd_plugins(a):
         rep.say(T("cli.plugins.rejected", id=r["id"] or "?", path=r["path"], reason=r["reason"]))
     if not d.loaded and not d.rejected:
         rep.say(T("cli.plugins.none_set"))
-    for s in sources.app_sources():
-        rep.say(T("cli.plugins.app_source", label=T("cli.source." + s.kind), dir=s.dir, n=len(s.app_dirs())))
+    srcs = sources.app_sources()
+    for s in srcs:
+        if s.origin == "builtin":
+            rep.say(T("cli.plugins.app_source", label=T("cli.source." + s.kind), dir=s.dir, n=len(s.app_dirs())))
+        else:                                                   # a plugin's: its own name, and its place when it has a folder
+            try:
+                n = len(s.list_apps())
+            except Exception as e:  # noqa: BLE001 - a plugin's code: one that fails must not hide the others
+                rep.say(T("cli.plugins.source_failed", label=s.label, plugin=s.origin.split(":", 1)[1], reason="%s: %s" % (type(e).__name__, e)))
+                continue
+            rep.say(T("cli.plugins.plugin_source", label=s.label, plugin=s.origin.split(":", 1)[1], n=n))
+    for plugin_id, reason in extensions.errors().items():
+        rep.say(T("cli.plugins.extensions_not_loaded", plugin=plugin_id, reason=reason))
     rep.data.update(loaded=[p.describe() for p in d.loaded], rejected=d.rejected,
-                    app_sources=[dict(s.describe(), dir=str(s.dir)) for s in sources.app_sources()])
+                    app_sources=[dict(s.describe(), origin=s.origin, dir=str(s.dir) if s.dir else None) for s in srcs],
+                    extension_errors=extensions.errors())
     return rep.finish()
 
 
