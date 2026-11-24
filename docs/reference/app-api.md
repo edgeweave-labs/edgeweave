@@ -38,6 +38,8 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | `weave.app_id` | The app's id. |
 | `weave.metrics` | Character width and height of the built-in text tiers, for apps that draw without `raster.text`. |
 
+`weave.layout`, `weave.ui` and `weave.forecast` are built into the runtime as compiled Lua (no debug info) and are loaded the first time an app reads them (the whole-page layouts such as `weave.layout.card_grid` the first time one is asked for), so an app that does not use them does not pay for them in its memory limit (`heap_kb`). A Lua error raised inside these libraries therefore carries no file or line.
+
 ## Capabilities on the device
 
 | Capability | Kind | For | Needs permission |

@@ -179,8 +179,39 @@ class OnlyOneWeaveLua(unittest.TestCase):
     def test_core_loads_exactly_the_files_in_runtime_lua(self):
         names = sorted(p.stem for p in (ROOT / "runtime" / "lua").glob("*.lua"))
         c = CORE.read_text(encoding="utf-8")
-        used = sorted(set(re.findall(r"rt_(\w+)_src\b", c)))
+        used = sorted(set(re.findall(r"rt_(\w+)_bc\b", c)))
         self.assertEqual(used, names)
+
+
+class BuiltinLibrariesLoadOnFirstUse(unittest.TestCase):
+    """weave.layout、weave.forecast、weave.ui 與整頁版面（layout_panels、layout_photo_half）第一次用到才載入，而且載的是去掉除錯資訊的位元碼：
+    每個 app 一個 Lua state，用不到的函式庫不該佔它的記憶體上限。量的是 sys-host 的 Lua 記憶體（mem_used）。"""
+
+    def used(self, app):
+        from tests.support_sys import SysHost
+        h = SysHost()
+        try:
+            h.cmd("start")
+            h.cmd("launch " + app)
+            return h.info()["mem_used"]
+        finally:
+            h.close()
+
+    def test_an_app_that_needs_no_library_does_not_pay_for_them(self):
+        hello, with_ui = self.used("t_hello"), self.used("t_ui")
+        self.assertLess(hello, 100_000)                       # 只有 weave.lua（舊版：全部函式庫都載，約 322,000）
+        self.assertLess(with_ui, 260_000)                     # 用 weave.ui（連帶 layout）的 app；整頁版面、forecast 都沒載（舊版約 380,000）
+        self.assertGreater(with_ui, hello + 50_000)           # 而且 ui 真的有載進來（不是量到同一個東西）
+
+    def test_the_libraries_are_binary_chunks_without_debug_info(self):
+        src = (ROOT / "build" / "rt_embed.c").read_text(encoding="utf-8")
+        for name in ("weave", "layout", "layout_panels", "layout_photo_half", "forecast", "ui"):
+            m = re.search(r"rt_%s_bc\[\] = \{(\d+),(\d+),(\d+),(\d+)" % name, src)
+            self.assertEqual(tuple(int(x) for x in m.groups()), (0x1b, 0x4c, 0x75, 0x61), name)    # "\x1bLua"：位元碼，不是原始碼
+
+    def test_the_embedded_sources_are_not_in_the_image(self):
+        core = CORE.read_text(encoding="utf-8")
+        self.assertNotIn('"t"', core[core.index("static int run_embedded"):core.index("static void set_init_error")])
 
 
 class FirmwareSelfTest(unittest.TestCase):

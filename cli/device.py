@@ -278,9 +278,10 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s%s-%s.log" % (key, "-rescue" if rescue else "", time.strftime("%Y%m%d-%H%M%S")))
     log.parent.mkdir(parents=True, exist_ok=True)
     gen = ROOT / "build" / "gen"
-    r = subprocess.run(["make", "-s", "gen"], cwd=ROOT, capture_output=True, text=True)
+    rt_embed = ROOT / "build" / "rt_embed.c"        # 內建 Lua 檔的位元碼（Makefile 是唯一的產生規則，Hub 上的 weave-rt 用同一個）
+    r = subprocess.run(["make", "-s", "gen", "build/rt_embed.c"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
-        raise DeviceError("make gen 失敗：" + r.stdout[-300:] + r.stderr[-300:])
+        raise DeviceError("make gen build/rt_embed.c 失敗：" + r.stdout[-300:] + r.stderr[-300:])
     r = subprocess.run([sys.executable, str(ROOT / "firmware" / "tools" / "gen_board.py"), info["board"], str(gen / ("board_%s.h" % key))],
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
@@ -293,7 +294,8 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
         overlay.unlink()                         # 上一次用過 --sdk-opt，這一次沒有：不要殘留
     refresh_sdkconfig(ROOT / info["project"], out, overlay_text.encode())
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
-            "-DEW_CONFIG_DIR=%s" % (out / "config")]
+            "-DEW_CONFIG_DIR=%s" % (out / "config"),
+            "-DEW_RT_EMBED_C=%s" % rt_embed]
     # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
     args.append("-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
     args.append("build")
