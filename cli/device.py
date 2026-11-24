@@ -227,36 +227,45 @@ def default_env(board_key):
     return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
 
 
-CMAKE_STATE = ("CMakeCache.txt", "CMakeFiles", "build.ninja", ".ninja_deps", ".ninja_log", "cmake_install.cmake", "project_description.json", "sdkconfig.old")
+KEEP_ON_MOVE = ("config", "sdkconfig.overlay")      # what `build()` wrote into the build folder itself before it asked for the refresh
 
 
 def refresh_sdkconfig(project, out, extra=b""):
     """sdkconfig.defaults 變了就丟掉 build 目錄裡舊的 sdkconfig，讓 idf.py 照新的 defaults 重產。
     舊的 sdkconfig 裡「# X is not set」也算有值，defaults 新加的選項永遠不會生效
     （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。
-    專案搬家（韌體專案現在在板子包／裝置產品的 repo，不在平台裡）也算變了：戳記帶專案的路徑，路徑不同就連 CMake 的快取一起丟
-    （CMakeCache 記著舊的來源目錄，留著 cmake 會拒絕配置）。"""
+    專案搬家（韌體專案現在在板子包／裝置產品的 repo，不在平台裡）也算變了：戳記第二行記專案的路徑，路徑不同（或 CMake 快取記的來源目錄不是這個專案）
+    就把建置目錄清到只剩 config／sdkconfig.overlay：CMakeCache 與 bootloader 等子建置都記著舊的來源目錄，留著 cmake 會拒絕配置。"""
     defaults = Path(project) / "sdkconfig.defaults"
     if not defaults.exists():
         return False
-    want = hashlib.sha256(defaults.read_bytes() + extra + b"\0" + str(Path(project).resolve()).encode()).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
+    want = hashlib.sha256(defaults.read_bytes() + extra).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
+    where = str(Path(project).resolve())
     stamp = Path(out) / "sdkconfig.defaults.sha256"
     cfg = Path(out) / "sdkconfig"
-    have = stamp.read_text().strip() if stamp.exists() else None
-    if have == want and cfg.exists():
+    lines = stamp.read_text().split("\n") if stamp.exists() else []
+    have = lines[0].strip() if lines and lines[0].strip() else None
+    have_where = lines[1].strip() if len(lines) > 1 and lines[1].strip() else None
+    cache_src = None
+    if (Path(out) / "CMakeCache.txt").exists():
+        m = re.search(r"(?m)^CMAKE_HOME_DIRECTORY:[A-Z]+=(.*)$", (Path(out) / "CMakeCache.txt").read_text(errors="replace"))
+        cache_src = m.group(1).strip() if m else None
+    moved = (have_where is not None and have_where != where) or (cache_src is not None and Path(cache_src).resolve() != Path(where))
+    if have == want and cfg.exists() and not moved:
         return False
     redone = cfg.exists()
     if redone:
         cfg.unlink()
-    if have is not None and have != want:
-        for name in CMAKE_STATE:
-            p = Path(out) / name
-            if p.is_dir():
+    if moved:
+        for p in Path(out).iterdir():
+            if p.name in KEEP_ON_MOVE:
+                continue
+            if p.is_dir() and not p.is_symlink():
                 shutil.rmtree(p, ignore_errors=True)
-            elif p.exists():
+            else:
                 p.unlink()
     Path(out).mkdir(parents=True, exist_ok=True)
-    stamp.write_text(want + "\n")
+    stamp.write_text(want + "\n" + where + "\n")
     return redone
 
 
