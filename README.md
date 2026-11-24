@@ -81,7 +81,7 @@ Start with [docs/README.md](docs/README.md). The short list:
 
 - [Architecture](docs/architecture.md): the ideas and the layers
 - [Capability contract](docs/capability-contract.md): the single definition of what a device can do
-- Guides: [write an app](docs/guides/write-an-app.md), [deploy an app](docs/guides/deploy-an-app.md), [the workbench](docs/guides/workbench.md),
+- Guides: [write an app](docs/guides/write-an-app.md) (device) and [for the Hub](docs/guides/write-a-hub-app.md), [deploy an app](docs/guides/deploy-an-app.md), [the workbench](docs/guides/workbench.md),
   [vibe mode](docs/guides/vibe-mode.md), [add a device](docs/guides/add-a-device.md), [write a plugin](docs/guides/write-a-plugin.md)
 - Reference: [CLI](docs/reference/cli.md), [configuration](docs/reference/configuration.md), [glossary](docs/reference/glossary.md), [board profiles](docs/reference/board-profile.md)
 - Design notes: [firmware layering](docs/design/firmware-layers.md), [deploy and OTA](docs/design/deploy-and-ota.md), [agent workflow](docs/design/agent-workflow.md)

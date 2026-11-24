@@ -4,6 +4,9 @@ mark = "軟"
 order = 518
 summary = "測試用：像一個測驗 app，把中鍵、右鍵定義成「完成」「下一題」（sys.softkeys），每顆鍵收到的事件寫進 log；點上半部拿掉標籤、點下半部再設；有一個故意畫進窄帶的黑條。"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"

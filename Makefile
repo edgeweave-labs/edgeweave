@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean check-docs
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots build/fw/edgeweave-sys-host-examples
 gen:
 	$(PY) contract/gen.py
 
@@ -118,7 +118,7 @@ build/fw/node-clock-test: tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) 
 
 # ---- The device-side system layer (firmware/ew_system) simulated on Linux: node_core (the Metalio board) + ew_system + rt_core + ew_font, the same source as the firmware (tests/test_ew_system.py)
 METALIO_BOARD = metalio-e-ink4
-SYSAPP_FILES = $(shell find firmware/sysapps tests/sysapps -type f \( -name '*.lua' -o -name '*.toml' \) 2>/dev/null)
+SYSAPP_FILES = $(shell find firmware/sysapps tests/sysapps examples/metalio -type f \( -name '*.lua' -o -name '*.toml' -o -name '*.png' \) 2>/dev/null) tools/appicon.py
 SYS_SRC = $(wildcard firmware/ew_system/*.c) firmware/ew_font/ew_font.c runtime/rt_core.c runtime/wcbor.c
 
 # System apps (firmware/sysapps) and the contract catalogue are embedded as C; the test apps (tests/sysapps) only go into this simulation, the firmware only carries them with the Kconfig option EW_SYS_TESTAPPS
@@ -142,6 +142,17 @@ build/fw/edgeweave-sys-host-shots: tests/c/sys_host.c $(SYS_SRC) build/gen/sysap
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
 	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
 	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
+
+# The variant with the device examples (examples/metalio) on top of the production apps: `weave app test examples/metalio/<app>` runs against it (the other hosts must not see examples: their home page lists every app)
+build/gen/sysapps_table_examples.c: runtime/embed_apps.py tools/embed_sysapps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
+	@mkdir -p build/gen
+	$(PY) tools/embed_sysapps.py $@ firmware/sysapps examples/metalio
+
+build/fw/edgeweave-sys-host-examples: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_examples.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
+	@mkdir -p build/fw
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
+	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
+	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_examples.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
 
 E1002_BOARD = seeed-reterminal-e1002
 E1002_DIR = firmware/idf/e1002/components/e1002_board

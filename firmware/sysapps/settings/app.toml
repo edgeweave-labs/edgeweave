@@ -1,10 +1,20 @@
 id = "settings"
 name = "設定"
 mark = "設"
+icon = "icon.png"
 order = 95
 heap_kb = 1024
 summary = "設定：一層選單＋子頁（網路、按鍵、顯示、省電、通知、App、系統與更新）。App 的設定由系統依 app.toml 的宣告統一畫。"
 tags = ["system"]
+
+[needs.chrome]
+kind  = "ui.chrome"
+count = "one"
+
+[needs.net]
+kind     = "net.status"
+count    = "one"
+optional = true
 
 [needs.screen]
 kind  = "display.scene"

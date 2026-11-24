@@ -1,0 +1,25 @@
+id = "t_notify"
+name = "通知測試"
+mark = "通"
+order = 524
+summary = "測試用：app 發通知與清掉自己的（sys.notify）、震動（haptic.pulse）。點上面發 info、中間發 decide、下面清掉全部。"
+
+[ui]
+chrome = "fullscreen"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.notify]
+kind  = "sys.notify"
+count = "one"
+
+[needs.haptic]
+kind     = "haptic.pulse"
+count    = "one"
+optional = true
+
+[needs.touch]
+kind  = "input.touch"
+count = "one"

@@ -27,13 +27,17 @@
  *   kv_put <分類> <名字> <十六進位>   直接塞一筆設定（鍵 set.<分類>.<名字>；測試壞資料）
  *   reboot                      重開機：系統層整個重建（持久的小設定 kv 留著），再開首頁
  *   check <decl 的十六進位 CBOR> <值的十六進位 CBOR>   一筆設定值驗證（和 tests/data/settings_vectors.json 比對）
+ *   link wifi|cellular|borrow|none   用哪條網路（wifi 走 ew_system_wifi_changed；其他兩種之後由平台的 status 回報，這裡下一次讀狀態時生效）
+ *   http_set <網址前綴> <狀態碼|err:代碼> <內容>   假的網路回覆（net.http 的 plat.http）：網址以前綴開頭就回這個（同一個前綴再設一次＝換掉）；err:timeout 之類＝失敗；沒有符合的回 dns。內容裡的 \n 換成換行
+ *   app_removed <id>            ew_system_app_removed
+ *   sync_done <請求數> <失敗數>   電源迴圈那邊的同步窗口結束（ew_system_sync_done）
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
  *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
  *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
- * 選項：--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
+ * 選項：--net（有網路提供者：net.http 出現）、--haptic（有震動馬達：haptic.pulse 出現；每次震動印一行 haptic 事件）、--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
  *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
  */
 #include <pthread.h>
@@ -66,6 +70,9 @@ static const char *kv_dir;
 static int64_t epoch0 = 1795500300;    /* 2026-11-24 14:05:00 UTC+8 */
 static int kv_sets, clock_valid = 1;
 static ew_sysplat SP;
+static int link_cell, link_borrow;
+static struct { char prefix[128]; char status[24]; char body[2048]; } HTTP_RULES[16];
+static int n_http_rules;
 static unsigned epd_partial_ms, epd_full_ms;     /* --epd-ms：模擬面板刷新要多久（g_now 往前走）；0＝不模擬（預設，行為照舊） */
 
 static void jstr(const char *s)
@@ -191,6 +198,8 @@ static void s_status(void *c, ew_status *st)
 {
     (void)c;
     st->wifi = wifi_ok;
+    st->cellular = link_cell;
+    st->borrowed = link_borrow;
     st->battery = (int)battery;
     st->boots = 7;
     st->reset = "software";
@@ -244,6 +253,39 @@ static int s_kv_del(void *c, const char *key)
 static int s_lock_load(void *ctx) { (void)ctx; return g_lock_saved; }
 static void s_lock_store(void *ctx, int locked) { (void)ctx; g_lock_saved = locked; }
 static int s_epoch(void *c, int64_t *e) { (void)c; if (!clock_valid) { return -1; } *e = cur_epoch(); return 0; }
+
+static int s_haptic(void *c, int ms)
+{
+    (void)c;
+    printf("{\"event\":\"haptic\",\"ms\":%d}\n", ms);
+    return 0;
+}
+static int s_http(void *c, const ew_http_req *rq, uint8_t *buf, ew_http_resp *rs)
+{
+    int i;
+    (void)c;
+    printf("{\"event\":\"http\",\"method\":\"%s\",\"url\":\"%s\",\"headers\":", rq->method, rq->url);
+    jstr(rq->headers);
+    printf(",\"body_len\":%zu,\"timeout_ms\":%u,\"max_bytes\":%zu,\"cancel\":%d}\n", rq->body_len, rq->timeout_ms, rq->max_bytes, *rq->cancel);
+    for (i = 0; i < n_http_rules; ++i) {
+        if (strncmp(rq->url, HTTP_RULES[i].prefix, strlen(HTTP_RULES[i].prefix)) == 0) {
+            if (strncmp(HTTP_RULES[i].status, "err:", 4) == 0) {
+                snprintf(rs->err, sizeof(rs->err), "%s: simulated", HTTP_RULES[i].status + 4);
+                return -1;
+            }
+            rs->status = atoi(HTTP_RULES[i].status);
+            rs->body_len = strlen(HTTP_RULES[i].body);
+            rs->truncated = rs->body_len > rq->max_bytes;
+            if (rs->truncated) { rs->body_len = rq->max_bytes; }
+            memcpy(buf, HTTP_RULES[i].body, rs->body_len);
+            snprintf(rs->headers, sizeof(rs->headers), "Content-Type: text/plain\nContent-Length: %zu", strlen(HTTP_RULES[i].body));
+            g_now += 300;
+            return 0;
+        }
+    }
+    snprintf(rs->err, sizeof(rs->err), "dns: no such host");
+    return -1;
+}
 
 /* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
 static const uint8_t R_SPEC[] = {0xa0};
@@ -466,6 +508,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--heap-limit") && i + 1 < argc) { sp.heap_limit = (size_t)strtoull(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--home") && i + 1 < argc) { sp.home_id = argv[++i]; }
         else if (!strcmp(argv[i], "--kv") && i + 1 < argc) { kv_dir = argv[++i]; }
+        else if (!strcmp(argv[i], "--net")) { sp.http = s_http; }
+        else if (!strcmp(argv[i], "--haptic")) { sp.haptic = s_haptic; }
         else if (!strcmp(argv[i], "--epd-ms") && i + 2 < argc) { epd_partial_ms = (unsigned)atoi(argv[i + 1]); epd_full_ms = (unsigned)atoi(argv[i + 2]); i += 2; }
         else if (!strcmp(argv[i], "--epoch") && i + 1 < argc) { epoch0 = (int64_t)strtoll(argv[++i], NULL, 10); }
         else if (!strcmp(argv[i], "--factory") && i + 1 < argc) {
@@ -560,6 +604,41 @@ int main(int argc, char **argv)
             uint32_t since = 0;
             const int st = ew_system_lock_state(SYS, &since);
             printf("{\"event\":\"lock\",\"state\":%d,\"since\":%u,\"saved\":%d}\n", st, (unsigned)since, g_lock_saved);
+        } else if (sscanf(line, "link %63s", a) == 1) {
+            const int was_other = link_cell || link_borrow;
+            link_cell = !strcmp(a, "cellular");
+            link_borrow = !strcmp(a, "borrow");
+            wifi_ok = !strcmp(a, "wifi");
+            ew_system_wifi_changed(SYS, wifi_ok);
+            if (was_other != (link_cell || link_borrow)) { ew_system_link_changed(SYS); }
+            run_steps();
+        } else if (!strncmp(line, "http_set ", 9)) {
+            char prefix[128], status[24];
+            int off = 0;
+            if (sscanf(line + 9, "%127s %23s %n", prefix, status, &off) >= 2) {
+                const char *body = line + 9 + off;
+                char *dst;
+                int slot = n_http_rules, r;
+                for (r = 0; r < n_http_rules; ++r) {                 /* 同一個前綴再設一次＝換掉原來的 */
+                    if (strcmp(HTTP_RULES[r].prefix, prefix) == 0) { slot = r; }
+                }
+                if (slot < 16) {
+                    snprintf(HTTP_RULES[slot].prefix, sizeof(HTTP_RULES[0].prefix), "%s", prefix);
+                    snprintf(HTTP_RULES[slot].status, sizeof(HTTP_RULES[0].status), "%s", status);
+                    dst = HTTP_RULES[slot].body;
+                    for (; *body != '\0' && dst < HTTP_RULES[slot].body + sizeof(HTTP_RULES[0].body) - 1; ++body) {
+                        if (body[0] == '\\' && body[1] == 'n') { *dst++ = '\n'; ++body; } else { *dst++ = *body; }
+                    }
+                    *dst = '\0';
+                    if (slot == n_http_rules) { ++n_http_rules; }
+                }
+            }
+        } else if (sscanf(line, "app_removed %63s", a) == 1) {
+            ew_system_app_removed(SYS, a);
+            run_steps();
+        } else if (sscanf(line, "sync_done %d %d", &x, &y) == 2) {
+            ew_system_sync_done(SYS, x, y);
+            run_steps();
         } else if (sscanf(line, "sensor battery %d", &x) == 1) {
             battery = x;
         } else if (!strncmp(line, "clock ", 6)) {
@@ -674,13 +753,13 @@ int main(int argc, char **argv)
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
                    "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
-                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"title\":",
+                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_ghost_scale_pct(SYS), glow, ghard, gmax, kv_sets,
                    ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
-                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now);
+                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, ew_system_keep_awake(SYS));
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {

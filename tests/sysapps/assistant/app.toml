@@ -4,6 +4,9 @@ mark = "助"
 order = 501
 summary = "測試用：假的個人助理（只有測試版模擬帶；側上鍵有裝個人助理時會打開它）。"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"

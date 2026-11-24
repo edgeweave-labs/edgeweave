@@ -4,6 +4,9 @@ mark = "測"
 order = 517
 summary = "測試用：呼叫本機不給的方法"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"

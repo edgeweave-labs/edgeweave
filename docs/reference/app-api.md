@@ -1,0 +1,319 @@
+# App API reference
+
+Everything an app can use on a device: the `weave` module, every app-facing capability, the `app.toml` fields and the UI kit. The tour is in
+[../guides/write-an-app.md](../guides/write-an-app.md). The single definition of capabilities is [`contract/capabilities.toml`](../../contract/capabilities.toml);
+`build/gen/api.md` is the same thing generated. This page adds what the contract cannot say: the rules, the events in order and the limits.
+
+Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `code`.
+
+## Conventions
+
+- **One concept, one capability.** An app asks for capabilities with `weave.need("name")` (declared in `app.toml`) and never touches a board. A device without a capability simply does not
+  offer it: a required need that cannot be met stops the launch with a notice, an `optional = true` need gives `nil`.
+- **Calls.** `cap:method(arg1, arg2, ...)` takes the arguments in the order of the contract, waits for the answer (the coroutine yields, other callbacks keep running) and returns a table.
+  `ok` is always there: `true` on success, `false` with `error` otherwise. Only calls from `main` or from a callback may wait; calling from anywhere else raises.
+- **Errors.** `error` is a string that starts with a code, then a colon and a human sentence: `bad_args: url must start with http`. The codes are in [Error codes](#error-codes).
+  A missing method never crashes the app: it answers `not_supported: <kind>.<method>`. Raised Lua errors stop the app (the system shows the reason on the home page); an error
+  *answer* is for the app to handle.
+- **Events.** `cap:on("name", fn)` subscribes to a data point; `fn(value)` runs as a callback. Event names are in the tables below. Events are only sent to the foreground app.
+- **Contract version.** Everything added to the contract is a new name or an optional field, so old apps run unchanged on new firmware and `contract_version` stays 0.
+- **Coordinates.** The screen is 480 x 800, 1 bit (white and black), `y` grows downwards. Touch uses the same space. Text is rasterised through `raster.text`, so it can be Chinese.
+- **Permissions.** Three classes need the owner's say: `net` (use the network), `notify` (post notifications), `control` (control other devices). Each is `自動` (automatic), `先問我` (ask) or
+  `不允許` (not allowed) per app; see [Permissions](#permissions).
+
+## The `weave` module
+
+| Name | What it does |
+|---|---|
+| `weave.need(name)` | The capability (or list, for `count = "all"`) declared as `[needs.<name>]`; `nil` for an optional need that is absent. |
+| `weave.log(...)` | Writes a line to the device log (and the simulator's log). `print` is the same. |
+| `weave.now()` | Monotonic seconds. Only for "how long since"; there is no `os.time`, use `sys.clock`. |
+| `weave.sleep(s)` | Waits `s` seconds in the current callback. |
+| `weave.every(s, fn)` | Runs `fn` every `s` seconds. Do not use it for the clock: use the `minute` event (aligned, and the system sleeps until it). |
+| `weave.settings` | The effective settings table (declared defaults over what the owner changed). Updated in place when changed. |
+| `weave.on_settings(fn)` | `fn(settings)` runs after the owner changed one of the app's settings while it runs (see [Settings](#settings)). |
+| `weave.store` | The app's own persistent data (see [Store](#store-weavestore)). |
+| `weave.layout` | Page layouts for any screen, mostly for Hub apps; also `layout.hit` and `layout.pager`. |
+| `weave.ui` | The UI kit (see [UI kit](#ui-kit-weaveui)). |
+| `weave.app_id` | The app's id. |
+| `weave.metrics` | Character width and height of the built-in text tiers, for apps that draw without `raster.text`. |
+
+## Capabilities on the device
+
+| Capability | Kind | For | Needs permission |
+|---|---|---|---|
+| Screen | [`display.scene`](#displayscene) | Drawing | no |
+| Text | [`raster.text`](#rastertext) | Chinese text as masks | no |
+| Touch | [`input.touch`](#inputtouch) | Taps, long press, swipes | no |
+| Keys | [`input.button`](#inputbutton) | Keys 2, 3, 5, 6 | no |
+| Soft keys | [`sys.softkeys`](#syssoftkeys) | Your own function and label for keys 2 and 3 | no |
+| Chrome | [`ui.chrome`](#uichrome) | Status bar, title row, your usable rect | no |
+| Lifecycle | [`sys.app`](#sysapp) | foreground, background, keep awake, own info | no |
+| Clock | [`sys.clock`](#sysclock) | Date, time, the minute event | no |
+| Device | [`sys.status`](#sysstatus) | Battery, version, boot count | no |
+| Network state | [`net.status`](#netstatus) | Link, online, last sync | no |
+| HTTP | [`net.http`](#nethttp) | Requests | `net` |
+| Notifications | [`sys.notify`](#sysnotify) | Post and clear | `notify` |
+| Widgets | [`ui.widget`](#uiwidget) | A card on the home page | no |
+| Vibration | [`haptic.pulse`](#hapticpulse) | A short buzz (only boards with a motor) | no |
+| Apps | [`sys.apps`](#sysapps) | List and open apps | no |
+| Settings | [`sys.settings`](#syssettings) | Own settings (system apps: everything) | no |
+| Battery sensor | `sense.battery` | `value` and `voltage` data points | no |
+
+A capability marked system-only in its section (for example most of `sys.settings`) answers `denied` to other apps. An app from the SD card or the Hub reaches exactly what a system app reaches:
+there is no private API (the old system library `sysui` is gone; its parts are in `weave.ui`).
+
+### `display.scene`
+
+`screen:show(scene, next_wake_seconds, refresh)` draws a scene: `{ background = "white", elements = { ... } }` with up to 128 elements. A scene that fails validation is rejected whole
+(`ok = false`, `error` names the element). `screen.spec` has `width`, `height`, `palette`, `max_elements`, `max_mask_bytes`.
+
+On the device the system adds the chrome (up to about 20 elements) after yours, so keep about 100 for your own. Elements: `text`, `rect` (`filled`, `radius` 0 to 8), `polyline` (`points`, `stroke`),
+`mask` (1 bit bitmap, `bits` rows padded to bytes, 1 = ink, most significant bit first) and `image`. `refresh` is a hint (`auto`, `full`, `partial`); the system decides, the default is right.
+
+The panel refreshes only what changed, and not at all when nothing changed, so redrawing the same page is free.
+
+### `raster.text`
+
+`text:render(str, px, max_width)` returns `{ w, h, bits }`, a mask for `str` at `px` pixels (16, 20, 28 and 96 are built in) wrapped at `max_width`. Use `weave.ui` instead of calling it directly.
+
+### `input.touch`
+
+`touch:on("event", fn)` with `{ kind, x, y }`; `kind` is `down`, `move`, `up` or `tap` (a tap is `down`, `up`, then `tap`). `touch:on("swipe", fn)` with `{ dir, x, y }`:
+`dir` is `left`, `right`, `up` or `down`, judged by the system (at least 100 px, the main axis at least twice the other) at the moment the threshold is crossed; the rest of that contact is not sent.
+Only apps that subscribe to `swipe` are asked to judge swipes, so other apps lose nothing.
+
+The status bar and the title row belong to the system: a touch that starts there never reaches the app. All event shapes are tables with `x` and `y` in screen coordinates, except the key events.
+`weave.ui` has `ui:tap`, `ui:hit` and `ui:on_touch` (taps with hit testing, long press and swipes in one place).
+
+### `input.button`
+
+Keys 2 (middle) and 3 (right) are the previous and next page keys; with the default setting the volume keys 5 and 6 are the same two. `[needs.next]` with `where.label = "NEXT"` and `[needs.prev]`
+with `where.label = "PREV"` give them. `key:on("event", fn)` receives a bare string: `down`, `up`, `click` or `long`. With the volume keys set to `調音量` the capabilities `VOL+` and `VOL-` exist too.
+
+Keys 1, 4 and 7 always belong to the system: 1 is home (a long press opens the `通知` panel), 4 is the personal assistant, 7 is power. An app never sees them. The table of keys is in
+[../design/metalio-ui.md](../design/metalio-ui.md#keys).
+
+### `sys.softkeys`
+
+Gives keys 2 and 3 a function of your own. `sk:set({ k2 = "完成", k3 = "下一題" })` (labels up to 8 characters; a key that is not given stays global) returns `{ ok, usable_h, rect }`.
+`sk:on("press", fn)` receives `{ key = 2 or 3, code = "click" or "long" }`. `sk:clear()` gives both keys back. A key becomes yours only while it has a label and you subscribed to `press`;
+otherwise it stays the global page key (a key never vanishes). Labels are cleared when the app stops. While a label is set the bottom 36 px belong to the system (a strip with the labels
+right above the keys); `rect` is already shorter. Set the labels before you draw. `ui.softkeys(sk, { [2] = {"完成", fn}, [3] = {...} })` does both calls.
+
+### `ui.chrome`
+
+The system draws the **status bar** (time, bell with the unread count, network, battery) on top of every foreground app, and for `full` mode a **title row** under it (the app name or the title you set, and a
+gear that opens the app's settings page when the app declares settings). An app never draws them and cannot cover them: the system wipes the area and draws it again on every `show`, and also redraws it by itself
+when the minute, the unread count, the network or the battery changed.
+
+| Mode | Draws | Rect `y` |
+|---|---|---|
+| `full` (default) | status bar and title row | 98 |
+| `bare` | status bar only (the app draws its own heading) | 38 |
+| `fullscreen` | nothing (reader, lock screen) | 0 |
+
+- `app.toml` sets the mode the app starts in: `[ui] chrome = "bare"`. `chrome:set({ mode = "fullscreen" })` changes it while running.
+- `chrome:set({ mode, title, back })` returns `{ ok, mode, rect }`. `title` replaces the app name for the current page (cut to fit one line); `back = true` draws `‹` at the left of the title.
+- `chrome:get()` returns `{ mode, title, back, rect }`. `rect = { x, y, w, h }` is the area the app may draw in: below the status bar and title row, above the soft key strip. Coordinates stay absolute.
+- `chrome:on("back", fn)`: the `‹` was tapped (`{ title }`). `chrome:on("bell", fn)`: the bell was tapped (`{ unread }`). An app that does not subscribe to `bell` gets the system's behaviour:
+  the home page opens on `通知`. The gear is always handled by the system.
+
+### `sys.app`
+
+Lifecycle and the app's own facts. The device has one foreground app and stops the old one when another comes (its Lua state is discarded), so persistent state goes to `weave.store`.
+
+| Name | Meaning |
+|---|---|
+| `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen. Sent after `main` finished, so every handler you registered exists. |
+| `app:on("background", fn)` | `{ reason }`: the system is about to stop the app. `home`, `switch` (another app opens) or `lock` (standby). The handler gets one turn to save state with `weave.store`; calls it makes (drawing, network) are not executed. |
+| `app:get()` | `{ id, name, system, chrome, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). |
+| `app:keep_awake(seconds)` | Asks the system not to enter standby for `seconds` (1 to 600, larger is cut to 600); `0` cancels. Each call restarts the timer (no adding up); it ends by itself and when the app leaves the foreground. Returns `{ ok, seconds }` with the granted seconds. Use it while something is happening (a countdown, a transfer), never permanently. |
+
+When a background-capable app model arrives, `background` will stop meaning "about to be stopped"; handlers written as above keep working.
+
+### `sys.clock`
+
+`clock:now()` returns `{ epoch, tz_offset_min, y, mo, d, h, mi, s, wday, source }`. `source` is `rtc`, `sntp`, `host` or `none`; with `none` the numbers are 0 and must not be shown. The device zone is fixed UTC+8.
+
+`clock:on("minute", fn)`: sent at every :00 second with the same table as `now`. Not sent at launch and not sent while the clock is `none`. It replaces `weave.every(60, ...)`: it is aligned,
+all apps share one timer, and the system sleeps until it. The status bar redraws by itself at the same moment, so a screen with no data of its own needs no minute handler.
+
+### `sys.status`
+
+`status:get()` returns `{ name, version, battery, boots, reset, uptime_s, heap_free_kb }`. `battery` is a percentage (`-1` unknown). It is the same value the status bar shows. Network facts moved to `net.status`.
+
+### `net.status`
+
+`net:get()` returns `{ link, online, hub, last_sync }`: `link` is `wifi`, `cellular`, `borrow` or `none` (preferred in that order; 4G and borrowed links come with NET-1 and NET-3), `online` is `link ~= "none"`,
+`hub` is whether the host is reachable, `last_sync` is the Unix second the last sync window ended (0 unknown). `net:on("changed", fn)`: `{ link, online, hub }` when one of them flips.
+`net:on("synced", fn)`: `{ at, requests, failed }` when a sync window ends; a good moment to read data again.
+
+**There is no method that turns the radio on or off.** Apps do not control the radio. They ask for data with `net.http`; the system opens the radio, sends everything that is queued in one sync window,
+and closes it, as described in [../design/metalio-power.md](../design/metalio-power.md) (tier T1). Today a window opens as soon as the foreground app has a queued request; the planned sync
+policy (every 15 minutes, every hour) only changes when windows open, not the API: `net.status` tells the app how old its data is.
+
+### `net.http`
+
+```lua
+local http = weave.need("http")                     -- [needs.http] kind = "net.http"
+local r = http:get("https://example.org/today.json", 10, 8192)
+if r.ok and r.status == 200 then local body = r.body end
+local r2 = http:request("POST", url, "Content-Type: application/json", payload, 10, 8192)
+```
+
+| Argument | Rule |
+|---|---|
+| `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` |
+| `url` | `http://` or `https://`, at most 512 bytes |
+| `headers` | optional, `Name: value` lines, at most 1 KB |
+| `body` | optional, at most 8 KB |
+| `timeout_s` | optional, 1 to 30, default 10 |
+| `max_bytes` | optional, 1 to 32768, default 8192; the rest of a longer answer is dropped and `truncated = true` |
+
+The answer is `{ ok = true, status, headers, body, truncated? }`. Any HTTP status, also 404 and 500, is `ok = true`: look at `status`. Only `Content-Type`, `Content-Length`, `ETag` and
+`Last-Modified` come back in `headers`. At most four requests wait at the same time (`busy` after that). When the app leaves the foreground, waiting requests are dropped.
+The home key cancels a request in progress. The call waits until the request is sent and answered; other callbacks keep running meanwhile.
+
+Needs the `net` permission. With `先問我` the first request answers `ask:` and the system opens a question page; see [Permissions](#permissions).
+
+### `sys.notify`
+
+`notify:post(kind, title, detail)` returns `{ ok, id }`. `kind`: `decide` (needs a decision; it is the only kind that makes the motor buzz, when the system setting `要我決定的` is `震動`), `remind`, `info`.
+`update` is for the system only. `title` is cut at 80 bytes, `detail` (the body) at 120. `notify:clear(id)` removes one of your own notifications, `notify:clear()` removes all of them and returns `{ ok, removed }`; other apps'
+and the system's notifications are never touched. The list (`notify:list()`, with `unread`, `id`, `app`) and `count` are for reading; `mark_read` is for the home page. The bell in the status bar counts the same list.
+Notifications are kept in memory only (up to 16, newest first). Needs the `notify` permission.
+
+### `ui.widget`
+
+A widget is a snapshot card on the home page: `widget:publish(size, scene, h)` replaces the app's snapshot; `widget:clear()` removes it. `size` is `small` (214 x 120) or `wide` (440 wide, `h` 100 to 160); the sizes
+must be declared in `app.toml` as `[widget] sizes = ["small", "wide"]`. The scene uses coordinates from the card's top left corner, every element must lie inside the card (else the whole snapshot is rejected,
+`error` names the element), at most 16 KB and 40 elements. The home page shows the last snapshot of an app that is not running, marked with its age after 30 minutes. Publish only real data; never placeholders.
+`list`, `get`, `place` and `reset` are for the home page and the edit page.
+
+### `haptic.pulse`
+
+`haptic:play(ms)` buzzes for `ms` (default 35, 1 to 200). The capability exists only on boards with a motor (the Metalio E-Ink 4 has one); on others `weave.need` gives `nil` for an optional need.
+
+### `sys.apps`
+
+`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }`; `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
+icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system.
+
+### `sys.settings`
+
+A normal app reads and writes only its own settings through the system settings page; it reads them with `weave.settings`. The methods (`system`, `set`, `app`, `app_set`, `app_reset`, `app_home`,
+`app_perm`, `open`, `info`, `clear_afterimage`) are for the system apps (settings, home, ask) and answer `denied` to others.
+
+## Settings
+
+An app declares its options in `app.toml` and the system draws the settings page, always the same way (the app never makes one). Four kinds: `choice`, `toggle`, `number`, `text`.
+
+```toml
+[settings.sort]
+kind    = "choice"
+label   = "排序"
+options = ["到期日", "加入順序"]
+default = "到期日"
+```
+
+`weave.settings.sort` is the effective value (a string for `choice` and `text`, a boolean for `toggle`, an integer for `number`); the declared default is used until the owner changes it, and a stored
+value that no longer fits the declaration is ignored. When the owner changes a value while the app runs the system sends the change after the current turn: `weave.settings` is updated in place and every
+`weave.on_settings(fn)` runs with it. Reaching the page: the gear in the title row of a `full` app (when it declares settings), or `設定` > `App`. The page also shows the app's permissions. The rules of
+declarations are in `hub/settingsdecl.py`; `tests/data/settings_vectors.json` holds the shared test vectors.
+
+A few settings are set by the system, not declared: `weave.settings.pass` is `"1"` while the system runs a widget-only pass (publish and quit; do not draw), `weave.settings.panel` and
+`weave.settings.open` are used by system apps.
+
+## Store (`weave.store`)
+
+Small persistent data of the app: `weave.store.get(key)` returns a copy (or `nil`); `weave.store.set(key, value)` returns `true`, or `false, "store_full: ..."` when the whole store would pass the cap;
+`weave.store.set(key, nil)` deletes. A key is 1 to 64 characters of `A-Z a-z 0-9 _ . : -`. A value is a boolean, a number, a string or a table of those (depth at most 6); anything else raises.
+`weave.store.limit()` is the cap in bytes and `weave.store.used()` the size now, both computed as the CBOR encoding.
+
+| | Device | Hub |
+|---|---|---|
+| Where | `sys` partition, one record per app | one JSON file per app |
+| Cap | 16 KB | 256 KB |
+| Written | at the end of the turn that changed it (many `set` calls in one turn make one write), and before the app stops | after each `set` |
+| Lifetime | survives reboots and firmware updates; deleted with the app (`ew_system_app_removed`) | |
+
+`get` reads the copy loaded at start and never waits. Keep documents small and put large data on the host.
+
+## Permissions
+
+| Key | Label | Needed for |
+|---|---|---|
+| `net` | `連網路` | `net.http` |
+| `notify` | `發通知` | `sys.notify.post` |
+| `control` | `控制其他裝置` | controlling other devices through borrowed capabilities |
+
+Each is `自動`, `先問我` or `不允許` per app. Built-in system apps are always `自動`. Other apps (from the SD card, pushed by the Hub) start with `先問我`. With `先問我`, the first use answers
+`ask: ...` and the system replaces the app with the question page (`權限`: the app name, what it wants, `允許` and `不允許`); the answer is stored and the app is restarted, so its next try works.
+The owner can change any answer in `設定` > `App` > the app. `denied: ...` is the answer when the owner said no. An app that does not need a class shows `用不到` there.
+
+## `app.toml`
+
+| Key | Meaning |
+|---|---|
+| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name. |
+| `icon` | `icon = "icon.png"`: a 48 x 48 black and white picture, see [App icons](#app-icons). |
+| `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |
+| `[refresh] min_seconds, max_seconds` | How often the data needs refreshing at the fastest and at the slowest. Accepted and stored now (`app:get()` reads it back); the automatic power scheduler (PWR-4) will use it, the app only declares. |
+| `[widget] sizes` | `["small"]`, `["wide"]` or both: the widget sizes the app publishes. |
+| `[settings.<key>]` | Declared settings, see [Settings](#settings). |
+| `[needs.<name>]` | `kind`, `count` (`one` or `all`), `optional`, `where` (match on the capability's `spec`). |
+| `system`, `hidden`, `order`, `heap_kb` | For apps built into the firmware (`system = false` makes an ordinary app). |
+
+### App icons
+
+Every app has a 48 x 48, 1 bit icon in the `App` panel. The panel refreshes in 1 bit, so there is no gray; dither patterns are allowed. Declare `icon = "icon.png"` (a PNG next to `app.toml`); the packager
+converts it with `tools/appicon.py` into 288 bytes (48 rows of 6 bytes, most significant bit first, `1` = ink), the exact format of a `mask` element. A PNG must be 48 x 48; transparent pixels are white;
+a gray pixel is rounded to black or white. An app without an icon gets the default one, drawn by `weave.ui`: a rounded black square with the first character of its name in white.
+`sys.apps.list` carries the bytes in `icon`, so the simulator, the workbench and remote apps can show them. The system apps carry placeholder icons; the final art is designed on the design canvas (artboard `AppIcons`).
+
+## UI kit (`weave.ui`)
+
+The parts every system app is made of, built in like `weave.layout`, so an app from the SD card or the simulator has the same. It draws elements, so nothing happens on screen until `ui:flush()`.
+
+```lua
+local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
+```
+
+| Group | Methods |
+|---|---|
+| Basics | `ui:text(x, y, str, px, {right, center, color, max_width})` returns `w, h`; `ui:text_h`, `ui:mask`; `ui:rect`, `ui:frame`, `ui:box`, `ui:rule`, `ui:line`; `ui:icon(name, x, y)` (`bell`, `wifi`, `gear`, `chevron_right`, `dot_on`, `dot_off`); `ui:battery`, `ui:pill`, `ui:dashed` |
+| Frame | `ui:flush()` shows the page; `ui:take()` returns the elements without showing (widget snapshots); `ui:redraw(fn)` makes overlapping redraws safe |
+| Lists | `ui:row(x, y, w, title, sub, {fn, tag, chevron})` (80 high), `ui:kv(x, y, w, label, value, last)` (52), `ui:section(x, y, str)` (34) |
+| Input | `ui:button(x, y, w, h, label, {fn, filled, px})`, `ui:segmented(x, y, w, labels, sel, pick)`, `ui:choice(x, y, w, label, labels, sel, pick)`, `ui:toggle(x, y, w, label, on, pick)`, `ui:stepper(x, y, w, label, value, unit, lo, hi, step, pick)`, `ui:field(x, y, w, label, value)` |
+| Paging | `ui.paginate(blocks, avail)` splits blocks `{ h, draw }` into pages; `ui:page_mark(cur, total, right, y)`; `ui:dots(n, cur, cx, cy)`; `weave.layout.pager` for the key paging rule |
+| Empty state | `ui:empty(rect, str)`: one short line, never an explanation |
+| App icon | `ui:app_icon(app, x, y)`: draws `app.icon` or the default glyph (`app` is a `sys.apps.list` entry) |
+| Touch | `ui:hotspot(x, y, w, h, id, fn, z)`, `ui:clear_hotspots()`, `ui:hit(x, y)`, `ui:tap(x, y)`, `ui:on_touch(touch, { tap, long, swipe })`; the widgets above register their own hotspots |
+| Keys | `ui.softkeys(sk, spec)` |
+| Home cards | `ui.pack_cells`, `ui:draw_cell`, `ui.load_widgets`, `ui.stamp_text` (render widget snapshots) |
+| Time text | `ui.clock_text(clock)`, `ui.date_text(clock)`: `nil` or `""` while the clock is `none` |
+
+Each input widget returns the height it used, so a page is `y = y + ui:row(...)`. Widgets register hotspots as they draw; call `ui:clear_hotspots()` at the start of a page.
+`ui.SEG_H`, `ui.CELL_W`, `ui.CELL_H` and `ui.ICON_SIZE` are the sizes.
+
+## Error codes
+
+| Code | Means |
+|---|---|
+| `bad_args` | An argument is missing or out of range; the text says which. |
+| `not_supported` | The capability has no such method (an older firmware, or a method that does not exist). |
+| `denied` | The app may not do this (permission, or a system-only method). |
+| `ask` | The permission is `先問我`; the system is asking the owner and restarts the app after the answer. |
+| `offline` | No network, or the capability's source is gone. |
+| `timeout` | The request did not finish in `timeout_s`. |
+| `dns`, `tls` | Name resolution or TLS failed. |
+| `too_large` | A limit (request, headers, answer, store) was exceeded. |
+| `store_full` | `weave.store.set` would pass the cap. |
+| `busy` | Too many queued requests, or out of memory. |
+| `cancelled` | The request was cancelled by the home key. |
+| `no_such_handle`, `local_call_failed`, `result_too_large` | The call could not be carried out; not normal. |
+
+## What an app cannot do
+
+Control the radio, draw the status bar, take keys 1, 4 and 7, run in the background (the next model keeps today's calls), reach another app's store, notifications or settings, or touch the board.

@@ -13,7 +13,8 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 
 | Guide | For |
 |---|---|
-| [write-an-app.md](guides/write-an-app.md) | Writing, testing and previewing an app |
+| [write-an-app.md](guides/write-an-app.md) | Writing an app for the Metalio PDA: status bar, soft keys, network, store, widgets; one complete example |
+| [write-a-hub-app.md](guides/write-a-hub-app.md) | Writing, testing and previewing an app that runs on the Hub and uses any device |
 | [deploy-an-app.md](guides/deploy-an-app.md) | Installing an app on devices, updating, rolling back, screen schedules |
 | [workbench.md](guides/workbench.md) | The browser workbench |
 | [vibe-mode.md](guides/vibe-mode.md) | One sentence, one app: how the agent loop works and how it is configured |
@@ -24,6 +25,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 
 | Reference | About |
 |---|---|
+| [app-api.md](reference/app-api.md) | Every app-facing capability, event, error and `app.toml` field of the device, and the UI kit |
 | [cli.md](reference/cli.md) | The `weave` command |
 | [configuration.md](reference/configuration.md) | `edgeweave.toml`, the workspace, secrets |
 | [board-profile.md](reference/board-profile.md) | The format of `boards/*.toml` |

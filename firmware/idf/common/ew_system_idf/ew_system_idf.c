@@ -1,7 +1,10 @@
 /* ew_system 的 ESP-IDF 黏合。見 include/ew_system_idf.h。 */
 #include "ew_system_idf.h"
 
+#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
@@ -20,6 +23,13 @@ static const char *TAG = "sys";
 static SemaphoreHandle_t s_mutex;
 static SemaphoreHandle_t s_wake;
 static ew_system *s_sys;
+static int (*s_haptic)(int ms);
+
+static int sys_haptic(void *ctx, int ms)
+{
+    (void)ctx;
+    return s_haptic != NULL ? s_haptic(ms) : -1;
+}
 static ew_sysplat s_plat;
 
 static uint32_t sys_now_ms(void *ctx)
@@ -142,6 +152,135 @@ static int sys_epoch(void *ctx, int64_t *epoch_s)
     return 0;
 }
 
+/* ---- net.http（App 的網路請求）：esp_http_client，在 ui task 裡阻塞地送（一次一個，系統層排隊）。
+ * 平台只負責「把請求送出去、把答案收回來」：Wi-Fi 現在沒有 IP 就回 offline（使用者在用的時候 Wi-Fi 是開著的；待機的同步窗口怎麼開由電源迴圈決定，
+ * 之後的 4G、借網路也從這裡進來）。https 用內建的憑證包。答案只留 Content-Type、Content-Length、ETag、Last-Modified 四個標頭，內容最多 rq->max_bytes。 */
+typedef struct {
+    uint8_t *buf;
+    size_t cap, len;
+    int truncated;
+    char headers[512];
+    size_t hl;
+    volatile const int *cancel;
+    int64_t deadline_us;
+    int stopped;                         /* 0 沒有、1 timeout、2 cancelled */
+} http_ctx;
+
+static int header_wanted(const char *k)
+{
+    static const char *const keep[] = {"Content-Type", "Content-Length", "ETag", "Last-Modified"};
+    for (unsigned i = 0; i < sizeof(keep) / sizeof(keep[0]); ++i) {
+        if (strcasecmp(k, keep[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static esp_err_t http_event(esp_http_client_event_t *e)
+{
+    http_ctx *c = (http_ctx *)e->user_data;
+
+    if (c->cancel != NULL && *c->cancel) {
+        c->stopped = 2;
+        return ESP_FAIL;
+    }
+    if (esp_timer_get_time() > c->deadline_us) {
+        c->stopped = 1;
+        return ESP_FAIL;
+    }
+    if (e->event_id == HTTP_EVENT_ON_HEADER && e->header_key != NULL && e->header_value != NULL && header_wanted(e->header_key)) {
+        const int n = snprintf(c->headers + c->hl, sizeof(c->headers) - c->hl, "%s%s: %s", c->hl > 0 ? "\n" : "", e->header_key, e->header_value);
+        if (n > 0 && c->hl + (size_t)n < sizeof(c->headers)) {
+            c->hl += (size_t)n;
+        } else {
+            c->headers[c->hl] = '\0';
+        }
+    } else if (e->event_id == HTTP_EVENT_ON_DATA && e->data != NULL && e->data_len > 0) {
+        const size_t room = c->cap - c->len;
+        const size_t take = (size_t)e->data_len < room ? (size_t)e->data_len : room;
+        memcpy(c->buf + c->len, e->data, take);
+        c->len += take;
+        if (take < (size_t)e->data_len) {
+            c->truncated = 1;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_http_client_method_t http_method(const char *m)
+{
+    return strcmp(m, "POST") == 0 ? HTTP_METHOD_POST : strcmp(m, "PUT") == 0 ? HTTP_METHOD_PUT : strcmp(m, "PATCH") == 0 ? HTTP_METHOD_PATCH :
+           strcmp(m, "DELETE") == 0 ? HTTP_METHOD_DELETE : strcmp(m, "HEAD") == 0 ? HTTP_METHOD_HEAD : HTTP_METHOD_GET;
+}
+
+static void http_fail(ew_http_resp *rs, const char *msg)
+{
+    snprintf(rs->err, sizeof(rs->err), "%s", msg);
+}
+
+static int sys_http(void *ctx, const ew_http_req *rq, uint8_t *buf, ew_http_resp *rs)
+{
+    (void)ctx;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip;
+    if (sta == NULL || esp_netif_get_ip_info(sta, &ip) != ESP_OK || ip.ip.addr == 0) {
+        http_fail(rs, "offline: no network");
+        return -1;
+    }
+    http_ctx c = {.buf = buf, .cap = rq->max_bytes, .cancel = rq->cancel, .deadline_us = esp_timer_get_time() + (int64_t)rq->timeout_ms * 1000};
+    esp_http_client_config_t cfg = {0};
+    cfg.url = rq->url;
+    cfg.method = http_method(rq->method);
+    cfg.timeout_ms = (int)rq->timeout_ms;
+    cfg.event_handler = http_event;
+    cfg.user_data = &c;
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.buffer_size = 1024;
+    esp_http_client_handle_t cl = esp_http_client_init(&cfg);
+    if (cl == NULL) {
+        http_fail(rs, "busy: out of memory");
+        return -1;
+    }
+    char *h = strdup(rq->headers);                 /* 一行一個 "Name: value"：切開設進去 */
+    for (char *line = h, *save = NULL, *tok = h != NULL ? strtok_r(line, "\n", &save) : NULL; tok != NULL; tok = strtok_r(NULL, "\n", &save)) {
+        char *colon = strchr(tok, ':');
+        if (colon != NULL) {
+            *colon = '\0';
+            char *v = colon + 1;
+            while (*v == ' ') {
+                ++v;
+            }
+            esp_http_client_set_header(cl, tok, v);
+        }
+    }
+    if (rq->body_len > 0) {
+        esp_http_client_set_post_field(cl, (const char *)rq->body, (int)rq->body_len);
+    }
+    const esp_err_t err = esp_http_client_perform(cl);
+    const int status = esp_http_client_get_status_code(cl);
+    esp_http_client_cleanup(cl);
+    free(h);
+    if (c.stopped == 2) {
+        http_fail(rs, "cancelled: the home key was pressed");
+        return -1;
+    }
+    if (c.stopped == 1 || err == ESP_ERR_TIMEOUT) {
+        snprintf(rs->err, sizeof(rs->err), "timeout: no answer in %u s", (unsigned)(rq->timeout_ms / 1000));
+        return -1;
+    }
+    if (err != ESP_OK) {
+        const char *why = esp_err_to_name(err);
+        http_fail(rs, err == ESP_ERR_HTTP_CONNECT ? "offline: cannot connect" : (strstr(why, "TLS") != NULL || strstr(why, "MBEDTLS") != NULL) ? "tls: handshake failed" : "offline: request failed");
+        return -1;
+    }
+    rs->status = status;
+    rs->body_len = c.len;
+    rs->truncated = c.truncated;
+    snprintf(rs->headers, sizeof(rs->headers), "%s", c.headers);
+    return 0;
+}
+
 static void sys_lock(void *ctx)
 {
     (void)ctx;
@@ -211,6 +350,9 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.kv_put = sys_kv_put;
     s_plat.kv_del = sys_kv_del;
     s_plat.epoch = sys_epoch;
+    s_plat.http = sys_http;
+    s_plat.haptic = cfg->haptic != NULL ? sys_haptic : NULL;       /* 板子沒有馬達就沒有 haptic.pulse */
+    s_haptic = cfg->haptic;
     s_sys = ew_system_new(&s_plat, cfg->node);
     if (s_sys == NULL) {
         ESP_LOGE(TAG, "cannot create the system layer (no PSRAM?)");

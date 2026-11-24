@@ -77,7 +77,64 @@ def load_app(app_dir):
         settings["interval_minutes"] = iv
     return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
-            "widget": load_widget(raw.get("widget"))}
+            "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
+
+
+def load_icon(app_dir, icon):
+    """app.toml 的 icon：app 資料夾裡的 48×48 黑白 PNG 的相對路徑（icon = "icon.png"）。這裡只檢查路徑；轉成 288 位元組的是打包的人（runtime/embed_apps.py，tools/appicon.py）。沒寫＝系統畫預設圖示。"""
+    if icon is None:
+        return None
+    if not isinstance(icon, str) or not icon or Path(icon).is_absolute() or ".." in Path(icon).parts:
+        raise AppError("app.toml 的 icon 要是 app 資料夾裡的相對路徑（例如 \"icon.png\"）")
+    if not (Path(app_dir) / icon).is_file():
+        raise AppError("app.toml 的 icon %s 不存在" % icon)
+    return icon
+
+
+CHROME_MODES = ("full", "bare", "fullscreen")
+
+
+def load_ui(u):
+    """app.toml 的 [ui]：chrome＝裝置上的外框預設（full 狀態列＋標題列、bare 只有狀態列、fullscreen 都不畫；沒寫就是 full）。
+    Hub 上跑的 app 不看它（Hub 上沒有狀態列）；只是讀進來，裝置端系統層用。"""
+    if u is None:
+        return {"chrome": "full"}
+    if not isinstance(u, dict):
+        raise AppError("app.toml 的 [ui] 要是一個表")
+    extra = set(u) - {"chrome"}
+    if extra:
+        raise AppError("[ui] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+    chrome = u.get("chrome", "full")
+    if chrome not in CHROME_MODES:
+        raise AppError("[ui] 的 chrome 要是 %s 其中之一" % "、".join(CHROME_MODES))
+    return {"chrome": chrome}
+
+
+REFRESH_MAX_SECONDS = 7 * 86400
+
+
+def load_refresh(r):
+    """app.toml 的 [refresh]：min_seconds＝資料最快多久需要更新一次、max_seconds＝最慢多久一定要更新（SPEC-METALIO §11-11；排程由系統決定，app 只宣告）。
+    現在只讀進來、記下，排程（自動省電）之後才用它。兩個都選用；都有時 min_seconds 不能比 max_seconds 大。沒寫＝None。"""
+    if r is None:
+        return None
+    if not isinstance(r, dict):
+        raise AppError("app.toml 的 [refresh] 要是一個表")
+    extra = set(r) - {"min_seconds", "max_seconds"}
+    if extra:
+        raise AppError("[refresh] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+    out = {}
+    for k in ("min_seconds", "max_seconds"):
+        if k in r:
+            v = r[k]
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1 or v > REFRESH_MAX_SECONDS:
+                raise AppError("[refresh] 的 %s 要是 1 到 %d 的整數（秒）" % (k, REFRESH_MAX_SECONDS))
+            out[k] = v
+    if not out:
+        raise AppError("[refresh] 至少要有 min_seconds 或 max_seconds")
+    if "min_seconds" in out and "max_seconds" in out and out["min_seconds"] > out["max_seconds"]:
+        raise AppError("[refresh] 的 min_seconds 不能比 max_seconds 大")
+    return out
 
 
 WIDGET_SIZES = ("small", "wide")

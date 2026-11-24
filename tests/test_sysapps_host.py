@@ -21,7 +21,7 @@ from hub.apphost import AppHost
 from sim.raster import RasterText
 from tests.support import ROOT, build
 from tests.support_async import HubEnv, asynctest
-from tests.support_sys import SysHost
+from tests.support_sys import SysHost, check_ref
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
 PALETTE = ["white", "black"]
@@ -35,13 +35,7 @@ def shot(h, name):
 
 
 def same_as_ref(case, im, name):
-    ref = REFS / (name + ".png")
-    if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        REFS.mkdir(parents=True, exist_ok=True)
-        im.save(ref)
-        if os.environ.get("EW_UPDATE_REFS") != "1":
-            case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
-    case.assertEqual(Image.open(ref).convert("RGB").tobytes(), im.convert("RGB").tobytes(), "畫面和 %s 不同（EW_UPDATE_REFS=1 重產後要重新檢視）" % ref)
+    check_ref(case, im, name, REFS)
 
 
 class Screens(unittest.TestCase):
@@ -112,8 +106,6 @@ class SameAppOnTheHub(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, True)
         app = d / name
         shutil.copytree(SYSAPPS / name, app)
-        for lib in (SYSAPPS / "_lib").glob("*.lua"):               # 和裝置一樣：共用的 _lib 放進每個 app
-            shutil.copy(lib, app / lib.name)
         return app
 
     async def fake_device(self, env, calls):
@@ -124,8 +116,10 @@ class SameAppOnTheHub(unittest.TestCase):
         decls = [screen,
                  {"id": "text", "kind": "raster.text", "data": {}, "methods": ["render"], "spec": {}},
                  {"id": "apps", "kind": "sys.apps", "data": {}, "methods": ["list", "launch", "stop"], "spec": {}},
-                 {"id": "status", "kind": "sys.status", "data": {"changed": 0x121}, "methods": ["get"], "spec": {}},
-                 {"id": "clock", "kind": "sys.clock", "data": {}, "methods": ["now"], "spec": {}},
+                 {"id": "status", "kind": "sys.status", "data": {}, "methods": ["get"], "spec": {}},
+                 {"id": "net", "kind": "net.status", "data": {"changed": 0x121, "synced": 0x127}, "methods": ["get"], "spec": {}},
+                 {"id": "chrome", "kind": "ui.chrome", "data": {"back": 0x122, "bell": 0x123}, "methods": ["set", "get"], "spec": {}},
+                 {"id": "clock", "kind": "sys.clock", "data": {"minute": 0x126}, "methods": ["now"], "spec": {}},
                  {"id": "widget", "kind": "ui.widget", "data": {}, "methods": ["publish", "clear", "list", "get", "place", "reset"], "spec": {}},
                  {"id": "notify", "kind": "sys.notify", "data": {}, "methods": ["list", "count", "mark_read", "post"], "spec": {}},
                  {"id": "fw", "kind": "sys.firmware", "data": {"progress": 0x120}, "methods": ["status"], "spec": {}}]
@@ -143,8 +137,12 @@ class SameAppOnTheHub(unittest.TestCase):
             if req["cap"] == "apps":
                 return {"apps": [{"id": "about", "name": "關於本機", "mark": "機", "tag": "", "current": False}]}
             if req["cap"] == "status":
-                return {"name": "測試機", "version": "v9", "wifi": True, "hub": True, "battery": 80, "boots": 3,
+                return {"name": "測試機", "version": "v9", "battery": 80, "boots": 3,
                         "reset": "software", "uptime_s": 3700, "heap_free_kb": 200}
+            if req["cap"] == "net":
+                return {"link": "wifi", "online": True, "hub": True, "last_sync": 0}
+            if req["cap"] == "chrome":
+                return {"mode": "full", "title": "", "back": False, "rect": {"x": 0, "y": 98, "w": 480, "h": 702}}
             if req["cap"] == "clock":
                 return {"epoch": 1795500300, "tz_offset_min": 480, "y": 2026, "mo": 11, "d": 24, "h": 14, "mi": 5, "s": 0, "wday": 2, "source": "rtc"}
             if req["cap"] == "widget":
@@ -214,7 +212,7 @@ class SameAppOnTheHub(unittest.TestCase):
     def test_sysapps_only_require_weave_and_their_own_modules(self):
         for p in sorted(SYSAPPS.rglob("*.lua")):
             for name in re.findall(r"require\s*\(?\s*[\"']([\w.]+)[\"']", p.read_text(encoding="utf-8")):
-                self.assertIn(name, ("weave", "sysui"), "%s 用了 %s" % (p, name))
+                self.assertIn(name, ("weave",), "%s 用了 %s" % (p, name))
 
 
 class EmbedApps(unittest.TestCase):

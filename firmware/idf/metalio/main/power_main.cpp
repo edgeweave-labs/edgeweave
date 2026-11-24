@@ -402,7 +402,7 @@ void power_task(void *) {
     in.standby_min = system_standby_min();   // 系統設定「省電 › 待機時間」（T9）
     in.on_usb = board::usb_present() ? 1 : 0;
     in.ota_active = ota ? 1 : 0;
-    in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
+    in.keep_awake = system_keep_awake();   // 前景 app 的 sys.app.keep_awake（最多 600 秒，到期或離開前景自動取消）
     in.in_standby = locked ? 1 : 0;
     in.lock_ready = lock == EW_LOCK_ON ? 1 : 0;   // 鎖定畫面還沒畫好（請求中）不能睡
     in.wake = boot_wake ? EW_WAKE_BOOT : S.wake;

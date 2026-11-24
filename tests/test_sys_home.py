@@ -14,7 +14,7 @@ from cli import imaging
 from contract import cbor
 from sim.raster import RasterText
 from tests.support import ROOT
-from tests.support_sys import SysHost
+from tests.support_sys import SysHost, check_ref
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
 REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）改版後的參考圖；待機頁（滑動解鎖滑桿）在 v0.2.10/
@@ -67,13 +67,7 @@ def black(im, box):
 
 def same_as_ref(case, im, name):
     refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
-    ref = refs / (name + ".png")
-    if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        refs.mkdir(parents=True, exist_ok=True)
-        im.save(ref)
-        if os.environ.get("EW_UPDATE_REFS") != "1":
-            case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
-    case.assertEqual(Image.open(ref).convert("RGB").tobytes(), im.convert("RGB").tobytes(), "畫面和 %s 不同（EW_UPDATE_REFS=1 重產後要重新檢視）" % ref)
+    check_ref(case, im, name, refs)
 
 
 def mask(text, px, x=10, y=10):
@@ -379,7 +373,7 @@ class HomeBehavior(unittest.TestCase):
             home = image(h)
             a, b = crop(home, CELL_A), crop(home, CELL_B)    # 本機、t_wpub
             long_press(h, 240, 500)
-            h.touch(380, 84)                                 # 第一列（本機）的「↓」
+            h.touch(380, 134)                                # 第一列（本機）的「↓」
             h.touch(400, 760)                                # 完成：回首頁（再看一次順序）
             self.assertEqual(h.info()["fg_id"], "home")
             home = image(h)
@@ -394,11 +388,11 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("start")
             before = crop(image(h), CELL_A)
             long_press(h, 240, 500)
-            h.touch(430, 84)                                 # 拿掉（×）
+            h.touch(430, 134)                                 # 拿掉（×）
             h.touch(400, 760)
             self.assertNotEqual(crop(image(h), CELL_A), before)   # 首頁沒有它了（換成「還沒有小工具」那一行）
             long_press(h, 240, 500)
-            h.touch(80, 174)                                 # 「還可以加的」裡的「＋ 關於本機」
+            h.touch(80, 224)                                 # 「還可以加的」裡的「＋ 關於本機」
             h.touch(400, 760)
             self.assertEqual(crop(image(h), CELL_A), before)
             long_press(h, 240, 500)
@@ -870,7 +864,7 @@ class Contract(unittest.TestCase):
         import tomllib
         c = contract.load()["capabilities"]
         self.assertEqual(set(c["ui.widget"]["methods"]), {"publish", "clear", "list", "get", "place", "reset"})
-        self.assertEqual(set(c["sys.notify"]["methods"]), {"list", "count", "mark_read", "post"})
+        self.assertEqual(set(c["sys.notify"]["methods"]), {"list", "count", "mark_read", "post", "clear"})
         with open(ROOT / "boards" / "metalio-e-ink4.toml", "rb") as f:
             board = tomllib.load(f)
         self.assertIn("ui.widget", [d["kind"] for d in board["capability"]])
@@ -893,7 +887,7 @@ class Contract(unittest.TestCase):
                            capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(r.returncode, 0, r.stderr)
         line = [x for x in t.read_text().splitlines() if x.startswith('    {"about"')][0]
-        self.assertIn("1, 1, NULL, 0},", line)   # small、pass；沒有宣告式設定
+        self.assertIn("1, 1, NULL, 0, 0, 0, 0, ic_about, 288},", line)   # small、pass；沒有宣告式設定
 
     def test_rescue_image_does_not_carry_the_system_apps(self):
         text = (ROOT / "firmware" / "idf" / "metalio" / "main" / "CMakeLists.txt").read_text(encoding="utf-8")

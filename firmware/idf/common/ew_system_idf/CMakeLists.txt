@@ -30,7 +30,7 @@ idf_component_register(
     SRCS "ew_system_idf.c" ${SYS_SRCS}
     INCLUDE_DIRS "include" "${SYS_DIR}"
     REQUIRES edgeweave_node ew_runtime ew_font ew_fonts
-    PRIV_REQUIRES esp_timer heap esp_system fatfs wear_levelling vfs
+    PRIV_REQUIRES esp_timer heap esp_system fatfs wear_levelling vfs esp_http_client esp-tls esp_netif mbedtls
 )
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_sources(${COMPONENT_LIB} PRIVATE "${SYS_TABLE}")

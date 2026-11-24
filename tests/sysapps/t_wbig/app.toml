@@ -4,6 +4,9 @@ mark = "大"
 order = 522
 summary = "測試用：發布的快照超過 16 KB。"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [widget]
 sizes = ["wide"]
 
