@@ -7,6 +7,7 @@ from pathlib import Path
 from cli.lang import T
 
 ROOT = Path(__file__).resolve().parent.parent
+from sdk_path import SDK_ROOT  # noqa: E402
 
 
 def _ver(cmd):
@@ -43,19 +44,19 @@ def checks():
                     T("cli.doc.font_fix")))
     except Exception as e:  # noqa: BLE001
         out.append((T("cli.doc.font"), "warn", T("cli.doc.font_err", err=e), ""))
-    lua = ROOT / "deps" / "lua" / "src" / "lapi.c"
+    lua = SDK_ROOT / "deps" / "lua" / "src" / "lapi.c"
     out.append((T("cli.doc.lua"), "ok" if lua.exists() else "missing",
-                T("cli.doc.lua_ok") if lua.exists() else T("cli.doc.lua_gone"), "git checkout deps/lua"))
-    bl = ROOT / "deps" / "borrowlink" / "src" / "wire.c"
+                T("cli.doc.lua_ok") if lua.exists() else T("cli.doc.lua_gone"), "git submodule update --init --recursive"))
+    bl = SDK_ROOT / "deps" / "borrowlink" / "src" / "wire.c"
     out.append(("BorrowLink", "ok" if bl.exists() else "missing",
-                T("cli.doc.bl_ok") if bl.exists() else T("cli.doc.bl_gone"), "git submodule update --init"))
+                T("cli.doc.bl_ok") if bl.exists() else T("cli.doc.bl_gone"), "git submodule update --init --recursive"))
     for rel, what, test_only in (("build/libweave_scene.so", T("cli.doc.scene"), False), ("build/weave-rt", T("cli.doc.rt"), False),
                                  ("build/libborrowlink_wire.so", T("cli.doc.wire"), True)):
         p = ROOT / rel
         st = "ok" if p.exists() else ("warn" if test_only else "missing")
         out.append((rel, st, "%s: %s" % (what, T("cli.doc.built") if p.exists() else T("cli.doc.not_built")), "make"))
     gen = ROOT / "build" / "gen" / "contract_defs.py"
-    src = ROOT / "contract" / "capabilities.toml"
+    src = SDK_ROOT / "contract" / "capabilities.toml"
     fresh = gen.exists() and gen.stat().st_mtime >= src.stat().st_mtime
     out.append((T("cli.doc.contract"), "ok" if fresh else "missing", T("cli.doc.gen_fresh") if fresh else T("cli.doc.gen_stale"),
                 "make gen"))

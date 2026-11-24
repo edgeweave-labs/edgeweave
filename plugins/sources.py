@@ -43,11 +43,27 @@ def find_app(name):
 BUILTIN, MINE = boardlib.BUILTIN, boardlib.MINE
 
 
+def board_packs():
+    """The folders of the board packs named by the `boards` setting (each a folder with a board.toml), in the order given."""
+    return [Path(p).expanduser() for p in plugins.board_pack_paths()]
+
+
+def pack_board_id(pack):
+    """The board id of a pack (the `id` of its board.toml), or None when it cannot be read."""
+    import tomllib
+    try:
+        return tomllib.loads((Path(pack) / "board.toml").read_text(encoding="utf-8")).get("id")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
 def board_sources():
-    """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (origin "builtin"),
-    each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once the folder exists).
-    When a model id exists in more than one folder the first one wins."""
+    """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (the simulated and host boards,
+    origin "builtin"), the board packs of the `boards` setting (a folder with a board.toml is one board, origin "builtin" too: they are the boards
+    that ship with the project), each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once
+    the folder exists). When a model id exists in more than one folder the first one wins."""
     out = [(ROOT / "boards", BUILTIN)]
+    out += [(p, BUILTIN) for p in board_packs() if (p / "board.toml").is_file()]
     out += [(p.boards_dir, "plugin:" + p.id) for p in plugins.discover().loaded if p.boards_dir.is_dir()]
     mine = plugins.boards_dir()
     if mine.is_dir():

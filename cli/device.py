@@ -24,16 +24,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IDF_VERSION = "v5.5.2"
 import plugins  # noqa: E402
+from plugins import sources as board_sources  # noqa: E402
+from sdk_path import SDK_ROOT  # noqa: E402
 
 SECRETS_DIR = plugins.secrets_dir()                  # edgeweave.toml 的 secrets_dir；預設 ~/.config/edgeweave
 SECRETS = SECRETS_DIR / "edgeweave.env"
-TEST_ENV = ROOT / "firmware" / "idf" / "test-build.env"
+TEST_ENV = ROOT / "config" / "test-build.env"
 REQUIRED_FIELDS = ["EDGEWEAVE_WIFI_SSID", "EDGEWEAVE_WIFI_PASSWORD", "EDGEWEAVE_HUB_HOST", "EDGEWEAVE_HUB_PORT",
                    "EDGEWEAVE_NODE_NAME", "EDGEWEAVE_NODE_KEY"]
 BOARDS = {
     "epd154g": {
         "board": "waveshare-esp32-s3-epaper-1.54g",
-        "project": "firmware/idf/epd154g",
         "chip": "esp32s3",
         "flash_bytes": 0x800000,
         "mac_prefix": "70:04:1d",           # 這塊板子（ESP32-S3-PICO-1）量過的 MAC 前綴（電子紙專案的 dev skill）
@@ -41,7 +42,6 @@ BOARDS = {
     },
     "lcd349": {
         "board": "waveshare-esp32-s3-touch-lcd-3.49",
-        "project": "firmware/idf/lcd349",
         "chip": "esp32s3",
         "flash_bytes": 0x1000000,
         "mac_prefix": "28:84:85",           # 2026-11-18 真機 chip_id 量到（MAC 02:00:5e:00:01:05）
@@ -49,7 +49,6 @@ BOARDS = {
     },
     "e1002": {
         "board": "seeed-reterminal-e1002",
-        "project": "firmware/idf/e1002",
         "chip": "esp32s3",
         "flash_bytes": 0x2000000,           # 32MB（2026-11-23 esptool flash_id：製造商 0xef、device 0x4019）
         "mac_prefix": "68:9d:d2",           # 2026-11-23 esptool 唯讀量到（MAC 02:00:5e:00:01:09）
@@ -59,7 +58,6 @@ BOARDS = {
     },
     "metalio": {
         "board": "metalio-e-ink4",
-        "project": "firmware/idf/metalio",
         "chip": "esp32s3",
         "flash_bytes": 0x1000000,           # 16MB（2026-11-23 esptool 唯讀：ESP32-S3 QFN56 rev v0.2、flash 16MB、PSRAM 8MB）
         "mac_prefix": "10:20:ba",           # 2026-11-23 esptool 唯讀量到。USB 是晶片內建 USB-Serial/JTAG（303a:1001），/dev/serial/by-id 名字帶 MAC，和 epd154g／lcd349 一樣不需要 usb_by_id
@@ -129,6 +127,16 @@ def idf_dir():
     except (OSError, subprocess.SubprocessError):
         main_checkout = ROOT
     return main_checkout.parent / ".tools" / ("esp-idf-" + IDF_VERSION)
+
+
+def project_dir(key):
+    """The ESP-IDF project of a board: `idf/` of the board pack (or device product) whose board.toml is this board.
+    Packs are found through the `boards` setting (plugins/sources.py); the platform has no firmware of its own."""
+    want = BOARDS[key]["board"]
+    for pack in board_sources.board_packs():
+        if board_sources.pack_board_id(pack) == want and (pack / "idf" / "CMakeLists.txt").is_file():
+            return pack / "idf"
+    raise DeviceError("沒有 %s 的板子包（board.toml 的 id 是 %s、有 idf/ 資料夾）：把它的資料夾加進 `boards` 設定（weave config set boards <資料夾>）" % (key, want))
 
 
 def build_dir(key, rescue=False):
@@ -219,14 +227,19 @@ def default_env(board_key):
     return SECRETS_DIR / board_info(board_key)[1].get("env", SECRETS.name)
 
 
+CMAKE_STATE = ("CMakeCache.txt", "CMakeFiles", "build.ninja", ".ninja_deps", ".ninja_log", "cmake_install.cmake", "project_description.json", "sdkconfig.old")
+
+
 def refresh_sdkconfig(project, out, extra=b""):
     """sdkconfig.defaults 變了就丟掉 build 目錄裡舊的 sdkconfig，讓 idf.py 照新的 defaults 重產。
     舊的 sdkconfig 裡「# X is not set」也算有值，defaults 新加的選項永遠不會生效
-    （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。"""
+    （2026-11-19：NVS_PERSIST 加進 defaults 卻沒進韌體，bond 每次醒來都掉）。回傳有沒有重產。
+    專案搬家（韌體專案現在在板子包／裝置產品的 repo，不在平台裡）也算變了：戳記帶專案的路徑，路徑不同就連 CMake 的快取一起丟
+    （CMakeCache 記著舊的來源目錄，留著 cmake 會拒絕配置）。"""
     defaults = Path(project) / "sdkconfig.defaults"
     if not defaults.exists():
         return False
-    want = hashlib.sha256(defaults.read_bytes() + extra).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
+    want = hashlib.sha256(defaults.read_bytes() + extra + b"\0" + str(Path(project).resolve()).encode()).hexdigest()   # extra＝--sdk-opt 的覆蓋內容：開關一個選項也要重產 sdkconfig
     stamp = Path(out) / "sdkconfig.defaults.sha256"
     cfg = Path(out) / "sdkconfig"
     have = stamp.read_text().strip() if stamp.exists() else None
@@ -235,6 +248,13 @@ def refresh_sdkconfig(project, out, extra=b""):
     redone = cfg.exists()
     if redone:
         cfg.unlink()
+    if have is not None and have != want:
+        for name in CMAKE_STATE:
+            p = Path(out) / name
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            elif p.exists():
+                p.unlink()
     Path(out).mkdir(parents=True, exist_ok=True)
     stamp.write_text(want + "\n")
     return redone
@@ -282,7 +302,8 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     r = subprocess.run(["make", "-s", "gen", "build/rt_embed.c"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("make gen build/rt_embed.c 失敗：" + r.stdout[-300:] + r.stderr[-300:])
-    r = subprocess.run([sys.executable, str(ROOT / "firmware" / "tools" / "gen_board.py"), info["board"], str(gen / ("board_%s.h" % key))],
+    project = project_dir(key)
+    r = subprocess.run([sys.executable, str(SDK_ROOT / "firmware" / "tools" / "gen_board.py"), str(project.parent / "board.toml"), str(gen / ("board_%s.h" % key))],
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
@@ -292,14 +313,14 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
         overlay.write_text(overlay_text)
     elif overlay.exists():
         overlay.unlink()                         # 上一次用過 --sdk-opt，這一次沒有：不要殘留
-    refresh_sdkconfig(ROOT / info["project"], out, overlay_text.encode())
+    refresh_sdkconfig(project, out, overlay_text.encode())
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
             "-DEW_CONFIG_DIR=%s" % (out / "config"),
-            "-DEW_RT_EMBED_C=%s" % rt_embed]
+            "-DEW_RT_EMBED_C=%s" % rt_embed, "-DEW_PLATFORM=%s" % ROOT]       # EW_PLATFORM: build-time tools of the platform (system apps table, fonts)
     # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
-    args.append("-DSDKCONFIG_DEFAULTS=%s" % (ROOT / info["project"] / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
+    args.append("-DSDKCONFIG_DEFAULTS=%s" % (project / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
     args.append("build")
-    rc = idf_run(args, ROOT / info["project"], log)
+    rc = idf_run(args, project, log)
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
            "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts, "role": "rescue" if rescue else "main"}
@@ -320,7 +341,9 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
                 "role": res["role"],
                 "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "idf": IDF_VERSION, "sdk_opts": sdk_opts,
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
-                "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
+                "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+                "project_git": subprocess.run(["git", "-C", str(project), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+                "sdk_git": subprocess.run(["git", "-C", str(SDK_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
         (out / "build-info.json").write_text(json.dumps(meta, indent=1))
     return res
 
@@ -377,7 +400,7 @@ def doctor_checks():
             out.append(("secrets 檔（%s）" % bkey, "missing", "%s 缺欄位：%s" % (sec, "、".join(missing)), "照 config/edgeweave.env.example 補上"))
         else:
             out.append(("secrets 檔（%s）" % bkey, "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
-    out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout firmware/idf/test-build.env"))
+    out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout config/test-build.env"))
     bi = build_dir("epd154g") / "build-info.json"
     if bi.exists():
         m = json.loads(bi.read_text())
@@ -777,10 +800,10 @@ def state_dir_for(arg=None):
 
 def project_name_for(key):
     """板子的 IDF 專案名（firmware/idf/<key>/CMakeLists.txt 的 project(...)）；映像的 esp_app_desc 會帶這個名字。"""
-    text = (ROOT / BOARDS[key]["project"] / "CMakeLists.txt").read_text()
+    text = (project_dir(key) / "CMakeLists.txt").read_text()
     m = re.search(r"^project\(([A-Za-z0-9_]+)\)", text, re.M)
     if not m:
-        raise DeviceError("找不到 %s 的 project() 名稱" % BOARDS[key]["project"])
+        raise DeviceError("找不到 %s 的 project() 名稱" % key)
     return m.group(1)
 
 

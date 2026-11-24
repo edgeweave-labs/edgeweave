@@ -250,7 +250,7 @@ class Hub:
         if cmd["cmd"] != "PUBLISH" or cmd["topic"] != self.T["manifest"]:
             return await deny(wire.RESET_SECURITY_ERROR, "第一則訊息不是能力宣告")
         try:
-            manifest = self.ck.check("Manifest", cbor.loads(cmd["payload"]))
+            manifest, declared = self._check_manifest_payload(cmd["payload"])
         except (cbor.CborError, ValueError) as e:
             return await deny(wire.RESET_REJECTED, "宣告不合契約：%s" % e)
         if mode == "hmac":
@@ -265,6 +265,7 @@ class Hub:
             if r.name == manifest["name"] and r.node_id != sess.peer_node_id:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
+        ep.contract_version = declared
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
             old = rec.ep
@@ -329,6 +330,18 @@ class Hub:
                 asyncio.ensure_future(ep.session.reset(wire.RESET_PROTOCOL_ERROR))
 
     # ================================================================ 節點上線／下線
+
+    def _check_manifest_payload(self, payload):
+        """(manifest, declared contract_version). A node that declares a contract_version newer than ours may carry fields we do not know: they are
+        ignored (logged once), see the evolution rule in the SDK's docs/capability-contract.md. Everything else stays strict."""
+        raw = cbor.loads(payload)
+        declared = contract.declared_version(raw)
+        peer = raw.get("name") if isinstance(raw, dict) and isinstance(raw.get("name"), str) else None
+        return self.ck.for_peer(peer, declared).check("Manifest", raw), declared
+
+    def _peer_ck(self, ep):
+        """The checker for what this node sends (its declared contract_version decides whether unknown fields are tolerated)."""
+        return self.ck.for_peer(ep.name, getattr(ep, "contract_version", None))
 
     def _name_of(self, node_id):
         if node_id == self.hub_id:
@@ -518,7 +531,7 @@ class Hub:
         decl, dn = info
         dtype = self.c["capabilities"][decl["kind"]]["data"][dn]["type"]
         try:
-            value = self.ck.check(dtype, cbor.loads(payload))
+            value = self._peer_ck(ep).check(dtype, cbor.loads(payload))
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, cap=decl["id"], data=dn,
                             status="REJECTED", why="數據不合契約：%s" % e)
@@ -553,7 +566,7 @@ class Hub:
 
     def _republish_manifest(self, ep, payload):
         try:
-            manifest = self.ck.check("Manifest", cbor.loads(payload))
+            manifest, ep.contract_version = self._check_manifest_payload(payload)
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
@@ -718,7 +731,7 @@ class Hub:
         decl = next(d for d in rec.caps if d["id"] == p.cap)
         mdef = self.c["capabilities"][decl["kind"]]["methods"][p.method]
         try:
-            result = self.ck.fields(mdef["result"], rep.get("result") or {}, "result")
+            result = self._peer_ck(ep).fields(mdef["result"], rep.get("result") or {}, "result")
         except ValueError as e:
             self._finish_pending(rep["id"], False, error="bad_result: 節點回的結果不合契約：%s" % e)
             return M.ACK_ACCEPTED

@@ -69,7 +69,8 @@ flowchart TB
 | Piece | Where | What it is |
 |---|---|---|
 | EdgeWeave platform | this repository | Hub, workbench, simulator, deployment, vibe mode, the `weave` command |
-| EdgeWeave SDK | `contract/`, `runtime/`, `firmware/node_core` | The capability contract and the device-side runtime that devices and third parties build against (planned to move to its own repository, `edgeweave-sdk`) |
+| EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) | The capability contract, the device-side runtime and the node core that devices and third parties build against (pinned as a submodule) |
+| Board packs, device products | `edgeweave-board-<id>`, `edgeweave-metalio` | One repository per board or device (`board.toml` and its ESP-IDF layer); found through the `boards` setting. The platform never depends on them |
 | BorrowLink | [`deps/borrowlink`](https://github.com/edgeweave-labs/borrowlink) | The transport protocol between devices and the Hub |
 | Molt | [`deps/molt`](https://github.com/edgeweave-labs/molt) | OTA update and rescue library for devices |
 | Plugins | your own repositories | Extra capability kinds, providers and boards ([guide](docs/guides/write-a-plugin.md)) |

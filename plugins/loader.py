@@ -54,6 +54,8 @@ DEFAULT_SECRETS_DIR = "~/.config/edgeweave"
 SETTINGS = {
     "plugins":    {"kind": "list", "env": PLUGINS_ENV, "default": [],
                    "doc": "folders of plugins (each has a plugin.toml); the environment variable holds paths separated by `:` and replaces the file's list"},
+    "boards":     {"kind": "list", "env": "EDGEWEAVE_BOARDS", "default": [],
+                   "doc": "folders of board packs (each has a board.toml and, for a board with firmware, an idf/ project): the board sources `weave device build|flash` and the model library read; the environment variable holds paths separated by `:` and replaces the file's list"},
     "workspace":  {"kind": "path", "env": WORKSPACE_ENV, "default": DEFAULT_WORKSPACE,
                    "doc": "folder that holds your own apps; every sub-folder with an app.toml is an app and its own git repository"},
     "boards_dir": {"kind": "path", "env": BOARDS_ENV, "default": DEFAULT_BOARDS,
@@ -96,7 +98,7 @@ def _raw(key):
     if key in _override:
         return _override[key], "set by the program"
     env = os.environ.get(meta["env"]) if meta["env"] else None
-    if env is not None and (key == "plugins" or env != ""):
+    if env is not None and (key in ("plugins", "boards") or env != ""):
         return ([p for p in env.split(os.pathsep) if p.strip()] if meta["kind"] == "list" else env), "environment variable %s" % meta["env"]
     val = read_config().get(key)
     if val is not None:
@@ -110,6 +112,16 @@ def plugin_paths():
         return []
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise PluginError("%s: `plugins` must be a list of paths" % config_path())
+    return paths
+
+
+def board_pack_paths():
+    """The board packs named by the `boards` setting (folders; a pack is a repository with a board.toml): [str]. Nothing is loaded or imported from them."""
+    paths = _raw("boards")[0]
+    if paths is None:
+        return []
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise PluginError("%s: `boards` must be a list of paths" % config_path())
     return paths
 
 
@@ -148,7 +160,7 @@ def effective_settings():
     out = []
     for key, meta in SETTINGS.items():
         raw, source = _raw(key)
-        if key in ("plugins", "clean_deny"):
+        if key in ("plugins", "clean_deny", "boards"):
             value = [str(Path(p).expanduser()) for p in (raw or [])]
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,

@@ -17,4 +17,8 @@ for _k, _v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.i
                ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
     os.environ.setdefault(_k, _v)
 
+import sdk_path  # noqa: E402  (the SDK: deps/edgeweave-sdk; and the repositories next to this one, for the tests that read their sources)
+# the board packs next to this repository (edgeweave-board-<id>, edgeweave-metalio) are the boards the tests use; a test that wants none sets its own
+os.environ.setdefault("EDGEWEAVE_BOARDS", os.pathsep.join(str(p) for p in sdk_path.DEV.values()))
+
 import plugins  # noqa: E402,F401  registers the plugins' contract fragments with `contract` (platform entry points do the same)

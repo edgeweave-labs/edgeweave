@@ -50,6 +50,8 @@ class Client:
             await hub_auth.client_handshake(self, timeout)
         manifest = {"auth": "" if self.key is not None else self.token, "name": self.name, "node_id": self.node_id, "boot_id": self.boot_id,
                     "board": self.board, "caps": self.caps}
+        if self.c["version"] > 0:                       # like the firmware: version 0 declares nothing (contract evolution rule)
+            manifest["contract_version"] = self.c["version"]
         mid = self._next()
         fut = asyncio.get_running_loop().create_future()
         self._acks[mid] = fut

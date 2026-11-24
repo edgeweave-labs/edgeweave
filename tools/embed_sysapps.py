@@ -21,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(1, str(ROOT / "runtime"))
+import sdk_path  # noqa: E402
+sys.path.insert(1, str(sdk_path.SDK_ROOT / "runtime"))
 
 sys.path.insert(2, str(ROOT / "tools"))
 

@@ -17,6 +17,7 @@ file > default. `weave config set` edits the file only; an environment variable 
 | --- | --- | --- | --- |
 | `plugins` | list of plugin folders (each has a `plugin.toml`, see [plugins.md](../guides/write-a-plugin.md)) | `EDGEWEAVE_PLUGINS` (paths separated by `:`; replaces the list; empty means no plugin) | none |
 | `workspace` | the workspace: a plain folder with your own apps, each a git repository of its own | `EDGEWEAVE_WORKSPACE` | `~/.local/share/edgeweave/apps` |
+| `boards` | board packs: folders (repositories) with a `board.toml` and, for a board with firmware, an `idf/` project; `weave device build\|flash` and the model library read them (the platform does not depend on any of them) | `EDGEWEAVE_BOARDS` (paths separated by `:`) | none |
 | `boards_dir` | my models: a plain folder with your own board profiles, one `.toml` per model (see [reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md)) | `EDGEWEAVE_BOARDS_DIR` | `~/.local/share/edgeweave/boards` |
 | `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
@@ -60,7 +61,7 @@ no-reply addresses) and `public_submodule_urls` (the only repositories `.gitmodu
 
 `boards_dir` is where your own board profiles live, one model per `.toml` file. The folder does not have to exist: `weave board import` (or the
 workbench's model library) creates it on the first import, and the file is saved as a **draft**. Every place that looks for a board
-(simulated devices, the pre-install simulation check, the workbench) reads the platform's `boards/` first, then the plugins' folders, then
+(simulated devices, the pre-install simulation check, the workbench) reads the platform's `boards/` first, then the board packs of the `boards` setting, then the plugins' folders, then
 this one; when the same model id exists in more than one, the first wins and `weave board list` shows the other one as hidden.
 
 ```

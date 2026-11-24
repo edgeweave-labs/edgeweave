@@ -14,9 +14,11 @@ Each name stands for one thing.
 |---|---|
 | **EdgeWeave** | The brand and the whole project. |
 | **EdgeWeave platform** | This repository (`edgeweave`): the Hub, the workbench, the simulator, deployment and vibe mode. Its command line is `weave`. |
-| **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](../deps/edgeweave-sdk/docs/capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It is planned to move to its own repository, `edgeweave-sdk`; today it lives in this repository. |
-| **BorrowLink** | The transport protocol between a device and the Hub (`deps/borrowlink`, a submodule). |
-| **Molt** | The OTA update and rescue library for devices (`deps/molt`, a submodule). |
+| **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](../deps/edgeweave-sdk/docs/capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It lives in its own repository, `edgeweave-sdk`, which this one pins as the submodule `deps/edgeweave-sdk`. |
+| **Board pack** | One board, one repository (`edgeweave-board-<id>`): its profile `board.toml` and its ESP-IDF board layer `idf/`. It depends on a pinned SDK; the platform finds it through the `boards` setting and never imports it. |
+| **Device product** | A device with its own system layer, system apps and design (`edgeweave-metalio`), downstream of the SDK like a board pack. Day-to-day device work happens there, not in the platform. |
+| **BorrowLink** | The transport protocol between a device and the Hub (`deps/edgeweave-sdk/deps/borrowlink`, a submodule of the SDK). |
+| **Molt** | The OTA update and rescue library for devices (`deps/edgeweave-sdk/deps/molt`, a submodule of the SDK). |
 | **Plugin** | Extra capability kinds, providers, boards and app sources that live in their own repository and are loaded from a list ([guide](guides/write-a-plugin.md)). |
 | **App workspace** | A plain folder where a user's own apps live, each app a git repository of its own ([configuration](reference/configuration.md)). |
 | **App source** | A place apps come from: the workspace, `examples/`, or a source a plugin adds. Each lists its apps, knows their versions and hands out the files of a version. |
@@ -197,8 +199,8 @@ carries no code or address of such a service, and `make check-clean` keeps it th
 
 ### What the SDK may know
 
-The device- and wire-facing parts that third parties build against (`contract/`, `link/`, `runtime/`, `scene/`, `firmware/`) never import the
-platform's own modules (`hub`, `cli`, `plugins`, `i18n`, `sim`, `workbench`, `vibe`, `boardai`); `tests/test_sdk_boundary.py` checks it. What they need from
+The device- and wire-facing parts that third parties build against (the SDK repository: `contract/`, `link/`, `runtime/`, `scene/`, `firmware/`) never import the
+platform's own modules (`hub`, `cli`, `plugins`, `i18n`, `sim`, `workbench`, `vibe`, `boardai`) or any board pack or product; the SDK's `tests/test_sdk_boundary.py` checks it. The dependency runs one way: product and board packs → SDK ← platform; the platform never depends on a board pack or a product. What they need from
 the platform comes in as arguments: the contract merges the extra fragments the platform hands it (`contract.load(extra=...)`), the model library
 (`contract/boardlib.py`) takes the folders to look in, and it and the profile validator report problems as a code with parameters that the platform
 turns into sentences (`i18n/boardtext.py`). `link/ble_bridge.py` belongs to the platform (it needs the Hub's connection file) and is not part of the SDK.
@@ -206,17 +208,11 @@ turns into sentences (`i18n/boardtext.py`). `link/ble_bridge.py` belongs to the 
 ## Repository layout
 
 ```
-contract/        the capability contract (single source of truth) and its generators
-deps/borrowlink  BorrowLink (submodule; the wire format is changed only upstream)
-deps/molt        Molt (submodule)
-deps/lua         Lua 5.4, vendored
-link/            the Hub-side implementation of BorrowLink (stream binding, session, Message profile); ble_bridge.py is the platform's, the rest is SDK
+deps/edgeweave-sdk  the SDK (submodule): contract, link/, runtime/, scene/, firmware/node_core, shared ESP-IDF components, BorrowLink and Molt
+link/            only ble_bridge.py: the BLE bridge needs the Hub's connection file (the package `link` itself is the SDK's)
 hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence
-scene/           scene types, validator and renderer (C, shared by the simulator and the firmware)
-runtime/         weave-rt: the Lua VM and the weave API
-sim/             simulated devices (generated from boards/*.toml) and host-service providers
-boards/          board profiles: chip, capabilities, specification, sources
-firmware/        device firmware (ESP-IDF); see design/firmware-layers.md
+sim/             simulated devices (generated from board profiles) and host-service providers
+boards/          the simulated boards and the host's services; the real boards come from board packs (the `boards` setting)
 workbench/       the browser workbench
 vibe/            vibe mode: agent runner, guard, versions
 plugins/         the plugin loader, and where apps and boards come from (app sources, model folders)
