@@ -1,7 +1,8 @@
-"""小工具首頁、全部 App、待機頁、通知與編輯首頁（Metalio 第二波 T8）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
-畫面回歸的參考圖在 docs/design/metalio-ui/v0.2.6/（首頁在 v0.2.9/、待機頁在 v0.2.10/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
+"""首頁三片面板（通知｜首頁｜App）、待機頁與編輯首頁（Metalio 第二波 T8，首頁改版 2026-11-24）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
+畫面回歸的參考圖在 docs/design/metalio-ui/v0.2.12/（三片面板與軟鍵標籤；待機頁在 v0.2.10/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
 測試用的 app（tests/sysapps/t_w*）只進測試版模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶。"""
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -19,13 +20,34 @@ REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
 REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）改版後的參考圖；待機頁（滑動解鎖滑桿）在 v0.2.10/
 V029 = {"home-default", "home", "home-offline"}
 REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"      # 待機頁改成「滑動解鎖」滑桿
-V0210 = {"standby", "applist", "homeedit", "notify-empty"}        # 待機頁的滑桿；其餘是拿掉說明與但書之後重產
+V0210 = {"standby", "homeedit"}                                   # 待機頁的滑桿；編輯首頁沒有改
+REFS_V0212 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.12"      # 首頁改成三片面板（通知｜首頁｜App）
+V0212 = {"home", "home-default", "home-offline", "applist", "notify", "notify-empty", "softkeys"}
 MID = 668 + 32                       # 滑桿軌道（ew_swipe.h：x 32–448、y 668–732）正中的 y
 KNOB = 64                            # 滑塊中心的 x
 PALETTE = ["white", "black"]
 RASTER = RasterText()
-CELL_A = (20, 96, 214, 120)         # 首頁第一格（小格）
-CELL_B = (246, 96, 214, 120)        # 第二個小格
+CELL_A = (20, 100, 214, 120)        # 首頁第一格（小格）
+CELL_B = (246, 100, 214, 120)       # 第二個小格
+BELL = (354, 18)                    # 狀態列的鈴鐺
+TITLE = {"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}   # 樞紐標題列的三個標題（點一下跳過去）
+
+
+def panel(h):
+    """首頁 app 最後一次交給螢幕的那一頁：(片, 第幾頁, 共幾頁, 是不是用畫好的)；從 app 的 log 讀。"""
+    for line in reversed(h.logs):
+        m = re.search(r"pivot \w+ panel=(\w+) page=(\d+)/(\d+) cached=(\d)", line)
+        if m:
+            return m.group(1), int(m.group(2)), int(m.group(3)), m.group(4) == "1"
+    return None
+
+
+def swipe(h, x0, y0, x1, y1, steps=4):
+    """一下滑動：down、幾個 move、up（座標線性內插）。"""
+    h.touch(x0, y0, "down")
+    for i in range(1, steps + 1):
+        h.touch(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps, "move")
+    h.touch(x1, y1, "up")
 
 
 def image(h):
@@ -44,7 +66,7 @@ def black(im, box):
 
 
 def same_as_ref(case, im, name):
-    refs = REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
+    refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
         refs.mkdir(parents=True, exist_ok=True)
@@ -118,7 +140,7 @@ class HomeBehavior(unittest.TestCase):
             h.key("left")
             home2 = image(h)
             self.assertNotEqual(crop(home2, CELL_B), before)
-            self.assertGreater(black(home2, (20, 228, 440, 90)), 200)   # wide 整排在第二列
+            self.assertGreater(black(home2, (20, 232, 440, 90)), 200)   # wide 整排在第二列
 
     def test_snapshot_survives_reboot(self):
         with self.host() as h:
@@ -165,9 +187,9 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("hub down")
             h.step(61000)
             down = image(h)
-            box = (20, 228, 440, 100)
+            box = (20, 232, 440, 100)
             self.assertNotEqual(crop(up, box), crop(down, box))
-            row = lambda im: [v < 128 for v in im.convert("L").crop((20, 228, 460, 229)).tobytes()]
+            row = lambda im: [v < 128 for v in im.convert("L").crop((20, 232, 460, 233)).tobytes()]
             self.assertTrue(all(row(up)[20:420]))            # 主機連著：實線外框
             self.assertFalse(all(row(down)[20:420]))         # 離線：虛線外框
             self.assertGreater(black(down, box), 100)        # 最後一張快照仍然顯示
@@ -196,65 +218,141 @@ class HomeBehavior(unittest.TestCase):
             ev = [e for e in h.cmd("nodecall widget list " + cbor.dumps({}).hex()) if e["event"] == "nodecall"][0]
             self.assertEqual(cbor.loads(bytes.fromhex(ev["result"]))["ok"], False)   # 只給系統 app 的方法：不經網路，回 not_supported
 
-    def test_next_goes_to_applist_and_left_returns_home(self):
+    def test_boot_lands_on_home_and_keys_move_between_the_three_panels_without_wrapping(self):
         with self.host() as h:
             h.cmd("start")
+            self.assertEqual(panel(h)[:2], ("home", 1))                 # 開機停在中間的首頁
+            h.key("middle")                                              # 首頁第一頁按上一頁＝換到左邊那片（通知）
+            self.assertEqual(panel(h)[0], "notify")
+            h.key("middle")                                              # 最左邊：不繞圈，什麼都不發生
+            self.assertEqual(panel(h)[0], "notify")
+            h.key("right")                                               # 通知的最後一頁按下一頁＝換到首頁
+            self.assertEqual(panel(h)[:2], ("home", 1))
             h.key("right")
-            self.assertEqual(h.info()["fg_id"], "applist")
-            h.key("left")
-            self.assertEqual(h.info()["fg_id"], "home")
-            h.key("right")
-            h.key("middle")                                  # 全部 App 第一頁按上一頁＝回首頁
-            self.assertEqual(h.info()["fg_id"], "home")
-            h.key("vol_up")                                  # 音量＋＝下一頁
-            self.assertEqual(h.info()["fg_id"], "applist")
+            self.assertEqual(panel(h)[:2], ("apps", 1))
+            while panel(h)[1] < panel(h)[2]:                             # 翻到 App 的最後一頁
+                h.key("right")
+            n = h.info()["presents"]
+            h.key("right")                                               # 最右邊：不繞圈、不刷新
+            self.assertEqual((panel(h)[0], h.info()["presents"]), ("apps", n))
+            h.key("left")                                                # 左鍵永遠回到首頁那一片
+            self.assertEqual((h.info()["fg_id"], panel(h)[:2]), ("home", ("home", 1)))
+            h.key("vol_up")                                              # 音量＋＝下一頁（預設）
+            self.assertEqual(panel(h)[0], "apps")
+            h.key("vol_down")
+            self.assertEqual(panel(h)[0], "home")
 
-    def test_applist_pages_with_keys(self):
+    def test_a_panel_switch_is_one_partial_refresh_and_does_not_relaunch_the_app(self):
+        """換片只換畫面：不重開 Lua（launches 不變）、一次局部刷新；回到看過的那一片用畫好的（cached）。"""
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            before = h.info()
+            for name in ("notify", "apps", "home", "notify"):
+                got = h.touch(*TITLE[name])
+                pres = [e for e in got if e["event"] == "present"]
+                self.assertEqual([(p["partial"]) for p in pres], [1], name)      # 一次、局部
+            inf = h.info()
+            self.assertEqual((inf["launches"], inf["passes"]), (before["launches"], before["passes"]))
+            self.assertEqual(panel(h), ("notify", 1, 1, True))                   # 第二次看到通知：畫好的直接用
+
+    def test_titles_the_bell_and_swipes_all_change_panel(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.touch(*BELL)
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))     # 鈴鐺＝跳到通知那一片，不是另開 app
+            h.touch(*TITLE["apps"])
+            self.assertEqual(panel(h)[0], "apps")
+            swipe(h, 400, 400, 250, 410)                                               # 往左滑＝往右一片：已經是最右邊
+            self.assertEqual(panel(h)[0], "apps")
+            swipe(h, 100, 400, 300, 380)                                               # 往右滑＝往左一片
+            self.assertEqual(panel(h)[0], "home")
+            swipe(h, 100, 400, 300, 380)
+            self.assertEqual(panel(h)[0], "notify")
+            swipe(h, 400, 400, 250, 410)
+            self.assertEqual(panel(h)[0], "home")
+
+    def test_short_or_diagonal_drags_do_not_change_panel_and_the_swipe_swallows_the_tap(self):
+        with self.host() as h:
+            h.cmd("start")
+            n = h.info()["presents"]
+            swipe(h, 300, 400, 220, 400)                                               # 80 px：不夠
+            swipe(h, 400, 400, 250, 480)                                               # 斜的
+            self.assertEqual((panel(h)[0], h.info()["presents"]), ("home", n))
+            swipe(h, 400, 130, 250, 140)                                               # 起點在小工具上：滑動不會變成點小工具
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "apps"))
+
+    def test_apps_panel_pages_with_keys_and_vertical_swipes(self):
         with self.host() as h:                               # 測試版有很多 app：不只一頁
             h.cmd("start")
-            h.key("right")
+            h.touch(*TITLE["apps"])
+            self.assertEqual(panel(h)[:2], ("apps", 1))
+            self.assertGreater(panel(h)[2], 1)
             p1 = crop(image(h), (0, 90, 480, 680))
             h.key("right")
-            self.assertEqual(h.info()["fg_id"], "applist")
+            self.assertEqual(panel(h)[:2], ("apps", 2))
             p2 = crop(image(h), (0, 90, 480, 680))
             self.assertNotEqual(p1, p2)
             h.key("middle")
             self.assertEqual(crop(image(h), (0, 90, 480, 680)), p1)
+            swipe(h, 240, 600, 240, 400)                                                # 手指往上＝下一頁
+            self.assertEqual(panel(h)[:2], ("apps", 2))
+            swipe(h, 240, 400, 240, 600)                                                # 手指往下＝上一頁
+            self.assertEqual(panel(h)[:2], ("apps", 1))
+            swipe(h, 240, 400, 240, 600)                                                # 第一頁再往下：不換片
+            self.assertEqual(panel(h)[:2], ("apps", 1))
             h.key("right")
-            h.key("middle", "long")                          # 長按上一頁＝第一頁
-            self.assertEqual(crop(image(h), (0, 90, 480, 680)), p1)
-            self.assertEqual(h.info()["fg_id"], "applist")
+            h.key("middle", "long")                                                     # 長按沒有系統層的額外功能（不跳第一頁）
+            self.assertEqual(panel(h)[:2], ("apps", 2))
+            self.assertEqual(h.info()["fg_id"], "home")
 
-    def test_applist_tap_opens_app_and_long_press_opens_the_app_settings_page(self):
+    def test_apps_panel_tap_opens_app_and_long_press_opens_the_app_settings_page(self):
         with self.host() as h:
             h.cmd("start")
-            h.key("right")
-            h.touch(*tile_xy(0))                             # 第一個：通知（order 80）
-            self.assertEqual(h.info()["fg_id"], "notify")
+            h.touch(*TITLE["apps"])
+            h.touch(*tile_xy(0))                             # 第一個：關於本機（通知併進首頁的第一片，不在清單裡）
+            self.assertEqual(h.info()["fg_id"], "about")
             h.key("left")
-            h.key("right")
+            h.touch(*TITLE["apps"])
             long_press(h, *tile_xy(1))
             self.assertEqual(h.info()["fg_id"], "settings")   # 長按一個 App：設定 app 直接停在它的設定頁（T9 的 sys.settings.open）
 
-    def test_home_pages_with_keys_when_widgets_overflow(self):
+    def test_old_applist_and_notify_entries_are_aliases_of_the_home_panels(self):
+        """舊的入口（apps:launch("applist")、"notify"、左鍵長按）還能用，但沒有第二份畫面：都是開首頁、停在對應那一片。"""
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch applist")
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "apps"))
+            h.cmd("launch notify")
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
+            h.key("left")
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "home"))          # 左鍵永遠回首頁那一片
+            h.key("left", "long")
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
+            h.cmd("launch home")
+            self.assertEqual(panel(h)[0], "home")                                          # 只用一次
+
+    def test_home_panel_pages_with_keys_when_widgets_overflow(self):
         with self.host() as h:
             h.cmd("start")
             for i in range(5):                               # 5 張 160 高的整排：一頁放不下
                 ext(h, "publish", remote_args("r%d" % i, "遠端%d" % i, "wide", [mask("第%d張" % i, 28)], 160))
             h.key("left")
             p1 = image(h)
+            n = panel(h)[2]
+            self.assertGreater(n, 1)
             h.key("right")
-            self.assertEqual(h.info()["fg_id"], "home")
+            self.assertEqual(panel(h)[:2], ("home", 2))
             p2 = image(h)
             self.assertNotEqual(crop(p1, (0, 90, 480, 670)), crop(p2, (0, 90, 480, 670)))
             h.key("middle")
             self.assertEqual(crop(image(h), (0, 90, 480, 670)), crop(p1, (0, 90, 480, 670)))
-            h.key("right")
-            h.key("middle", "long")
-            self.assertEqual(crop(image(h), (0, 90, 480, 670)), crop(p1, (0, 90, 480, 670)))
-            for _ in range(3):                               # 翻到最後一頁再按右鍵＝全部 App
+            for _ in range(n - 1):                           # 翻到首頁的最後一頁
                 h.key("right")
-            self.assertEqual(h.info()["fg_id"], "applist")
+            self.assertEqual(panel(h)[:2], ("home", n))
+            h.key("right")                                   # 最後一頁再按右鍵＝換到 App
+            self.assertEqual(panel(h)[0], "apps")
+            h.key("middle")                                  # App 第一頁按中鍵＝回到首頁的最後一頁
+            self.assertEqual(panel(h)[:2], ("home", n))
 
     def test_long_press_blank_opens_homeedit(self):
         with self.host() as h:
@@ -538,19 +636,13 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual(h.info()["notify_unread"], 2)
             h.key("left")                                    # 回首頁重畫
             self.assertNotEqual(crop(image(h), (300, 0, 180, 38)), crop(quiet, (300, 0, 180, 38)))   # 鈴鐺旁有數字
-            h.key("left", "long")                            # 左鍵長按＝通知中心
-            self.assertEqual(h.info()["fg_id"], "notify")
-            h.touch(390, 70)                                 # 全部看過了
+            h.key("left", "long")                            # 左鍵長按＝首頁的通知那一片
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
+            h.touch(390, 68)                                 # 全部看過了（標題列右邊）
             self.assertEqual(h.info()["notify_unread"], 0)
 
-    def test_tap_bell_opens_notify(self):
-        with self.host() as h:
-            h.cmd("start")
-            h.touch(354, 18)
-            self.assertEqual(h.info()["fg_id"], "notify")
-
     def test_tap_settings_button_opens_settings_in_one_tap(self):
-        """首頁日期行右端的「設定」按鈕：一下就開設定（不用繞全部 App）；範圍至少 64x48，不蓋到鈴鐺。"""
+        """首頁標題列右端的「設定」按鈕：一下就開設定（不用繞 App）；範圍至少 64x48，不蓋到鈴鐺和標題。"""
         with self.host() as h:
             h.cmd("start")
             for x, y in ((412, 68), (370, 46), (456, 90)):               # 按鈕中心與兩個角落
@@ -558,10 +650,17 @@ class HomeBehavior(unittest.TestCase):
                 h.touch(x, y)
                 self.assertEqual(h.info()["fg_id"], "settings", (x, y))
             h.cmd("launch home")
-            h.touch(354, 18)                                             # 鈴鐺還是開通知
-            self.assertEqual(h.info()["fg_id"], "notify")
+            h.touch(*BELL)                                               # 鈴鐺是換到通知那一片
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
             h.cmd("launch home")
-            h.touch(200, 68)                                             # 日期那一段不是按鈕
+            h.touch(280, 68)                                             # 日期那一段不是按鈕
+            self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "home"))
+
+    def test_settings_button_only_exists_on_the_home_panel(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.touch(*TITLE["apps"])
+            h.touch(412, 68)                                             # App 那一片沒有這顆按鈕
             self.assertEqual(h.info()["fg_id"], "home")
 
     def test_settings_button_is_drawn_without_touching_the_day_bar_or_the_widgets(self):
@@ -570,7 +669,7 @@ class HomeBehavior(unittest.TestCase):
             im = image(h)
             self.assertGreater(black(im, (364, 44, 96, 48)), 150)       # 框與字
             self.assertEqual(black(im, (340, 39, 140, 4)), 0)           # 和狀態列的粗線之間留白
-            self.assertEqual(black(im, (340, 93, 140, 2)), 0)           # 和小工具（y＝96 起）之間留白
+            self.assertEqual(black(im, (340, 93, 140, 2)), 0)           # 和小工具（y＝100 起）之間留白
 
     def test_notify_post_is_for_the_system_only(self):
         with self.host() as h:
@@ -633,6 +732,7 @@ class Screens(unittest.TestCase):
         with self.host() as h:
             h.cmd("start")
             h.key("right")
+            self.assertEqual(panel(h)[0], "apps")
             same_as_ref(self, image(h), "applist")
 
     def test_about(self):
@@ -655,6 +755,7 @@ class Screens(unittest.TestCase):
             h.cmd("notify update 系統有新版 v0.2.7")
             h.cmd("notify info 圖片貼上功能已上線")
             h.cmd("launch notify")
+            self.assertEqual(panel(h)[0], "notify")
             same_as_ref(self, image(h), "notify")
 
     def test_notify_empty(self):

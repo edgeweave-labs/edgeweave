@@ -24,6 +24,8 @@ REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"      # 側上鍵�
 V029 = set()
 REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"    # 拿掉畫面上的說明與但書之後重產（設定的每一頁）
 V0210 = {"settings", "settings-net", "settings-keys", "settings-display", "settings-power", "settings-notify", "settings-apps", "settings-sys", "settings-app", "settings-app-about"}
+REFS_V0212 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.12"    # 首頁改版：通知與全部 App 併進首頁（選單的 App 數變了、App 清單少了一列）、按鍵頁照實機重畫
+V0212 = {"settings", "settings-keys", "settings-apps", "settings-app-about"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -35,7 +37,7 @@ def shot(h):
 
 
 def same_as_ref(case, im, name):
-    refs = REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
+    refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
         refs.mkdir(parents=True, exist_ok=True)

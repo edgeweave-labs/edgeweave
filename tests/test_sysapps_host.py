@@ -73,21 +73,19 @@ class Screens(unittest.TestCase):
         with SysHost(shots=True) as h:
             h.cmd("start")
             h.key("right")
-            self.assertEqual(h.info()["fg_id"], "applist")
-            h.touch(89, 160)
-            self.assertEqual(h.info()["fg_id"], "notify")          # 第一個是通知（order 80）；沒有任何測試 app
-            h.key("left")
-            h.key("right")
-            h.touch(239, 160)                                      # 第二個：關於本機
+            self.assertEqual(h.info()["fg_id"], "home")            # App 是首頁的第三片，不是另一個 app
+            h.touch(89, 160)                                       # 第一個：關於本機（通知併進首頁的第一片；沒有任何測試 app）
             self.assertEqual(h.info()["fg_id"], "about")
             h.key("left")
             h.key("right")
-            h.touch(389, 160)                                      # 第三個：設定
+            h.touch(239, 160)                                      # 第二個：設定
             self.assertEqual(h.info()["fg_id"], "settings")
             h.key("left")
             h.key("right")
-            h.touch(89, 292)                                       # 第二列沒有東西：點了不會開任何 app
-            self.assertEqual(h.info()["fg_id"], "applist")
+            h.touch(389, 160)                                      # 第三格沒有東西：點了不會開任何 app
+            self.assertEqual(h.info()["fg_id"], "home")
+            h.touch(89, 292)                                       # 第二列沒有東西
+            self.assertEqual(h.info()["fg_id"], "home")
 
     def test_about_works_offline_and_says_so(self):
         """Hub 沒連上時關於本機照常顯示（連線那一欄寫離線）；連上之後下一次重畫換成已連上。"""
