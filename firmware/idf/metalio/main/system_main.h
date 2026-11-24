@@ -31,6 +31,8 @@ void system_keymap(ew_keymap *out);
 
 // 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
 void system_hub_changed(int connected);
+// Wi-Fi 狀態變了（拿到 IP／斷線；Wi-Fi 事件的 task 呼叫）：首頁的狀態列與「本機」小格馬上更新，不等每分鐘的計時器。
+void system_wifi_changed(int up);
 
 // 系統設定「待機時間」（分鐘：1、3、10）：電源迴圈每一輪問一次，交給電源政策。系統層還沒起來時回預設值（3）。
 unsigned system_standby_min(void);

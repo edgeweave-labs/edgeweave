@@ -329,6 +329,56 @@ class HomeBehavior(unittest.TestCase):
             h.touch(x0 + (x1 - x0) * i // steps, y, "move")
         h.touch(x1, y, "up")
 
+    def test_connection_change_updates_home_and_the_local_widget_without_waiting_for_the_timer(self):
+        """開機後 Wi-Fi 與主機過幾秒才連上：首頁的「本機」小格和狀態列馬上換成「主機已連上、Wi-Fi 已連線」，不用等每分鐘的計時器（也不受 20 秒的快照間隔限制）。"""
+        with self.host(shots=True) as h:
+            h.cmd("wifi down")
+            h.cmd("start")
+            offline = image(h)
+            self.assertEqual(h.info()["fg_id"], "home")
+            h.cmd("wifi up")                                 # 沒有 step：時間沒有往前走
+            h.cmd("hub up")
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["failures"]), ("home", 0))
+            online = image(h)
+        with self.host(shots=True) as g:                     # 對照：一開機就全部連上的首頁
+            g.cmd("hub up")
+            g.cmd("start")
+            ref = image(g)
+        BAR = (0, 0, 480, 38)
+        self.assertNotEqual(crop(offline, CELL_A), crop(online, CELL_A))
+        self.assertNotEqual(crop(offline, BAR), crop(online, BAR))                       # 狀態列的 Wi-Fi 圖示也換了
+        self.assertEqual(crop(online, CELL_A), crop(ref, CELL_A))
+        self.assertEqual(crop(online, BAR), crop(ref, BAR))
+
+    def test_connection_change_with_no_flip_costs_nothing(self):
+        """旗標沒有翻轉就不重開首頁、不重畫（墨水屏刷新很貴）；翻轉才多一輪。"""
+        with self.host() as h:
+            h.cmd("hub up")
+            h.cmd("start")
+            before = h.info()
+            h.cmd("hub up")
+            h.cmd("wifi up")                                 # 已經是這個狀態
+            same = h.info()
+            for k in ("launches", "passes", "presents", "partial", "full", "fb_sha"):
+                self.assertEqual(same[k], before[k], k)
+            h.cmd("hub down")                                # 真的翻轉：重跑一輪快照更新（不到 20 秒也跑）
+            flipped = h.info()
+            self.assertEqual(flipped["passes"], before["passes"] + 1)
+
+    def test_connection_change_while_the_user_is_on_the_second_home_page_only_redraws(self):
+        """首頁翻到第二頁時不重開首頁（不打斷翻頁），只重畫目前這一頁。"""
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            for i in range(8):                                # 小工具多到要兩頁
+                ext(h, "publish", remote_args("w%d" % i, "格%d" % i, "wide", [mask("格%d" % i, 16, 14, 10)], 150))
+            h.cmd("launch home")
+            h.key("right")
+            launches = h.info()["launches"]
+            h.cmd("hub up")
+            self.assertEqual(h.info()["launches"], launches)
+            self.assertEqual(h.info()["fg_id"], "home")
+
     def standby_in(self, h, app="t_hello"):
         h.cmd("start")
         h.cmd("launch " + app)

@@ -11,6 +11,7 @@
  *   touch <tap|down|move|up> <x> <y>
  *   step [ms]                   時鐘前進 ms 毫秒，然後把到期的事做完
  *   hub up|down                 Hub 連線狀態
+ *   wifi up|down                Wi-Fi 狀態（預設 up；sys.status 的 wifi 欄位讀的就是它，ew_system_wifi_changed 通知系統層）
  *   woke touch|key              light sleep 醒來
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
@@ -49,7 +50,7 @@
 static node N;
 static uint8_t *FB;
 static uint32_t g_now = 1000u;
-static int presents, full_presents, partial_presents, restarts, factory_calls, hub_up;
+static int presents, full_presents, partial_presents, restarts, factory_calls, hub_up, wifi_ok = 1;
 static int factory_mode = 1;      /* 1＝ok，0＝fail，-1＝沒有救援映像 */
 static double battery = 55.0;
 static ew_system *SYS;
@@ -183,7 +184,7 @@ static const ew_font *s_font(void *c, int px)
 static void s_status(void *c, ew_status *st)
 {
     (void)c;
-    st->wifi = 1;
+    st->wifi = wifi_ok;
     st->battery = (int)battery;
     st->boots = 7;
     st->reset = "software";
@@ -536,6 +537,10 @@ int main(int argc, char **argv)
         } else if (sscanf(line, "hub %63s", a) == 1) {
             hub_up = !strcmp(a, "up");
             ew_system_hub_changed(SYS, hub_up);
+            run_steps();
+        } else if (sscanf(line, "wifi %63s", a) == 1) {
+            wifi_ok = !strcmp(a, "up");
+            ew_system_wifi_changed(SYS, wifi_ok);
             run_steps();
         } else if (sscanf(line, "woke %63s", a) == 1) {
             ew_system_woke(SYS, !strcmp(a, "touch"));

@@ -183,4 +183,10 @@ void system_hub_changed(int connected) {
   }
 }
 
+void system_wifi_changed(int up) {
+  if (g_sys != nullptr) {
+    ew_system_wifi_changed(g_sys, up);
+  }
+}
+
 }  // extern "C"

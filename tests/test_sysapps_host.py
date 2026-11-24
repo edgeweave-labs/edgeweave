@@ -126,7 +126,7 @@ class SameAppOnTheHub(unittest.TestCase):
         decls = [screen,
                  {"id": "text", "kind": "raster.text", "data": {}, "methods": ["render"], "spec": {}},
                  {"id": "apps", "kind": "sys.apps", "data": {}, "methods": ["list", "launch", "stop"], "spec": {}},
-                 {"id": "status", "kind": "sys.status", "data": {}, "methods": ["get"], "spec": {}},
+                 {"id": "status", "kind": "sys.status", "data": {"changed": 0x121}, "methods": ["get"], "spec": {}},
                  {"id": "clock", "kind": "sys.clock", "data": {}, "methods": ["now"], "spec": {}},
                  {"id": "widget", "kind": "ui.widget", "data": {}, "methods": ["publish", "clear", "list", "get", "place", "reset"], "spec": {}},
                  {"id": "notify", "kind": "sys.notify", "data": {}, "methods": ["list", "count", "mark_read", "post"], "spec": {}},
