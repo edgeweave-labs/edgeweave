@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds capability kinds, providers and boards to EdgeWeave without touching the platform repository.
+A plugin adds capability kinds, providers, boards and app sources to EdgeWeave without touching the platform repository.
 The platform never imports a plugin by name: it reads a list, validates every plugin as a whole, and lets the plugin register
 what it provides through the same registries the platform uses for its own capabilities.
 
@@ -16,6 +16,7 @@ refused (all of it, not half of it) and the reason is printed.
   <package>/      Python package with the providers (any name; listed in plugin.toml)
   boards/         board or service-node descriptions (optional)
   config/         configuration examples (optional)
+  <package>/      Python package with an app source (optional; listed in plugin.toml, see "App sources")
 ```
 
 `plugin.toml`:
@@ -43,10 +44,11 @@ plugins = ["~/src/acme-edgeweave"]
 
 ## Plugins carry no apps
 
-A plugin brings capabilities, providers and boards. Apps have two sources only: the platform's `examples/` and the workspace, where every
-app is a git repository of its own with its own tests (see [configuration.md](../reference/configuration.md)). A plugin folder that still has an `apps/`
-folder is refused, with the reason. An app that needs a plugin's capability simply declares it in `app.toml`; its tests run with
-`weave app test <app>`, which puts the loaded plugins on the import path.
+A plugin brings capabilities, providers, boards and app sources, never apps themselves. The platform has two built-in app sources: its `examples/`
+and the workspace, where every app is a git repository of its own with its own tests (see [configuration.md](../reference/configuration.md)).
+A plugin folder that still has an `apps/` folder is refused, with the reason. An app that needs a plugin's capability simply declares it in
+`app.toml`; its tests run with `weave app test <app>`, which puts the loaded plugins on the import path. To offer apps from somewhere else, a
+plugin provides a *source* of apps (next section) instead of putting apps into its own folder.
 
 ## Rules
 
@@ -92,6 +94,53 @@ def register(reg):
 - A provider may offer named status sources to `host.actions` (`status_builtins()` returning `{name: async callable}`) and demo actions for the sandbox
   (`sandbox_host_actions()`); see [host-actions.md](../reference/host-actions.md).
 - A provider class may define `source_from_fixture(path)`; then `weave sim <board> --fixture <kind>=<file>` answers from that file.
+
+## App sources
+
+An **app source** is a place apps come from. The Hub, the workbench, `weave deploy` and the simulation check ask the sources instead of one fixed
+folder, so a source that a plugin adds behaves like the built-in ones: its apps are listed (with the source's name), checked, deployed to a device
+and read back. The two built-in sources are the workspace (label "Mine") and `examples/` (label "Example"); a plugin's sources come after them, so a
+plugin cannot shadow an app of yours. App sources are one **extension point** (`plugins/extensions.py`): a plugin declares what it adds to a point in
+`plugin.toml`, one table per object named `<plugin id>.<name>`, and its module adds the object when the platform asks for it. Other points will use the
+same declaration and the same `register_extensions(reg)`.
+
+```toml
+[extensions.app_source."acme.templates"]   # point "app_source", then the name; it starts with the plugin id
+label = "Acme templates"            # what people see next to an app (the pill in the workbench, `weave plugins`)
+tag = "other"                       # example | mine | other (default other)
+module = "acme_edgeweave.sources"   # imported when apps are listed; its register_extensions(reg) adds the source
+```
+
+```python
+from plugins.appsource import AppLoc, AppSource, SourceError
+
+class Templates(AppSource):
+    def list_apps(self):                 # [{id, summary, tags, version}]; version = the latest one, None when there is none
+        ...
+    def locate(self, name):              # the AppLoc of an app of this source, or None
+        return AppLoc(self, name) if name in self.names else None
+    def resolve(self, loc, version=None):    # the id of a version (None = the latest); raise SourceError(text) when there is none
+        ...
+    def versions(self, loc, limit=20):   # newest first: [{version, short, at, subject}]
+        ...
+    def extract(self, loc, version, dest):   # write the files of that version (app.toml, main.lua, ...) into the folder `dest`
+        ...
+
+def register_extensions(reg):
+    reg.add("app_source", "acme.templates", Templates())    # only a point and name that plugin.toml declares are accepted
+```
+
+- A **version** is whatever your source calls one (the built-in sources use a git commit). It never changes: the Hub takes the files out once and
+  keeps them by version. Its id is text of letters, digits, `.`, `_` and `-`; the first eight characters are what people see.
+- `subject`, `commit_time`, `dirty` (changes in a working copy that would not go live) and `content_ids` (two versions with the same files have the
+  same id) have defaults that are right for a source without a working copy; override them when you can say more. `app_dirs()` is for a source that has
+  working folders the workbench can run; a source without one has nothing to run or test locally and is only used for checking and deploying.
+- The platform fills in `kind` (the declared name), `label`, `tag` and `origin` (`plugin:<id>`). `weave plugins` lists every source with its name.
+- A plugin imports only `plugins.appsource` (`AppSource`, `AppLoc`, `SourceError`, the tags): nothing from `hub/` or the other internal modules.
+- If a plugin's module fails to import, only that plugin's extensions are skipped; the reason is printed once and `weave plugins` shows it. Declaration
+  mistakes in `plugin.toml` (an unknown point, a name that does not start with the plugin id, an unknown `tag`, no `module`) refuse the plugin as a whole.
+- The code of a source lives in the plugin's own repository. The open-source repository never contains it or the address of the service behind it.
+- `tests/plugin_appsource/` is a complete small example (a source without git) and `tests/test_app_sources.py` runs it all the way to a read-back from a simulated device.
 
 ## Boards
 

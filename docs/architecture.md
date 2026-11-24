@@ -17,8 +17,9 @@ Each name stands for one thing.
 | **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It is planned to move to its own repository, `edgeweave-sdk`; today it lives in this repository. |
 | **BorrowLink** | The transport protocol between a device and the Hub (`deps/borrowlink`, a submodule). |
 | **Molt** | The OTA update and rescue library for devices (`deps/molt`, a submodule). |
-| **Plugin** | Extra capability kinds, providers and boards that live in their own repository and are loaded from a list ([guide](guides/write-a-plugin.md)). |
+| **Plugin** | Extra capability kinds, providers, boards and app sources that live in their own repository and are loaded from a list ([guide](guides/write-a-plugin.md)). |
 | **App workspace** | A plain folder where a user's own apps live, each app a git repository of its own ([configuration](reference/configuration.md)). |
+| **App source** | A place apps come from: the workspace, `examples/`, or a source a plugin adds. Each lists its apps, knows their versions and hands out the files of a version. |
 
 ## The idea in one picture
 
@@ -179,9 +180,25 @@ the platform. Dependencies only point downward. The rules for each layer are in 
 
 ### Plugins and host services
 
-Plugins add capability kinds, providers and boards from outside the platform repository; the platform never refers to a plugin by name
+Plugins add capability kinds, providers, boards and app sources from outside the platform repository; the platform never refers to a plugin by name
 ([guide](guides/write-a-plugin.md)). Host services (text rendering, photo folders, usage readers, host actions) are devices in the protocol that run on the computer
 itself; they have no screen and are listed apart from screens.
+
+### Open core: how closed services attach
+
+The repository is open and stays complete without any plugin. A service that is not open source (anything that runs on someone's servers) joins as a
+plugin from a private repository, through the same registries the platform's own parts use: capability kinds and providers, boards, and
+**extension points** (`plugins/extensions.py`: one declaration in `plugin.toml`, one registrar for every point). The first point is the
+[app source](guides/write-a-plugin.md#app-sources), the interface through which apps reach the Hub from somewhere other than the workspace or `examples/`. This repository
+carries no code or address of such a service, and `make check-clean` keeps it that way.
+
+### What the SDK may know
+
+The device- and wire-facing parts that third parties build against (`contract/`, `link/`, `runtime/`, `scene/`, `firmware/`) never import the
+platform's own modules (`hub`, `cli`, `plugins`, `i18n`, `sim`, `workbench`, `vibe`, `boardai`); `tests/test_sdk_boundary.py` checks it. What they need from
+the platform comes in as arguments: the contract merges the extra fragments the platform hands it (`contract.load(extra=...)`), the model library
+(`contract/boardlib.py`) takes the folders to look in, and it and the profile validator report problems as a code with parameters that the platform
+turns into sentences (`i18n/boardtext.py`). `link/ble_bridge.py` belongs to the platform (it needs the Hub's connection file) and is not part of the SDK.
 
 ## Repository layout
 
@@ -190,7 +207,7 @@ contract/        the capability contract (single source of truth) and its genera
 deps/borrowlink  BorrowLink (submodule; the wire format is changed only upstream)
 deps/molt        Molt (submodule)
 deps/lua         Lua 5.4, vendored
-link/            the Hub-side implementation of BorrowLink (stream binding, session, Message profile)
+link/            the Hub-side implementation of BorrowLink (stream binding, session, Message profile); ble_bridge.py is the platform's, the rest is SDK
 hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence
 scene/           scene types, validator and renderer (C, shared by the simulator and the firmware)
 runtime/         weave-rt: the Lua VM and the weave API
@@ -199,7 +216,7 @@ boards/          board profiles: chip, capabilities, specification, sources
 firmware/        device firmware (ESP-IDF); see design/firmware-layers.md
 workbench/       the browser workbench
 vibe/            vibe mode: agent runner, guard, versions
-plugins/         the plugin loader
+plugins/         the plugin loader, and where apps and boards come from (app sources, model folders)
 cli/, bin/weave  the command line, the single entry point for people and agents
 examples/        maintained example apps
 i18n/            message catalogs (English, Traditional Chinese)

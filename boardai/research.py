@@ -6,11 +6,11 @@
 The agent is the one of config/vibe.toml ([agent] argv, model by [board_research]); this module adds the part that is specific here:
 a work folder with the format reference, the one output file, permissions narrowed to "read the web and the work folder, write the one
 file" (boardai/guard.py), a plain progress feed (events with a `step` code; each surface writes them in its own language),
-the checks of boardai/post.py, and the save as a draft into my models (contract/boardlib.import_text; the folder is the `boards_dir` setting).
+the checks of boardai/post.py, and the save as a draft into my models (plugins/library.import_text, which uses contract/boardlib; the folder is the `boards_dir` setting).
 
 Events: {"t": seconds, "step": start|read|search|write|check|fix|save|done|failed|blocked, ...params}. `read` has `what` (url|file) and `target`.
 Result: {"ok", "id", "path", "status", "todo", "todo_count", "revision", "revision_uncertain", "conflicts", "render", "docs",
-         "cost_usd", "seconds", "added_todo"} or {"ok": False, "code", "params", "problems" (raw: bp.explain_all(problems, lang) makes the sentences), "docs", "kept_at"}.
+         "cost_usd", "seconds", "added_todo"} or {"ok": False, "code", "params", "problems" (raw: i18n/boardtext.explain_all(problems, lang) makes the sentences), "docs", "kept_at"}.
 """
 import asyncio
 import ipaddress
@@ -26,6 +26,8 @@ from pathlib import Path
 import plugins
 from boardai import post, prefetch, prompt
 from contract import boardlib, boardprofile as bp
+from i18n import boardtext
+from plugins import library
 from vibe import agent as vagent
 from vibe import config as vconfig
 
@@ -50,7 +52,7 @@ def slug(name):
 
 def free_id(base):
     """`base`, or `base-2`, `base-3`... : an id that no model of any folder uses."""
-    taken = {e["id"] for e in boardlib.list_models()}
+    taken = {e["id"] for e in library.list_models()}
     if base not in taken:
         return base
     n = 2
@@ -298,7 +300,7 @@ class Research:
         data, _ = bp.parse_toml(text)
         render = post.render_check(data)
         self.emit({"step": "save"})
-        saved = boardlib.import_text(text, model_id)
+        saved = library.import_text(text, model_id)
         result = {"ok": True, "id": saved["id"], "path": saved["path"], "status": "draft", "name": rep["name"], "todo": rep["todo"],
                   "todo_count": len(rep["todo"]), "added_todo": rep["added_todo"], "revision": rep["revision"],
                   "revision_uncertain": rep["revision_uncertain"], "conflicts": rep["conflicts"], "fields": rep["fields"],
@@ -329,7 +331,7 @@ class Research:
     @staticmethod
     def _fix_prompt(problems, out):
         lines = ["The program checked out/%s and found problems. Fix them with Edit (or rewrite the file), keeping every source and todo entry that is still true:" % OUT_NAME]
-        lines += ["- %s: %s" % (x["path"] or "(whole file)", x["reason"]) for x in bp.explain_all(problems, "en")]
+        lines += ["- %s: %s" % (x["path"] or "(whole file)", x["reason"]) for x in boardtext.explain_all(problems, "en")]
         return "\n".join(lines)
 
     def _invalid(self, text, model_id, problems, cost):

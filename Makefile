@@ -121,9 +121,9 @@ SYSAPP_FILES = $(shell find firmware/sysapps tests/sysapps -type f \( -name '*.l
 SYS_SRC = $(wildcard firmware/ew_system/*.c) firmware/ew_font/ew_font.c runtime/rt_core.c runtime/wcbor.c
 
 # System apps (firmware/sysapps) and the contract catalogue are embedded as C; the test apps (tests/sysapps) only go into this simulation, the firmware only carries them with the Kconfig option EW_SYS_TESTAPPS
-build/gen/sysapps_table.c: runtime/embed_apps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
+build/gen/sysapps_table.c: runtime/embed_apps.py tools/embed_sysapps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
 	@mkdir -p build/gen
-	$(PY) runtime/embed_apps.py $@ firmware/sysapps tests/sysapps
+	$(PY) tools/embed_sysapps.py $@ firmware/sysapps tests/sysapps
 
 build/fw/edgeweave-sys-host: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
 	@mkdir -p build/fw
@@ -132,9 +132,9 @@ build/fw/edgeweave-sys-host: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_tab
 	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
 
 # The variant with only firmware/sysapps (the same set of apps as the production firmware): for screenshots and regression, the home list has no test app
-build/gen/sysapps_table_shots.c: runtime/embed_apps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
+build/gen/sysapps_table_shots.c: runtime/embed_apps.py tools/embed_sysapps.py contract/capabilities.toml hub/apphost.py $(SYSAPP_FILES)
 	@mkdir -p build/gen
-	$(PY) runtime/embed_apps.py $@ firmware/sysapps
+	$(PY) tools/embed_sysapps.py $@ firmware/sysapps
 
 build/fw/edgeweave-sys-host-shots: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
 	@mkdir -p build/fw

@@ -888,7 +888,7 @@ class Contract(unittest.TestCase):
         out = Path(tempfile.mkdtemp(prefix="embed-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, out, True)
         t = out / "t.c"
-        r = subprocess.run([sys.executable, str(ROOT / "runtime" / "embed_apps.py"), str(t), str(ROOT / "firmware" / "sysapps")],
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "embed_sysapps.py"), str(t), str(ROOT / "firmware" / "sysapps")],
                            capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(r.returncode, 0, r.stderr)
         line = [x for x in t.read_text().splitlines() if x.startswith('    {"about"')][0]

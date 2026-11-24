@@ -107,7 +107,7 @@ class Repo:
     def loc(self, app):
         """The plugins.sources.AppLoc of an app of this workspace (what hub.deploysrc takes)."""
         from plugins import sources as plugin_sources
-        return plugin_sources.AppSource(plugin_sources.WORKSPACE, self.root).loc_for(self.root / app)
+        return plugin_sources.workspace_source(self.root).loc_for(self.root / app)
 
     def git(self, app, *args):
         r = subprocess.run(["git", "-C", str(self.root / app)] + list(args), capture_output=True, text=True,
@@ -167,7 +167,7 @@ class ProdEnv:
         if self.repo_path == ROOT:                    # the platform's own repo: its apps are the examples
             kw["sources"] = [plugin_sources.examples_source()]
         else:
-            kw["sources"] = [plugin_sources.AppSource(plugin_sources.WORKSPACE, self.repo_path)]
+            kw["sources"] = [plugin_sources.workspace_source(self.repo_path)]
         self.deployer = Deployer(self.hub, self.state_path, **kw)
         self.control.extensions["deploy"] = self.deployer
         await self.deployer.start()

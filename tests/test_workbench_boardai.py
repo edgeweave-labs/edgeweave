@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from contract import boardlib
+from cli import modelfetch
 from tests.support import build
 from tests.support_boardai import GOOD_CALL, WIKI, BoardAiCase, fixture, test_config
 from tests.test_workbench_boards import Client
@@ -171,11 +171,11 @@ class Api(BoardAiCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(st, 404)
 
     async def test_import_from_a_link_is_the_same_import(self):
-        with mock.patch.object(boardlib, "fetch_text", return_value=fixture("complete.toml")) as f:
+        with mock.patch.object(modelfetch, "fetch_text", return_value=fixture("complete.toml")) as f:
             st, r = await self.c.post("/api/models/import-link", {"url": "https://example.com/acme.toml"})
         self.assertEqual((st, r["ok"], r["id"], r["status"]), (200, True, "acme-epaper-2in9", "draft"), r)
         f.assert_called_once_with("https://example.com/acme.toml")
-        with mock.patch.object(boardlib, "fetch_text", return_value=fixture("complete.toml")):
+        with mock.patch.object(modelfetch, "fetch_text", return_value=fixture("complete.toml")):
             st, r = await self.c.post("/api/models/import-link", {"url": "https://example.com/acme.toml"})
         self.assertEqual((st, r["code"]), (409, "exists"))
         st, r = await self.c.post("/api/models/import-link", {"url": "http://127.0.0.1/x.toml"})

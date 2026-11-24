@@ -132,7 +132,7 @@ class DemoPluginTests(PluginCase):
         self.assertEqual(board_path("demo-node"), DEMO / "boards" / "demo-node.toml")
         self.assertEqual(board_path(EPAPER), ROOT / "boards" / (EPAPER + ".toml"))
 
-    def test_apps_have_two_sources_only_examples_and_the_workspace(self):
+    def test_a_plugin_without_app_sources_adds_none_so_apps_come_from_examples_and_the_workspace(self):
         plugins.configure(plugins=[DEMO], workspace=self.tmp / "ws")
         (self.tmp / "ws").mkdir()
         self.assertEqual([s.kind for s in plugin_sources.app_sources()], ["workspace", "example"])
@@ -239,8 +239,8 @@ class DemoPluginTests(PluginCase):
             try:
                 ctl = HubControl(hub, plugin_sources.app_sources())
                 items = {a["id"]: a for a in (await ctl.m_apps_list({}))["apps"]}
-                self.assertEqual(items["comfort"]["source"], {"kind": "example", "label": "Example"})
-                self.assertEqual(items["demo-counter"]["source"], {"kind": "workspace", "label": "Mine"})
+                self.assertEqual(items["comfort"]["source"], {"kind": "example", "label": "Example", "tag": "example"})
+                self.assertEqual(items["demo-counter"]["source"], {"kind": "workspace", "label": "Mine", "tag": "mine"})
                 await ctl.shutdown()
             finally:
                 await hub.stop()

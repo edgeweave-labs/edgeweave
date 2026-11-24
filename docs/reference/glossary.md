@@ -75,6 +75,7 @@ Each name stands for one thing (see [architecture.md](../architecture.md)).
 | **Molt** | **Molt** | The OTA update and rescue library for devices. |
 | **Plugin** | **外掛** | Extra capability kinds, providers and boards from another repository. |
 | **Workspace** | **工作區** | The folder with your own apps, each a git repository of its own. |
+| **App source** | **App 來源** | A place apps come from: the workspace, `examples/`, or a source a plugin adds. |
 
 ## Retired words
 

@@ -1045,8 +1045,8 @@ class Deployer:
             loc = src.locate(app)
             if loc is not None:
                 return loc
-        first = self.sources[0] if self.sources else plugin_sources.AppSource(plugin_sources.WORKSPACE, plugins.workspace_dir())
-        return first.loc_for(first.dir / app)
+        first = self.sources[0] if self.sources else plugin_sources.workspace_source(plugins.workspace_dir())
+        return first.missing(app)
 
     def _list_apps(self):
         out, seen = [], set()
