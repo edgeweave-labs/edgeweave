@@ -9,9 +9,11 @@
 #include "board_power.hpp"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "metalio_logic.h"
 #include "metalio_pins.h"
 
 namespace board {
@@ -44,7 +46,6 @@ constexpr uint32_t kVregMv = 4400;                // 原廠默認 VREG
 constexpr uint32_t kVregMin = 3840, kVregMax = 4800, kVregStep = 10;
 constexpr uint32_t kIchgMin = 80, kIchgMax = 3040, kIchgStep = 80;
 constexpr uint32_t kIindpmMin = 100, kIindpmMax = 3000, kIindpmStep = 20;
-constexpr uint8_t CHG_STAT_NOT = 0;
 
 i2c_master_dev_handle_t g_dev = nullptr;
 SemaphoreHandle_t g_lock = nullptr;
@@ -143,13 +144,27 @@ void kick_recharge(int32_t vbat, uint32_t vreg_target) {
   ESP_LOGI(kTag, "recharge after: stat=%u%s", static_cast<unsigned>(stat), ok ? "" : " (read failed)");
 }
 
-// 固定 VREG；只負責 EN_TERM 與低於截止時的再充 kick，另有欠壓保護（原廠 charger_vreg_task）
+uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+
+// 固定 VREG；只負責 EN_TERM 與低於截止時的再充 kick，另有欠壓保護（原廠 charger_vreg_task）。
+// 和原廠不同（SOURCE.md 偏差 45）：kick 只在 VBUS 有輸入時做，kick 之後仍沒開始充電會退避；沒有 kick 要做就用 10 秒週期
 void vreg_task(void *) {
+  ml_recharge rc;
+  ml_recharge_init(&rc);
   for (;;) {
     const uint32_t vreg_target = kVregMv;
     const int32_t vbat_peek = static_cast<int32_t>(battery_millivolts());
     const bool below_cutoff = (vbat_peek >= 2500 && static_cast<uint32_t>(vbat_peek) < vreg_target);
-    vTaskDelay(pdMS_TO_TICKS(below_cutoff ? 2000 : 10000));
+    uint32_t wait_ms = ML_RECHARGE_IDLE_MS;
+    if (!g_paused && below_cutoff) {
+      uint8_t pv = 0, ps = 0;
+      const bool pv_ok = (get_vbus_stat(&pv) == ESP_OK);
+      const bool ps_ok = (get_chrg_stat(&ps) == ESP_OK);
+      if (pv_ok && ps_ok) {
+        wait_ms = ml_recharge_next_ms(&rc, pv != 0, ps, true, now_ms());
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(wait_ms));
     if (g_paused) {
       continue;   // 剛要睡或剛醒：這一輪不做（原廠是把整個任務 suspend）
     }
@@ -162,7 +177,6 @@ void vreg_task(void *) {
     const int32_t ima = ma > 0 ? ma : 0;
     uint8_t stat = 0;
     const bool have_stat = (get_chrg_stat(&stat) == ESP_OK);
-    const bool idle = have_stat && (stat == CHG_STAT_NOT);
     const bool vbat_below = (vbat >= 2500 && static_cast<uint32_t>(vbat) < vreg_target);
 
     // 欠壓保護：無輸入且 VBAT≤3.1V → 寫 0x18=0x01 關 BATFET
@@ -186,7 +200,10 @@ void vreg_task(void *) {
     set_en_term(!vbat_below);
     xSemaphoreGive(g_lock);
 
-    if (idle && ima < 5 && vbat_below) {
+    uint8_t vbus_now = 0;
+    const bool have_vbus = (get_vbus_stat(&vbus_now) == ESP_OK);
+    // 讀不到輸入或充電狀態＝不 kick（stat 給 0xFF：當成「不是 NOT_CHARGING」）
+    if (ml_recharge_step(&rc, have_vbus && vbus_now != 0, have_stat ? stat : 0xFFu, static_cast<int>(ima), vbat_below, now_ms())) {
       kick_recharge(vbat, vreg_target);
     }
   }

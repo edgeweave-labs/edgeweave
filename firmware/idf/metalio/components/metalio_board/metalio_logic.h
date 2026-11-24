@@ -246,6 +246,30 @@ typedef struct {
 void ml_ts_init(ml_ts *s);
 int ml_ts_step(ml_ts *s, int contact, int x, int y, uint32_t now_ms, ml_ts_event *out);
 
+/* ---- 再充 kick 的判斷 [DEV 偏差 45；原廠 cx25601n.cc charger_vreg_task 每輪無條件 kick]
+ * 原廠：未在充（stat＝0）、電流 < 5 mA、電壓低於 VREG 就 kick，沒有看有沒有輸入，也沒有次數限制；
+ * 沒有輸入時 kick 沒有用，有輸入但 kick 不起作用時也會每 2.7 秒一直 toggle EN_CHG。
+ * 這裡：只在 VBUS 有輸入時 kick；連續 ML_RECHARGE_MAX_TRIES 次 kick 之後仍沒開始充電，就停 ML_RECHARGE_BACKOFF_MS 再試；
+ * 開始充電（stat≠0）或輸入消失就重新計數。沒有 kick 要做的時候維護任務用閒置週期。 */
+#define ML_RECHARGE_MAX_TRIES 3u
+#define ML_RECHARGE_BACKOFF_MS 600000u /* 10 分鐘 */
+#define ML_RECHARGE_FAST_MS 2000u      /* 可能要 kick 時的檢查週期（原廠 2 秒） */
+#define ML_RECHARGE_IDLE_MS 10000u     /* 沒有 kick 要做時的週期（原廠 10 秒） */
+#define ML_RECHARGE_CURRENT_MAX_MA 5   /* 電流 < 5 mA 才算沒在充 */
+
+typedef struct {
+    unsigned fails;       /* 連續幾次 kick 後 stat 仍是 0 */
+    int backoff;          /* 1＝正在等待 resume_ms */
+    uint32_t resume_ms;
+} ml_recharge;
+
+void ml_recharge_init(ml_recharge *s);
+/* 這一輪要不要 kick（1＝要；呼叫端 kick 之後下一輪再呼叫，次數由這裡記）。vbus_present：REG 0x1E bits[2:0]≠0；
+ * stat：充電狀態（0＝NOT_CHARGING）；ma：放電時為 0 的電流；vbat_below：VBAT 在截止電壓以下。 */
+int ml_recharge_step(ml_recharge *s, int vbus_present, unsigned stat, int ma, int vbat_below, uint32_t now_ms);
+/* 下一輪等多久：現在可能要 kick（有輸入、stat＝0、電壓低於截止、不在 backoff）就是快週期，否則閒置週期。 */
+uint32_t ml_recharge_next_ms(const ml_recharge *s, int vbus_present, unsigned stat, int vbat_below, uint32_t now_ms);
+
 #ifdef __cplusplus
 }
 #endif
