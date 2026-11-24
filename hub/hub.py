@@ -150,6 +150,7 @@ class Hub:
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
+        self.rpc_last = {}                 # 節點 id → 最近一次對它轉送請求、或它回覆完成的時間（self.clock）；hub/settle.py 用它判斷「沒有更多東西要送」
         self.night_wash = night_wash
         self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
@@ -621,6 +622,7 @@ class Hub:
         timeout = self.rpc_timeout_for(rec, decl["kind"])
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
+        self.rpc_last[rec.node_id] = self.clock()
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **({"night_wash": True} if wash else {}))
         fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
@@ -672,6 +674,7 @@ class Hub:
         if p is None:
             return
         p.timer.cancel()
+        self.rpc_last[p.target_id] = self.clock()
         self.trace.emit("rpc_reply", node_id=p.target_id, caller=self._name_of(p.caller_id),
                         target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
                         hub_rpc=hid, ok=ok, result=result if ok else None, error=error)

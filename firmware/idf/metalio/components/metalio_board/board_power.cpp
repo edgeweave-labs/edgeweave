@@ -25,6 +25,9 @@
 #include "metalio_pins.h"
 #include "sdkconfig.h"
 #include "tca9555.hpp"
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 
 namespace board {
 namespace {
@@ -274,7 +277,28 @@ bool usb_present() {
   return last;
 }
 
-int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
+int cpu_freq_set(int mhz) {
+#if CONFIG_PM_ENABLE
+  if (mhz < 10) {
+    mhz = 10;
+  }
+  esp_pm_config_t cfg = {};
+  cfg.max_freq_mhz = mhz;
+  cfg.min_freq_mhz = mhz;
+  cfg.light_sleep_enable = false;
+  const esp_err_t err = esp_pm_configure(&cfg);
+  ESP_LOGI(kTag, "cpu %d MHz (fixed, no auto light sleep): %s", mhz, esp_err_to_name(err));
+  return err == ESP_OK ? 0 : -1;
+#else
+  (void)mhz;
+  return -1;
+#endif
+}
+
+int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_t *slept_ms_out) {
+  if (slept_ms_out != nullptr) {
+    *slept_ms_out = 0;
+  }
   uint32_t dummy = 0;
   if (woke_by == nullptr) {
     woke_by = &dummy;
@@ -338,6 +362,9 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
   const int64_t t0 = esp_timer_get_time();
   const esp_err_t err = esp_light_sleep_start();
   const int64_t slept_ms = (esp_timer_get_time() - t0) / 1000;
+  if (slept_ms_out != nullptr && err == ESP_OK && slept_ms > 0) {
+    *slept_ms_out = static_cast<uint32_t>(slept_ms);
+  }
 
   // 醒來：先把還在的狀態讀下來（原廠：醒瞬間先鎖存電源鍵電位，再打 log）。S3 沒有「是哪個 GPIO 叫醒的」的狀態暫存器
   // （esp_sleep_get_gpio_wakeup_status 只有別的晶片有），所以用醒來當下哪些腳還是低電位來推；短按在讀之前就放開了的算 ML_WAKE_UNKNOWN。

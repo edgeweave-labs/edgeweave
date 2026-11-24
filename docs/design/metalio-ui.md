@@ -179,7 +179,7 @@ The gesture is judged in C, so the slider rectangle is a set of fixed constants 
 - The rest of the contact that unlocked is swallowed too, so it never reaches the app that comes back.
 - Physical keys still unlock with any key, as before. The power key unlocks too.
 - Whatever was in the foreground before standby comes back, including a remote app (`~remote`).
-- Firmware wiring (so the slide is seen): a wake caused only by touch does not leave standby in the power loop, and the board layer does not swallow that touch. The power loop leaves standby only when the system layer has (`ew_system_in_standby`), so an ignored touch lets the device go back to sleep after the usual 45 second grace.
+- Firmware wiring (so the slide is seen): a wake caused only by touch does not leave standby in the power loop, and the board layer does not swallow that touch. The power loop leaves standby only when the system layer has (`ew_system_in_standby`), so an ignored touch lets the device go back to sleep once 15 seconds have passed since the last touch (`EW_POWER_USER_GRACE_MS`).
 - The track corners use the contract's largest rectangle radius (8), so the track is a rounded rectangle rather than a pill.
 
 ## Refresh strategy

@@ -130,7 +130,7 @@ class HealthCli(unittest.TestCase):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "task_wdt"))
         d = health.as_json(self.run_health(since="09:00:00"))
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
-                                  "uptime_s", "uptime_online", "uptime_since"})
+                                  "uptime_s", "uptime_online", "uptime_since", "power"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
         self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note"})
         self.assertEqual(d["abnormal"], 1)

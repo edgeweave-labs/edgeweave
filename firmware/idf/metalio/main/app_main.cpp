@@ -28,6 +28,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
@@ -88,6 +89,7 @@ struct State {
   int fd = -1;
   bool wifi_inited = false;
   EventGroupHandle_t events = nullptr;
+  SemaphoreHandle_t nudge = nullptr;   // 電源迴圈醒來後給一次：p_sleep 的等待立刻結束，核心馬上重連
 } S;
 
 // ---- 宣告的能力：周邊缺席就不宣告（觸控 IC 讀不到、沒有擴充器、沒有電量計）。照 toml 複製一份、拿掉缺席的，核心拿這一份。
@@ -396,11 +398,31 @@ int p_touch_remote(void *, int *kind, int *x, int *y) { return system_poll_remot
 int p_screen_is_on(void *) { return 1; }  // 第一波螢幕一直亮：核心不收尾、不深睡
 
 // 沒有深睡：核心走到這裡（沒有連線也沒人理我）就在原地等一下再讓核心重跑一輪。
+// 等待用信號量而不是 vTaskDelay：light sleep 時 FreeRTOS 的 tick 不前進（IDF 只在自動 light sleep 的 vApplicationSleep 裡補 tick），
+// 醒來之後 vTaskDelay 還會把睡前剩下的 30 秒等完才重連；電源迴圈醒來後給一次信號量，核心就馬上重連（SOURCE.md 偏差 47）。
 void p_sleep(void *, uint32_t seconds) {
   const uint32_t s = seconds < kReconnectS ? seconds : kReconnectS;
   ESP_LOGI(TAG, "no deep sleep on this board (wave 1): waiting %u s before the next round", static_cast<unsigned>(s));
-  vTaskDelay(pdMS_TO_TICKS(s * 1000u));
+  if (S.nudge != nullptr) {
+    xSemaphoreTake(S.nudge, pdMS_TO_TICKS(s * 1000u));
+  } else {
+    vTaskDelay(pdMS_TO_TICKS(s * 1000u));
+  }
 }
+
+#if !CONFIG_EW_RESCUE_IMAGE
+void nudge_reconnect() {
+  if (S.nudge != nullptr) {
+    xSemaphoreGive(S.nudge);
+  }
+}
+int p_power_record(void *, node_power_record *out) {
+  power_main_record(out);
+  return 0;
+}
+#else
+void nudge_reconnect() {}
+#endif
 
 // 螢幕待命（連線斷了、連不上）時核心每 250 ms 呼叫一次：等 timeout_ms；回 0＝逾時（核心自己算 check-in 時間，到了就重連）。
 int p_wired_wait(void *, int timeout_ms) {
@@ -588,6 +610,9 @@ extern "C" void app_main(void) {
   plat.store_put = p_put;
   plat.read_sensor = p_sensor;
   plat.wake_reason = p_wake;
+#if !CONFIG_EW_RESCUE_IMAGE
+  plat.power_record = p_power_record;  // 每次 woke 帶電源紀錄（Hub 存進 trace，weave device health 讀）
+#endif
   plat.poll_key = p_key;
   plat.poll_touch = board::touch_present() ? p_touch : nullptr;  // 觸控 IC 讀不到就不登記
   plat.screen_is_on = p_screen_is_on;
@@ -609,7 +634,8 @@ extern "C" void app_main(void) {
       vTaskDelay(pdMS_TO_TICKS(3600 * 1000));
     }
   }
-  power_main_start(&g_board, drop_hub_link);  // 待機、light sleep、電源鍵關機（T4）
+  S.nudge = xSemaphoreCreateBinary();
+  power_main_start(&g_board, g_node, drop_hub_link, nudge_reconnect);  // 待機、light sleep、電源鍵關機（T4）
 #if !CONFIG_EW_RESCUE_IMAGE
   if (system_start(g_node, &g_node->plat) != 0) {  // 系統層：首頁在 ui task 裡開；失敗（沒有 PSRAM）就只剩 Hub 端的路，不重開機
     ESP_LOGE(TAG, "system layer did not start");

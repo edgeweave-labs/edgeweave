@@ -6,7 +6,11 @@
 #include "freertos/semphr.h"
 #include "metalio_logic.h"
 #include "metalio_pins.h"
+#include "sdkconfig.h"
 #include "ssd1677.h"
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 
 namespace board {
 namespace {
@@ -24,6 +28,26 @@ PresentStats g_stats;
 SemaphoreHandle_t g_lock = nullptr;   // 遞迴互斥鎖
 bool g_frozen = false;               // 關機畫面之後不再刷新
 constexpr uint32_t kPresentLockMs = 30000;   // 等別人刷完的上限：整頁最久 10 秒（SOURCE.md 偏差 10）＋重新初始化 3 秒，30 秒夠了
+
+// 電源管理鎖：整個刷新（轉換、SPI 傳輸、等 BUSY）期間不讓 APB 時脈降下來（原廠 lvgl_display.cc：`esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "display_update")`，
+// 一次畫面更新的開頭 acquire、結尾 release）。現在 CPU 頻率固定（min＝max，power_main 的 cpu_freq_set），鎖等於沒有效果；有了它，之後允許降頻時 SPI 時序不會變（SOURCE.md 偏差 46）。
+#if CONFIG_PM_ENABLE
+esp_pm_lock_handle_t g_pm_lock = nullptr;
+#endif
+void pm_hold() {
+#if CONFIG_PM_ENABLE
+  if (g_pm_lock != nullptr) {
+    esp_pm_lock_acquire(g_pm_lock);
+  }
+#endif
+}
+void pm_drop() {
+#if CONFIG_PM_ENABLE
+  if (g_pm_lock != nullptr) {
+    esp_pm_lock_release(g_pm_lock);
+  }
+#endif
+}
 
 // 優化檔（0xC4／0xCC）刷完類比電路還開著：閒置這麼久之後關掉（面板長時間通著高壓對電子紙不好；原廠的優化檔路徑沒有人去關，見 SOURCE.md 偏差 36）
 constexpr uint32_t kSettleMs = 2000;
@@ -87,6 +111,12 @@ bool display_init() {
   if (g_lock == nullptr) {
     g_lock = xSemaphoreCreateRecursiveMutex();
   }
+#if CONFIG_PM_ENABLE
+  if (g_pm_lock == nullptr && esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "display_update", &g_pm_lock) != ESP_OK) {
+    ESP_LOGW(kTag, "pm lock not created: refreshes run without it");
+    g_pm_lock = nullptr;
+  }
+#endif
   ssd1677_cfg_t cfg = {};
   cfg.host = SPI3_HOST;
   cfg.mosi = ML_PIN_EPD_MOSI;
@@ -147,6 +177,7 @@ int display_present_gray(const uint8_t *lsb, const uint8_t *msb) {
     return -1;
   }
   int rc = -1;
+  pm_hold();
   if (g_started && g_panel_known && !g_last_failed) {
     const int64_t t0 = esp_timer_get_time();
     const esp_err_t e = ssd1677_present_gray(g_epd, lsb, msb);
@@ -169,6 +200,7 @@ int display_present_gray(const uint8_t *lsb, const uint8_t *msb) {
   } else {
     ESP_LOGE(kTag, "gray refresh needs a trusted black-and-white picture on the panel first");
   }
+  pm_drop();
   display_release();
   return rc;
 }
@@ -183,7 +215,9 @@ int display_present(const uint8_t *fb, int w, int h, const char *const *palette,
     ESP_LOGE(kTag, "display busy for more than %u ms; this frame is dropped", static_cast<unsigned>(kPresentLockMs));
     return -1;
   }
+  pm_hold();
   const int rc = g_frozen ? -1 : present_locked(fb, w, h, palette, palette_count, p);
+  pm_drop();
   display_release();
   return rc;
 }
