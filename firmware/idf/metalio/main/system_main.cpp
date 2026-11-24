@@ -88,6 +88,12 @@ int lock_load(void *) { return (g_lock_rec & 0xFFFFFF00u) == kLockMagic ? static
 
 void lock_store(void *, int locked) { g_lock_rec = kLockMagic | (locked != 0 ? 1u : 0u); }
 
+// 震動馬達（板子層 board::vibe_pulse）：haptic.pulse 能力的來源
+int haptic_cb(int ms) {
+  board::vibe_pulse(ms);
+  return 0;
+}
+
 // 輸入 task：板子層的事件 → 系統層的投遞佇列。獨立於 ui task：app 卡在長迴圈時，左鍵（HOME）還是第一時間被看到並中止它。
 void input_task(void *) {
   for (;;) {
@@ -185,6 +191,7 @@ int system_start(node *n, const node_platform *plat) {
   cfg.boot = boot_kind();
   cfg.lock_load = lock_load;
   cfg.lock_store = lock_store;
+  cfg.haptic = haptic_cb;
   g_sys = ew_system_idf_start(&cfg);
   if (g_sys == nullptr) {
     return -1;
