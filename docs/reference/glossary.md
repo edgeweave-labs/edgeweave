@@ -62,6 +62,20 @@ workbench and the CLI.
 | **Generate with AI** | **用 AI 產生** | An AI reads a board's documents and saves a *draft* model with a source for every field ("one link is enough"). |
 | **Revision not certain** | **版次不確定** | The hardware revision of a draft is missing, listed to confirm, or only guessed. Shown in yellow; it never blocks use. |
 
+## Project names
+
+Each name stands for one thing (see [architecture.md](../architecture.md)).
+
+| English | 繁體中文 | Meaning |
+|---|---|---|
+| **EdgeWeave** | **EdgeWeave** | The brand and the whole project. |
+| **EdgeWeave platform** | **EdgeWeave 平台** | The `edgeweave` repository: Hub, workbench, simulator, deployment, vibe mode. Its command line is `weave`. |
+| **EdgeWeave SDK** | **EdgeWeave SDK** | The capability contract and the device-side runtime. Never "conversion layer" or "compatibility layer" (轉換層、相容層). |
+| **BorrowLink** | **BorrowLink** | The transport protocol between devices and the Hub. |
+| **Molt** | **Molt** | The OTA update and rescue library for devices. |
+| **Plugin** | **外掛** | Extra capability kinds, providers and boards from another repository. |
+| **Workspace** | **工作區** | The folder with your own apps, each a git repository of its own. |
+
 ## Retired words
 
 These must not appear in the workbench or in CLI output (a test checks it).

@@ -1,7 +1,7 @@
-"""The words: the workbench and the catalogs follow docs/glossary.md.
+"""The words: the workbench and the catalogs follow docs/reference/glossary.md.
 - every key the browser code asks for exists in both languages;
 - every key the Python code asks for through i18n exists;
-- the retired words (docs/glossary.md, "Retired words") do not appear in the catalogs, the workbench's page code or the workbench's Python strings."""
+- the retired words (docs/reference/glossary.md, "Retired words") do not appear in the catalogs, the workbench's page code or the workbench's Python strings."""
 import ast
 import json
 import re

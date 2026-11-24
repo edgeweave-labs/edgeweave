@@ -1,93 +1,105 @@
 ---
 name: weave-device
-description: 建置、燒錄、驗證 EdgeWeave 節點韌體（目前是 Waveshare ESP32-S3 電子紙 1.54G）時使用。所有操作只經過 bin/weave device，不直接用 esptool 或 idf.py flash；驗收要即時的節點 id＋boot id＋從節點讀回的畫面。
+description: Use when building, flashing or verifying EdgeWeave device firmware (boards epd154g, lcd349, e1002, metalio) or when updating or reading logs of a device over the air. Everything goes through bin/weave device, never esptool or idf.py flash directly, and acceptance needs live evidence - device id, boot id and a screen read back from the device.
 ---
 
-# 節點韌體（weave device）
+# Device firmware (`weave device`)
 
-節點韌體 = 可攜的節點核心（`firmware/node_core/`，Linux 與 ESP-IDF 同一份）＋平台層（`firmware/host/` 是 Linux 版、`firmware/idf/epd154g/` 是 ESP-IDF 版）。
-韌體分層（板子層／兼容層／Molt／node_core 各管什麼、新能力放哪一層）見 [`DESIGN.md` 的「韌體分層與外部函式庫的規矩」](../../../DESIGN.md#46-韌體分層與外部函式庫的規矩owner-2026-11-19)：OTA 與遠端 log 的實作在 Molt，板子的 app_main 不碰。
-行為規格：`SPEC-P3.md`、`docs/sleep-cycle.md`（醒來的流程）、`docs/auth.md`（區網認證）。
+Device firmware = the portable device core (`firmware/node_core/`, one source for Linux and ESP-IDF) + a platform layer (`firmware/host/` is the Linux build, `firmware/idf/<board>/` the ESP-IDF build of one board).
+What each layer owns, where a new capability goes, and how OTA and remote logs relate to the external libraries (Molt, BorrowLink): firmware layering is defined in
+[`docs/design/firmware-layers.md`](../../../docs/design/firmware-layers.md). OTA and remote logging live in Molt; a board's `app_main` never touches them.
+Behaviour references: [`docs/reference/sleep-cycle.md`](../../../docs/reference/sleep-cycle.md) (how one wake-up works), [`docs/reference/auth.md`](../../../docs/reference/auth.md) (LAN authentication),
+[`docs/capability-contract.md`](../../../docs/capability-contract.md), [`docs/architecture.md`](../../../docs/architecture.md), and the user-facing steps in [`docs/guides/add-a-device.md`](../../../docs/guides/add-a-device.md).
 
-**板子**：`epd154g`（Waveshare 電子紙 1.54G）、`lcd349`（Touch LCD 3.49）、`e1002`（Seeed reTerminal E1002，7.3 吋六色電子紙）、`metalio`（Metalio E-Ink 4，3.97 吋單色電子紙＋觸控；USB 是內建 USB-Serial/JTAG、flash 16MB、MAC 前綴 `10:20:ba`；板子層沿用原廠驅動，來源與差異見 `firmware/idf/metalio/components/metalio_board/SOURCE.md`；`weave device --help` 的清單由 `cli/device.py` 的 `BOARDS` 產生）。
-e1002 的 USB 是 CH340（`/dev/serial/by-id/usb-1a86_USB_Serial-…`，名字沒有 MAC，靠 BOARDS 的 `usb_by_id` 認，再用 chip_id 的 MAC 前綴 `68:9d:d2` 確認身分）、flash 32MB；它沒有「有線待命」，插著 USB 也走深睡循環，要讀 log 用 `weave device log <節點> --wait 秒`。
-真值建置要 `~/.config/edgeweave/edgeweave-e1002-1.env`（metalio 是 `edgeweave-metalio-1.env`；欄位同 `config/edgeweave.env.example`，0600）；`--test-values` 不需要它。試驗用的程式用 `--sdk-opt CONFIG_X=y` 打開（例如 Metalio 的 `CONFIG_EW_M0_BENCH=y`）；帶了它的映像不能 OTA 公告。
+## Boards
 
-新板子、新版次，或黑屏、只有背光、I2C NACK 這類「驅動說成功、硬體沒反應」的情況，先讀 [`board-bringup`](../board-bringup/SKILL.md)，以及它底下該板子的實測資料（例如 3.49 要先長按 PWR，面板才有電）。
+The list in `bin/weave device --help` comes from `BOARDS` in `cli/device.py`; a board's profile is `boards/<id>.toml`.
 
-## 鐵則
+| Board key | Hardware | Notes |
+| --- | --- | --- |
+| `epd154g` | Waveshare ESP32-S3 e-paper 1.54G | MAC prefix `70:04:1d` |
+| `lcd349` | Waveshare ESP32-S3 Touch LCD 3.49 (V2) | MAC prefix `28:84:85`; USB-Serial/JTAG |
+| `e1002` | Seeed reTerminal E1002, 7.3 inch six-colour e-paper | MAC prefix `68:9d:d2`; USB is a CH340 whose `/dev/serial/by-id` name carries no MAC, so `BOARDS` has `usb_by_id` and the MAC prefix is checked after; 32 MB flash; **no wired standby** (it runs the deep-sleep cycle even with USB plugged in, so read logs with `weave device log <device> --wait <seconds>`) |
+| `metalio` | Metalio E-Ink 4, 3.97 inch mono e-paper with touch | MAC prefix `10:20:ba`; USB-Serial/JTAG, 16 MB flash; its USB-Serial/JTAG stays in the ROM download mode after esptool's `hard_reset`, so `BOARDS` uses `watchdog_reset` for the final reboot; has a factory rescue image |
 
-1. **一切經過 `bin/weave device …`。** 不要直接用 `esptool`、`idf.py flash`、`esptool.py`，不要猜 flash 位址。
-   （原因：這塊板子 esptool 預設結尾的 hard reset 會讓它斷電、需要人按 PWR；`weave device` 的指令全部帶 `--after no_reset`，
-   並且在寫入前先確認身分、先有驗證過的備份。）
-2. **真機操作預設只印計畫。** `backup`／`flash`／`restore` 要加 `--execute` 才會真的動序列埠；先看計畫再決定。
-3. **備份驗證過之前不寫入任何東西。** `flash` 與 `restore` 會檢查備份檔旁邊的 `.json`（`verified`、sha256、大小），不符就拒絕。
-4. **假值建出來的映像不能燒。** `--test-values` 建的映像會被標成 test，`flash` 拒絕。
-5. **驗收要即時證據，快取的不算。** 一定要有：節點 id、`boot_id`（每次開機都不同）、從節點讀回的畫面（`weave shot` 的像素 sha256，和模擬的比）。
-   「燒錄成功」「重連成功」「送出成功」都不算驗收。模擬與主機（Linux 版 C 節點）的結果不可以說成真機結果。
-6. **機密不進 repo、log、commit、回報。** Wi-Fi 名稱與密碼、節點金鑰只在 `~/.config/edgeweave/edgeweave.env`（0600）。
-   不要去找或讀取真的 Wi-Fi 密碼；沒有檔案就明確報錯並請人放。燒進板子的映像內含它們，映像與 flash 備份都當機密。
-7. 指令輸出預設只有摘要，完整 log 在 `out/logs/`，用 `grep` 依關鍵字讀，不要整份讀進來。
+Per-board measured facts (power-on, buttons, quirks): [`board-bringup`](../board-bringup/SKILL.md) and its `boards/` notes. A real-values build reads the board's secrets file from `secrets_dir`
+(default `~/.config/edgeweave/`, see `bin/weave config`): `edgeweave.env` (epd154g), `edgeweave-touchbar-1.env` (lcd349), `edgeweave-e1002-1.env`, `edgeweave-metalio-1.env`; fields as in `config/edgeweave.env.example`, mode 0600.
+`--test-values` needs none of them. Trial code is switched on with `--sdk-opt CONFIG_X=y` (for example `CONFIG_EW_M0_BENCH=y` or `CONFIG_EW_EPD_BENCH=y` on Metalio, see [`docs/metalio-epd-bench.md`](../../../docs/metalio-epd-bench.md)); an image built with it cannot be announced for OTA.
 
-## 遠端更新與遠端 log（不用 USB 資料線）
+For a new board or revision, or for "the driver says success and the hardware does nothing" (black screen, only a backlight, I2C NACK), read [`board-bringup`](../board-bringup/SKILL.md) first.
+On the Waveshare 3.49, for example, the panel has no power until PWR is long-pressed.
 
-```
-bin/weave device ota publish --board lcd349      # 公告最近一次「真值」建置的映像（一種板子一份；映像的專案名要相符）
-bin/weave device ota status                      # 公告版與各節點進度
-bin/weave device log <節點名> [--follow]          # 經 Hub 讀節點的 sys.log（裝置 RTC 記憶體的環形緩衝：重開機／當機／深睡後還有上一次開機的尾巴，斷電才丟），不碰序列埠
-bin/weave device log <節點名> --wait 600 [--follow] # 節點不在能力池就等它下一次出現；一出現先 node.sleep.hold 再讀
-bin/weave device timeline <節點名> [--since 3h] [--until 時間]  # 讀 Hub 的 trace 檔：每次 check-in 的時間、醒來原因、開機原因（reset／boot）、電池 mV、在線多久，超過預期間隔 2 倍標空窗（含 Hub 自己沒在記錄的時間）；只讀檔
-bin/weave device fw <節點名> [--wait 秒]           # 節點現在跑的韌體：槽（factory／ota_0／ota_1）、version、image、pending、rejected
-bin/weave device build metalio --rescue            # factory 救援映像（另一個建置目錄；版號 v0.0.0-rescue；超過 0x300000 建置失敗）
-bin/weave device flash metalio --rescue --backup <備份檔> [--execute]  # 救援映像寫進 factory、清 otadata（唯一一次不經 OTA 的 factory 寫入）
-bin/weave device rescue <節點名>                    # 經 Hub 叫節點回 factory 救援映像（先回覆再切換重開機）；Hub 會把公告版推回 OTA 槽
-bin/weave device ota publish --board metalio --image <壞映像> --version drill-bad-1 --drill   # 演練公告（tools/ota_drill.py 的壞映像、帶 --sdk-opt 的建置；版號只能 drill-…）；四個情境見 docs/metalio-ota-drill.md
-```
+## Rules
 
-**怎麼確認 OTA 真的生效**：`weave device fw` 看 `slot` 換了、`version` 是新版號、`pending` 在新版連上 Hub 後變否；`rejected` 為「是」＝有一個槽被 bootloader 判定過壞（更新曾被回滾）。
-`image` 是映像自己蓋的版本字串（git hash），和發行版號 `version` 不同源——兩個發行版從同一個 commit 建置時 `image` 會一樣，不能拿它判斷有沒有更新。
-節點沉默之後怎麼查：先 `weave device timeline <節點> --since 24h` 看最後一次出現的時間與電池，再 `weave device log <節點> --all` 看上一次開機的尾巴（`=== boot #N reset=<原因> kept=<行數> ===` 分隔行：power_on＝斷電、brownout＝電壓掉、panic／*_wdt＝當機、deep_sleep＝睡醒；斷電的話 log 會是空的、boot #1）。
-每次開機的遠端 log（`weave device log`）也有一行：`firmware: fw_version=… slot=… image=… pending_verify=… previous_update_rejected=…`，
-另有 Molt 的 `ota: running slot=… image=…`。
+1. **Everything goes through `bin/weave device ...`.** Never call `esptool`, `esptool.py` or `idf.py flash` yourself, and never guess a flash address. Reason: `weave device` checks the identity of the board before writing, requires a verified backup, and chooses the right final reset for each board (a wrong reset leaves some boards powered down or in the ROM download mode).
+2. **Real-device commands print a plan by default.** `backup`, `flash` and `restore` open the serial port only with `--execute`; read the plan first.
+3. **Write nothing before a verified backup exists.** `flash` and `restore` check the `.json` next to the backup file (`verified`, sha256, size) and refuse when it does not match.
+4. **An image built from fake values cannot be flashed.** `--test-values` marks the image as test, and `flash` refuses it.
+5. **Acceptance needs live evidence; cached evidence does not count.** You need the device id, the `boot_id` (different on every boot) and the screen read back from the device (`weave shot`: the pixel sha256, compared with the simulation).
+   "Flashed", "reconnected" and "sent ok" are not acceptance. A simulation or a host (Linux) build result must never be reported as a real-device result.
+6. **Secrets never enter the repository, logs, commits or reports.** Wi-Fi name and password and device keys live only in the secrets file (0600). Do not search for or read a real Wi-Fi password; if the file is missing, say so and ask for it. An image holds those secrets, so images and flash backups are secrets too.
+7. Command output is a short summary; the full log is under `out/logs/`: search it by keyword, do not read it whole.
+8. A board belongs to its owner: ask the owner to press buttons, replug or cut power; use a software reboot when one exists. Do not leave serial-port readers running; a second program on the port makes esptool fail with `The chip stopped responding`.
 
-節點醒著才讀得到（深睡中 Hub 回 offline；插 USB 待命時一直醒著）。節點是一輪一輪連線的（有線待命時每輪結束就離開能力池；只有電源或電池時會深睡、只在醒來那一輪在線），
-所以用 `--wait 秒`：一出現就 hold 住它（`--follow` 期間每 20 秒重新 hold、節點每醒一次也重新 hold），結束時放開（hold 改 1 秒，節點讀完就睡）；沒有 `node.sleep` 的節點只等它出現。OTA 的版本判斷只推「release 明確比較新」的版號（`--fw-version v0.1.1` 這種，`git-xxxx` 開發版不會被推）。
-BLE 上傳 1 MB 映像（lcd349 約 1.05 MB）：2026-11-19 第一次真機實測約 90 秒（v0.1.0→v0.1.1）。下面是當初的估算：一塊約 3.8 KB（8 個 frame），共約 275 塊，每塊要等一次回覆（約 2 個連線間隔）和寫一次 flash；
-最佳（連線間隔 7.5–15 ms、有 data length extension）約 40 秒，一般約 1–2 分鐘，最差（central 不肯縮短連線間隔、frame 被切成 27 bytes）約 3 分鐘；另加第一塊要抹整個槽的幾秒。
-中途斷線：節點端的半份更新直接丟掉（舊版照常、factory 不動），下次醒來從頭再來；單塊逾時或回覆掉了則 Hub 依節點回報的 received 位置接著送（最多重試 3 次）。
-新版第一次連上 Hub 並宣告後才算有效（`mark_valid`），否則下次重開機 bootloader 自動回滾；factory 分區永遠不寫。
-
-## 流程
+## Build, flash, back up
 
 ```
-bin/weave device doctor                     # IDF 版本、工具鏈、序列埠權限、secrets 檔（只說有沒有，不印值）
-bin/weave device build epd154g --test-values   # A 段：用假值確認編得過（不需要板子、不需要 secrets 檔）
-bin/weave device build epd154g              # 用真的 secrets 檔建（B 段）
+bin/weave device doctor                          # IDF version, toolchain, serial-port permission, secrets files (says whether they exist, never prints values)
+bin/weave device build epd154g --test-values     # builds with fake values: needs no board and no secrets file
+bin/weave device build epd154g [--fw-version v0.1.1]   # real values from the board's secrets file; OTA compares --fw-version (default git-<short hash>)
+bin/weave device ports                           # which serial ports exist (does not open them); with several boards, check which is which by MAC prefix
+bin/weave device backup  <board> [--port P] [--wait S]            # plan only
+bin/weave device backup  <board> --port P --execute               # reads the whole flash twice, compares, writes the .json (verified)
+bin/weave device flash   <board> --backup out/backups/<file>.bin [--port P] # plan only
+bin/weave device flash   <board> --backup out/backups/<file>.bin --port P --execute
+bin/weave device restore <board> --backup out/backups/<file>.bin [--port P] [--execute]   # back to the firmware the backup was taken from
+bin/weave device wake    <board> [--hold S]      # wake a wired deep-sleeping device through the serial port and hold it awake
 ```
 
-### B 段（板子接上 USB 之後；每一步留證據）
+- Without `--port`, the command waits (`--wait`, 0 = do not wait) for a board that sleeps and wakes about every 15-30 minutes to show up on a serial port, and picks the one whose MAC prefix matches.
+- The intermediate esptool steps use `--after no_reset`; the last step reboots the board in the way that board needs. If a board does not run the new firmware afterwards, power-cycle it (the owner presses PWR or replugs USB).
+- A board that sleeps is not always online: to read its screen back, wait until it appears in the pool, call `node.sleep.hold`, then `snapshot` (`weave shot`). The method is in [`docs/reference/sleep-cycle.md`](../../../docs/reference/sleep-cycle.md), "Reading the screen of a sleeping device".
+- To keep a board's NVS (for example BLE bonds) while writing a vendor image, you must write the other regions with esptool directly. This is the only exception to rule 1; it is described in `board-bringup/boards/waveshare-esp32-s3-touch-lcd-3.49.md`, and it should be reported whenever used.
+- Execution on a real board shows every step's output and leaves evidence: keep what you saw (command output, the `weave shot` hash), and report which layers you did **not** verify.
 
-**A 段只跑過 `build`、`doctor`、`ports` 與各指令的「計畫」（沒有加 --execute）；`--execute` 的真機路徑還沒有在真的板子上跑過**（單元測試 `tests/test_device.py` 覆蓋計畫內容與拒絕條件，不碰序列埠）。第一次真的執行時，每一步都要看輸出、留證據。
+### What a real-device acceptance covers
+
+The device appears in the pool (`weave pool`: node id, boot id); the screen shows the expected picture and `weave shot` matches the simulation; one awake round is measured; the serial port is quiet during sleep; the device wakes by itself on time (the boot id changes); holding BOOT enters safe mode;
+a backup restores the product firmware. What simulation cannot show, and must be reported as not measured when it is not: deep-sleep current (needs a meter).
+
+## Over-the-air update and remote log (no USB cable)
 
 ```
-bin/weave device ports                      # 看得到哪個序列埠（不開啟）。多塊板子時先確認是哪一塊：MAC 前綴 70:04:1d 是這塊電子紙
-bin/weave device backup epd154g --port P            # 只看計畫
-bin/weave device backup epd154g --port P --execute  # 讀整顆 flash 兩次、比對、寫 .json（verified）
-bin/weave device flash epd154g --port P --backup out/backups/<檔>.bin            # 看計畫
-bin/weave device flash epd154g --port P --backup out/backups/<檔>.bin --execute
-bin/weave device restore epd154g --port P --backup out/backups/<檔>.bin          # 還原成備份當時的產品韌體（要不要做由 owner 決定）
+bin/weave device ota publish --board lcd349       # announce the image of the latest real-values build (one per board model; the image's project name must match)
+bin/weave device ota publish --board e1002 --from-github OWNER/REPO [--tag TAG]   # announce an image taken from a GitHub release (the Hub does not host it)
+bin/weave device ota status                       # announced version and each device's progress
+bin/weave device fw <device> [--wait S]           # what the device runs: slot (factory/ota_0/ota_1), version, image, pending, rejected
+bin/weave device log <device> [--follow] [--wait S] [--all]   # sys.log through the Hub (see below); does not touch the serial port
+bin/weave device timeline <device> [--since 3h] [--until TIME]  # from the Hub trace file: each check-in, wake reason, boot reason, battery mV, time online; gaps over twice the expected interval are marked
+bin/weave device health <device> [--since 24h]    # how often it rebooted and why, the log before the last abnormal reboot, uptime (reads trace files only)
+bin/weave device build metalio --rescue           # factory rescue image (separate build folder, version v0.0.0-rescue; the build fails above 0x300000)
+bin/weave device flash metalio --rescue --backup <file> [--execute]   # writes the rescue image into factory and clears otadata (the only factory write that does not go through OTA)
+bin/weave device rescue <device>                  # tell a device through the Hub to go back to the factory rescue image (the Hub then pushes the announced version into an OTA slot)
+bin/weave device ota publish --board metalio --image <bad-image> --version drill-bad-1 --drill   # an OTA drill: only drill images (tools/ota_drill.py, builds with --sdk-opt) and versions named drill-...; four scenarios in docs/metalio-ota-drill.md
 ```
 
-這塊板子 `--after no_reset` 之後不會自己重開機：燒完要人按 PWR（或拔插 USB）才會跑新韌體。
-板子不會一直在線（深睡）：讀回畫面的方法見 `docs/sleep-cycle.md`「驗收怎麼讀回畫面」（節點一出現就 `node.sleep.hold`，再 `snapshot`）。
+- **Confirm that an OTA took effect**: `weave device fw` shows the `slot` changed, `version` is the new version, and `pending` turns to "no" after the new version connected to the Hub. `rejected = yes` means the bootloader judged a slot bad once (an update was rolled back).
+  `image` is a version string stamped into the image (a git hash) and does not come from the same source as the release `version`: two releases built from one commit have the same `image`, so never use it to decide whether an update happened.
+- **A silent device**: `weave device timeline <device> --since 24h` for the last time it appeared and its battery, then `weave device log <device> --all` for the tail of the previous boot. The separator `=== boot #N reset=<reason> kept=<lines> ===` names the reason:
+  `power_on` = power was cut, `brownout` = voltage dropped, `panic` / `*_wdt` = a crash, `deep_sleep` = it woke from sleep. After a power cut the log is empty and it is boot #1.
+- The remote log is the device's RTC-memory ring buffer: it keeps the tail of the previous boot across reboots, crashes and deep sleep, and loses it only when power is cut. Every boot also logs
+  `firmware: fw_version=... slot=... image=... pending_verify=... previous_update_rejected=...` and Molt's `ota: running slot=... image=...`.
+- A device can be read only while awake (a deep-sleeping device answers offline; a wired one on standby stays awake). Devices connect round by round, so use `--wait <seconds>`: as soon as it shows up it is held with `node.sleep.hold` (with `--follow` the hold is renewed every 20 s and on every wake),
+  and the hold is shortened to 1 s at the end so it sleeps once the read is done; a device without `node.sleep` is only waited for.
+- The Hub pushes only versions that are explicitly newer releases (`--fw-version v0.1.1`); a development version such as `git-xxxx` is never pushed.
+- BLE upload of a 1 MB image (lcd349, about 1.05 MB) measured about 90 s on a unit of that board. The estimate behind it: about 275 chunks of 3.8 KB, each waits for one reply and one flash write; about 40 s at best (connection interval 7.5-15 ms and data length extension), 1-2 minutes typically, about 3 minutes at worst (the central refuses a shorter connection interval and frames are cut to 27 bytes); plus a few seconds to erase the slot before the first chunk.
+- An interrupted transfer: the half update on the device is dropped (the old version keeps running, factory is untouched) and starts over on the next wake; a single chunk timeout or a lost reply makes the Hub resume from the `received` position the device reports (at most 3 retries).
+- A new version is valid only after it connects to the Hub and announces itself (`mark_valid`); otherwise the bootloader rolls back at the next reboot. The factory partition is never written by OTA.
 
-驗收清單（SPEC-P3 B 段）：Hub 的能力池出現這個節點（`weave pool`：node id、boot id）；ai-quota 的畫面在面板上；
-`weave shot` 的雜湊和模擬一致；量一輪醒著多久；睡眠期間序列埠安靜；到時間自己醒（boot id 改變）；按住 BOOT 進安全模式；
-用備份還原得回產品韌體（owner 決定做不做）。模擬蓋不到、要寫明「沒量」的：深睡電流（沒有電表）。
+## Common errors
 
-## 常見錯誤
-
-- `缺 secrets 檔／欄位／權限太寬`：照 `config/edgeweave.env.example` 補、`chmod 600`。
-- 序列埠沒有權限：需要人把使用者加進 dialout／uucp 群組；不要自己用 sudo。
-- 區網的 Hub：`bin/weave hub --listen-lan <區網位址>:<port>`；位址要寫具體的，不能是 0.0.0.0；Hub 所在的主機要用固定 IP。
-- 板子沒反應：開機前按住 BOOT 會進 ROM 下載模式（應用程式不跑，這是救援路徑）；`factory` 分區不需要任何程式碼就救得回來。
+- Missing secrets file, missing field or mode too open: complete it from `config/edgeweave.env.example` and `chmod 600`.
+- No permission on the serial port: the owner must add the user to the `dialout` / `uucp` group; do not use sudo.
+- A LAN Hub: `bin/weave hub --listen-lan <address>:<port>`, with a concrete address (never `0.0.0.0`); the machine that runs the Hub needs a fixed address, because devices connect to the IP compiled into their secrets file. See [`docs/reference/auth.md`](../../../docs/reference/auth.md).
+- A board does not respond: holding BOOT while it starts enters the ROM download mode (the application does not run; this is the rescue path); a `factory` partition can recover it without any code.
+- Reading a serial log: see "Reading the serial port" in [`board-bringup`](../board-bringup/SKILL.md).

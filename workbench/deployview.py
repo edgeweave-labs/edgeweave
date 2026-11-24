@@ -6,7 +6,7 @@
   變了就用 SSE 的 deploy 事件推給瀏覽器，也併進每台裝置的卡片（哪個 App、哪一版、下次醒來）；
 - 動作：check／deploy／rollback／stop／retry 原封不動轉給 Hub，結果（含為什麼不行）照樣回給瀏覽器；
 - 讀回的畫面：用 Hub 的 evidence 方法取 PNG，工作台不碰正式場的狀態目錄；
-- 螢幕排程（SPEC-SCREEN-SCHEDULE）：只讀顯示（schedule_get）——每個螢幕的時段、頁面、現在是哪一頁，併進裝置卡片；編輯用 weave deploy schedule，這裡先不做。
+- 螢幕排程：只讀顯示（schedule_get）——每個螢幕的時段、頁面、現在是哪一頁，併進裝置卡片；編輯用 weave deploy schedule，這裡先不做。
 """
 import asyncio
 import base64
@@ -35,10 +35,12 @@ class DeployView:
 
     # ------------------------------------------------------------------ 對 Hub 的呼叫
 
-    async def call(self, method, timeout=180.0, **args):
+    async def call(self, method, timeout=180.0, lang=None, **args):
         from workbench.core import WorkbenchError
         if not self.enabled:
             raise WorkbenchError("srv.no_live", 409)
+        if lang:
+            args["lang"] = lang                  # the Hub writes its sentences (message, reasons) in the browser's language
         try:
             return await self.wb.client.rpc(self.wb.client.hub_id, "deploy", method, args, timeout=timeout)
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
@@ -80,7 +82,7 @@ class DeployView:
             self._sig = sig
             self.nodes, self.deployments, self.available, self.schedules = nodes, deps, avail, schedules
             self.wb._notify_nodes()
-            self.wb._broadcast("deploy", self.payload())
+            self.wb._broadcast("deploy", lambda lang: self.payload(lang))
         return True
 
     async def loop(self):
@@ -95,11 +97,25 @@ class DeployView:
             except Exception:  # noqa: BLE001  狀態抓不到不能讓工作台掛掉
                 pass
 
-    def payload(self):
+    def payload(self, lang=None):
         if not self.enabled:
             return {"enabled": False}
-        return {"enabled": True, "nodes": self.nodes, "deployments": self.deployments,
-                "available": self.available, "schedules": self.schedules, "now": self.now}
+        return {"enabled": True, "nodes": self.nodes, "deployments": self._in_words(lang), "available": self.available,
+                "schedules": self.schedules, "now": self.now}
+
+    def _in_words(self, lang):
+        """The deployments with the sentences the Hub stores as codes (why an app stopped, notes on evidence) written in `lang`."""
+        from hub.deploy import Deployer
+        if not lang:
+            return self.deployments
+        out = []
+        for d in self.deployments:
+            d = dict(d)
+            if d.get("fault"):
+                d["fault"] = dict(d["fault"], reason=Deployer._fault_text(d["fault"], lang))
+            d["targets"] = [dict(t, evidence=Deployer._ev_view(t.get("evidence"), lang)) for t in d["targets"]]
+            out.append(d)
+        return out
 
     # ------------------------------------------------------------------ 併進裝置卡片
 
@@ -172,8 +188,8 @@ def mount(wb, get, post):
 
     @get(r"/api/deploy/app/([^/]+)")
     async def app_info(req, app):
-        v = await dv.call("versions", app=app, limit=30)
-        st = await dv.call("status", app=app)
+        v = await dv.call("versions", lang=req.lang, app=app, limit=30)
+        st = await dv.call("status", lang=req.lang, app=app)
         return json_response({"ok": v.get("ok", False), "message": v.get("message"), "versions": v.get("versions", []),
                               "dirty": v.get("dirty", False), "current": v.get("current"), "history": v.get("history", []),
                               "deployment": (st["deployments"] or [None])[0], "now": st["now"]})
@@ -181,7 +197,7 @@ def mount(wb, get, post):
     def action(method, path):
         @post(path)
         async def handler(req):
-            r = await dv.call(method, **pick(req.json(), method))
+            r = await dv.call(method, lang=req.lang, **pick(req.json(), method))
             if method != "check":
                 dv.poke()
             return json_response(r)
@@ -191,7 +207,7 @@ def mount(wb, get, post):
 
     @get(r"/api/deploy/evidence/([^/]+)/([^/]+)\.png")
     async def evidence(req, app, node):
-        r = await dv.call("evidence", app=app, node=node)
+        r = await dv.call("evidence", lang=req.lang, app=app, node=node)
         if not r.get("ok"):
             raise HttpError(404, "srv.no_readback")
         return Response(base64.b64decode(r["png_base64"]), 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})

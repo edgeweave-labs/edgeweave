@@ -1,7 +1,7 @@
 """weave device list | show | rename | remove | undo-remove | add — my devices on the Live Hub (the same calls the workbench's Devices page makes).
 
 These verbs live in their own module and are attached to the existing `weave device` command (firmware build, flash, OTA...) by
-`extend()`, so the firmware code in cli/device.py stays as it is. Words follow docs/glossary.md; the language follows
+`extend()`, so the firmware code in cli/device.py stays as it is. Words follow docs/reference/glossary.md; the language follows
 EDGEWEAVE_LANG / LC_ALL / LANG (default English). The Hub answers with codes; the texts here come from the catalogs
 (`dev.*` keys in i18n/<lang>/dev.json, shared with the workbench).
 
@@ -246,10 +246,16 @@ async def _run(a, die, Report, as_json):
     return die("?", as_json, 2)
 
 
+def is_service(d):
+    """A host service: a device without a screen. The workbench's Devices page keeps them apart from "my devices" the same way."""
+    return not any(c["kind"] == "display.scene" for c in d.get("caps") or [])
+
+
 def _list(rep, listing, now):
     devs = listing["devices"]
-    added = [d for d in devs if d["added"]]
-    todo = [d for d in devs if not d["added"]]
+    services = [d for d in devs if d["added"] and is_service(d)]
+    added = [d for d in devs if d["added"] and not is_service(d)]
+    todo = [d for d in devs if not d["added"] and not is_service(d)]
     rep.data.update(devices=devs, removed=listing["removed"])
     if not devs:
         rep.say(_t("dev.cli.none"))
@@ -261,6 +267,10 @@ def _list(rep, listing, now):
         rep.say(_t("dev.cli.my_devices", n=len(added)))
         for line in table(rows):
             rep.say("  " + line)
+    if services:
+        rep.say(_t("dev.cli.services", n=len(services)))
+        for d in services:
+            rep.say("  %s  (%s)" % (shown_name(d), state_text(d, now)))
     if todo:
         rep.say(_t("dev.cli.not_added", n=len(todo)))
         for d in todo:

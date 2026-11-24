@@ -1,20 +1,23 @@
-"""正式場的狀態目錄：哪些小專案上線、哪一版、綁到誰、設定覆寫、最近上線過的版本。放在 repo 以外，重啟後全部還在。
+"""The state folder of the Live Hub: which apps are installed, which version, bound to whom, setting overrides, recently installed versions.
+It lives outside the repository and everything survives a restart.
 
-    <state>/state.json        唯一的狀態檔（原子寫入：寫暫存檔、fsync、改名）
-    <state>/hub.lock          一個狀態目錄同時只能有一個正式場 Hub（flock）
-    <state>/hub.json          這次執行的連線資訊（127.0.0.1、port、token、pid；0600），weave deploy 讀它
-    <state>/versions/<app>/<sha>/   上線的版本：從 git commit 取出的 apps/<app>/（唯讀使用）
-    <state>/evidence/<app>/   從節點讀回的畫面（PNG）
-    <state>/checks/           模擬檢查的結果（同一版、同規格不重跑）
-    <state>/logs/             trace（trace-<時間>.jsonl，保留最近幾份）
+    <state>/state.json        the one state file (written atomically: temp file, fsync, rename)
+    <state>/hub.lock          one Live Hub per state folder (flock)
+    <state>/hub.json          connection info of this run (127.0.0.1, port, token, pid; 0600), read by weave deploy
+    <state>/versions/<app>/<sha>/   installed versions: the app folder taken out of a git commit (used read-only)
+    <state>/evidence/<app>/   pictures read back from devices (PNG)
+    <state>/checks/           results of simulation checks (the same version and specification is not run again)
+    <state>/logs/             traces (trace-<time>.jsonl, the latest few are kept)
 
-預設 ~/.local/state/edgeweave/；環境變數 EDGEWEAVE_STATE_DIR 或 --state-dir 可換。測試一律用 /var/tmp 底下的暫存目錄。
+Default ~/.local/state/edgeweave/; the environment variable EDGEWEAVE_STATE_DIR or --state-dir changes it. Tests always use a temporary folder under /var/tmp.
 """
 import fcntl
 import json
 import os
 import time
 from pathlib import Path
+
+from hub import msg
 
 SCHEMA = 1
 LOG_KEEP = 7
@@ -78,7 +81,7 @@ class StateDir:
     # ---- 鎖
 
     def lock(self):
-        """一個狀態目錄只能有一個 Hub。拿不到就說清楚是誰在用。"""
+        """One Hub per state folder. When the lock is taken, say who holds it."""
         fd = os.open(self.path / "hub.lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -89,7 +92,7 @@ class StateDir:
             except OSError:
                 pass
             os.close(fd)
-            raise StateLocked("狀態目錄 %s 已經有一個正式場 Hub 在用（行程 %s）" % (self.path, who or "不明")) from None
+            raise StateLocked(msg.M("state.locked", path=self.path, who=who or msg.M("state.unknown"))) from None
         os.ftruncate(fd, 0)
         os.pwrite(fd, str(os.getpid()).encode(), 0)
         self._lock_fd = fd
@@ -106,16 +109,16 @@ class StateDir:
     # ---- 讀寫
 
     def load(self):
-        """回傳狀態 dict。檔案不存在＝全新的正式場。檔案壞了或版本太新就直接報錯，不默默重來（重來會讓線上的東西全部消失）。"""
+        """Returns the state dict. No file = a brand new Live Hub. A broken file or a newer format is an error, never a silent restart (that would make everything live disappear)."""
         p = self.state_file
         if not p.exists():
             return empty_state()
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
-            raise StateError("狀態檔 %s 讀不了（%s）。不會自動重建；先備份它再處理。" % (p, e)) from None
+            raise StateError(msg.M("state.unreadable", path=p, err=e)) from None
         if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-            raise StateError("狀態檔 %s 的格式版本是 %r，這份程式只認得 %d" % (p, isinstance(data, dict) and data.get("schema"), SCHEMA))
+            raise StateError(msg.M("state.schema", path=p, found=repr(isinstance(data, dict) and data.get("schema")), known=SCHEMA))
         for k, v in empty_state().items():
             data.setdefault(k, v)
         return data

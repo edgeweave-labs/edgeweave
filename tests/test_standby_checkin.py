@@ -1,7 +1,7 @@
 """有線待命的定時 check-in（node_core，主機版 C 節點）。
 
 問題（2026-11-20 真機）：lcd349 插著 USB 進入有線待命後，只有 tap、BOOT、新的 BLE link 或 USB wake 才會跑新的一輪，
-Hub 公告的 OTA 與 app 要推的新畫面要等有人碰它。規則（docs/sleep-cycle.md）：待命時和深睡共用同一個「下次醒來」的時間
+Hub 公告的 OTA 與 app 要推的新畫面要等有人碰它。規則（docs/reference/sleep-cycle.md）：待命時和深睡共用同一個「下次醒來」的時間
 （`result.sleep_seconds`：app 的 hint、沒人理就是上次的間隔、連線失敗就是退避），但最多等 `standby_checkin_s`（預設 300 秒），
 到了就自己再跑一輪（wake 原因 timer），做完回待命。失敗照 backoff 退避，不低於 `min_sleep_s`。
 

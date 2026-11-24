@@ -1,11 +1,13 @@
-"""照片轉成 display.scene 的 image 元素（B2）。全是純函式（沒有檔案、沒有全域狀態）：同樣的輸入一定得到同樣的位元組。
+"""Photo -> the image element of display.scene. All pure functions (no files, no global state): the same input always gives the same bytes.
 
-流程：縮放與裁切（cover 填滿裁邊、contain 整張放進去、剩下的空白用 palette 裡的白色）→ 以螢幕的「實拍色」
-（spec.panel_rgb；沒有就用契約 [colors] 的理想 RGB）為目標，抖動（fs＝Floyd–Steinberg；photo＝照片專用；none＝不抖動、取最近色）→ 索引打包成 bits。
-bits 的格式和場景驗證器（scene/weave_scene.c 的 image）一致：每個像素是 palette 索引，bpp 位元（1、2、4），列優先、高位在左，
-每列補齊到整個位元組；長度恰為 ceil(w*bpp/8)*h。
+Steps: scale and crop (cover fills and crops the edge, contain puts the whole picture in, the rest is white from the palette) -> dither toward the
+screen's real colors (spec.panel_rgb; without it the contract's ideal RGB of [colors]) (fs = Floyd-Steinberg; photo = made for photos; none = no
+dithering, nearest color) -> pack the indices into bits.
+The format of bits is the one of the scene validator (image in scene/weave_scene.c): every pixel is a palette index of bpp bits (1, 2 or 4),
+row-major, high bit on the left, each row padded to a whole byte; the length is exactly ceil(w*bpp/8)*h.
 """
 import contract
+from cli.lang import T
 
 from PIL import Image, ImageEnhance, ImageOps
 
@@ -20,29 +22,29 @@ class ImageConvError(ValueError):
 
 
 def bpp_for(palette_len):
-    """放得下 palette_len 個索引的最小 bpp（1、2、4）。"""
+    """The smallest bpp (1, 2, 4) that holds palette_len indices."""
     if palette_len < 1 or palette_len > MAX_PALETTE:
-        raise ImageConvError("palette 要有 1 到 %d 色（收到 %d）" % (MAX_PALETTE, palette_len))
+        raise ImageConvError(T("cli.imageconv.err.palette", max=MAX_PALETTE, n=palette_len))
     return 1 if palette_len <= 2 else (2 if palette_len <= 4 else 4)
 
 
 def _hex_rgb(s):
     if not (isinstance(s, str) and len(s) == 7 and s[0] == "#"):
-        raise ImageConvError("顏色要寫成 #rrggbb（收到 %r）" % (s,))
+        raise ImageConvError(T("cli.imageconv.err.color", text=repr(s)))
     try:
         return (int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16))
     except ValueError:
-        raise ImageConvError("顏色要寫成 #rrggbb（收到 %r）" % (s,)) from None
+        raise ImageConvError(T("cli.imageconv.err.color", text=repr(s))) from None
 
 
 def target_colors(palette, panel_rgb=None):
-    """palette 每個色名對應的 RGB：優先用實拍色 panel_rgb，沒有就用契約 [colors] 的理想色。"""
+    """The RGB of every color name of the palette: the real panel colors (panel_rgb) first, the contract's ideal colors of [colors] otherwise."""
     ideal = contract.load()["colors"]
     out = []
     for name in palette:
         src = (panel_rgb or {}).get(name, ideal.get(name))
         if src is None:
-            raise ImageConvError("未知的顏色 %r" % (name,))
+            raise ImageConvError(T("cli.imageconv.err.unknown_color", name=repr(name)))
         out.append(_hex_rgb(src))
     return out
 
@@ -51,7 +53,7 @@ def _fit(im, w, h, fit, pad_rgb):
     im = im.convert("RGB")
     sw, sh = im.size
     if sw < 1 or sh < 1:
-        raise ImageConvError("圖是空的")
+        raise ImageConvError(T("cli.imageconv.err.empty"))
     if fit == "cover":
         k = max(w / sw, h / sh)
         nw, nh = max(w, round(sw * k)), max(h, round(sh * k))
@@ -101,7 +103,7 @@ def _lab(r, g, b):
 
 
 def _photo_indices(im, rgb):
-    """Atkinson＋蛇行＋Lab 最近色。im 是 RGB 圖，rgb 是 palette 的實拍色；回傳每像素一個索引（列優先）。"""
+    """Atkinson + serpentine scan + nearest color in Lab. im is an RGB picture, rgb the palette's real colors; returns one index per pixel (row-major)."""
     w, h = im.size
     pal_lab = [_lab(*c) for c in rgb]
     cache = {}
@@ -162,15 +164,15 @@ def _photo_indices(im, rgb):
 
 
 def to_indices(im, palette, panel_rgb=None, size=None, fit="cover", dither=DEFAULT_DITHER):
-    """回傳 (w, h, 索引 bytes，每像素一個，列優先)。size＝(w, h)，不給就用原圖大小。"""
+    """Returns (w, h, index bytes, one per pixel, row-major). size = (w, h); without it the size of the original."""
     if fit not in FITS:
-        raise ImageConvError("fit 只能是 %s（收到 %r）" % ("、".join(FITS), fit))
+        raise ImageConvError(T("cli.imageconv.err.fit", list=", ".join(FITS), text=repr(fit)))
     if dither not in DITHERS:
-        raise ImageConvError("dither 只能是 %s（收到 %r）" % ("、".join(DITHERS), dither))
+        raise ImageConvError(T("cli.imageconv.err.dither", list=", ".join(DITHERS), text=repr(dither)))
     bpp_for(len(palette))
     w, h = size if size else im.size
     if w < 1 or h < 1:
-        raise ImageConvError("尺寸要是正數（收到 %dx%d）" % (w, h))
+        raise ImageConvError(T("cli.imageconv.err.size", w=w, h=h))
     rgb = target_colors(palette, panel_rgb)
     pad = rgb[palette.index("white")] if "white" in palette else rgb[0]
     src = _fit(im, w, h, fit, pad)
@@ -191,11 +193,11 @@ def to_indices(im, palette, panel_rgb=None, size=None, fit="cover", dither=DEFAU
 
 
 def pack(indices, w, h, bpp):
-    """每像素一個索引 → 打包（列優先、高位在左、每列補齊到位元組）。"""
+    """One index per pixel -> packed (row-major, high bit on the left, every row padded to a byte)."""
     if bpp not in (1, 2, 4):
-        raise ImageConvError("bpp 只能是 1、2、4")
+        raise ImageConvError(T("cli.imageconv.err.bpp"))
     if len(indices) != w * h:
-        raise ImageConvError("像素數和寬高對不上")
+        raise ImageConvError(T("cli.imageconv.err.pixels"))
     stride = (w * bpp + 7) // 8
     out = bytearray(stride * h)
     per = 8 // bpp
@@ -208,7 +210,7 @@ def pack(indices, w, h, bpp):
 
 
 def unpack(bits, w, h, bpp):
-    """pack 的反運算（測試與預覽用）。"""
+    """The inverse of pack (for tests and previews)."""
     stride = (w * bpp + 7) // 8
     per, mask = 8 // bpp, (1 << bpp) - 1
     out = bytearray()
@@ -220,7 +222,7 @@ def unpack(bits, w, h, bpp):
 
 
 def convert(im, palette, panel_rgb=None, size=None, fit="cover", dither=DEFAULT_DITHER, x=0, y=0):
-    """回傳 display.scene 的 image 元素（dict，bits 是 bytes）。"""
+    """Returns the image element of display.scene (a dict, bits is bytes)."""
     w, h, idx = to_indices(im, palette, panel_rgb, size, fit, dither)
     bpp = bpp_for(len(palette))
     return {"kind": "image", "x": x, "y": y, "w": w, "h": h, "bpp": bpp, "bits": pack(idx, w, h, bpp)}

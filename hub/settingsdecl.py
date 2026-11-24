@@ -29,6 +29,7 @@
 沒有 kind 的子表是舊寫法的值（原樣保留）；kind 是這四種之一的子表才是宣告。
 """
 import re
+from hub import msg
 
 KINDS = ("choice", "toggle", "number", "text")
 MAX_DECLS = 8                  # 一個 app 最多宣告幾項（設定頁一頁放得下；超過只是排不下，不是不能用）
@@ -142,20 +143,20 @@ def validate(decl, value):
     kind = decl["kind"]
     if kind == "choice":
         if not isinstance(value, str) or value not in decl["options"]:
-            return False, "要是這幾個之一：%s" % "、".join(decl["options"])
+            return False, msg.M("settings.why.choice", options=list(decl["options"]))
     elif kind == "toggle":
         if not isinstance(value, bool):
-            return False, "要是 true 或 false"
+            return False, msg.M("settings.why.toggle")
     elif kind == "number":
         if not _is_int(value):
-            return False, "要是整數"
+            return False, msg.M("settings.why.int")
         if not decl["min"] <= value <= decl["max"]:
-            return False, "要在 %d 到 %d 之間" % (decl["min"], decl["max"])
+            return False, msg.M("settings.why.range", min=decl["min"], max=decl["max"])
     else:
         if not isinstance(value, str):
-            return False, "要是文字"
+            return False, msg.M("settings.why.text")
         if len(value) > decl["max_len"]:
-            return False, "最多 %d 個字" % decl["max_len"]
+            return False, msg.M("settings.why.max_len", n=decl["max_len"])
     return True, ""
 
 
@@ -164,16 +165,16 @@ def check_values(spec, values):
     base, decls, bad = spec["settings"], spec.get("decls", {}), []
     for k, v in (values or {}).items():
         if k not in base:
-            bad.append("這一版沒有設定「%s」（有：%s）" % (k, "、".join(sorted(base)) or "沒有可調的設定"))
+            bad.append(msg.M("settings.unknown", key=k, have=sorted(base) or msg.M("settings.none")))
         elif k in decls:
             ok, why = validate(decls[k], v)
             if not ok:
-                bad.append("設定「%s」的值不對：%s" % (k, why))
+                bad.append(msg.M("settings.bad_value", key=k, why=why))
         else:
             d = base[k]
             ok = (isinstance(d, bool) and isinstance(v, bool)) or \
                  (isinstance(d, (int, float)) and not isinstance(d, bool) and isinstance(v, (int, float)) and not isinstance(v, bool)) or \
                  (isinstance(d, str) and isinstance(v, str))
             if not ok:
-                bad.append("設定「%s」的型別不對（預設值 %r）" % (k, d))
+                bad.append(msg.M("settings.bad_type", key=k, default=repr(d)))
     return bad

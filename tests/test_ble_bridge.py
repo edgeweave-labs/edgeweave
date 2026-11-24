@@ -1,6 +1,6 @@
 """ble-bridge 的轉框邏輯測試：不碰 radio、不碰 D-Bus、不碰 Hub，全是純函式。
 
-真機對接（掃描→配對→連線→轉框）要手動驗，見 docs/ble-bridge.md。
+真機對接（掃描→配對→連線→轉框）要手動驗，見 docs/reference/ble-bridge.md。
 """
 import struct
 import unittest

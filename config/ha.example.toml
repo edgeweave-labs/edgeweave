@@ -1,25 +1,27 @@
-# Home Assistant（HA）橋接的設定：複製到 ~/.config/edgeweave/ha.toml（EDGEWEAVE_HA_CONFIG 可覆寫），重啟 主機服務節點（bin/weave sim 主機-services）才生效。
-# 憑證不放這裡：HA_URL 與 HA_TOKEN 在 ~/.config/edgeweave/ha.env（權限 0600，EDGEWEAVE_HA_ENV 可覆寫）。
-# （讀＝ha.entity、權限 read；控制＝ha.control、權限 control：控制設成先問我或拒絕時，讀照樣可用。）
-# 整份驗證，有任何不合格（多打的欄位、不是 entity_id 的字串）就整份拒絕，ha.entity 暫時不能用，原因印在 stderr。核心：sim/ha.py。
+# Settings of the Home Assistant (HA) bridge: copy this to ~/.config/edgeweave/ha.toml (EDGEWEAVE_HA_CONFIG overrides the path) and restart the host services device
+# (`bin/weave sim host-services`) for it to take effect.
+# Credentials do not go here: HA_URL and HA_TOKEN are in ~/.config/edgeweave/ha.env (mode 0600; EDGEWEAVE_HA_ENV overrides the path).
+# (Reading = ha.entity, permission read; controlling = ha.control, permission control: when control is set to ask or deny, reading keeps working.)
+# The whole file is validated; anything wrong (a misspelled field, a string that is not an entity_id) rejects all of it, ha.entity is then unavailable for the moment and the reason is printed on stderr.
+# The code is in sim/ha.py.
 
-# app 能用 ha.control 的 call 控制的實體（精確的 entity_id，不收萬用字元）。沒寫或空＝一個都不能控制。
-# 不在名單裡的 call 一律拒絕；感測器、鎖、相機之類不要放進來。
+# The entities an app may control with a ha.control call (exact entity_ids, no wildcards). Missing or empty = nothing can be controlled.
+# A call to anything that is not on the list is refused; do not put sensors, locks or cameras here.
 [call]
 allow = ["light.living_room", "fan.air_purifier"]
 
-# （選用）app 能用 get／subscribe 讀的實體，可用 * ? 當萬用字元。沒有這一節＝HA 裡的實體都讀得到。
-# 想讓 app 只看得到儀表板要的東西，就列在這裡。
-# 天氣預報（ha.entity 的 forecast 方法，唯讀）也照這份名單：weather.* 要在裡面；它不需要 [call] allow，也不會放寬 [call] allow。
+# (Optional) The entities an app may read with get / subscribe; * and ? work as wildcards. Without this section every entity of HA can be read.
+# List things here when an app should only see what a dashboard needs.
+# The weather forecast (the read-only forecast method of ha.entity) follows this list too: weather.* has to be in it; it does not need [call] allow and never widens [call] allow.
 [read]
 allow = ["sensor.*", "light.*", "fan.*", "weather.*", "climate.*"]
 
-# 要把哪些節點的感測值與按鍵送進 HA（節點名稱就是 weave pool 看到的名字；不寫死任何一個，沒列的節點完全不碰）。
-#   sense.temperature／humidity／battery → HA 實體 sensor.edgeweave_<節點>_<temperature|humidity|battery>
-#   input.button 的事件 → HA 事件 edgeweave_button（data：node、key、label、event）
+# Which devices' sensor values and keys are sent into HA (the device name is the name that `weave pool` shows; no name is built in, a device that is not listed is never touched).
+#   sense.temperature / humidity / battery -> the HA entity sensor.edgeweave_<device>_<temperature|humidity|battery>
+#   input.button events -> the HA event edgeweave_button (data: node, key, label, event)
 [export]
 nodes = ["e1002-1"]
 buttons = true
 
-# 對 HA 的單一請求逾時（秒，預設 5、上限 8；Hub 的 RPC 逾時是 10 秒）。
+# Timeout of a single request to HA (seconds; default 5, at most 8; the Hub's RPC timeout is 10 seconds).
 # timeout_seconds = 5

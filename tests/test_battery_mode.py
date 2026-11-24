@@ -11,7 +11,7 @@ firmware/idf/lcd349/main/boot_wake.h）：
 5. 深睡醒來的 reset／boot 回報。
 
 這裡跑的是 Linux 上的 C 節點（build/fw/edgeweave-node-host-349，--battery-mode）、Python 模擬節點，和用 gcc 編的純函式標頭；
-真機的喚醒腳與 RTC 行為只能在板子上驗，見檔尾的原始碼守衛與 docs/sleep-cycle.md。
+真機的喚醒腳與 RTC 行為只能在板子上驗，見檔尾的原始碼守衛與 docs/reference/sleep-cycle.md。
 """
 import asyncio
 import json
@@ -302,7 +302,7 @@ class _StoppedHub:
 
 class BootInfo(unittest.TestCase):
     """(d) 深睡醒來的 reset／boot 回報（--sim-boot 照真機規則模擬：深睡醒來＝deep_sleep、boot 每次加一、冷開機＝power_on 歸 1）。
-    2026-11-21 Hub trace 的「software／boot 1 每一輪都一樣」其實是有線待命（同一次開機、check-in 輪每輪帶同一組值，docs/sleep-cycle.md）。"""
+    2026-11-21 Hub trace 的「software／boot 1 每一輪都一樣」其實是有線待命（同一次開機、check-in 輪每輪帶同一組值，docs/reference/sleep-cycle.md）。"""
 
     def test_reset_and_boot_follow_the_wakes(self):
         async def go():

@@ -1,5 +1,6 @@
--- layout-demo：用固定的假資料示範 weave.layout 的整頁版面。只給設計確認和驗證用，不是正式功能。
--- 哪個版面由 app.toml 的 [settings] layout 決定；尺寸、色盤全從螢幕的 spec 讀，同一份在大小螢幕上都能跑。
+-- layout-demo: shows the full-screen layouts of weave.layout with fixed fake data. For design checks and verification only, not a real feature.
+-- [settings] layout in app.toml picks the layout; size and palette are read from the screen's spec, so the same file runs on small and large screens.
+-- The texts in the data are Traditional Chinese on purpose: they exercise the layouts with wide characters.
 local weave = require "weave"
 local screens = weave.need("screen")
 local photos = weave.need("photos")
@@ -8,12 +9,12 @@ local which = weave.settings.layout or "card_grid"
 
 local DATA = {}
 
--- 相框：照片由 photo.library 轉成剛好的大小；沒有照片就畫佔位
+-- Photo frame: photo.library converts the picture to the exact size; without a photo a placeholder is drawn
 local function photo_for(spec, kind)
   if not photos or not spec.max_image_bytes then return nil end
   local a = (kind == "full" or kind == "sidebar") and weave.layout.photo_area(spec, kind) or weave.layout.photo_half_area(spec, kind)
   local r = photos:next(a.w, a.h, spec.palette, spec.panel_rgb, "cover", "photo")
-  if not r.ok then weave.log("換照片失敗：", tostring(r.error)) return nil end
+  if not r.ok then weave.log("could not get the next photo:", tostring(r.error)) return nil end
   return { w = r.w, h = r.h, bpp = r.bpp, bits = r.bits }
 end
 
@@ -27,7 +28,7 @@ DATA.photo_sidebar = function(spec)
     lines = { "室內　26.4°C", "濕度　58%" } })
 end
 
--- 半照片＋資訊（E1002 白天相框／晚上 dashboard 共用）：資料形狀同儀表板類 app 的卡片（cards）和 hero_list
+-- Half photo plus information (shared by a daytime photo frame and an evening dashboard on a 7.3 inch e-paper board): the data has the shape of the cards and hero_list of dashboard-type apps
 local HOME_CARDS = {
   { title = "室溫", value = "26.4", unit = "°C", level = "ok", word = "舒適" },
   { title = "濕度", value = "78", unit = "%", level = "warn", word = "偏高" },
@@ -67,9 +68,9 @@ DATA.photo_hero = function(spec)
     } })
 end
 
--- 第二輪（慢刷原則）：E1002 最快 30 分鐘才更新一次、刷一次 20 秒，所以只放幾小時到一天內都成立的東西：
--- 日期、今天／明天預報（weather.get_forecasts daily：condition、temperature＝高溫、templow、precipitation 毫米；沒有降雨機率）、低電量。
--- 不放時間、現在的溫度、燈、主機溫度與負載。範例值是編的。
+-- Second round (the slow-refresh rule): a slow six-color panel updates at most every 30 minutes and a refresh takes 20 seconds, so only what stays true for hours to a day goes in:
+-- the date, today and tomorrow's forecast (daily forecast data: condition, temperature = the high, templow, precipitation in mm; no probability of rain), a low battery, counters that need action.
+-- Not the time, the current temperature, lights, host temperature or load. The sample values are taken from a real forecast.
 local TODAY_CARD = { title = "今天", value = "26/19", unit = "°C", level = "ok", word = "多雲" }
 local TOMORROW_CARD = { title = "明天", value = "20/16", unit = "°C", level = "ok", word = "雨" }
 local RAIN_CARD = { title = "明天降雨", value = "4.1", unit = "mm", level = "warn", word = "記得帶傘" }
@@ -97,13 +98,13 @@ DATA.photo_list2 = function(spec)
     date = "11月23日", weekday = "星期一", rows = FORECAST_ROWS })
 end
 
-DATA.photo_list2_lowbat = function(spec)       -- 電量低於 20% 才多出一列
+DATA.photo_list2_lowbat = function(spec)       -- one more row only when the battery is below 20%
   local rows = { FORECAST_ROWS[1], FORECAST_ROWS[2], FORECAST_ROWS[3], { label = "電量", value = "15%", level = "bad", word = "請充電" } }
   return weave.layout.photo_list(spec, { render = render, image = photo_for(spec, "list"),
     date = "11月23日", weekday = "星期一", rows = rows })
 end
 
--- 主機摘要（慢刷版）：只放需要行動的計數與累積計數
+-- Host summary (slow-refresh version): only counters that need action and running totals
 DATA.photo_hero2 = function(spec)
   return weave.layout.photo_hero(spec, { render = render, image = photo_for(spec, "hero"),
     title = "主機現況",
@@ -115,7 +116,7 @@ DATA.photo_hero2 = function(spec)
     } })
 end
 
--- 白天整頁照片＋資訊小浮窗
+-- Daytime: a full-page photo with a small information overlay
 local function overlay(corner, extra)
   return function(spec)
     local o = { render = render, corner = corner, image = photo_for(spec, "full"),
@@ -172,7 +173,7 @@ DATA.today = function(spec)
 end
 
 local build = DATA[which]
-if not build then weave.log("不認得的版面：", tostring(which)) return end
+if not build then weave.log("unknown layout:", tostring(which)) return end
 
 for _, s in ipairs(screens) do
   local scene, info = build(s.spec)
@@ -180,6 +181,6 @@ for _, s in ipairs(screens) do
   if res.ok then
     weave.log(which, "shown", tostring(info.shown))
   else
-    weave.log("螢幕拒絕了場景：", tostring(res.error))
+    weave.log("the screen refused the scene:", tostring(res.error))
   end
 end

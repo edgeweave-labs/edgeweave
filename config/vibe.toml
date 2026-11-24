@@ -1,17 +1,18 @@
-# 工作台的「說一句話做出功能」(vibe) 設定。換 agent、換模型、換帳號路線只改這裡，不改程式。
-# 每個欄位的說明見 SPEC-VIBE.md。路徑相對於平台 repo 根目錄；小專案本身放在工作區（edgeweave.toml 的 workspace，見 weave config；每個小專案是工作區裡自己的 git repo）。
+# Settings of vibe mode in the workbench ("say a sentence, get a feature"). To change the agent, the model or the account route, change only this file, not the code.
+# Every field is explained in docs/guides/vibe-mode.md. Paths are relative to the root of the platform repository; the apps themselves live in the workspace
+# (`workspace` in edgeweave.toml, see `weave config`; every app is a git repository of its own there).
 
 [agent]
-# 外部指令（argv）。在 Claude Code 2.1.x 的 `claude --help` 與實測確認過的旗標：
-#   -p                       無頭模式；提示詞從 stdin 讀
-#   --effort                 思考量（medium）
-#   --restricted             拿掉會執行指令的內建工具、不讀使用者／專案設定檔、檔案工具只准在工作目錄內
-#   --tools                  可用的內建工具白名單（下面要再用 hook 與權限規則收窄）
-#   --strict-mcp-config      不載入任何 MCP 伺服器（沒有 --mcp-config，所以等於全部關掉）
-#   --permission-mode dontAsk／--permission-prompts none   沒有明確允許的一律拒絕，不會停下來問人
-#   --settings               用 {settings}（程式依小專案產生的 JSON：權限規則＋PreToolUse hook）
-#   --output-format stream-json --verbose    串流事件，轉成白話進度
-# 可用的佔位字串：{tools}（agent.tools，網路開著時再加 network.tools） {model} {effort} {settings} {system} {max_budget} {root}
+# The external command (argv). The flags were checked against `claude --help` of Claude Code 2.1.x and by running them:
+#   -p                       headless mode; the prompt is read from stdin
+#   --effort                 how much thinking (medium)
+#   --restricted             drop the built-in tools that run commands, read no user or project settings, file tools only inside the working folder
+#   --tools                  the allow-list of built-in tools (narrowed again below by the hook and the permission rules)
+#   --strict-mcp-config      load no MCP server at all (there is no --mcp-config, so all are off)
+#   --permission-mode dontAsk / --permission-prompts none   whatever is not allowed explicitly is refused, nobody is asked
+#   --settings               use {settings} (JSON made per app by the code: permission rules + a PreToolUse hook)
+#   --output-format stream-json --verbose    stream events, turned into plain-language progress
+# Placeholders: {tools} (agent.tools, plus network.tools when the network is on) {model} {effort} {settings} {system} {max_budget} {root}
 argv = [
   "claude", "-p", "--restricted",
   "--model", "{model}", "--effort", "{effort}",
@@ -23,56 +24,56 @@ argv = [
   "--append-system-prompt", "{system}",
   "--max-budget-usd", "{max_budget}",
 ]
-# 第一輪用新的 session id；同一個小專案之後的對話接續同一個 session。佔位字串 {session}。
-tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]   # 基本內建工具白名單，組成 {tools}
+# The first round uses a new session id; later rounds of the same app continue the same session. Placeholder: {session}.
+tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]   # the basic allow-list of built-in tools; it makes up {tools}
 new_session_argv = ["--session-id", "{session}"]
 resume_argv = ["--resume", "{session}"]
-prompt_via = "stdin"            # stdin 或 arg（arg＝放在 argv 最後面）
-model = "sonnet"                # owner 的規矩：改 code 的 agent 只用 sonnet 以下
-effort = "medium"               # 思考量（low／medium／high…）：vibe 迴圈要快，預設 medium
-env_drop_prefixes = ["CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID", "ORCA_"]   # 不要把外層 session 的環境變數帶給它
+prompt_via = "stdin"            # stdin or arg (arg = put at the very end of argv)
+model = "sonnet"                # policy: an agent that edits code uses a mid-size model at most
+effort = "medium"               # thinking effort (low / medium / high ...): the vibe loop has to be quick, so the default is medium
+env_drop_prefixes = ["CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID", "ORCA_"]   # do not hand the environment variables of the outer session to it
 
 [limits]
-timeout_seconds = 600           # 一次 agent 呼叫（一輪或一次修正）的上限；超過就終止並標為失敗
-max_turns = 60                  # 一次呼叫最多幾個 agent 回合（工作台自己數，超過就終止）
-max_budget_usd = 2.0            # 一次呼叫的費用上限（交給 agent 指令的 --max-budget-usd）
-check_timeout_seconds = 12     # 工作台讀回驗證時，等 app 把畫面畫上每個螢幕的最長時間
-max_fix_attempts = 2            # 工作台讀回的畫面被拒絕或 app 出錯時，自動交回 agent 再修的次數
-max_concurrent_rounds = 2       # 全站同時進行的輪數
-max_fields = 4                  # 同時開著的模擬場數（一個小專案一個）
-field_idle_seconds = 900        # 模擬場沒人看、沒在跑輪，這麼久之後關掉
+timeout_seconds = 600           # limit of one agent call (a round or a fix); beyond it the call is ended and marked failed
+max_turns = 60                  # how many agent turns one call may take (the workbench counts them and ends the call beyond this)
+max_budget_usd = 2.0            # cost limit of one call (handed to the agent command's --max-budget-usd)
+check_timeout_seconds = 12     # when the workbench reads back to verify: the longest wait for the app to draw a picture on every screen
+max_fix_attempts = 2            # how many times a refused picture or an app error that the workbench finds is handed back to the agent to fix
+max_concurrent_rounds = 2       # how many rounds may run at the same time in the whole workbench
+max_fields = 4                  # how many simulated fields may be open at the same time (one per app)
+field_idle_seconds = 900        # a simulated field that nobody watches and that runs no round is closed after this long
 
 [naming]
-# 新小專案要一個英文的資料夾名稱；用一次很便宜的呼叫取得。失敗就用 app-<隨機>。
+# A new app needs a folder name in English; one cheap call makes it. On failure the name is app-<random>.
 enabled = true
 argv = ["claude", "-p", "--restricted", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"]
 model = "haiku"
 timeout_seconds = 60
 
 [field]
-# 每個小專案自己的模擬場：一個獨立的 Hub＋這些假板子（target 選「全部螢幕」時兩塊都有）＋主機服務節點（本體的 host-services，外掛帶的主機服務板也一起放進來；全用假資料）
+# The simulated field of each app: a Hub of its own + these fake boards (both when the target is "all screens") + the host services device (the platform's host-services, and the host service boards that plugins bring; all with fake data)
 boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
 
 [network]
-# 粗粒度的上網開關，預設關。開了才多放行 WebSearch、WebFetch（不連內網）與
-# `bin/weave fetch <url> -o <自己>/assets/<檔>`（<自己> 是工作區裡的 app 資料夾）；其他沙箱規則不變。詳見 SPEC-VIBE.md「權限收窄」。
+# A coarse switch for the internet, off by default. Only when on are WebSearch, WebFetch (no internal network) and
+# `bin/weave fetch <url> -o <own>/assets/<file>` (<own> is the app's folder in the workspace) allowed in addition; the other sandbox rules stay. See docs/guides/vibe-mode.md.
 enabled = false
-tools = ["WebSearch", "WebFetch"]   # 開著時加進 --tools 的工具
+tools = ["WebSearch", "WebFetch"]   # tools added to --tools while the switch is on
 
 [board_research]
-# 「型號研究」：AI 讀官方文件、寫型號設定檔草稿（weave board generate／工作台型號庫的「用 AI 產生」，程式在 boardai/）。
-# 引擎沿用 [agent]：argv 留空就用同一個指令和同一個旗標組（--restricted、dontAsk、--settings 的 hook）；換廠牌只改 [agent]。
-# 權限：只能讀網路（WebSearch、WebFetch，不連內網）、讀自己的工作資料夾、寫「一個」輸出檔；沒有 Bash、沒有子 agent。
-# 三層和 vibe 一樣（--tools 白名單、permissions、PreToolUse hook = boardai/guard.py），hook 壞了就一律拒絕。
+# "Model research": an AI reads official documents and writes a draft of a board profile (weave board generate / "Generate with AI" in the workbench's model library; the code is in boardai/).
+# The engine is the one of [agent]: with an empty argv the same command and the same flags are used (--restricted, dontAsk, the hook of --settings); to change the vendor change only [agent].
+# Permissions: read the web only (WebSearch, WebFetch, no internal network), read its own working folder, write one output file; no Bash, no sub-agent.
+# The same three layers as vibe mode (the --tools allow-list, permissions, the PreToolUse hook = boardai/guard.py); a broken hook refuses everything.
 argv = []
 tools = ["Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch"]
-model = "sonnet"                # owner 的規矩：讀文件、寫檔的 agent 只用 sonnet 以下
+model = "sonnet"                # policy: an agent that reads documents and writes files uses a mid-size model at most
 effort = "medium"
-timeout_seconds = 1500          # 一次研究（含修正）的上限；要讀很多頁，比 vibe 的一輪長
+timeout_seconds = 1500          # limit of one research (fixes included); it reads many pages, so it is longer than a vibe round
 max_turns = 150
-max_budget_usd = 5.0            # 一次 agent 呼叫的費用上限
-max_fix_attempts = 1            # 檢查沒過時，把問題交回同一個 session 再修的次數
-max_upload_mb = 10              # 每個上傳檔的大小上限
+max_budget_usd = 5.0            # cost limit of one agent call
+max_fix_attempts = 1            # how many times a failed check is handed back to the same session to be fixed
+max_upload_mb = 10              # size limit of each uploaded file
 max_uploads = 8
 max_urls = 12
-max_prefetch = 4               # 程式先替 agent 下載的 PDF 數（起始頁面連到的原理圖、規格書；agent 的 WebFetch 讀不了 PDF）。0＝不下載
+max_prefetch = 4               # how many PDFs the code downloads for the agent first (schematics and datasheets linked from the start page; the agent's WebFetch cannot read PDFs). 0 = none

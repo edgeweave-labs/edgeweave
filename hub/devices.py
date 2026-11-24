@@ -11,7 +11,7 @@ on top of that record and nothing else:
               deleted for good (checked at start, on `list` and on every removal). A device that is online right now, is an install
               target of an app, or has a screen schedule cannot be removed: removing it would only make it come back as a device
               that is not added yet, or leave an app without its target.
-- pairing     `pair` makes the key of a device that is about to be connected over the network (HMAC, docs/auth.md) and lets the running
+- pairing     `pair` makes the key of a device that is about to be connected over the network (HMAC, docs/reference/auth.md) and lets the running
               Hub accept it at once; the key is also written to `<state>/pairing.json` (mode 0600) so a restart still knows it
               (cli/deploy.py adds those keys to the Hub's key table when it starts). `unpair` withdraws a key that was never used.
 - the view    one list for the workbench and `weave device list|show`: id, label, board, kind, online / asleep / offline, next wake,

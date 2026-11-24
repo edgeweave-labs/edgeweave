@@ -99,6 +99,36 @@ class MyDevicesCliTests(unittest.TestCase):
                 await prod.stop()
         run(go())
 
+    def test_host_services_are_listed_apart_from_my_devices(self):
+        """A device without a screen (a host service) is not one of "my devices": the same split as the workbench's Devices page."""
+        async def go():
+            state = self.tmp + "/state"
+            prod = await T.Prod(state).start()
+            nodes = []
+            try:
+                for board, name in ((EPAPER, "old-1"), ("host-services", "home-node")):
+                    n = SimNode(board, name, prod.info["token"])
+                    await n.connect("127.0.0.1", prod.info["port"])
+                    nodes.append(n)
+                await asyncio.sleep(0.6)
+                code, out, _ = await weave("device", "list", state=state)
+                self.assertEqual(code, 0, out)
+                mine, _, services = out.partition("Host services (1)")
+                self.assertIn("My devices (1)", mine)
+                self.assertIn("old-1", mine)
+                self.assertNotIn("home-node", mine)
+                self.assertIn("home-node", services)
+                code, out, _ = await weave("device", "list", state=state, lang="zh-TW")
+                mine, _, services = out.partition("主機服務（1）")
+                self.assertIn("我的裝置（1）", mine)
+                self.assertNotIn("home-node", mine)
+                self.assertIn("home-node", services)
+            finally:
+                for n in nodes:
+                    await n.close()
+                await prod.stop()
+        run(go())
+
     def test_a_missing_hub_is_reported(self):
         async def go():
             code, out, err = await weave("--hub-file", self.tmp + "/none.json", "device", "list", state=self.tmp + "/s")

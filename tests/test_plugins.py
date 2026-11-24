@@ -1,4 +1,4 @@
-"""Plugins (plugins/, docs/plugins.md): loading, namespaces, conflict refusal, contract version, permissions, apps and boards from
+"""Plugins (plugins/, docs/guides/write-a-plugin.md): loading, namespaces, conflict refusal, contract version, permissions, apps and boards from
 plugins, and the core running with no plugin at all. The demonstration plugin lives in tests/plugin_demo/."""
 import asyncio
 import os
@@ -136,9 +136,9 @@ class DemoPluginTests(PluginCase):
         plugins.configure(plugins=[DEMO], workspace=self.tmp / "ws")
         (self.tmp / "ws").mkdir()
         self.assertEqual([s.kind for s in plugin_sources.app_sources()], ["workspace", "example"])
-        self.assertEqual([s.label for s in plugin_sources.app_sources()], ["我的", "範例"])
+        self.assertEqual([s.label for s in plugin_sources.app_sources()], ["Mine", "Example"])
         src, d = plugin_sources.find_app("comfort")
-        self.assertEqual((src.kind, src.label), ("example", "範例"))
+        self.assertEqual((src.kind, src.label), ("example", "Example"))
         self.assertIsNone(plugin_sources.find_app("demo-counter")[0])               # the plugin carries no apps
 
     def test_a_plugin_that_still_carries_apps_is_refused_with_the_way_out(self):
@@ -239,8 +239,8 @@ class DemoPluginTests(PluginCase):
             try:
                 ctl = HubControl(hub, plugin_sources.app_sources())
                 items = {a["id"]: a for a in (await ctl.m_apps_list({}))["apps"]}
-                self.assertEqual(items["comfort"]["source"], {"kind": "example", "label": "範例"})
-                self.assertEqual(items["demo-counter"]["source"], {"kind": "workspace", "label": "我的"})
+                self.assertEqual(items["comfort"]["source"], {"kind": "example", "label": "Example"})
+                self.assertEqual(items["demo-counter"]["source"], {"kind": "workspace", "label": "Mine"})
                 await ctl.shutdown()
             finally:
                 await hub.stop()

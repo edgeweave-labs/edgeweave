@@ -1,36 +1,43 @@
-"""螢幕排程的純邏輯（SPEC-SCREEN-SCHEDULE §1）：時段的解析與驗證、現在是哪個時段、離下一個交界還有幾秒、換頁。
-沒有 I/O、沒有全域狀態、不讀時鐘（時間一律由呼叫端給）；執行期的部分（誰在畫、按鍵、重畫）在 hub/deployschedule.py。
+"""The pure logic of screen schedules: parsing and checking slots, which slot is it now, seconds to the next boundary, changing page.
+No I/O, no global state, no clock reads (the caller gives the time); the run-time part (who draws, keys, redraws) is hub/deployschedule.py.
 
-時段用本地時間的「時:分」：start 含、end 不含，可以跨午夜（22:00-07:00）。所有時段合起來要剛好蓋滿 24 小時：
-有縫、有重疊、有一分鐘沒人管，整份拒絕（不裁切、不夾限）。起點等於終點（07:00-07:00、00:00-24:00）＝整天。
+Slots use local time "hour:minute": start is included, end is not, and a slot may cross midnight (22:00-07:00). All slots together must
+cover exactly 24 hours: a gap, an overlap or one minute nobody owns rejects the whole schedule (no trimming, no clamping). A start equal to
+the end (07:00-07:00, 00:00-24:00) means the whole day.
 
-凍結時段（freeze）：時段可以不指定頁面（命令列 `01:00-07:00=freeze`，存成 {"freeze": true, "pages": []}）。這段時間沒有任何 app 可以 show，
-螢幕停在最後一張；會睡的節點的下次醒來時間直接夾到時段結束（hub/deployschedule.py）。排程裡至少要有一個有頁面的時段。
+Freeze slots: a slot may name no page (command line `01:00-07:00=freeze`, stored as {"freeze": true, "pages": []}). During it no app may
+show and the screen stays on its last picture; the next wake of a sleeping device is clamped to the end of the slot (hub/deployschedule.py).
+A schedule needs at least one slot with pages.
+
+The sentences of the errors come from the catalog (hub/msg.py), in the language of the current RPC or command.
 """
 import time
 
+from hub import msg
+
 DAY = 1440
-FREEZE = "freeze"               # 命令列時段的頁面欄寫這個字＝凍結時段（所以它不能當 app 名稱）
+FREEZE = "freeze"               # written in the pages field of a command-line slot it means a freeze slot (so it cannot be an app name)
 
 
 class ScheduleError(ValueError):
-    """時段設定不合規則；reasons 是給人看的白話原因（逐項）。"""
+    """The slots break a rule; `reasons` are the plain-language reasons, one by one."""
 
     def __init__(self, reasons):
         self.reasons = [reasons] if isinstance(reasons, str) else list(reasons)
-        super().__init__("；".join(self.reasons))
+        super().__init__("; ".join(self.reasons))
 
 
-def parse_clock(text, what="時間"):
-    """'07:00' → 420（一天裡的第幾分鐘）。'24:00' 只當終點用（＝1440）。"""
+def parse_clock(text, what=None):
+    """'07:00' -> 420 (the minute of the day). '24:00' is only for an end (= 1440)."""
+    what = what or msg.M("sched.time")
     if not isinstance(text, str):
-        raise ScheduleError("%s要寫成 HH:MM，不是 %r" % (what, text))
+        raise ScheduleError(msg.M("sched.clock_format", what=what, text=repr(text)))
     parts = text.strip().split(":")
     if len(parts) != 2 or not all(p.isdigit() and 1 <= len(p) <= 2 for p in parts):
-        raise ScheduleError("%s要寫成 HH:MM（例如 07:00），不是 %r" % (what, text))
+        raise ScheduleError(msg.M("sched.clock_format_example", what=what, text=repr(text)))
     h, m = int(parts[0]), int(parts[1])
     if m > 59 or h > 24 or (h == 24 and m != 0):
-        raise ScheduleError("%s %r 不是有效的時間（時 0–23、分 0–59；只有終點可以寫 24:00）" % (what, text))
+        raise ScheduleError(msg.M("sched.clock_invalid", what=what, text=repr(text)))
     return h * 60 + m
 
 
@@ -40,65 +47,65 @@ def fmt_clock(minute):
 
 
 def slot_length(start, end):
-    """分鐘數：[start, end)，可跨午夜；起點＝終點是整天。"""
+    """Minutes in [start, end), may cross midnight; start = end is the whole day."""
     return ((end - start) % DAY) or DAY
 
 
 def parse_slot_spec(text):
-    """命令列的 '07:00-22:00=dashboard,clock' → {start, end, pages}；'01:00-07:00=freeze' → {start, end, pages: [], freeze: True}。"""
+    """The command line's '07:00-22:00=dashboard,clock' -> {start, end, pages}; '01:00-07:00=freeze' -> {start, end, pages: [], freeze: True}."""
     if "=" not in text:
-        raise ScheduleError("時段要寫成 HH:MM-HH:MM=頁面,頁面（例如 07:00-22:00=dashboard,clock），不是 %r" % text)
+        raise ScheduleError(msg.M("sched.slot_format", text=repr(text)))
     rng, _, pages = text.partition("=")
     if rng.count("-") != 1:
-        raise ScheduleError("時段的時間範圍要寫成 HH:MM-HH:MM，不是 %r" % rng)
+        raise ScheduleError(msg.M("sched.range_format", text=repr(rng)))
     a, _, b = rng.partition("-")
     names = [p.strip() for p in pages.split(",") if p.strip()]
     if FREEZE in names:
         if names != [FREEZE]:
-            raise ScheduleError("「%s」是凍結時段的保留字，不能和頁面寫在一起，也不能當 app 名稱（%r）" % (FREEZE, text))
+            raise ScheduleError(msg.M("sched.freeze_with_pages", word=FREEZE, text=repr(text)))
         return {"start": a.strip(), "end": b.strip(), "pages": [], "freeze": True}
     return {"start": a.strip(), "end": b.strip(), "pages": names}
 
 
 def normalize(slots):
-    """檢查並整理成標準形：[{start, end, pages, s, e, length}]（依起點排序）。
-    違反規則丟 ScheduleError（reasons 逐項列出所有問題，不只第一個）。"""
+    """Check and put into standard form: [{start, end, pages, s, e, length}] (sorted by start).
+    A broken rule raises ScheduleError (its reasons list every problem, not just the first)."""
     problems, out = [], []
     if not isinstance(slots, (list, tuple)) or not slots:
-        raise ScheduleError("至少要有一個時段")
+        raise ScheduleError(msg.M("sched.need_slot"))
     for i, sl in enumerate(slots, 1):
-        tag = "第 %d 個時段" % i
+        tag = msg.M("sched.tag", n=i)
         if not isinstance(sl, dict):
-            problems.append("%s不是 {start, end, pages}" % tag)
+            problems.append(msg.M("sched.not_a_slot", tag=tag))
             continue
         try:
-            s = parse_clock(sl.get("start"), tag + "的起點")
-            e = parse_clock(sl.get("end"), tag + "的終點")
+            s = parse_clock(sl.get("start"), msg.M("sched.tag_start", tag=tag))
+            e = parse_clock(sl.get("end"), msg.M("sched.tag_end", tag=tag))
         except ScheduleError as err:
             problems.extend(err.reasons)
             continue
         if s == DAY:
-            problems.append("%s的起點不能是 24:00" % tag)
+            problems.append(msg.M("sched.start_24", tag=tag))
             continue
         if sl.get("freeze") is True:
             if sl.get("pages"):
-                problems.append("%s（%s-%s）是凍結時段，不能再列頁面" % (tag, fmt_clock(s), fmt_clock(e)))
+                problems.append(msg.M("sched.freeze_has_pages", tag=tag, span=fmt_clock(s) + "-" + fmt_clock(e)))
                 continue
             out.append({"start": fmt_clock(s), "end": "24:00" if e == DAY else fmt_clock(e), "pages": [], "freeze": True,
                         "s": s, "e": e % DAY, "length": slot_length(s, e)})
             continue
         if sl.get("freeze") not in (None, False):
-            problems.append("%s（%s-%s）的 freeze 要是 true 或不寫" % (tag, fmt_clock(s), fmt_clock(e)))
+            problems.append(msg.M("sched.freeze_flag", tag=tag, span=fmt_clock(s) + "-" + fmt_clock(e)))
             continue
         pages = sl.get("pages")
         if not isinstance(pages, (list, tuple)) or not pages or not all(isinstance(p, str) and p for p in pages):
-            problems.append("%s（%s-%s）要列出至少一頁（app 名稱）" % (tag, fmt_clock(s), fmt_clock(e)))
+            problems.append(msg.M("sched.need_page", tag=tag, span=fmt_clock(s) + "-" + fmt_clock(e)))
             continue
         if len(set(pages)) != len(pages):
-            problems.append("%s（%s-%s）同一個頁面列了不只一次" % (tag, fmt_clock(s), fmt_clock(e)))
+            problems.append(msg.M("sched.duplicate_page", tag=tag, span=fmt_clock(s) + "-" + fmt_clock(e)))
             continue
         if FREEZE in pages:
-            problems.append("%s（%s-%s）：「%s」是凍結時段的保留字，不能當 app 名稱" % (tag, fmt_clock(s), fmt_clock(e), FREEZE))
+            problems.append(msg.M("sched.freeze_word", tag=tag, span=fmt_clock(s) + "-" + fmt_clock(e), word=FREEZE))
             continue
         out.append({"start": fmt_clock(s), "end": "24:00" if e == DAY else fmt_clock(e), "pages": list(pages), "freeze": False,
                     "s": s, "e": e % DAY, "length": slot_length(s, e)})
@@ -111,11 +118,11 @@ def normalize(slots):
     over = _ranges([m for m in range(DAY) if cover[m] > 1])
     gap = _ranges([m for m in range(DAY) if cover[m] == 0])
     if over:
-        problems.append("時段重疊：%s" % "、".join(over))
+        problems.append(msg.M("sched.overlap", list=over))
     if gap:
-        problems.append("時段沒有蓋滿 24 小時，沒人管的時間：%s" % "、".join(gap))
+        problems.append(msg.M("sched.gap", list=gap))
     if not problems and all(sl["freeze"] for sl in out):
-        problems.append("每個時段都是凍結：至少要有一個時段有頁面，不然螢幕永遠不會更新")
+        problems.append(msg.M("sched.all_frozen"))
     if problems:
         raise ScheduleError(problems)
     out.sort(key=lambda sl: sl["s"])
@@ -123,7 +130,7 @@ def normalize(slots):
 
 
 def _ranges(minutes):
-    """一串分鐘 → ['HH:MM-HH:MM', …]（連續的合併，跨午夜的接起來）。"""
+    """A list of minutes -> ['HH:MM-HH:MM', ...] (consecutive ones merged, midnight joined)."""
     if not minutes:
         return []
     runs, start, prev = [], minutes[0], minutes[0]
@@ -140,12 +147,12 @@ def _ranges(minutes):
 
 
 def public(slots):
-    """存進狀態、回給客戶端的樣子（只留 start、end、pages；凍結時段多一個 freeze＝true，一般時段不帶這個欄位，舊的狀態檔照舊讀得進來）。"""
+    """The form that goes into the state and to clients (only start, end, pages; a freeze slot adds freeze = true, an ordinary slot has no such field, so old state files still load)."""
     return [{"start": s["start"], "end": s["end"], "pages": list(s["pages"]), **({"freeze": True} if s.get("freeze") else {})} for s in slots]
 
 
 def local_now(epoch, tz_offset_minutes=None):
-    """(一天裡的第幾分鐘, 這一分鐘已過幾秒)。tz_offset_minutes＝None 用這台機器的本地時間；測試給固定的偏移。"""
+    """(the minute of the day, seconds already past in this minute). tz_offset_minutes = None uses this machine's local time; tests give a fixed offset."""
     if tz_offset_minutes is None:
         t = time.localtime(epoch)
         return t.tm_hour * 60 + t.tm_min, t.tm_sec
@@ -154,15 +161,15 @@ def local_now(epoch, tz_offset_minutes=None):
 
 
 def slot_index_at(slots, minute):
-    """現在（一天裡的第幾分鐘）落在第幾個時段（slots 要是 normalize 的結果）。"""
+    """Which slot the minute of the day falls in (slots must be the result of normalize)."""
     for i, sl in enumerate(slots):
         if (minute - sl["s"]) % DAY < sl["length"]:
             return i
-    raise ScheduleError("沒有時段蓋到 %s" % fmt_clock(minute))      # normalize 之後不會發生
+    raise ScheduleError("no slot covers %s" % fmt_clock(minute))      # cannot happen after normalize
 
 
 def seconds_to_boundary(slots, minute, second=0):
-    """離目前時段結束（下一個交界）還有幾秒；只有一個時段（整天都同一份）＝None（沒有交界）。"""
+    """Seconds to the end of the current slot (the next boundary); one slot (the same all day) = None (no boundary)."""
     if len(slots) < 2:
         return None
     sl = slots[slot_index_at(slots, minute)]
@@ -171,18 +178,18 @@ def seconds_to_boundary(slots, minute, second=0):
 
 
 def clamp_wake(seconds, to_boundary):
-    """把 next_wake_seconds 夾在不超過下一個時段交界（至少 1 秒）；沒有交界或沒給就原樣。"""
+    """Clamp next_wake_seconds to the next slot boundary (at least 1 second); without a boundary or a value it stays as it is."""
     if seconds is None or to_boundary is None:
         return seconds
     return max(1, min(int(seconds), int(to_boundary)))
 
 
 def step_page(index, count, delta):
-    """換頁：上一頁／下一頁，頭尾相接。"""
+    """Change page: previous / next, wrapping around."""
     return (index + delta) % count if count > 0 else 0
 
 
 def describe(slots, here=None):
-    """白話的一行一個時段。here＝目前的時段編號（標「← 現在」）。"""
-    return ["%s-%s　%s%s" % (s["start"], s["end"], "凍結（不刷新）" if s.get("freeze") else " → ".join(s["pages"]), "　← 現在" if i == here else "")
+    """One plain line per slot. here = the number of the current slot (marked "<- now")."""
+    return ["%s-%s  %s%s" % (s["start"], s["end"], msg.M("sched.frozen") if s.get("freeze") else " -> ".join(s["pages"]), "  " + msg.M("sched.now") if i == here else "")
             for i, s in enumerate(slots)]

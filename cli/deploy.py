@@ -1,22 +1,24 @@
-"""weave deploy：小專案上線到正式場（SPEC-DEPLOY）。以及 weave hub --production：正式場 Hub 本身。
+"""weave deploy: install apps on the Live Hub and manage them; and weave hub --production: the Live Hub itself.
 
-  weave deploy <app> --to <節點> [--to <節點>…] [--version <commit>] [--replace] [--confirm 權限] [--set 鍵=值]
-                                  上線（沒有 --to 而且已經上線過＝維持原本的裝置；--version 沒給＝最近動過 apps/<app>/ 的 commit）
-  weave deploy check <app> [--to …] [--version …]   只做上線前檢查，不上線
-  weave deploy status [<app>] [--readback]           線上狀態（--readback：從在線的螢幕即時讀回畫面當證據）
-  weave deploy rollback <app> [--version <commit>]   回到上一版（或最近上線過的某一版）
-  weave deploy stop <app>                            停止（裝置保留最後一張畫面）
-  weave deploy retry <app>                           故障或停止之後，重新啟動目前的版本
-  weave deploy nodes                                 正式場知道的裝置：種類、在不在線、誰在用
-  weave deploy versions <app>                        可上線的版本與最近上線過的版本
-  weave deploy set <app> 鍵=值… [--reset 鍵]         覆寫設定值（不產生新版本）
-  weave deploy node-kind <節點> <fw-host|device|unknown>   登記節點種類（模擬節點自動認出）
-  weave deploy schedule <節點>/<能力> [--slot HH:MM-HH:MM=頁面,頁面]… [--prev-key 鍵 --next-key 鍵] [--page-sound on|off] [--replace] [--confirm 權限]
-                                  螢幕排程：依時段換 app，兩頁以上的時段用兩顆鍵換頁（沒給 --slot＝看現況；--clear [--keep app]＝回到單一 app）
-                                  凍結時段：頁面寫 freeze（--slot 01:00-07:00=freeze）＝這段時間沒有任何 app 能畫，螢幕停在最後一張，會睡的節點睡到時段結束
+  weave deploy <app> --to <device> [--to <device> ...] [--version <commit>] [--replace] [--confirm <permission>] [--set key=value]
+                                  install (no --to and installed before = keep the same devices; no --version = the latest commit of the app (see hub/deploysrc.resolve))
+  weave deploy check <app> [--to ...] [--version ...]   only the checks before installing, no install
+  weave deploy status [<app>] [--readback]           live status (--readback: read the picture back from online screens as evidence)
+  weave deploy rollback <app> [--version <commit>]   go back to the previous version (or a recently installed one)
+  weave deploy stop <app>                            stop (the devices keep their last picture)
+  weave deploy retry <app>                           start the current version again after a fault or a stop
+  weave deploy nodes                                 the devices the Live Hub knows: kind, online or not, who uses them
+  weave deploy versions <app>                        installable versions and recently installed versions
+  weave deploy set <app> key=value ... [--reset key] override settings (no new version)
+  weave deploy node-kind <device> <fw-host|device|unknown>   register the kind of a device (simulated ones are recognised automatically)
+  weave deploy schedule <device>/<capability> [--slot HH:MM-HH:MM=page,page] ... [--prev-key key --next-key key] [--page-sound on|off] [--replace] [--confirm permission]
+                                  screen schedule: one screen changes app by time of day, a slot with two or more pages changes page with two keys
+                                  (no --slot = show the current schedule; --clear [--keep app] = back to a single app)
+                                  freeze slot: write freeze as the page (--slot 01:00-07:00=freeze): no app may draw in that time, the screen stays on its last
+                                  picture and a sleeping device sleeps until the end of the slot
 
-連線資訊在正式場的狀態目錄（<state>/hub.json，--state-dir 或環境變數 EDGEWEAVE_STATE_DIR；預設 ~/.local/state/edgeweave）。
-輸出預設是白話摘要，--json 給 agent；完整輸出在 out/logs/。
+The connection info is in the state folder of the Live Hub (<state>/hub.json; --state-dir or the environment variable EDGEWEAVE_STATE_DIR; default ~/.local/state/edgeweave).
+The output is a plain summary by default, --json is for agents; the full output is in out/logs/.
 """
 import asyncio
 import json
@@ -28,6 +30,7 @@ import time
 from pathlib import Path
 
 from cli.lang import T
+from i18n import cli_lang
 
 ROOT = Path(__file__).resolve().parent.parent
 SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
@@ -183,6 +186,7 @@ async def _serve(a):
 
 async def rpc(a, method, args, timeout=180.0):
     from cli import hubfile
+    args = {"lang": cli_lang(), **args}          # the Hub puts its sentences into our language
     from hub.client import RpcError
     path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(state_dir_of(a) / "hub.json")
     info = hubfile.read(path)
@@ -322,6 +326,8 @@ def lines_nodes(nodes, now):
 
 
 def run(a, die, Report):
+    from hub import msg
+    msg.use(cli_lang())                           # sentences of errors raised in this process (a bad --slot, a locked state folder)
     words = list(a.words)
     sub = words[0] if words and words[0] in SUBCOMMANDS else None
     if sub is None and words:

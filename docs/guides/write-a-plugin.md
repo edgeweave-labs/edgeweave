@@ -37,14 +37,14 @@ The list of plugins comes from `~/.config/edgeweave/edgeweave.toml`:
 plugins = ["~/src/acme-edgeweave"]
 ```
 
-(`bin/weave config set plugins ~/src/acme-edgeweave` writes it; see [configuration.md](configuration.md)) or from the environment variable
+(`bin/weave config set plugins ~/src/acme-edgeweave` writes it; see [configuration.md](../reference/configuration.md)) or from the environment variable
 `EDGEWEAVE_PLUGINS` (paths separated by `:`; it replaces the file's list, an empty value means no plugin).
 `weave plugins` shows what is loaded, what was refused and why, and where apps come from. With no plugin configured the platform runs completely.
 
 ## Plugins carry no apps
 
 A plugin brings capabilities, providers and boards. Apps have two sources only: the platform's `examples/` and the workspace, where every
-app is a git repository of its own with its own tests (see [configuration.md](configuration.md)). A plugin folder that still has an `apps/`
+app is a git repository of its own with its own tests (see [configuration.md](../reference/configuration.md)). A plugin folder that still has an `apps/`
 folder is refused, with the reason. An app that needs a plugin's capability simply declares it in `app.toml`; its tests run with
 `weave app test <app>`, which puts the loaded plugins on the import path.
 
@@ -90,7 +90,7 @@ def register(reg):
   the pre-deploy simulation check, `weave demo`) makes `make_source` return fixture data and never touch the host.
 - `SimNode(..., options={...})` carries provider options (poll intervals) that the platform does not interpret.
 - A provider may offer named status sources to `host.actions` (`status_builtins()` returning `{name: async callable}`) and demo actions for the sandbox
-  (`sandbox_host_actions()`); see `SPEC-HOST-ACTIONS.md`.
+  (`sandbox_host_actions()`); see [host-actions.md](../reference/host-actions.md).
 - A provider class may define `source_from_fixture(path)`; then `weave sim <board> --fixture <kind>=<file>` answers from that file.
 
 ## Boards

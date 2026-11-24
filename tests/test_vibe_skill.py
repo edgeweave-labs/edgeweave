@@ -69,7 +69,7 @@ class SkillRecipeTests(unittest.TestCase):
 
     def test_skill_documents_the_vibe_contract(self):
         for must in ("bin/weave vibe check", "bin/weave vibe designs", "bin/weave vibe needs", "bin/weave vibe choice",
-                     "id` 一定要等於資料夾名稱", "不能 git", "Read 看", "host.status"):
+                     "`id` must equal the folder name", "do not use git", "every PNG with Read", "host.status"):
             self.assertIn(must, SKILL)
 
 

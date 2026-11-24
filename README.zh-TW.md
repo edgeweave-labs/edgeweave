@@ -1,0 +1,53 @@
+# EdgeWeave
+
+[English](README.md)
+
+EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己會的事登記成「能力」，全部匯進同一個能力池，App 只對能力池寫、不對某一塊板子寫。
+所以同一份 App 能在不同板子、多台裝置和模擬器上跑。裝置透過 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 和 Hub 連線。
+
+- **對能力寫，不對板子寫。** 螢幕、按鈕、感測器和主機服務都只在[一份契約](docs/capability-contract.md)裡描述一次。
+- **模擬器就是一台裝置。** 渲染器在板子和模擬器裡是同一份 C 程式，電腦上看到的畫面就是面板上的畫面。
+- **說一句話就看到結果。** [工作台](docs/guides/workbench.md)即時顯示每台裝置；[vibe 模式](docs/guides/vibe-mode.md)讓 agent 依一句話寫出 App 並自己驗證。
+- **更新不會把裝置弄壞。** App 幾秒內安裝完成、不動韌體；韌體更新走 [Molt](https://github.com/edgeweave-labs/molt)，有救援路徑。
+
+狀態：正式發布前。平台目前已經在真的裝置（電子紙、觸控 LCD 板子）上運作，第一個正式版之前介面還可能調整。
+
+## 30 秒上手
+
+需要 `git`、`gcc`、`make`、Python 3 加 [Pillow](https://pypi.org/project/pillow/)；畫面上要出現中文的話還需要 CJK 字型。
+
+```sh
+git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
+cd edgeweave
+make                    # 編譯 C 的部分（渲染器、Lua 執行器、韌體的主機版），並產生契約檔
+bin/weave demo          # 兩塊模擬板＋主機服務＋範例 App，輸出 out/epaper.png、out/c6.png、out/trace.jsonl
+bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束）
+```
+
+`bin/weave doctor` 檢查環境，`make test` 跑全部測試。所有操作都經過同一個指令 `weave`，見 [CLI 參考](docs/reference/cli.md)（英文）。
+
+## 組成
+
+| 部分 | 位置 | 是什麼 |
+|---|---|---|
+| EdgeWeave 平台 | 這個 repo | Hub、工作台、模擬器、安裝與部署、vibe 模式、`weave` 指令 |
+| EdgeWeave SDK | `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（之後會拆成獨立的 `edgeweave-sdk` repo） |
+| BorrowLink | [`deps/borrowlink`](https://github.com/edgeweave-labs/borrowlink) | 裝置與 Hub 之間的傳輸協定 |
+| Molt | [`deps/molt`](https://github.com/edgeweave-labs/molt) | 裝置的 OTA 更新與救援函式庫 |
+| 外掛 | 你自己的 repo | 額外的能力種類、提供者與型號（[指南](docs/guides/write-a-plugin.md)） |
+| App 工作區 | 你自己的資料夾 | 你的 App，每個 App 一個自己的 git repo（[設定](docs/reference/configuration.md)） |
+
+架構圖見 [README.md](README.md#how-it-fits-together) 與 [docs/architecture.md](docs/architecture.md)。
+
+## 文件
+
+文件以英文為主，入口在 [docs/README.md](docs/README.md)。工作台與 `weave` 指令預設顯示英文，設定 `EDGEWEAVE_LANG=zh-TW`（或系統語系是繁中）就顯示繁體中文；
+繁中用詞照[詞彙表](docs/reference/glossary.md)。
+
+## 參與
+
+見 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。安全問題的回報方式見 [SECURITY.md](SECURITY.md)。
+
+## 授權
+
+授權：待定（License: TBD）。

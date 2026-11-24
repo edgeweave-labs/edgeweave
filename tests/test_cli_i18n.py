@@ -1,5 +1,5 @@
 """The command line speaks one language chosen by EDGEWEAVE_LANG / LC_ALL / LANG (English by default), from the shared catalogs
-(i18n/<lang>/cli.json), with the words of docs/glossary.md. Help and the human text of `weave deploy` are checked in both languages."""
+(i18n/<lang>/cli.json), with the words of docs/reference/glossary.md. Help and the human text of `weave deploy` are checked in both languages."""
 import argparse
 import os
 import re

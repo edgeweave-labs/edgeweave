@@ -1,0 +1,335 @@
+# The `weave` command line
+
+`bin/weave` is the one entry point of the EdgeWeave platform for people and for coding agents. Every command prints a short summary,
+writes the full output to `out/logs/` (in the platform repository) and exits with a code a script can test.
+
+```
+bin/weave --help                 # the command list
+bin/weave <command> --help       # options of one command
+bin/weave <command> <verb> --help
+```
+
+Words in the output follow the [glossary](glossary.md).
+
+## Conventions
+
+**`--json`.** Every command accepts `--json` (before or after the command name). The output is then one JSON document instead of a summary, for agents
+and scripts. It always has `"ok"` (true or false) and, for most commands, `"log"` (the path of the full output); a refused command prints
+`{"ok": false, "error": "..."}`.
+
+**Exit codes.**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Done, and the check (if any) passed |
+| `1` | The command ran but the result is a failure: a check did not pass, a scene was rejected, no Hub is running, the Hub refused |
+| `2` | Bad usage or bad input: unknown name, missing argument, a file that cannot be read |
+| `130` | Stopped with Ctrl-C |
+
+Two commands pass on the exit code of something else: `weave app test` returns the unit-test result, `weave vibe check` returns `0` only when
+every screen was read back and judged good.
+
+**Which Hub.** Commands that talk to a running Hub (`pool`, `press`, `set`, `shot`, `sim`, `ble-bridge`, `vibe`, `image --node`, `ui`) find it through a
+connection file, `out/hub.json` by default. A Hub started in the foreground (`weave hub`, `weave app run`, `weave demo`) writes it and removes it when it
+stops. Point at another Hub with `--hub-file PATH`, or set `WEAVE_HUB_FILE`. The **Live** Hub keeps its file in its state folder
+(`<state-dir>/hub.json`); `weave deploy` and `weave device list|show|...` read it from there (`--state-dir`, or `EDGEWEAVE_STATE_DIR`), so for those
+you do not need `--hub-file`. Everything else about the Live Hub is in [production Hub](production-hub.md).
+
+**Language.** Output is English unless `EDGEWEAVE_LANG` (or `LC_ALL`, `LC_MESSAGES`, `LANG`) says `zh-TW`.
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `EDGEWEAVE_LANG` | every command | `en` or `zh-TW`. Falls back to `LC_ALL`, `LC_MESSAGES`, `LANG`, then English. |
+| `EDGEWEAVE_CONFIG` | every command | Path of the settings file (default `~/.config/edgeweave/edgeweave.toml`). See [configuration](configuration.md). |
+| `EDGEWEAVE_PLUGINS` | every command | Plugin folders, separated by `:`; replaces `plugins` in the settings file; empty means none. |
+| `EDGEWEAVE_WORKSPACE` | apps, ui, hub | Folder that holds your apps (default `~/.local/share/edgeweave/apps`). |
+| `EDGEWEAVE_BOARDS_DIR` | board, sim, ui | Folder of your own models (default `~/.local/share/edgeweave/boards`). |
+| `EDGEWEAVE_HA_ENV` | host services | Home Assistant credentials file (default `<secrets_dir>/ha.env`). |
+| `EDGEWEAVE_STATE_DIR` | hub `--production`, deploy, device | State folder of the Live Hub (default `~/.local/state/edgeweave`). `--state-dir` wins. |
+| `WEAVE_HUB_FILE` | every command that connects to a Hub | Default for `--hub-file`. |
+| `EDGEWEAVE_HOST_ACTIONS_CONFIG` | host services | The host's action catalogue ([host actions](host-actions.md)). |
+| `EDGEWEAVE_HA_CONFIG` | host services | Home Assistant settings file (default `~/.config/edgeweave/ha.toml`). |
+| `EDGEWEAVE_PHOTOS_DIR` | host services | Photo folder of `photo.library` (default `~/Pictures/edgeweave-frame/`). |
+| `EDGEWEAVE_PHOTO_WEB_PROVIDER`, `EDGEWEAVE_PHOTO_WEB_DIR` | host services | Web photo source (default `commons`) and its cache folder. |
+| `EDGEWEAVE_WASH_WINDOW` | hub | The nightly full-refresh window for partial-refresh e-paper screens: `HH:MM-HH:MM` (default `03:00-05:00`, Hub's local time) or `off`. See [sleep cycle](sleep-cycle.md). |
+| `EDGEWEAVE_NODE_NAME`, `EDGEWEAVE_NODE_KEY`, `EDGEWEAVE_NODE_KEYS` | hub `--listen-lan` | Device names and keys for LAN devices, read from the secrets file. See [auth](auth.md). |
+| `EDGEWEAVE_WIFI_SSID`, `EDGEWEAVE_WIFI_PASSWORD`, `EDGEWEAVE_HUB_HOST`, `EDGEWEAVE_HUB_PORT`, `EDGEWEAVE_IDF_DIR`, `EDGEWEAVE_FW_VERSION` | `weave device build` | Values baked into a firmware build and the ESP-IDF location; see [add a device](../guides/add-a-device.md). |
+
+Set by the platform for what it starts, not by you: `EDGEWEAVE_ROOT` and `EDGEWEAVE_APP_DIR` (inside `weave app test`), `WEAVE_VIBE_APP`,
+`WEAVE_VIBE_OUT` and `WEAVE_VIBE_REPLY` (inside the workbench's vibe agent).
+
+## Try things
+
+None of these needs hardware.
+
+### `weave demo`
+
+Runs a complete scripted session in one command: a Hub, two simulated boards, host services and an app; reads every screen back, saves PNGs
+and a trace. The quickest check that the install works.
+
+| Option | Meaning |
+| --- | --- |
+| `--out DIR` | Output folder (default `out`) |
+| `--board ID_OR_PATH` | Add one more simulated board (repeatable) |
+| `--app DIR` | Run another app instead of `examples/comfort` (it is started, waited for, and every screen read back) |
+| `--no-host` | Leave out host services, to see how an app copes without `raster.text` |
+| `--photos FOLDER` | Photo folder for host services (for the photo frame example) |
+
+```
+bin/weave demo --app examples/photo-example --photos ~/Pictures
+```
+
+Exit code `1` when a screen was rejected or the script reported a problem.
+
+### `weave ui`
+
+The web workbench: devices and their screens, apps, debugging, the model library, and vibe mode. With no Hub running it starts a **simulated** Hub of
+its own (two simulated boards, host services and the `comfort` app); with a Hub running it attaches to that one. See
+[the workbench](../guides/workbench.md).
+
+| Option | Meaning |
+| --- | --- |
+| `--host HOST`, `--port PORT` | Address to listen on (default `127.0.0.1`, any free port). There is no login; do not put it on an open network. |
+| `--allow-host NAME` | Also accept being opened by this name (repeatable) |
+| `--app NAME` / `--no-app` | Apps to start on its own Hub (default `comfort`) / none |
+| `--no-watch` | Do not restart apps when files are saved |
+| `--no-seed`, `--empty` | No demo sensor values / no default simulated boards |
+| `--no-vibe` | Do not offer vibe mode |
+
+```
+bin/weave ui --port 8770
+bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui      # attach to the Live Hub
+```
+
+### `weave hub`, `weave sim`, `weave app run`
+
+Build the same thing `weave ui` does, piece by piece, in separate terminals.
+
+```
+bin/weave hub --app examples/comfort           # terminal 1: a simulated Hub, with an app (Ctrl-C stops it)
+bin/weave sim waveshare-esp32-s3-epaper-1.54g  # terminal 2: one simulated device (id or .toml path of a model)
+bin/weave pool                                 # terminal 3: what the Hub sees
+```
+
+`weave hub` options: `--app DIR` (repeatable), `--trace FILE` (default `out/trace.jsonl`), `--port PORT` (default: any free port),
+`--listen-lan ADDRESS:PORT` (also accept HMAC-authenticated LAN devices; never `0.0.0.0`; keys from `--secrets FILE`; see [auth](auth.md)).
+`weave hub --production` is the **Live** Hub; it adds `--state-dir DIR` and `--workspace DIR` and is described in [production Hub](production-hub.md).
+`weave app run DIR` is `weave hub --app DIR`.
+
+`weave sim MODEL` options: `--name NAME` (default: the model id), `--sandbox` (answer everything from fake data, never touch the host: for demos and
+acceptance runs), `--fixture KIND=FILE` (let a plugin's capability answer from a file).
+
+### `weave pool`
+
+Prints the **capability pool** of the running Hub: every device and what it offers. `--demo` runs the demo script first.
+
+### `weave press`, `weave set`
+
+Make a *simulated* device do something. `press DEVICE BUTTON` clicks a button (by capability id or label); `set DEVICE CAP VALUE` injects a sensor value
+(a number) or a touch event (JSON).
+
+```
+bin/weave press epaper boot
+bin/weave set epaper temp 23.5
+bin/weave set c6 touch '{"kind":"tap","x":40,"y":80}'
+```
+
+### `weave shot`
+
+Reads a device's screen back from the device itself (`display.scene.snapshot`) and saves it as a PNG, together with the evidence that it really came
+from that device: device id, boot id, checksum. Exits `1` when the identity or the checksum does not match.
+
+```
+bin/weave shot epaper -o out/epaper.png
+```
+
+`--cap CAP` picks the screen when a device has several.
+
+### `weave mock`
+
+Design check without a Hub: validate a **scene file** (JSON) against the screen specification of a model and draw it. The output is a preview, not
+evidence from a device.
+
+```
+bin/weave mock waveshare-esp32-s3-epaper-1.54g scene.json -o out/preview.png
+```
+
+In the scene file a mask element may carry `bits_hex` or `bits_b64`, or `raster_text` (with `px`) to have text rendered for you. A scene that breaks a
+rule prints which element and which rule, and exits `1`.
+
+## Apps
+
+An app is a folder with `app.toml` and `main.lua` that is its own git repository in your workspace
+(see [configuration](configuration.md#the-workspace)).
+
+### `weave app new NAME`
+
+Creates `<workspace>/<NAME>/` from the template, makes it a git repository and commits it with your own git identity. Never overwrites an existing
+folder. `--dry-run` only lists what would be created.
+
+### `weave app test APP [unittest args]`
+
+Runs the unit tests in the app's own `tests/` folder with the platform on the import path and the loaded plugins available. `APP` is a name (workspace
+first, then `examples/`) or a folder. Everything after it goes to `unittest`. The exit code is the test run's.
+
+```
+bin/weave app test photo-frame -k web -v
+```
+
+### `weave app run DIR`
+
+See above: a Hub with that one app, in the foreground.
+
+### `weave deploy`
+
+Installs apps on the **Live** Hub and manages them there. The first word is an app name (install) or one of the verbs below. See
+[deploy an app](../guides/deploy-an-app.md) for the whole procedure.
+
+| Command | What it does |
+| --- | --- |
+| `weave deploy APP --to DEVICE [--to ...]` | Install the latest version (or `--version COMMIT`) on exactly these devices. Runs the simulated check first, installs, waits up to `--wait` seconds (default 15; `0` = do not wait) for the first picture and reads it back. |
+| `weave deploy check APP [--to ...]` | Everything that would be checked, without installing. `--no-sim` skips the simulated check; `--recheck` repeats it. |
+| `weave deploy status [APP] [--readback]` | What runs where. `--readback` reads the online screens back as evidence. |
+| `weave deploy rollback APP [--version COMMIT]` | Go back to the previous (or a recently installed) version. |
+| `weave deploy stop APP`, `retry APP` | Stop an app (devices keep their last picture) / start the current version again after a fault or a stop. |
+| `weave deploy devices` | The devices the Live Hub knows: kind, online or not, which app uses them. |
+| `weave deploy versions APP [--limit N]` | Installable versions and recently installed ones. |
+| `weave deploy set APP KEY=VALUE ... [--reset KEY]` | Override an app's settings without a new version. |
+| `weave deploy device-kind DEVICE KIND` | Register what kind of device it is (`fw-host`, `device`, `unknown`). |
+| `weave deploy schedule DEVICE/CAPABILITY` | Change app by time of day on one screen: `--slot HH:MM-HH:MM=PAGE,PAGE` (repeatable; the slots must cover 24 hours; page `freeze` stops refreshing), `--prev-key`, `--next-key`, `--page-sound on\|off`; no `--slot` shows the schedule; `--clear [--keep APP]` goes back to one app. |
+
+Other options: `--replace` (take over a screen another app uses), `--confirm CLASS` (agree to a new permission class: `read`, `control`, `capture`,
+`network`), `--set KEY=VALUE` (override a setting while installing), `--state-dir DIR`.
+
+```
+bin/weave deploy check photo-frame --to e1002-1
+bin/weave deploy photo-frame --to e1002-1 --confirm control
+bin/weave deploy rollback photo-frame
+```
+
+Exit `1` when a check fails or the Live Hub refuses (the reasons are printed); `1` also when no Live Hub is running.
+
+### `weave vibe`
+
+For the coding agent that vibe mode runs inside the workbench (see [vibe mode](../guides/vibe-mode.md)); you rarely type these yourself.
+
+| Verb | What it does |
+| --- | --- |
+| `check [--app NAME] [--no-restart] [--timeout S]` | Restart the app, read every screen back, list rejected scenes and errors. Exit `0` = passed. |
+| `designs --option TITLE DESCRIPTION IMAGES [--question TEXT]` | Hand in two or three design drafts and wait for the user to choose. |
+| `choice QUESTION --option TEXT ...` | Offer clickable options when a request is ambiguous. |
+| `needs WHAT [--why TEXT]` | Record something the platform cannot do yet, as a to-do. |
+| `status [--app NAME]` | Where this app's current round stands. |
+| `title NAME` | Set the app's display name. |
+
+## Devices
+
+### `weave device`
+
+Everything about physical devices: firmware work and "my devices". Its firmware verbs change with the firmware work, so run `weave device --help` and `weave device <verb> --help` for the
+current options. What it offers today:
+
+| Verb | What it does |
+| --- | --- |
+| `build` | Build the firmware (ESP-IDF) |
+| `wake` | Wake a device over the cable and wait until it is online on the Hub |
+| `ota` | Firmware over-the-air announcements and status |
+| `log` | Read a device's remote log through the Hub (`sys.log`) |
+| `timeline` | Lay a device's comings and goings out as a timeline from the Hub's trace file |
+| `health` | Stability over a period: reboots, reasons, the log before the latest abnormal reboot |
+| `fw` | Ask a device which firmware it runs (`sys.firmware.status`) |
+| `rescue` | Tell a device to go back to the factory rescue image |
+| `doctor` | Check the build environment (IDF version, toolchain, serial permissions, secrets file) |
+| `ports` | List serial ports |
+| `backup`, `flash`, `restore` | Back up the whole flash, flash firmware (needs a verified backup), restore from a backup |
+| `list`, `show` | My devices: name, model, state, battery, firmware, installed apps / one device |
+| `rename`, `remove`, `undo-remove` | Change the name people see / remove an offline device with no app (undoable for 30 days) / bring it back |
+| `add` | Add a device in three steps: choose a model, connect it (already connected, network pairing or USB), check that it answers. See [add a device](../guides/add-a-device.md). |
+
+### `weave ble-bridge DEVICE`
+
+Host-side Bluetooth bridge: connects a BorrowLink GATT device (by Bluetooth address, paired first) to the Hub and forwards frames; it runs no session
+itself. `--forever` reconnects when the link drops; `--scan-seconds N` bounds the wait for the advertisement; `--hub-addr HOST:PORT` selects the Hub's
+LAN listener; `--write-mode request|command` chooses write-with-response (default) or write-without-response. See [BLE bridge](ble-bridge.md).
+
+## Models
+
+### `weave board`
+
+The model library: built-in models, plugin models and your own (in `boards_dir`). See [board profile](board-profile.md).
+
+| Verb | What it does |
+| --- | --- |
+| `list` | Every model with its origin, draft or verified, and fields still to confirm |
+| `validate FILE` | What is wrong with a model file; exit `1` when it is not valid |
+| `import SOURCE [--id ID] [--force] [--trust-status]` | Import a `.toml` file or an `http(s)` link as a **draft** |
+| `verify ID` | Mark one of your models verified (nothing may be left to confirm) |
+| `generate [ITEMS...] [--name N] [--file F] [--id ID] [--keep-work]` | Draft a model with AI from a board name, links and your own documents; saved as a draft |
+
+```
+bin/weave board validate my-board.toml
+bin/weave board import https://example.org/boards/my-board.toml
+```
+
+## Assets
+
+### `weave fetch URL -o <app>/assets/NAME`
+
+Downloads a picture (SVG, PNG, JPEG, WebP; at most 2 MB, `http` or `https`, no internal addresses, redirects checked) into the app's `assets/` folder and
+notes the source in `SOURCES.md`.
+
+### `weave icon IMAGE [-o PREVIEW.png]`
+
+Shrinks a picture from an app's `assets/` to 16x16, 1 bit, and prints the line an app can embed: `name = "<64 hex>",`. `-o` also saves an enlarged
+before/after.
+
+### `weave image FILE`
+
+Turns a photo into an `image` element for a given screen: scale, crop, and dither with the panel's real colours. Choose the screen specification with one of:
+`--node DEVICE` (from the running Hub), `--board MODEL` (a model id or file, no Hub needed) or `--palette white,black,...` with `--size WxH` (and
+`--panel-rgb white=#f5f5f0,...` for measured colours). It writes a scene JSON (`-o`, default `out/image.json`) that `weave mock` takes as it is, and a
+preview PNG (`--preview`).
+
+| Option | Meaning |
+| --- | --- |
+| `--fit cover\|contain` | Fill and crop (default), or fit the whole picture on white |
+| `--dither photo\|fs\|none` | Photo mode (default: more contrast, Atkinson diffusion, nearest colour in Lab), Floyd-Steinberg, or none |
+| `--cap CAP` | Which screen, when a device or model has several |
+
+```
+bin/weave image holiday.jpg --board seeed-reterminal-e1002 -o out/frame.json --preview out/frame.png
+bin/weave mock seeed-reterminal-e1002 out/frame.json -o out/check.png
+```
+
+## Setup and diagnostics
+
+### `weave config`
+
+Shows every setting, its value in effect and where the value comes from (settings file, environment variable, default).
+`weave config set KEY VALUE...` writes one setting to `edgeweave.toml` and keeps the rest of the file; `weave config unset KEY` removes it. The keys
+(`plugins`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`) are described in [configuration](configuration.md).
+
+```
+bin/weave config set workspace ~/src/my-apps
+bin/weave config set plugins ~/src/acme-edgeweave ~/src/other-plugin
+```
+
+An unknown key or an unreadable settings file exits `2`.
+
+### `weave plugins`
+
+Lists the loaded plugins (with their capability kinds and models), the plugins that were **refused** and why, and where apps come from.
+See [write a plugin](../guides/write-a-plugin.md).
+
+### `weave doctor`
+
+Checks the environment: Python version, Pillow, a C compiler, `make`, a CJK font, the vendored Lua and BorrowLink sources, the built libraries, whether the
+generated contract files are current, and the optional Bluetooth packages. Each line says what to do about a gap; exit `1` when something required is
+missing.
+
+## See also
+
+[Configuration](configuration.md), [deploy an app](../guides/deploy-an-app.md), [the workbench](../guides/workbench.md),
+[the capability contract](../capability-contract.md), [glossary](glossary.md).

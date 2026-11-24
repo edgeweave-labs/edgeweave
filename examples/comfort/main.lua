@@ -1,12 +1,13 @@
--- 室內舒適度：每個螢幕輪流顯示溫度、濕度；按任何一個按鈕換頁。
--- 只對「能力」寫：螢幕的尺寸、顏色、字級都從 .spec 讀，layout 函式庫排版。
+-- Indoor comfort: every screen shows temperature and humidity in turn; any button turns the page.
+-- Written against capabilities only: the size, colors and font sizes of a screen are read from .spec and the layout library does the arrangement.
+-- The Chinese titles are on purpose: they show how a title is turned into a mask by raster.text (the app falls back to English without it).
 local weave = require "weave"
 
 local screens = weave.need("screen")
 local temp = weave.need("temp")
-local humidity = weave.need("humidity")     -- 選用：沒有就是 nil
-local buttons = weave.need("buttons")       -- 選用
-local text = weave.need("text")             -- 選用
+local humidity = weave.need("humidity")     -- optional: nil when there is none
+local buttons = weave.need("buttons")       -- optional
+local text = weave.need("text")             -- optional
 
 local PAGES = {
   { key = "temp",     zh = "室內", en = "Indoor",   unit = "C" },
@@ -16,7 +17,7 @@ local PAGES = {
 local state = { page = 1, temp = nil, humidity = nil }
 local mask_cache = {}
 
--- 中文標題的遮罩（依這個螢幕建議的大小向 raster.text 要；沒有 raster.text 就回 nil）
+-- The mask of a Chinese title (asked from raster.text at the size this screen suggests; nil without raster.text)
 local function title_mask(spec, zh)
   if not text then return nil end
   local want = weave.layout.title_size(spec)
@@ -26,7 +27,7 @@ local function title_mask(spec, zh)
     if r.ok then
       mask_cache[key] = r
     else
-      weave.log("raster.text 失敗，改用英文標題：", r.error)
+      weave.log("raster.text failed, using the English title:", r.error)
       mask_cache[key] = false
     end
   end
@@ -44,7 +45,7 @@ local function scene_for(spec)
   })
 end
 
--- 重畫所有螢幕。畫的途中又有新事件進來時不重疊，結束後再畫一次。
+-- Redraw every screen. A new event that arrives while drawing does not overlap: the drawing is repeated once it ends.
 local drawing, again = false, false
 local function render()
   if drawing then again = true return end
@@ -54,7 +55,7 @@ local function render()
     for _, s in ipairs(screens) do
       local res = s:show(scene_for(s.spec))
       if not res.ok then
-        weave.log("螢幕 " .. s.node .. " 拒絕了場景：", res.error)
+        weave.log("screen " .. s.node .. " refused the scene:", res.error)
       end
     end
   until not again
@@ -74,4 +75,4 @@ if buttons then
   end
 end
 
-render()    -- 先畫一次（還沒有數值時顯示 --）
+render()    -- draw once now (shows -- while there is no value yet)

@@ -120,7 +120,7 @@ class CliTests(unittest.TestCase):
                 # 不符合的裝置：被擋下、說原因、退出碼不是 0
                 code, out, err = await weave("deploy", "photo-example", "--to", "host", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("這台沒有螢幕", out)
+                self.assertIn("This device has no screen", out)
                 # 上線
                 code, j = await weave_json("deploy", "photo-example", "--to", "e1", state=self.state)
                 self.assertEqual(code, 0, j)
@@ -130,12 +130,12 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(ev["sha256"], nodes[1].providers["screen"].m_snapshot({})["sha256"])
                 self.assertFalse(ev["real_device"])
                 code, out, _ = await weave("deploy", "status", state=self.state)
-                for word in ("photo-example", "Running", "Simulated device", "node_id", "boot_id", "sha256", "not a physical-device result", "Permissions: 讀數據, 控制輸出"):
+                for word in ("photo-example", "Running", "Simulated device", "node_id", "boot_id", "sha256", "not a physical-device result", "Permissions: read data, control outputs"):
                     self.assertIn(word, out)
                 # 已經有人用：說現在是誰在用，帶 --replace 才換
                 code, out, _ = await weave("deploy", "comfort", "--to", "e1", "--wait", "3", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("現在是 photo-example 在用", out)
+                self.assertIn("is used by photo-example right now", out)
                 self.assertIn("--replace", out)
                 # 設定覆寫、停止、重試
                 code, out, _ = await weave("deploy", "set", "photo-example", "interval_minutes=30", state=self.state)
@@ -145,7 +145,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 code, out, _ = await weave("deploy", "stop", "photo-example", state=self.state)
                 self.assertEqual(code, 0)
-                self.assertIn("已停止", out)
+                self.assertIn("Stopped", out)
                 code, j = await weave_json("deploy", "retry", "photo-example", state=self.state)
                 self.assertEqual((code, j["deployment"]["state"]), (0, "running"))
                 code, out, _ = await weave("deploy", "versions", "photo-example", state=self.state)
@@ -153,11 +153,11 @@ class CliTests(unittest.TestCase):
                 self.assertIn("<- installed", out)
                 code, out, _ = await weave("deploy", "rollback", "photo-example", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("只上線過一個版本", out)
+                self.assertIn("only one version was ever installed", out)
                 # 一個狀態目錄只能有一個正式場
                 code, out, err = await weave("hub", "--production", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("已經有一個正式場 Hub 在用", err)
+                self.assertIn("is already used by a Live Hub", err)
 
                 # 重啟正式場：狀態還在，裝置重新連上之後自動接回
                 before = (await weave_json("deploy", "status", "photo-example", state=self.state))[1]["deployments"][0]
@@ -167,7 +167,7 @@ class CliTests(unittest.TestCase):
                 self.assertFalse((self.state / "hub.json").exists())
                 code, out, err = await weave("deploy", "status", state=self.state)
                 self.assertEqual(code, 1)
-                self.assertIn("No live Hub is running", err)
+                self.assertIn("start the live Hub first", err)
                 await prod.start()
                 nodes = await self.nodes(prod)
                 for _ in range(100):
@@ -208,10 +208,10 @@ class CliTests(unittest.TestCase):
                 self.assertIn("--slot", out)
                 code, out, err = await weave(*sched, "--slot", "07:00-22:00", state=self.state)       # 寫法不對：還沒問 Hub 就擋下
                 self.assertEqual(code, 2)
-                self.assertIn("HH:MM-HH:MM=頁面", out + err)
+                self.assertIn("HH:MM-HH:MM=page,page", out + err)
                 code, out, _ = await weave(*sched, "--slot", "07:00-21:00=layout-demo", state=self.state)   # 沒蓋滿 24 小時
                 self.assertEqual(code, 1)
-                self.assertIn("沒有蓋滿 24 小時", out)
+                self.assertIn("do not cover 24 hours", out)
                 self.assertIn("21:00-07:00", out)
                 self.assertFalse((self.state / "state.json").exists() and json.loads((self.state / "state.json").read_text()).get("deployments"))
                 t = time.localtime()                                  # 「現在」落在兩頁的時段正中間（前後各兩小時），不管測試什麼時候跑
@@ -237,7 +237,7 @@ class CliTests(unittest.TestCase):
                 self.assertIn("Page beep: off", out)
                 code, out, _ = await weave(*sched, "--clear", "--keep", "layout-demo", state=self.state)
                 self.assertEqual(code, 0, out)
-                self.assertIn("回到只跑 layout-demo", out)
+                self.assertIn("only layout-demo keeps running", out)
                 code, out, _ = await weave(*sched, state=self.state)
                 self.assertIn("has no schedule", out)
             finally:
@@ -265,10 +265,10 @@ class CliTests(unittest.TestCase):
                 sched = ["deploy", "schedule", "e1/screen"]
                 code, out, _ = await weave(*sched, "--slot", "00:00-24:00=freeze", state=self.state)       # 全部凍結：永遠不會更新，拒絕
                 self.assertEqual(code, 1)
-                self.assertIn("凍結", out)
+                self.assertIn("frozen", out)
                 code, out, err = await weave(*sched, "--slot", "01:00-07:00=freeze,layout-demo", state=self.state)   # freeze 不能和頁面混寫
                 self.assertEqual(code, 2)
-                self.assertIn("保留字", out + err)
+                self.assertIn("reserved word", out + err)
                 t = time.localtime()                                  # 「現在」落在凍結時段正中間（前後各兩小時）
                 m = t.tm_hour * 60 + t.tm_min
                 a, b = (m - 120) % 1440, (m + 120) % 1440

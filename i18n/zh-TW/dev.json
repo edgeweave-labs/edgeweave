@@ -175,5 +175,6 @@
  "dev.cli.add.need_wifi_env": "環境變數 {var} 沒有設定。",
  "dev.cli.add.error": "錯誤：{message}",
  "dev.add.err.label_taken": "{name} 已經加入了，但另一台裝置已經用了「{label}」這個名字。請到它自己的頁面改名。",
- "dev.add.pair.done": "{name} 的金鑰做好了。"
+ "dev.add.pair.done": "{name} 的金鑰做好了。",
+ "dev.cli.services": "主機服務（{n}）"
 }

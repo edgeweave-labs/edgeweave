@@ -1,0 +1,50 @@
+# EdgeWeave documentation
+
+Start with the [architecture](architecture.md), then read what you need. Words follow the [glossary](reference/glossary.md).
+
+## Understand
+
+| Document | About |
+|---|---|
+| [architecture.md](architecture.md) | The ideas, the layers and the names (platform, SDK, BorrowLink, Molt, plugins, workspace) |
+| [capability-contract.md](capability-contract.md) | The single definition of what a device can do, and how to read and extend it |
+
+## Guides: how to do something
+
+| Guide | For |
+|---|---|
+| [write-an-app.md](guides/write-an-app.md) | Writing, testing and previewing an app |
+| [deploy-an-app.md](guides/deploy-an-app.md) | Installing an app on devices, updating, rolling back, screen schedules |
+| [workbench.md](guides/workbench.md) | The browser workbench |
+| [vibe-mode.md](guides/vibe-mode.md) | One sentence, one app: how the agent loop works and how it is configured |
+| [add-a-device.md](guides/add-a-device.md) | Adding a physical or simulated device |
+| [write-a-plugin.md](guides/write-a-plugin.md) | Adding capabilities, providers and boards from your own repository |
+
+## Reference: what exactly is
+
+| Reference | About |
+|---|---|
+| [cli.md](reference/cli.md) | The `weave` command |
+| [configuration.md](reference/configuration.md) | `edgeweave.toml`, the workspace, secrets |
+| [board-profile.md](reference/board-profile.md) | The format of `boards/*.toml` |
+| [glossary.md](reference/glossary.md) | The words of the UI and the CLI, in English and Traditional Chinese |
+| [production-hub.md](reference/production-hub.md) | The always-on Live Hub, its state folder and its RPC |
+| [host-actions.md](reference/host-actions.md) | The `host.actions` capability and its provider configuration |
+| [sleep-cycle.md](reference/sleep-cycle.md) | How a device that sleeps wakes, reports and is read back |
+| [battery.md](reference/battery.md) | Battery reporting and calibration |
+| [auth.md](reference/auth.md) | LAN authentication and its threat model |
+| [stream-binding.md](reference/stream-binding.md) | The TCP stream binding of BorrowLink |
+| [ble-bridge.md](reference/ble-bridge.md) | Bluetooth LE devices through the host-side bridge |
+| [weave-hub.service.example](reference/weave-hub.service.example) | A systemd user unit for the Live Hub |
+
+## Design notes: why it is this way
+
+| Note | About |
+|---|---|
+| [firmware-layers.md](design/firmware-layers.md) | The firmware layers and the rules for BorrowLink and Molt |
+| [deploy-and-ota.md](design/deploy-and-ota.md) | The two update paths and the install rules |
+| [agent-workflow.md](design/agent-workflow.md) | The working principles for AI-assisted development |
+
+## Device-specific notes
+
+Bench measurements and drills for one board are kept next to the board's firmware work: `metalio-epd-bench.md`, `metalio-m0-bench.md`, `metalio-ota-drill.md` in this folder.

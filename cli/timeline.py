@@ -1,16 +1,17 @@
-"""weave device timeline <節點>：從 Hub 的 trace 檔把一個節點的來去排成時間線。
+"""weave device timeline <device>: line up the comings and goings of one device from the Hub's trace files.
 
-為什麼有它：節點沉默一整天時，要回答「它什麼時候最後一次出現、之前是什麼開機原因、電池幾 mV、空窗多久、
-空窗期間 Hub 有沒有在跑」。這些都在 Hub 的 trace 裡（~/.local/state/edgeweave/logs/trace-*.jsonl），但一個 Hub 重啟就換一個檔，
-事件的 t 是「從這個檔開始起算的秒數」，檔名才有開始時間（本地時間，hub/deploystate.py 的 new_trace_path 用 time.strftime 寫的）。
-這裡把所有檔接起來：事件的牆上時間 ＝ 檔名時間 ＋ t（對過真檔：最後一筆事件的時間 ≈ 檔案的修改時間）。
+Why it exists: when a device has been silent for a whole day the questions are "when did it last appear, what was the boot reason before, how many mV
+was the battery, how long was the gap, was the Hub running during the gap". All of it is in the Hub's trace (~/.local/state/edgeweave/logs/trace-*.jsonl),
+but every Hub restart starts a new file, the `t` of an event is "seconds since the start of this file" and only the file name has the start time
+(local time, written by new_trace_path of hub/deploystate.py with time.strftime).
+So all files are joined: wall-clock time of an event = time in the file name + t (checked on a real file: the last event's time is about the file's modification time).
 
-一次 check-in ＝ 節點的一次 manifest（連上並宣告）到它的 node_down。每次印：本地時間、醒來原因（woke.reason）、
-開機原因（woke.reset／boot，韌體有回報才有）、電池毫伏（sense.battery 的 voltage）、在線多久。
-間隔超過預期間隔 2 倍就標「空窗」，並算出空窗裡有多少時間是 Hub 自己沒在記錄（重啟或停機，看檔案的涵蓋範圍）。
-預期間隔看「那個空窗前後各幾次 check-in 的間隔中位數」（節點一天裡可能換模式：有線待命 5 分鐘、深睡 15 分鐘、除錯時幾秒一次，
-全段取一個數會誤報），--interval 可以釘死。
-只讀 trace 檔，不連 Hub、不碰節點。
+One check-in = one manifest of the device (it connected and declared itself) up to its node_down. For each one it prints: local time, wake reason (woke.reason),
+boot reason (woke.reset / boot, only when the firmware reports them), battery in millivolts (voltage of sense.battery), how long it was online.
+An interval over twice the expected one is marked as a gap, and the part of the gap in which the Hub itself was not recording is worked out (restart or stop; judged by what the files cover).
+The expected interval is "the median of the intervals of the check-ins before and after that gap" (a device may change mode during a day: wired standby 5 minutes, deep sleep 15 minutes,
+a few seconds while debugging; one number for the whole span would report false gaps); --interval pins it.
+Only the trace files are read: no Hub connection, nothing is touched on the device.
 """
 import json
 import os
@@ -20,10 +21,10 @@ from pathlib import Path
 
 from cli.lang import T
 
-GAP_FACTOR = 2.0                 # 間隔超過預期間隔的幾倍才算空窗
-DEFAULT_INTERVAL_S = 300.0       # 沒有鄰居可比時的預期間隔：有線待命的定時 check-in 預設 300 秒
-MIN_EXPECTED_S = 60.0            # 預期間隔的下限：除錯時幾秒一次的連續 check-in 不該讓「半分鐘沒來」被當成空窗
-NEIGHBORS = 5                    # 空窗前後各看幾個間隔
+GAP_FACTOR = 2.0                 # how many times the expected interval an interval must exceed to be a gap
+DEFAULT_INTERVAL_S = 300.0       # the expected interval when there are no neighbours to compare: the timed check-in of wired standby, 300 seconds
+MIN_EXPECTED_S = 60.0            # lower bound of the expected interval: check-ins every few seconds while debugging must not make "half a minute without one" a gap
+NEIGHBORS = 5                    # how many intervals before and after a gap are looked at
 TRACE_NAME = re.compile(r"^trace-(\d{8}-\d{6})\.jsonl$")
 SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -35,7 +36,7 @@ class TimelineError(Exception):
 # ---------------------------------------------------------------- 時間
 
 def parse_time(text, now=None):
-    """本地時間：`2026-11-20 01:50`（可省秒；T 也行）、`2026-11-20`、`01:50`（今天）、`3h`／`90m`／`2d`（多久以前，前面可加 -）。"""
+    """Local time: `2026-11-20 01:50` (seconds optional; T also works), `2026-11-20`, `01:50` (today), `3h` / `90m` / `2d` (that long ago, a leading - is allowed)."""
     now = time.time() if now is None else now
     s = str(text).strip()
     m = re.fullmatch(r"-?(\d+(?:\.\d+)?)([smhd])", s)
@@ -53,7 +54,7 @@ def parse_time(text, now=None):
             continue
         d = time.localtime(now)
         return time.mktime((d.tm_year, d.tm_mon, d.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, 0, 0, -1))
-    raise TimelineError("看不懂的時間：%r（寫 2026-11-20 01:50、01:50、或 3h／90m／2d 這種「多久以前」）" % text)
+    raise TimelineError(T("cli.timeline.err.time", text=repr(text)))
 
 
 def fmt_time(t):
@@ -63,14 +64,14 @@ def fmt_time(t):
 def fmt_span(seconds):
     s = int(round(seconds))
     if s < 120:
-        return "%d 秒" % s
+        return T("cli.timeline.span.s", n=s)
     m = s // 60
     if m < 120:
-        return "%d 分鐘" % m
+        return T("cli.timeline.span.m", n=m)
     h, m = divmod(m, 60)
     if h < 48:
-        return "%d 小時 %d 分" % (h, m)
-    return "%d 天 %d 小時" % (h // 24, h % 24)
+        return T("cli.timeline.span.h", h=h, m=m)
+    return T("cli.timeline.span.d", d=h // 24, h=h % 24)
 
 
 # ---------------------------------------------------------------- 讀 trace 檔
@@ -216,14 +217,14 @@ def build(logs_dir, node, since=None, until=None, interval=None, now=None):
     now = time.time() if now is None else now
     files = trace_files(logs_dir)
     if not files:
-        raise TimelineError("%s 裡沒有 trace 檔（trace-*.jsonl）：Hub 在別的狀態目錄嗎？用 --state-dir 指定" % logs_dir)
+        raise TimelineError(T("cli.timeline.err.no_trace", dir=logs_dir))
     cover = coverage(files)
     lo = since if since is not None else 0.0
     hi = until if until is not None else now
     rows = checkins(node_events(files, node, lo, hi))
     if not rows:
         known = names_seen(files)
-        raise TimelineError("trace 裡這段時間沒有節點 %s 的 check-in%s" % (node, ("（最近出現過的節點：%s）" % "、".join(known)) if known else ""))
+        raise TimelineError(T("cli.timeline.err.no_checkins", node=node, known=T("cli.timeline.err.known", list=T("cli.list_sep").join(known)) if known else ""))
     # 「最後一次之後」只算到 trace 還有記錄的最晚時間：Hub 自己停了就不能說節點沒來
     end_ref = min(hi, cover[-1][1])
     gaps = find_gaps(rows, interval, cover, end_ref)
@@ -233,12 +234,12 @@ def build(logs_dir, node, since=None, until=None, interval=None, now=None):
 
 def render(tl):
     rows, gaps = tl["checkins"], tl["gaps"]
-    how = "指定 %s" % fmt_span(tl["interval_s"]) if tl["interval_s"] else "依前後 %d 次 check-in 的間隔中位數，至少 %s" % (NEIGHBORS, fmt_span(MIN_EXPECTED_S))
-    out = ["%s：%s → %s，%d 次 check-in；間隔超過預期的 %g 倍標空窗（預期間隔：%s）" % (
-        tl["node"], fmt_time(rows[0]["at"]), fmt_time(rows[-1]["at"]), len(rows), GAP_FACTOR, how)]
+    how = T("cli.timeline.how.fixed", span=fmt_span(tl["interval_s"])) if tl["interval_s"] else T("cli.timeline.how.median", n=NEIGHBORS, span=fmt_span(MIN_EXPECTED_S))
+    out = [T("cli.timeline.head", node=tl["node"], first=fmt_time(rows[0]["at"]), last=fmt_time(rows[-1]["at"]), n=len(rows), factor=GAP_FACTOR, how=how)]
     if tl["window_from"] is not None and tl["window_from"] < tl["trace_from"]:
-        out.append("注意：trace 最舊只到 %s（更早的檔案已被輪替掉），這之前的事這裡看不到" % fmt_time(tl["trace_from"]))
-    out.append("%-14s  %-10s  %-18s  %-8s  %s" % ("時間", "醒來原因", "開機原因", "電池", "在線／備註"))
+        out.append(T("cli.timeline.rotated", when=fmt_time(tl["trace_from"])))
+    out.append("%-14s  %-10s  %-18s  %-8s  %s" % (T("cli.timeline.col.time"), T("cli.timeline.col.reason"), T("cli.timeline.col.boot"),
+                                                  T("cli.timeline.col.battery"), T("cli.timeline.col.notes")))
     gap_after = {g["from"]: g for g in gaps if g["ended"]}
     prev = None
     for r in rows:
@@ -248,18 +249,18 @@ def render(tl):
             changed = False
         boot = ""
         if changed:
-            boot = (r["reset"] or "?") + ("（第 %d 次）" % r["boot"] if r["boot"] is not None else "")
+            boot = (r["reset"] or "?") + (T("cli.timeline.boot_n", n=r["boot"]) if r["boot"] is not None else "")
             if prev is not None and prev["boot"] is not None and r["boot"] is not None and r["boot"] - prev["boot"] > 1:
-                boot += " 跳號"
-        notes = [fmt_span(r["online_s"]) if r["online_s"] is not None else "在線時間不明"]
+                boot += T("cli.timeline.boot_skip")
+        notes = [fmt_span(r["online_s"]) if r["online_s"] is not None else T("cli.timeline.online_unknown")]
         if r["failures"]:
-            notes.append("之前連不上 %d 次" % r["failures"])
+            notes.append(T("cli.timeline.note.failures", n=r["failures"]))
         if r["missed"]:
-            notes.append("沒人理 %d 次" % r["missed"])
+            notes.append(T("cli.timeline.note.missed", n=r["missed"]))
         if r["offline"]:
-            notes.append("畫面有離線標記")
+            notes.append(T("cli.timeline.note.offline"))
         out.append("%-14s  %-10s  %-18s  %-8s  %s" % (fmt_time(r["at"]), r["reason"] or "-", boot or ("" if prev else "-"),
-                                                       ("%d mV" % r["mv"]) if r["mv"] is not None else "-", "，".join(notes)))
+                                                       ("%d mV" % r["mv"]) if r["mv"] is not None else "-", T("cli.timeline.sep").join(notes)))
         g = gap_after.get(r["at"])
         if g:
             out.append(gap_line(g))
@@ -268,16 +269,16 @@ def render(tl):
     if tail:
         out.append(gap_line(tail[0]))
     if not gaps:
-        out.append("沒有空窗（所有間隔都在預期間隔的 %g 倍以內）" % GAP_FACTOR)
+        out.append(T("cli.timeline.no_gaps", factor=GAP_FACTOR))
     return out
 
 
 def gap_line(g):
-    to = fmt_time(g["to"]) if g["ended"] else fmt_time(g["to"]) + "（trace 涵蓋到這裡，節點之後沒有再出現）"
-    s = "!! 空窗 %s：%s → %s（預期間隔約 %s，%.0f 倍）" % (fmt_span(g["seconds"]), fmt_time(g["from"]), to, fmt_span(g["expected_s"]),
-                                                       g["seconds"] / g["expected_s"])
+    to = fmt_time(g["to"]) if g["ended"] else fmt_time(g["to"]) + T("cli.timeline.gap.open")
+    s = T("cli.timeline.gap", span=fmt_span(g["seconds"]), from_=fmt_time(g["from"]), to=to, expected=fmt_span(g["expected_s"]),
+          times=g["seconds"] / g["expected_s"])
     if g["hub_down_s"] >= 1:
-        s += "；其中 Hub 沒在記錄 %s（重啟、停機，或該段檔案已輪替）" % fmt_span(g["hub_down_s"])
+        s += T("cli.timeline.gap.hub_down", span=fmt_span(g["hub_down_s"]))
     return s
 
 

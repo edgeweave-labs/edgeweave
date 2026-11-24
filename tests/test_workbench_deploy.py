@@ -154,7 +154,7 @@ class HubSideTests(Base):
                 self.assertEqual(r["sha256"], st["targets"][0]["evidence"]["sha256"])
                 self.assertEqual(png, (env.state_path / st["targets"][0]["evidence"]["png"]).read_bytes())
                 self.assertFalse(r["real_device"])
-                self.assertIn("不是真機", r["note"])
+                self.assertIn("not a result from a physical device", r["note"])
                 for kw, code in ((dict(app="a", node="e2"), "no_evidence"), (dict(app="a", node="nope"), "no_evidence"),
                                  (dict(app="ghost", node="e1"), "not_deployed")):
                     r = await env.call("evidence", **kw)
@@ -301,7 +301,7 @@ class WorkbenchDeployTests(Base):
                 self.assertEqual(st, 200)
                 self.assertFalse(c["ok"])
                 self.assertFalse(c["sim_check"]["ok"], c["sim_check"])
-                self.assertTrue(any("模擬" in r for r in c["reasons"]), c["reasons"])
+                self.assertTrue(any("simulation" in r for r in c["reasons"]), c["reasons"])
                 st, r = await t.http.post("/api/deploy/deploy", {"app": "bad", "nodes": ["e1"], "wait": 0})
                 self.assertEqual((r["ok"], r["code"]), (False, "sim_failed"))
                 self.assertNotIn("bad", [d["app"] for d in (await t.state())["deploy"]["deployments"]])

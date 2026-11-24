@@ -2,7 +2,7 @@
 
 A device becomes one of **my devices** in three steps: choose its model, connect it, and check that it really answers. The workbench has a guide
 for it (Devices, "Add a device"; a device the Hub already sees has an **Add** button of its own), and `weave device add` does the same from the command
-line. Words follow [../glossary.md](../glossary.md).
+line. Words follow [glossary](../reference/glossary.md).
 
 ## 1. Choose a model
 

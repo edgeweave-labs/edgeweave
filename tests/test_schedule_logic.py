@@ -47,7 +47,7 @@ class CoverageTests(unittest.TestCase):
     def test_a_gap_across_midnight_is_reported_as_one_range(self):
         with self.assertRaises(S.ScheduleError) as cm:
             S.normalize([{"start": "01:00", "end": "23:00", "pages": ["a"]}])
-        self.assertEqual([r for r in cm.exception.reasons if "沒有蓋滿" in r][0].count("23:00-01:00"), 1)
+        self.assertEqual([r for r in cm.exception.reasons if "cover 24 hours" in r][0].count("23:00-01:00"), 1)
 
     def test_one_slot_can_be_the_whole_day(self):
         for start, end in (("00:00", "24:00"), ("07:00", "07:00"), ("00:00", "00:00")):
@@ -119,8 +119,8 @@ class PagingTests(unittest.TestCase):
     def test_describe_marks_the_current_slot(self):
         out = S.describe(S.normalize(DAY_NIGHT), 1)
         self.assertIn("07:00-22:00", out[0])
-        self.assertTrue(out[1].endswith("← 現在"))
-        self.assertFalse(out[0].endswith("← 現在"))
+        self.assertTrue(out[1].endswith("<- now"))
+        self.assertFalse(out[0].endswith("<- now"))
 
 
 HOME = [{"start": "07:00", "end": "18:00", "pages": ["gallery"]},
@@ -157,7 +157,7 @@ class FreezeSlotTests(unittest.TestCase):
     def test_a_schedule_where_everything_is_frozen_is_refused(self):
         with self.assertRaises(S.ScheduleError) as cm:
             S.normalize([{"start": "00:00", "end": "24:00", "pages": [], "freeze": True}])
-        self.assertIn("凍結", "".join(cm.exception.reasons))
+        self.assertIn("frozen", "".join(cm.exception.reasons))
 
     def test_the_stored_form_marks_only_frozen_slots(self):
         pub = S.public(S.normalize(HOME))
@@ -176,8 +176,8 @@ class FreezeSlotTests(unittest.TestCase):
 
     def test_describe_says_frozen(self):
         out = S.describe(S.normalize(HOME), 0)
-        self.assertIn("凍結", out[0])
-        self.assertTrue(out[0].endswith("← 現在"))
+        self.assertIn("frozen", out[0])
+        self.assertTrue(out[0].endswith("<- now"))
 
 
 if __name__ == "__main__":

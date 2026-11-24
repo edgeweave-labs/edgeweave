@@ -75,13 +75,13 @@ class SourceTests(TmpCase):
                 SRC.check_app_name(bad)
         with self.assertRaises(SRC.SourceError) as cm:
             SRC.resolve(self.loc("missing"))
-        self.assertIn("找不到小專案", str(cm.exception))
+        self.assertIn("not found", str(cm.exception))
 
     def test_a_repo_without_a_commit_says_so(self):
         self.repo.write("a", toml=SHOW_TOML % "a", lua=SHOW_LUA % ("x", "x"))        # git init, nothing committed
         with self.assertRaises(SRC.SourceError) as cm:
             SRC.resolve(self.loc("a"))
-        self.assertIn("還沒有任何 commit", str(cm.exception))
+        self.assertIn("has no commit yet", str(cm.exception))
 
     def test_an_app_folder_that_is_not_its_own_repo_is_refused(self):
         """A plain folder inside some other repository must not be versioned by that outer repository."""
@@ -93,7 +93,7 @@ class SourceTests(TmpCase):
         for fn in (lambda: SRC.resolve(loc), lambda: SRC.log(loc), lambda: SRC.dirty(loc)):
             with self.assertRaises(SRC.SourceError) as cm:
                 fn()
-            self.assertIn("不是 git repo", str(cm.exception))
+            self.assertIn("is not a git repository", str(cm.exception))
 
     def test_examples_are_versioned_by_the_platform_repository(self):
         loc = plugin_sources.examples_source().locs()[0]
@@ -164,7 +164,7 @@ class SourceTests(TmpCase):
         v = self.repo.git("a", "rev-parse", "HEAD")
         with self.assertRaises(SRC.SourceError) as cm:
             SRC.extract(self.loc("a"), v, Path(self.tmp) / "o")
-        self.assertIn("符號連結", str(cm.exception))
+        self.assertIn("symbolic link", str(cm.exception))
         self.assertFalse((Path(self.tmp) / "o").exists())
 
 
@@ -184,7 +184,7 @@ class StateTests(TmpCase):
         s.state_file.write_text("{ not json", encoding="utf-8")
         with self.assertRaises(StateError) as cm:
             s.load()
-        self.assertIn("不會自動重建", str(cm.exception))
+        self.assertIn("not rebuilt automatically", str(cm.exception))
         s.state_file.write_text(json.dumps({"schema": SCHEMA + 1}), encoding="utf-8")
         with self.assertRaises(StateError):
             s.load()
@@ -264,34 +264,34 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(ok, why)
         ok, why = P.node_fit(self.photo_example, "host", caps)
         self.assertFalse(ok)
-        self.assertEqual(why, ["這台沒有螢幕"])
+        self.assertEqual(why, ["This device has no screen"])
         ok, why = P.node_fit(self.comfort, "ghost", caps)
-        self.assertEqual((ok, why), (False, ["這台沒有螢幕"]))
+        self.assertEqual((ok, why), (False, ["This device has no screen"]))
         wide = {"id": "w", "needs": {"s": {"kind": "display.scene", "count": "all", "optional": False, "where": {"width": {"min": 300}}}},
                 "settings": {}, "summary": "", "tags": []}
         ok, why = P.node_fit(wide, "e1", caps)
         self.assertFalse(ok)
-        self.assertIn("螢幕規格不符", why[0])
-        self.assertIn("width ≥ 300", why[0])
+        self.assertIn("screen does not match", why[0])
+        self.assertIn("width >= 300", why[0])
 
     def test_a_device_with_nothing_useful_is_not_a_fit(self):
         caps = known(EPAPER, "e1")
         led = {"id": "l", "needs": {"x": {"kind": "actuator.led", "count": "one", "optional": False, "where": {}}},
                "settings": {}, "summary": "", "tags": []}
         ok, why = P.node_fit(led, "e1", caps)
-        self.assertEqual((ok, why), (False, ["這台沒有這個小專案用得到的能力"]))
+        self.assertEqual((ok, why), (False, ["This device has no capability this app can use"]))
 
     def test_missing_required_capability_is_reported_for_the_whole_pool(self):
         caps = known(EPAPER, "e1")                       # 沒有 host：沒人提供 photo.library
         miss = P.missing_needs(P.plan(self.photo_example, ["e1"], caps))
         self.assertEqual([m["kind"] for m in miss], ["photo.library"])
-        self.assertIn("照片資料夾", miss[0]["reason"])
+        self.assertIn("photo folder", miss[0]["reason"])
         self.assertEqual(P.missing_needs(P.plan(self.photo_example, ["e1"], caps + known("host-services", "host"))), [])
 
     def test_permission_categories_come_from_the_contract(self):
         self.assertEqual(P.perms_used(self.comfort), ["read", "control"])
         self.assertEqual(P.perms_used(self.photo_example), ["read", "control"])
-        self.assertEqual(P.perm_labels()["capture"], "麥克風與相機")
+        self.assertEqual(P.perm_labels()["capture"], "microphone and camera")
 
 
 if __name__ == "__main__":

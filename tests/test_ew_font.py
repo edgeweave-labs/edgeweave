@@ -462,10 +462,10 @@ class LicenseAndDocs(unittest.TestCase):
         self.assertIn("SIL OPEN FONT LICENSE Version 1.1", lic)
         self.assertIn("Noto Sans CJK", lic)
         self.assertIn("Copyright", lic)
-        design = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
-        row = next(l for l in design.splitlines() if "ADR-0013" in l)
-        self.assertIn("提供者可以是 host 或裝置", row)
-        self.assertIn("編進韌體映像", row)
+        design = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+        para = next(l for l in design.splitlines() if "`raster.text` capability" in l)
+        self.assertIn("the provider can be the host or a device", para)
+        self.assertIn("compiled into the firmware image", para)
 
     def test_spec_says_fallback_font_is_in_the_firmware_image(self):
         spec = (ROOT / "SPEC-METALIO.md").read_text(encoding="utf-8")

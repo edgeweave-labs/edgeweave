@@ -1,4 +1,4 @@
-"""韌體分層（DESIGN.md「韌體分層」）的原始碼守衛。韌體在主機上跑不了，分層規則用原始碼釘住：
+"""韌體分層（docs/design/firmware-layers.md）的原始碼守衛。韌體在主機上跑不了，分層規則用原始碼釘住：
 
   Molt（deps/molt）      OTA 與遠端 log 的所有實作；不認識 edgeweave。
   兼容層（ew_compat）    只把 node_core 的 platform hook 接到 Molt API；不寫邏輯、不碰 esp_ota_*。
@@ -46,20 +46,19 @@ def cmake_files():
 
 
 class DesignDocument(unittest.TestCase):
-    def test_design_md_has_the_firmware_layering_section_with_the_rules(self):
-        t = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
-        self.assertRegex(t, r"(?m)^#{2,3} .*韌體分層")
-        sec = t[t.index("韌體分層"):]
-        sec = sec[:sec.index("## 5.")]
-        for needle in ("Molt", "BorrowLink", "Hub", "兼容層", "板子層", "node_core", "esp_ota_", "依賴", "golden vector",
-                       "負責", "不准", "怎麼改", "判斷規則", "遠端 log", "子模組指標", "PROTOCOL.md"):
+    def test_the_design_document_has_the_firmware_layering_rules(self):
+        sec = (ROOT / "docs" / "design" / "firmware-layers.md").read_text(encoding="utf-8")
+        self.assertRegex(sec, r"(?m)^# Firmware layering")
+        for needle in ("Molt", "BorrowLink", "Hub", "Glue layer", "Board layer", "node_core", "esp_ota_", "Dependencies only point downward",
+                       "golden-vector", "Responsible for", "Must not", "How to change it", "Where does a new feature go", "remote log",
+                       "submodule pointer", "PROTOCOL.md"):
             self.assertIn(needle, sec, needle)
-        self.assertIn("┌", sec)              # 有依賴圖
+        self.assertIn("+-", sec)              # the dependency diagram
 
     def test_the_other_docs_point_at_that_section(self):
-        for rel in (".agents/skills/weave-device/SKILL.md", "firmware/README.md", "AGENTS.md"):
-            self.assertIn("DESIGN.md", (ROOT / rel).read_text(encoding="utf-8"), rel)
-            self.assertIn("韌體分層", (ROOT / rel).read_text(encoding="utf-8"), rel)
+        for rel in (".agents/skills/weave-device/SKILL.md", "AGENTS.md"):        # firmware/README.md joins when the firmware folder is documented in English
+            self.assertIn("docs/design/firmware-layers.md", (ROOT / rel).read_text(encoding="utf-8"), rel)
+            self.assertIn("firmware layering", (ROOT / rel).read_text(encoding="utf-8"), rel)
 
 
 class BoardLayerStaysOutOfOta(unittest.TestCase):
@@ -73,7 +72,7 @@ class BoardLayerStaysOutOfOta(unittest.TestCase):
             for pat in self.FORBIDDEN:
                 for m in re.finditer(pat, c):
                     bad.append("%s: %s" % (p.relative_to(ROOT), m.group(0)))
-        self.assertEqual(bad, [], "板子層不准碰 OTA／Molt／log 掛勾（那是兼容層的事，見 DESIGN.md「韌體分層」）")
+        self.assertEqual(bad, [], "板子層不准碰 OTA／Molt／log 掛勾（那是膠合層 ew_compat 的事，見 docs/design/firmware-layers.md）")
 
     def test_board_build_files_do_not_depend_on_molt_or_app_update(self):
         bad = []
@@ -280,7 +279,7 @@ class BorrowLinkStaysGeneric(unittest.TestCase):
             for p in sources(BORROWLINK / d):
                 for m in re.finditer(LIB_FORBIDDEN + r"|\bmolt\b|\bota\b|\bfirmware\b|manifest", strip_comments(p.read_text(encoding="utf-8")), re.I):
                     bad.append("%s: %s" % (p.relative_to(BORROWLINK), m.group(0)))
-        self.assertEqual(bad, [], "BorrowLink 函式庫本體不准認識 edgeweave／Molt／OTA／log 語意（見 DESIGN.md 4.6）")
+        self.assertEqual(bad, [], "BorrowLink 函式庫本體不准認識 edgeweave／Molt／OTA／log 語意（見 docs/design/firmware-layers.md）")
 
     def test_comments_in_library_sources_do_not_name_the_consumers_either(self):
         bad = []

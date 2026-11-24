@@ -1,4 +1,4 @@
-"""host.actions 提供者（sim/hostactions.py）與它掛在模擬節點上的樣子（SPEC-HOST-ACTIONS.md）。
+"""host.actions 提供者（sim/hostactions.py）與它掛在模擬節點上的樣子（docs/reference/host-actions.md）。
 
 命令執行的測試用真的行程（/usr/bin/touch、/bin/sh、sleep，只碰 /var/tmp 的暫存目錄）；
 其餘用假的 runner。不碰主機真正的設定檔（EDGEWEAVE_HOST_ACTIONS_CONFIG 在這裡指到暫存檔）。

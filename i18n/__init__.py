@@ -3,7 +3,7 @@
 Catalogs are flat JSON files `i18n/<lang>/*.json` (key -> text, `{name}` placeholders); every file of a language is merged.
 English is the source language and the fallback: a key that a language does not have shows the English text, and a key
 that nobody has shows the key itself (so a missing translation is visible, never a crash). Which words mean what is
-fixed in docs/glossary.md; new words go there first.
+fixed in docs/reference/glossary.md; new words go there first.
 
     from i18n import t, cli_lang
     t("cli.deploy.done", cli_lang(), app="clock")
@@ -81,7 +81,7 @@ def reload():
     _cache.clear()
 
 
-def t(key, lang=None, **params):
+def t(key, lang=None, /, **params):
     text = catalog(lang or DEFAULT).get(key)
     if text is None:
         text = catalog(DEFAULT).get(key, key)
@@ -98,7 +98,7 @@ class Tr:
     Pure code builds these; the surface that knows the language turns them into text with `text()`."""
     __slots__ = ("key", "params")
 
-    def __init__(self, key, **params):
+    def __init__(self, key, /, **params):
         self.key, self.params = key, params
 
     def __repr__(self):

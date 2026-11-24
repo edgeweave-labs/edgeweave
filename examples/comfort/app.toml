@@ -1,13 +1,13 @@
 id = "comfort"
-summary = "把一個節點的溫濕度顯示在所有螢幕上，按任何一個按鈕換頁。"
+summary = "Show the temperature and humidity of one device on every screen; any button turns the page."
 tags = ["display", "sensor", "demo"]
-example = true                # 平台 repo 的範例 app（乾淨檢查只允許 example = true 的 app 放在 examples/）
+example = true                # an example app of the platform repository (check-clean only allows apps with example = true in examples/)
 
-[needs.screen]            # 所有螢幕
+[needs.screen]            # all screens
 kind  = "display.scene"
 count = "all"
 
-[needs.temp]              # 任一個溫度計
+[needs.temp]              # any thermometer
 kind  = "sense.temperature"
 count = "one"
 
@@ -16,12 +16,12 @@ kind     = "sense.humidity"
 count    = "one"
 optional = true
 
-[needs.buttons]           # 所有按鈕：按任何一個都換頁
+[needs.buttons]           # all buttons: any of them turns the page
 kind     = "input.button"
 count    = "all"
 optional = true
 
-[needs.text]              # 有 raster.text 就用中文標題，沒有就退回英文
+[needs.text]              # with raster.text the title is in Chinese, without it the app falls back to English
 kind     = "raster.text"
 count    = "one"
 optional = true

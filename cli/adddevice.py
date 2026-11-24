@@ -192,7 +192,7 @@ def run_usb(flasher, key, env_path, port, emit):
 
 
 def env_text(name, key_hex, ssid, password, host, port):
-    """The secrets file `weave device build` reads (docs/auth.md): Wi-Fi, the Hub's address, the device's id and key."""
+    """The secrets file `weave device build` reads (docs/reference/auth.md): Wi-Fi, the Hub's address, the device's id and key."""
     vals = dict(zip(ENV_FIELDS, (ssid, password, host, str(port), name, key_hex)))
     for k, v in vals.items():
         if "\n" in v or "\r" in v or not v:

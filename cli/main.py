@@ -129,15 +129,15 @@ def parser():
     from vibe import cli as vibe_cli
     vibe_cli.add_parser(sub, common)
     from cli import device as _device
-    _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore（SPEC-P3）
+    _device.add_parser(sub)                  # weave device build／doctor／ports／backup／flash／restore
     from cli import mydevices as _mydevices
     _mydevices.extend(sub.choices["device"])     # weave device list／show／rename／remove／restore（我的裝置，cli/mydevices.py）
     from cli import deploy as _deploy
-    _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場（SPEC-DEPLOY）
+    _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場
     from cli import boards as _boards
     _boards.add_parser(sub)                  # weave board list／validate／import／verify：型號庫（板子設定檔）
     from cli import fetch as _fetch
-    _fetch.add_parser(sub)                   # weave fetch：抓網路圖片進 apps/<app>/assets/
+    _fetch.add_parser(sub)                   # weave fetch: fetch a web picture into <app>/assets/
     from cli import icon as _icon
     _icon.add_parser(sub)                    # weave icon：真圖縮成 16x16 1-bit hex
     from cli import image as _image
@@ -179,7 +179,7 @@ def cmd_plugins(a):
     if not d.loaded and not d.rejected:
         rep.say(T("cli.plugins.none_set"))
     for s in sources.app_sources():
-        rep.say(T("cli.plugins.app_source", label=s.label, dir=s.dir, n=len(s.app_dirs())))
+        rep.say(T("cli.plugins.app_source", label=T("cli.source." + s.kind), dir=s.dir, n=len(s.app_dirs())))
     rep.data.update(loaded=[p.describe() for p in d.loaded], rejected=d.rejected,
                     app_sources=[dict(s.describe(), dir=str(s.dir)) for s in sources.app_sources()])
     return rep.finish()
@@ -286,7 +286,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     token = secrets.token_hex(16)
     trace = Trace(trace_path)
     lan_kw = {}
-    if a_lan["listen"]:                           # 區網監聽（預設關）：docs/auth.md
+    if a_lan["listen"]:                           # 區網監聽（預設關）：docs/reference/auth.md
         from hub import auth as hub_auth
         host, _, lport = a_lan["listen"].rpartition(":")
         hub_auth.check_listen(host, {"x": b""})          # 先擋「所有介面」，再讀 secrets 檔

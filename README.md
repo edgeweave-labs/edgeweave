@@ -1,21 +1,101 @@
 # EdgeWeave
 
-讓不同的 ESP32 板子變成同一個平台：每個裝置把自己會的事登記成「能力」，匯進一個能力池；功能（app）只對能力池寫，所以同一份 app 能在不同板子、多台裝置和模擬器上跑。裝置之間用 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 共享數據、接口和網路。
+EdgeWeave turns different ESP32 boards into one platform. Every device registers what it can do as a **capability**, all capabilities
+go into one pool, and an app is written against the pool instead of a board. The same app runs on different boards, on several devices
+at once, and in the simulator. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-labs/borrowlink).
 
-- 設計與階段：[DESIGN.md](DESIGN.md)
-- 目前要做的：[SPEC-P1.md](SPEC-P1.md)（不需要硬體的最小閉環）
-- 能力定義（唯一的一份）：[contract/capabilities.toml](contract/capabilities.toml)
-- 範例 app：[examples/](examples/README.md)（自己的 app 放工作區，每個 app 自己一個 git repo，不放這個 repo）
-- 外掛（自己的能力、提供者、板子另放一個 repo；外掛不帶 app）：[docs/plugins.md](docs/plugins.md)
-- 設定檔 `edgeweave.toml`（外掛、工作區、secrets 的位置；`weave config`）：[docs/configuration.md](docs/configuration.md)
-- 給 agent 的規則：[AGENTS.md](AGENTS.md)；寫 app 的技能：[.agents/skills/](.agents/skills/README.md)
-- 連線層提案稿（Stream binding、對 BorrowLink 的疑問）：[docs/stream-binding.md](docs/stream-binding.md)
+- **Capabilities, not boards.** Screens, buttons, sensors and host services are described once, in [one contract](docs/capability-contract.md).
+- **A simulator that is a device.** The renderer is the same C code on the board and in the simulator, so a picture you check on your computer is the picture on the panel.
+- **Say it, see it.** A [workbench](docs/guides/workbench.md) shows every device live, and [vibe mode](docs/guides/vibe-mode.md) lets an agent write and verify an app from one sentence.
+- **Updates that cannot brick a device.** Apps install in seconds without touching firmware; firmware updates go through [Molt](https://github.com/edgeweave-labs/molt) with a rescue path.
 
-狀態：2026-11-15 開專案；P1（不需要硬體的最小閉環）已實作並通過 `make test`。
+Status: pre-release. The platform runs real devices (e-paper and touch-LCD boards) today; interfaces may still change before a first release.
 
+## 30-second start
+
+You need `git`, `gcc`, `make`, Python 3 with [Pillow](https://pypi.org/project/pillow/), and a CJK font if you want Chinese text in pictures.
+
+```sh
+git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
+cd edgeweave
+make                    # builds the C parts (renderer, Lua runner, firmware host builds) and generates the contract files
+bin/weave demo          # two simulated boards + host services + an example app; writes out/epaper.png, out/c6.png and out/trace.jsonl
+bin/weave ui            # opens the browser workbench on a local address (Ctrl-C stops it)
 ```
-git submodule update --init
-make test        # 全部測試（建置＋單元＋端到端）
-bin/weave demo   # 兩塊假板子＋主機服務＋示範 app，輸出 out/epaper.png、out/c6.png、out/trace.jsonl
-bin/weave doctor # 檢查環境
+
+`bin/weave doctor` checks the environment, `make test` runs the whole test suite. Everything you do goes through the one command `weave`; see the
+[CLI reference](docs/reference/cli.md).
+
+## How it fits together
+
+```mermaid
+flowchart TB
+    people["People and agents:<br/>weave CLI, workbench, vibe mode"]
+
+    subgraph platform["EdgeWeave platform (this repository)"]
+        hub["Hub<br/>capability pool, bindings, permissions, RPC routing"]
+        runner["App runner (Lua)"]
+        simulator["Simulator<br/>simulated devices"]
+        deploy["Deploy<br/>install, roll back, firmware updates"]
+    end
+
+    subgraph sdk["EdgeWeave SDK"]
+        contract["Capability contract"]
+        devrt["Device runtime<br/>node core, scene renderer"]
+    end
+
+    workspace["App workspace<br/>one git repository per app"]
+    plugins["Plugins<br/>extra capabilities, providers, boards"]
+    borrowlink["BorrowLink<br/>transport protocol"]
+    molt["Molt<br/>OTA and rescue"]
+    devices["Devices<br/>e-paper, touch LCD, ..."]
+    services["Host services<br/>text rendering, photos, ..."]
+
+    people --> hub
+    people --> workspace
+    workspace --> runner --> hub
+    plugins --> hub
+    simulator --- hub
+    deploy --> hub
+    hub --- services
+    contract --> hub
+    contract --> devrt
+    hub <--> borrowlink <--> devices
+    devrt --> devices
+    molt --> devices
+    deploy -. firmware .-> molt
 ```
+
+| Piece | Where | What it is |
+|---|---|---|
+| EdgeWeave platform | this repository | Hub, workbench, simulator, deployment, vibe mode, the `weave` command |
+| EdgeWeave SDK | `contract/`, `runtime/`, `firmware/node_core` | The capability contract and the device-side runtime that devices and third parties build against (planned to move to its own repository, `edgeweave-sdk`) |
+| BorrowLink | [`deps/borrowlink`](https://github.com/edgeweave-labs/borrowlink) | The transport protocol between devices and the Hub |
+| Molt | [`deps/molt`](https://github.com/edgeweave-labs/molt) | OTA update and rescue library for devices |
+| Plugins | your own repositories | Extra capability kinds, providers and boards ([guide](docs/guides/write-a-plugin.md)) |
+| App workspace | a folder of yours | Your apps, each a git repository of its own ([configuration](docs/reference/configuration.md)) |
+
+## Documentation
+
+Start with [docs/README.md](docs/README.md). The short list:
+
+- [Architecture](docs/architecture.md): the ideas and the layers
+- [Capability contract](docs/capability-contract.md): the single definition of what a device can do
+- Guides: [write an app](docs/guides/write-an-app.md), [deploy an app](docs/guides/deploy-an-app.md), [the workbench](docs/guides/workbench.md),
+  [vibe mode](docs/guides/vibe-mode.md), [add a device](docs/guides/add-a-device.md), [write a plugin](docs/guides/write-a-plugin.md)
+- Reference: [CLI](docs/reference/cli.md), [configuration](docs/reference/configuration.md), [glossary](docs/reference/glossary.md), [board profiles](docs/reference/board-profile.md)
+- Design notes: [firmware layering](docs/design/firmware-layers.md), [deploy and OTA](docs/design/deploy-and-ota.md), [agent workflow](docs/design/agent-workflow.md)
+- [Examples](examples/README.md): maintained example apps
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md). AI agents working in this repository start with [AGENTS.md](AGENTS.md).
+
+## Languages
+
+The documentation is in English. A Traditional Chinese README is in [README.zh-TW.md](README.zh-TW.md). The workbench and the `weave` command speak English by default and
+Traditional Chinese when `EDGEWEAVE_LANG=zh-TW` (or the system locale) says so.
+
+## License
+
+License: TBD.

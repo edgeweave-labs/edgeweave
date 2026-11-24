@@ -64,8 +64,8 @@ class SleepyPythonNodeTests(Base):
                 self.assertEqual(d["state"], "waiting_wake")
                 t = d["targets"][0]
                 self.assertEqual((t["state"], t["asleep"], t["next_wake_at"]), ("waiting_wake", True, None))
-                self.assertIn("醒來", d["headline"])
-                self.assertIn("醒來時間還不知道", d["headline"])
+                self.assertIn("wake", d["headline"])
+                self.assertIn("wake time not known yet", d["headline"])
                 self.assertIsNone(env.deployer.runs["wake-ticker"].host)             # 它在睡：app 還沒啟動
                 self.assertEqual(env.events("app_start"), [])
 
@@ -81,7 +81,7 @@ class SleepyPythonNodeTests(Base):
                 self.assertEqual(t["wake_in_seconds"], 900)
                 self.assertEqual(t["link"], "sleeping")
                 self.assertEqual(t["evidence"]["readback"], "unavailable")              # 睡覺的節點讀不到畫面：誠實說讀不到
-                self.assertIn("睡覺", t["evidence"]["reason"])
+                self.assertIn("asleep", t["evidence"]["reason"])
                 self.assertTrue(env.events("deploy_up"))
                 # 沒醒來的健康度：過了預期時間 → overdue；超過兩倍 → lost
                 wall.advance(901)
@@ -185,7 +185,7 @@ class SleepyFirmwareHostNodeTests(Base):
                     self.assertEqual(ev["node_id"], "0x%016x" % ids.node_id_for("c1"))
                     self.assertTrue(ev["sha256_verified"] and ev["identity_matches_pool"])
                     self.assertFalse(ev["real_device"])
-                    self.assertIn("不是真機", ev["note"])
+                    self.assertIn("not a result from a physical device", ev["note"])
                     self.assertEqual(ev["boot_id"], env.hub.registry[ids.node_id_for("c1")].boot_id)
                     self.assertEqual(t["next_wake_at"], wall() + 900)
                     self.assertTrue((env.state_path / ev["png"]).exists())

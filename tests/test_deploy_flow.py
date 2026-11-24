@@ -98,7 +98,7 @@ class DeployAndRollbackTests(Base):
                 await env.deploy("hello", ["e1"])
                 r = await env.call("rollback", app="hello")
                 self.assertEqual((r["ok"], r["code"]), (False, "no_previous"))
-                self.assertIn("只上線過一個版本", r["message"])
+                self.assertIn("only one version was ever installed", r["message"])
                 r = await env.call("rollback", app="hello", to="abc123")
                 self.assertEqual(r["code"], "no_previous")
         run(go())
@@ -141,7 +141,7 @@ class DeployAndRollbackTests(Base):
                 self.assertFalse(bad["ok"])
                 c = await env.call("check", app="hello", nodes=["e1"])
                 conforms(self, "check", c)
-                self.assertTrue(any("還沒 commit" in w for w in c["warnings"]))
+                self.assertTrue(any("not committed" in w for w in c["warnings"]))
                 s = await env.call("status")
                 conforms(self, "status", s)
         run(go())
@@ -158,7 +158,7 @@ class BlockedTests(Base):
                 r = await env.deploy("touchy", ["e1"])
                 conforms(self, "deploy", r)
                 self.assertEqual((r["ok"], r["code"]), (False, "blocked"))
-                self.assertIn("這台沒有觸控", " ".join(r["reasons"]))
+                self.assertIn("This device has no touch", " ".join(r["reasons"]))
                 s = await env.call("status")
                 conforms(self, "status", s)
                 self.assertEqual(s["deployments"], [])            # 什麼都沒上線
@@ -200,12 +200,12 @@ class BlockedTests(Base):
                 await env.add_node("e1")
                 await env.add_node("host", "host-services")
                 r = await env.deploy("hello", ["ghost"])
-                self.assertIn("沒有看過「ghost」", " ".join(r["reasons"]))
+                self.assertIn("never seen \"ghost\"", " ".join(r["reasons"]))
                 r = await env.deploy("hello", ["host"])
-                self.assertIn("host：這台沒有螢幕", r["reasons"])
+                self.assertIn("host: This device has no screen", r["reasons"])
                 self.assertEqual(r["code"], "blocked")
                 r = await env.deploy("hello", [])
-                self.assertIn("還沒指定", " ".join(r["reasons"]))
+                self.assertIn("No device was chosen", " ".join(r["reasons"]))
                 self.assertTrue((await env.deploy("quota", ["e1"]))["ok"])     # host 在線：照片資料夾借得到
                 await env.nodes["host"].close()
                 await env.settle()
@@ -213,7 +213,25 @@ class BlockedTests(Base):
                 r = await env.call("check", app="quota", nodes=["e1"])
                 self.assertFalse(r["ok"])
                 self.assertEqual(r["missing"][0]["kind"], "photo.library")
-                self.assertIn("缺少必要的照片資料夾", " ".join(r["reasons"]))
+                self.assertIn("A required photo folder is missing", " ".join(r["reasons"]))
+        run(go())
+
+    def test_the_sentences_follow_the_lang_of_the_call(self):
+        async def go():
+            async with ProdEnv() as env:
+                env.repo.show_app("hello", "one")
+                await env.add_node("e1")
+                en = await env.call("check", app="hello", nodes=["ghost"])
+                zh = await env.call("check", app="hello", nodes=["ghost"], lang="zh-TW")
+                self.assertIn("Cannot install right now", en["message"])
+                self.assertIn("現在不能安裝", zh["message"])
+                self.assertIn("沒有看過「ghost」", " ".join(zh["reasons"]))
+                self.assertNotRegex(en["message"] + " ".join(en["reasons"]), r"[\u4e00-\u9fff]")
+                r = await env.call("rollback", app="hello", lang="zh-TW")
+                self.assertEqual((r["ok"], r["code"]), (False, "not_deployed"))
+                self.assertIn("還沒安裝過", r["message"])
+                st = await env.call("status", lang="zh-TW")
+                self.assertEqual(st["deployments"], [])
         run(go())
 
     def test_bad_app_version_and_missing_app(self):
@@ -263,7 +281,7 @@ class ConflictTests(Base):
                 conforms(self, "deploy", r)
                 self.assertEqual((r["ok"], r["code"]), (False, "conflict"))
                 self.assertEqual([(c["node"], c["cap"], c["used_by"]) for c in r["conflicts"]], [("e1", "screen", "a")])
-                self.assertIn("螢幕現在是 a 在用", r["message"])
+                self.assertIn("screen of e1 is used by a right now", r["message"])
                 self.assertEqual((await env.shot("e1"))["sha256"], sha_a)       # 什麼都沒變
                 self.assertEqual(len(await env.status()), 1)
                 n = {x["name"]: x for x in (await env.call("nodes"))["nodes"]}
@@ -315,7 +333,7 @@ class PermissionTests(Base):
                 r = await env.deploy("a", ["e1"])
                 self.assertEqual((r["ok"], r["code"]), (False, "needs_confirm"))
                 self.assertEqual(r["needs_confirm"], ["read"])
-                self.assertIn("讀數據", r["message"])
+                self.assertIn("read data", r["message"])
                 self.assertEqual((await env.status("a"))["version"], v1)          # 沒確認就不換
                 r = await env.deploy("a", ["e1"], confirm=["read"])
                 self.assertTrue(r["ok"], r)
@@ -413,9 +431,9 @@ class FaultIsolationTests(Base):
                 await env.tick(60)
                 bad = await env.status("bad")
                 self.assertEqual(bad["state"], "faulted")
-                self.assertIn("連續出錯 3 次", bad["fault"]["reason"])
+                self.assertIn("3 errors in a row", bad["fault"]["reason"])
                 self.assertTrue(all("boom" in e for e in bad["fault"]["errors"]))
-                self.assertIn("故障", bad["headline"])
+                self.assertIn("fault", bad["headline"])
                 self.assertEqual(bad["targets"][0]["state"], "faulted")
                 self.assertEqual((await env.shot("e1"))["sha256"], good_pic)    # 畫面保留最後一張正確的
                 # 沒有自動重啟：行程不在、之後再過多久也不會再起
@@ -450,7 +468,7 @@ class FaultIsolationTests(Base):
                     await env.tick(60)
                 st = await env.status("rej")
                 self.assertEqual(st["state"], "faulted")
-                self.assertIn("畫面被拒絕", st["fault"]["reason"])
+                self.assertIn("A picture was refused", st["fault"]["reason"])
                 self.assertEqual((await env.shot("e1"))["sha256"], good)
         run(go())
 
@@ -486,7 +504,7 @@ end)
                 await env.settle()
                 st = await env.status("broken")
                 self.assertEqual(st["state"], "faulted")
-                self.assertIn("載入", st["fault"]["reason"])
+                self.assertIn("while loading", st["fault"]["reason"])
         run(go())
 
     def test_a_killed_process_faults_that_app_only(self):
@@ -501,7 +519,7 @@ end)
                 before = (await env.shot("e1"))["sha256"]
                 env.deployer.runs["victim"].host.proc.kill()
                 await env.wait_for(lambda: env.deployer.data["deployments"]["victim"]["state"] == "faulted")
-                self.assertIn("結束了", (await env.status("victim"))["fault"]["reason"])
+                self.assertIn("process ended", (await env.status("victim"))["fault"]["reason"])
                 self.assertEqual((await env.shot("e1"))["sha256"], before)
                 await env.tick(60)
                 self.assertEqual((await env.status("good"))["state"], "running")
@@ -600,7 +618,7 @@ class RestartTests(Base):
                 await env.restart()
                 st = await env.status("a")
                 self.assertEqual(st["state"], "faulted")
-                self.assertIn("取不回來", st["fault"]["reason"])
+                self.assertIn("cannot be taken from git again", st["fault"]["reason"])
         run(go())
 
 
@@ -618,14 +636,14 @@ class NodeKindTests(Base):
                 await env.settle()
                 nodes = {n["name"]: n for n in (await env.call("nodes"))["nodes"]}
                 self.assertEqual((nodes["e1"]["kind"], nodes["plain"]["kind"]), ("sim", "unknown"))
-                self.assertEqual(nodes["e1"]["kind_label"], "模擬節點")
+                self.assertEqual(nodes["e1"]["kind_label"], "simulated device")
                 r = await env.call("register_node", node="plain", kind="fw-host")
                 conforms(self, "register_node", r)
                 self.assertTrue(r["ok"])
                 nodes = {n["name"]: n for n in (await env.call("nodes"))["nodes"]}
                 self.assertEqual(nodes["plain"]["kind"], "fw-host")
                 self.assertFalse(nodes["plain"]["real_device"])
-                self.assertIn("不是真機", nodes["plain"]["kind_label"])
+                self.assertIn("Linux build", nodes["plain"]["kind_label"])
                 await env.call("register_node", node="plain", kind="device")
                 plain_now = next(n for n in (await env.call("nodes"))["nodes"] if n["name"] == "plain")
                 self.assertEqual((plain_now["kind"], plain_now["real_device"]), ("device", True))

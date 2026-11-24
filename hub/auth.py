@@ -1,4 +1,4 @@
-"""區網節點的認證：每個節點一把預先配好的金鑰，連線時做 HMAC-SHA256 的挑戰—回應，Hub 與節點互相驗證（docs/auth.md）。
+"""區網節點的認證：每個節點一把預先配好的金鑰，連線時做 HMAC-SHA256 的挑戰—回應，Hub 與節點互相驗證（docs/reference/auth.md）。
 
 通過之前 Hub 不處理任何訊息：session 建立之後，第一則必須是 auth topic 的 AuthHello，其他一律 RESET: SECURITY_ERROR。
 金鑰只存在記憶體，不進 log／trace；secrets 檔（預設 ~/.config/edgeweave/secrets.env，權限 0600；edgeweave.toml 的 secrets 可換）由 load_env 讀。

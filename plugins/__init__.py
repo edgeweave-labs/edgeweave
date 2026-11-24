@@ -1,6 +1,6 @@
 """Plugins: extra capability kinds, providers and boards that live outside this repository.
 
-A plugin is a directory with a `plugin.toml` (see docs/plugins.md). The core never imports a plugin by name:
+A plugin is a directory with a `plugin.toml` (see docs/guides/write-a-plugin.md). The core never imports a plugin by name:
 the list comes from `~/.config/edgeweave/edgeweave.toml` (`plugins = [...]`) or the `EDGEWEAVE_PLUGINS`
 environment variable, and everything a plugin adds goes through the same registries the core uses itself.
 

@@ -175,5 +175,6 @@
  "dev.cli.add.need_wifi_env": "The environment variable {var} is not set.",
  "dev.cli.add.error": "Error: {message}",
  "dev.add.err.label_taken": "{name} was added, but another device already has the name {label}. Rename it from its own page.",
- "dev.add.pair.done": "The key for {name} is ready."
+ "dev.add.pair.done": "The key for {name} is ready.",
+ "dev.cli.services": "Host services ({n})"
 }
