@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "metalio_logic.h"
+#include "metalio_shell.h"
 #include "power_policy.h"
 #include "sdkconfig.h"
 #include "shutdown_screen.h"
@@ -111,7 +112,7 @@ void radio_up() {
   }
 }
 
-// ---- 畫面：關機畫面與低電量提示（firmware/ew_system/shutdown_screen.c，用 C 現畫、不經 Lua）。放在自己的緩衝（PSRAM），不動節點的 framebuffer。
+// ---- 畫面：關機畫面與低電量提示（firmware/ew_system/metalio/shutdown_screen.c，用 C 現畫、不經 Lua）。放在自己的緩衝（PSRAM），不動節點的 framebuffer。
 // 整頁刷新之後才呼叫 power_off_now（呼叫者的順序）；任何一步失敗只記 log、照樣關機（關機一定要成功）。
 
 // 把畫好的 fb 整頁刷到面板（拿住面板鎖，最多等 kShutdownLockMs）。回 true＝刷了。
@@ -198,11 +199,11 @@ void draw_power_off(int reason) { draw_screen(0, reason, battery_percent()); }
 // 低電量關機（原廠 battery_uv_shutdown.cc:30-48,86-108）：觸控先睡 → 全螢幕提示（整頁）→ 停 2 秒 → 走一般關機流程（關機畫面、脈衝）。
 // 提示與等待期間一直拿著面板鎖（遞迴鎖，shutdown_now 之後會再拿），Hub 推來的畫面蓋不掉提示；每一步都有上限。
 [[noreturn]] void low_battery_shutdown(uint32_t mv) {
-  ESP_LOGW(kTag, "vbat=%u mV below %u: low-battery notice, then power off", static_cast<unsigned>(mv), static_cast<unsigned>(EW_BATT_SHUTDOWN_MV));
+  ESP_LOGW(kTag, "vbat=%u mV below %u: low-battery notice, then power off", static_cast<unsigned>(mv), static_cast<unsigned>(METALIO_POWER.batt_shutdown_mv));
   board::power_off_prepare();
   (void)board::display_acquire(kShutdownLockMs);   // 沒拿到鎖就照樣往下走：關機畫面自己會再試一次，拿不到也照樣送脈衝
   draw_screen(1, EW_SHUTDOWN_LOW_BATTERY, battery_percent());
-  vTaskDelay(pdMS_TO_TICKS(EW_BATT_NOTICE_MS));
+  vTaskDelay(pdMS_TO_TICKS(METALIO_POWER.batt_notice_ms));
   shutdown_now(EW_SHUTDOWN_LOW_BATTERY);
 }
 
@@ -228,7 +229,7 @@ struct State {
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
 
-// 從深睡醒來的開機（落在鎖定畫面）：不是計時器醒來，使用者要看得到滑桿；政策給它 EW_POWER_BOOT_LOCK_MS，這段時間從開機算起。第一次 light sleep 之後就是一般的醒來。
+// 從深睡醒來的開機（落在鎖定畫面）：不是計時器醒來，使用者要看得到滑桿；政策給它 boot_lock_ms，這段時間從開機算起。第一次 light sleep 之後就是一般的醒來。
 bool g_boot_from_deep_sleep = false;
 
 // 把醒著的時間結算進現在這一層。
@@ -310,7 +311,7 @@ void do_light_sleep(uint32_t timer_ms) {
   if (by == 0) {
     S.slept_in_standby_ms += timer_ms;          // 計時器叫醒：至少睡了這麼久
     S.slept_since_sync_ms += timer_ms;
-    if (ew_power_sync_due(system_sync_mode(), since_sync_ms(S.last_wake_ms))) {
+    if (ew_power_sync_due(&METALIO_POWER, system_sync_mode(), since_sync_ms(S.last_wake_ms))) {
       radio_up();                                // the sync window: Wi-Fi comes up now and the core reconnects at once
       sync_window_begins(S.last_wake_ms);
     }                                            // else a tick wake: the radio stays off, nothing starts it (docs/design/metalio-power.md: a minute tick that brings up the radio is a bug)
@@ -323,7 +324,7 @@ void do_light_sleep(uint32_t timer_ms) {
     system_power_wake();
   }
   // 觸控（或醒來時已經放開、不明來源）叫醒：什麼都不做。觸控板子層已經開始追蹤叫醒的接觸，第一批點照常進系統層的滑桿判斷；解鎖與否是系統層的事。
-  // Wi-Fi 也不開：沒解鎖就 EW_POWER_TOUCH_IDLE_MS 之後回去睡（政策），解鎖了由 power_task 的「沒鎖就開 Wi-Fi」那一步開。
+  // Wi-Fi 也不開：沒解鎖就 touch_idle_ms 之後回去睡（政策），解鎖了由 power_task 的「沒鎖就開 Wi-Fi」那一步開。
 }
 
 // 鎖定開始到現在多久：取 esp_timer 算的與「計時器叫醒睡掉的時間」的較大者（醒來後 esp_timer 有沒有算進睡眠時間要真機確認，SOURCE.md 偏差 41）。
@@ -349,14 +350,14 @@ void check_low_battery(uint32_t now, bool ota) {
   if (ota || static_cast<int32_t>(now - S.next_batt_check_ms) < 0) {
     return;
   }
-  S.next_batt_check_ms = now + EW_BATT_CHECK_MS;
+  S.next_batt_check_ms = now + METALIO_POWER.batt_check_ms;
   const uint32_t mv = board::battery_millivolts();
-  if (!ew_power_low_battery(mv, 0, 0)) {   // 電壓正常（或讀不到）就不用再讀電流
+  if (!ew_power_low_battery(&METALIO_POWER, mv, 0, 0)) {   // 電壓正常（或讀不到）就不用再讀電流
     return;
   }
   int16_t ma = 0;
   const bool known = board::battery_current_ma(&ma);
-  if (ew_power_low_battery(mv, known ? 1 : 0, ma)) {
+  if (ew_power_low_battery(&METALIO_POWER, mv, known ? 1 : 0, ma)) {
     low_battery_shutdown(mv);
   }
 }
@@ -407,7 +408,7 @@ void power_task(void *) {
     const bool boot_wake = g_boot_from_deep_sleep && !S.slept;   // 深睡醒來之後、第一次 light sleep 之前：開機落在鎖定畫面，使用者要看得到滑桿
     acct_flush(now);
     S.tier = ew_power_tier(locked ? 1 : 0, (S.wake != EW_WAKE_TIMER || boot_wake) ? 1 : 0, ota ? 1 : 0, S.sync_window ? 1 : 0);
-    const int want_mhz = ew_power_cpu_mhz(S.tier, EW_CPU_MHZ_IDLE_DEFAULT);
+    const int want_mhz = ew_power_cpu_mhz(&METALIO_POWER, S.tier, METALIO_POWER.cpu_mhz_idle_default);
     if (want_mhz != S.cpu_mhz && board::cpu_freq_set(want_mhz) == 0) {
       S.cpu_mhz = want_mhz;
     }
@@ -416,6 +417,7 @@ void power_task(void *) {
     }
     ew_power_input in;
     memset(&in, 0, sizeof(in));
+    in.profile = &METALIO_POWER;
     in.idle_ms = ew_power_elapsed_ms(now, last_act);   // 輸入 task 可能在 now 之後才更新時間戳：不能讓差值繞成 4294967 秒（v0.2.6 真機被踢進待機）
     in.since_wake_ms = (S.slept || g_boot_from_deep_sleep) ? ew_power_elapsed_ms(now, S.last_wake_ms) : EW_POWER_NEVER_SLEPT;   // 深睡開機：從開機算（last_wake_ms 是 0）
     in.standby_min = system_standby_min();   // 系統設定「省電 › 待機時間」（T9）
@@ -430,7 +432,7 @@ void power_task(void *) {
     in.sync_window = S.sync_window ? 1 : 0;
     in.lock_redrawn = S.redraw_asked ? 1 : 0;
     int64_t epoch_ms = 0;
-    in.ms_to_minute = clock_main_epoch_ms(&epoch_ms) == 0 ? ew_power_ms_to_minute(epoch_ms) : EW_POWER_NO_CLOCK;
+    in.ms_to_minute = clock_main_epoch_ms(&epoch_ms) == 0 ? ew_power_ms_to_minute(&METALIO_POWER, epoch_ms) : EW_POWER_NO_CLOCK;
     in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
     in.sync_mode = system_sync_mode();   // 系統設定「省電 › 同步」
     in.battery_pct = locked ? battery_percent() : -1;   // only the standby decisions (deep sleep) read it
@@ -474,10 +476,10 @@ bool power_main_radio_off(void) { return g_wifi_off.load(); }
 
 int power_main_ota_gate(void *, char *why, size_t cap) {
   const int pct = battery_percent();
-  if (ew_power_ota_allowed(pct, board::usb_present() ? 1 : 0)) {
+  if (ew_power_ota_allowed(&METALIO_POWER, pct, board::usb_present() ? 1 : 0)) {
     return 0;
   }
-  snprintf(why, cap, "battery %d%%, an update needs more than %u%% or USB power", pct, static_cast<unsigned>(EW_OTA_MIN_BATT_PCT));
+  snprintf(why, cap, "battery %d%%, an update needs more than %u%% or USB power", pct, static_cast<unsigned>(METALIO_POWER.ota_min_batt_pct));
   return -1;
 }
 
@@ -510,8 +512,8 @@ void power_main_start(const node_board *board, node *n, void (*drop_link)(void),
     return;
   }
   ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), sync mode %d (system setting; 0 live, 1 every 15 min, 2 hourly; the sync window ends when the Hub says nothing more is queued, cap %u ms), light sleep %s, deep sleep only below %u%% battery or after %u h locked (clock paused first), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
-           static_cast<unsigned>(system_standby_min()), system_sync_mode(), static_cast<unsigned>(EW_POWER_SYNC_CAP_MS), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off",
-           static_cast<unsigned>(EW_POWER_DEEP_BATT_PCT), static_cast<unsigned>(EW_POWER_DEEP_IDLE_MS / 3600000u),
-           static_cast<unsigned>(EW_BATT_SHUTDOWN_MV), static_cast<unsigned>(ML_PWR_LONG_MS),
+           static_cast<unsigned>(system_standby_min()), system_sync_mode(), static_cast<unsigned>(METALIO_POWER.sync_cap_ms), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off",
+           static_cast<unsigned>(METALIO_POWER.deep_batt_pct), static_cast<unsigned>(METALIO_POWER.deep_idle_ms / 3600000u),
+           static_cast<unsigned>(METALIO_POWER.batt_shutdown_mv), static_cast<unsigned>(ML_PWR_LONG_MS),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));   // 全部任務合併後不得低於 60 KB（計畫的「大東西放 PSRAM」）
 }

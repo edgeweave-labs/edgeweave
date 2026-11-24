@@ -519,7 +519,7 @@ class OtaBatteryGate(unittest.TestCase):
         pm = read(MAIN / "power_main.cpp")
         body = pm[pm.index("int power_main_ota_gate("):]
         body = body[:body.index("\n}\n")]
-        self.assertIn("ew_power_ota_allowed(pct, board::usb_present() ? 1 : 0)", body)
+        self.assertIn("ew_power_ota_allowed(&METALIO_POWER, pct, board::usb_present() ? 1 : 0)", body)
         self.assertIn("ew_compat_set_ota_gate(power_main_ota_gate);", read(MAIN / "app_main.cpp"))
         core = (Path(__file__).resolve().parent.parent / "firmware" / "node_core" / "node_core.c").read_text()
         i = core.index("n->plat.ota_gate(")

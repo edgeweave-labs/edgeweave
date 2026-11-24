@@ -5,7 +5,7 @@ Decisions (why the device is built this way) are in [SPEC-METALIO.md](../../SPEC
 The overall direction (visual language, copy rule, structure, icons) and which screens of the owner's design canvas exist on the device are in [metalio-design-direction.md](metalio-design-direction.md); UI work follows that page and this one.
 Screen texts are shown in `code` because the device UI is in Traditional Chinese.
 
-The pages are system apps written in Lua (`firmware/sysapps/`), so a new interface does not need new firmware. The shutdown and low-battery screens are the exception: they are drawn by C code (`firmware/ew_system/shutdown_screen.c`) because shutting down must not depend on a Lua runtime that may be broken or out of memory.
+The pages are system apps written in Lua (`firmware/sysapps/`), so a new interface does not need new firmware. The shutdown and low-battery screens are the exception: they are drawn by C code (`firmware/ew_system/metalio/shutdown_screen.c`) because shutting down must not depend on a Lua runtime that may be broken or out of memory.
 
 ## Principles
 
@@ -175,7 +175,7 @@ The owner's rule (2026-11-24): do not write a pile of caveats and explanations o
 
 The standby page used to unlock on any touch, which unlocked the device by accident; then on a swipe up. Now it shows a visible slider and only dragging its knob from left to right unlocks it, which is more intuitive. The rule is a small pure function, `ew_swipe` (`firmware/ew_system/ew_swipe.c`, the file name is kept), tested in `tests/test_ew_swipe.py`.
 
-The gesture is judged in C, so the slider rectangle is a set of fixed constants in `firmware/ew_system/ew_swipe.h` (`EW_SLIDER_X`, `EW_SLIDER_Y`, `EW_SLIDER_W`, `EW_SLIDER_H`) and the standby app draws the track at the same numbers (the `SLIDER` table at the top of `firmware/sysapps/standby/main.lua`); a test compares the two. A system call that registers the rectangle would add a new contract method and a state that can go stale, for a slider that only exists on this page and never moves.
+The gesture is judged in C, so the slider rectangle is a set of fixed constants in `firmware/ew_system/metalio/metalio_shell.h` (the lock screen layout of the shell, `ew_shell.h`; `EW_SLIDER_X`, `EW_SLIDER_Y`, `EW_SLIDER_W`, `EW_SLIDER_H`) and the standby app draws the track at the same numbers (the `SLIDER` table at the top of `firmware/sysapps/standby/main.lua`); a test compares the two. A system call that registers the rectangle would add a new contract method and a state that can go stale, for a slider that only exists on this page and never moves.
 
 | Constant | Value | Meaning |
 |---|---|---|

@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean check-docs
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_latency.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libmetalio_shell.so build/libew_latency.so build/libew_panic.so build/libew_pivot.so build/libew_keyroute.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots
 gen:
 	$(PY) contract/gen.py
 
@@ -124,17 +124,18 @@ build/fw/node-clock-test: tests/c/node_clock_test.c $(FW_CORE_SRC) $(SCENE_SRC) 
 # ---- The device-side system layer (firmware/ew_system) simulated on Linux: node_core (the Metalio board) + ew_system + rt_core + ew_font, the same source as the firmware (tests/test_ew_system.py)
 METALIO_BOARD = metalio-e-ink4
 SYSAPP_FILES = $(shell find firmware/sysapps tests/sysapps -type f \( -name '*.lua' -o -name '*.toml' -o -name '*.png' \) 2>/dev/null) tools/appicon.py
-SYS_SRC = $(wildcard firmware/ew_system/*.c) firmware/ew_font/ew_font.c runtime/rt_core.c runtime/wcbor.c
+# The portable system layer (SDK: firmware/ew_system/*.c) plus this board's own shell data and screens (firmware/ew_system/metalio, see BOUNDARY.toml)
+SYS_SRC = $(wildcard firmware/ew_system/*.c) $(wildcard firmware/ew_system/metalio/*.c) firmware/ew_font/ew_font.c runtime/rt_core.c runtime/wcbor.c
 
 # System apps (firmware/sysapps) and the contract catalogue are embedded as C; the test apps (tests/sysapps) only go into this simulation, the firmware only carries them with the Kconfig option EW_SYS_TESTAPPS
 build/gen/sysapps_table.c: runtime/embed_apps.py tools/embed_sysapps.py contract/capabilities.toml hub/apphost.py runtime/app_manifest.py hub/apppack.py $(SYSAPP_FILES)
 	@mkdir -p build/gen
 	$(PY) tools/embed_sysapps.py $@ firmware/sysapps tests/sysapps
 
-build/fw/edgeweave-sys-host: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
+build/fw/edgeweave-sys-host: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h) $(wildcard firmware/ew_system/metalio/*.h)
 	@mkdir -p build/fw
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
-	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
+	  -Ifirmware/ew_system -Ifirmware/ew_system/metalio -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
 	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
 
 # The variant with only firmware/sysapps (the same set of apps as the production firmware): for screenshots and regression, the home list has no test app
@@ -142,10 +143,10 @@ build/gen/sysapps_table_shots.c: runtime/embed_apps.py tools/embed_sysapps.py co
 	@mkdir -p build/gen
 	$(PY) tools/embed_sysapps.py $@ firmware/sysapps
 
-build/fw/edgeweave-sys-host-shots: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h)
+build/fw/edgeweave-sys-host-shots: tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) build/gen/board_metalio.h firmware/node_core/node_core.h $(wildcard firmware/ew_system/*.h) $(wildcard firmware/ew_system/metalio/*.h)
 	@mkdir -p build/fw
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -include firmware/idf/metalio/node_limits.h -DBOARD_HEADER='"board_metalio.h"' $(FW_INC) \
-	  -Ifirmware/ew_system -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
+	  -Ifirmware/ew_system -Ifirmware/ew_system/metalio -Ifirmware/ew_font -Iruntime -Ideps/lua/src \
 	  tests/c/sys_host.c $(SYS_SRC) build/gen/sysapps_table_shots.c build/rt_embed.c $(FW_CORE_SRC) $(SCENE_SRC) $(FW_BL_SRC) $(LUA_OBJS) -lm -lpthread -o $@
 
 E1002_BOARD = seeed-reterminal-e1002
@@ -184,6 +185,11 @@ build/libew_power.so: firmware/ew_system/power_policy.c firmware/ew_system/power
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
 
+# The data of the Metalio shell (firmware/ew_system/metalio/metalio_shell.c: keys, lock screen layout, power numbers): compiled into a .so so that the Metalio tests (ctypes) can hand it to the pure functions above
+build/libmetalio_shell.so: firmware/ew_system/metalio/metalio_shell.c firmware/ew_system/metalio/metalio_shell.h firmware/ew_system/ew_shell.h firmware/ew_system/ew_swipe.h firmware/ew_system/power_policy.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system -Ifirmware/ew_system/metalio $< -o $@
+
 # The slide-to-unlock gesture of the standby page (firmware/ew_system/ew_swipe.c, a portable pure function): compiled into a .so for tests/test_ew_swipe.py; the system layer (ew_system.c) builds the same source
 build/libew_swipe.so: firmware/ew_system/ew_swipe.c firmware/ew_system/ew_swipe.h
 	@mkdir -p build
@@ -198,6 +204,11 @@ build/libew_latency.so: firmware/ew_system/ew_latency.c firmware/ew_system/ew_la
 build/libew_pivot.so: firmware/ew_system/ew_pivot.c firmware/ew_system/ew_pivot.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
+
+# The key routing of the system layer (firmware/ew_system/keyroute.c, a pure function of the shell's key description): compiled into a .so for tests/test_ew_shell.py, which routes keys of a device that is not the Metalio one
+build/libew_keyroute.so: firmware/ew_system/keyroute.c firmware/ew_system/ew_system.h firmware/ew_system/ew_shell.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system -Ifirmware/node_core -Ifirmware/ew_font -Iruntime -Iscene -Ibuild/gen -Ideps/borrowlink/include -Ideps/borrowlink/adapters/common $< -o $@
 
 # The text of the last panic after a reboot (firmware/ew_system/panic_record.c, a portable pure function): compiled into a .so for tests/test_ew_panic.py; on the device main/panic_main.cpp feeds it the core dump summary
 build/libew_panic.so: firmware/ew_system/panic_record.c firmware/ew_system/panic_record.h

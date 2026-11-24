@@ -69,6 +69,7 @@
 #include <unistd.h>
 
 #include "ew_system.h"
+#include "metalio_shell.h"
 #include "shutdown_screen.h"
 #include "node_cbor.h"
 #include "node_core.h"
@@ -540,7 +541,7 @@ static void cmd_shutdown(const char *line)
         } else if (!strncmp(tok, "battery=", 8)) {
             in.battery_pct = atoi(tok + 8);
         } else if (!strncmp(tok, "keymap=", 7)) {
-            if (!strcmp(tok + 7, "vol_own")) { ew_keymap_vol_own(&in.keymap); }
+            if (!strcmp(tok + 7, "vol_own")) { ew_keymap_vol_own(&EW_METALIO_SHELL.keys, &in.keymap); }
         } else if (!strncmp(tok, "work=", 5)) {
             work_cap = (size_t)strtoull(tok + 5, NULL, 10);
         } else if (!strncmp(tok, "out=", 4)) {
@@ -759,6 +760,7 @@ int main(int argc, char **argv)
         return 4;
     }
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
+    sp.shell = &EW_METALIO_SHELL;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
     sp.boot = EW_BOOT_POWER_ON; sp.lock_load = s_lock_load; sp.lock_store = s_lock_store;
     if (sd_root != NULL) { hf_setup(EW_STORE_SD, sd_root); sp.fs[EW_STORE_SD] = SP.fs[EW_STORE_SD]; }

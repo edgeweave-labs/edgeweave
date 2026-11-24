@@ -205,7 +205,7 @@ class SameAppOnTheHub(unittest.TestCase):
             text = "\n".join(l.split("--")[0] for l in p.read_text(encoding="utf-8").splitlines())    # 註解不算畫面
             for phrase in removed:
                 self.assertNotIn(phrase, text, "%s 又把說明畫回畫面：%s" % (p.name, phrase))
-        c = (ROOT / "firmware" / "ew_system" / "shutdown_screen.c").read_text(encoding="utf-8")
+        c = (ROOT / "firmware" / "ew_system" / "metalio" / "shutdown_screen.c").read_text(encoding="utf-8")
         for phrase in ("即將關機，請充電", "請先充電"):
             self.assertNotIn(phrase, c)
 

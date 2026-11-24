@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "ew_system.h"
+#include "metalio_shell.h"
 #include "ew_font.h"
 #include "weave_scene.h"
 
@@ -72,7 +73,7 @@ typedef struct {
 int ew_shutdown_render(const ew_shutdown_canvas *cv, const ew_shutdown_info *in, ew_shutdown_stats *st);
 
 /* 低電量的全螢幕提示（原廠 battery_uv_shutdown.cc 的 ShowLowBatteryShutdownScreen：一行字，這裡加電池圖示與「請充電」）。
- * 提示停 EW_BATT_NOTICE_MS 之後才走一般關機流程（畫關機畫面、脈衝）。battery_pct < 0＝不印電量。 */
+ * 提示停 batt_notice_ms（電源 profile）之後才走一般關機流程（畫關機畫面、脈衝）。battery_pct < 0＝不印電量。 */
 int ew_lowbatt_render(const ew_shutdown_canvas *cv, int battery_pct, ew_shutdown_stats *st);
 
 /* 某顆實體鍵（0–5＝EW_PKEY_*，6＝電源）在關機畫面上印的用途（UTF-8，靜態字串）。給測試與設定頁用。 */

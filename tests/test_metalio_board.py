@@ -354,7 +354,7 @@ class TouchClassify(unittest.TestCase):
         self.assertEqual(self.cls(L, 500, 100)[0], self.NONE)
 
     def test_the_middle_key_is_previous_page_and_the_right_key_is_next_page(self):
-        """從座標一路到用途：x＝400 → 中鍵 → 上一頁、x＝240 → 右鍵 → 下一頁（用途只在系統層的按鍵表，板子層不認識）。"""
+        """從座標一路到用途：x＝400 → 中鍵 → 上一頁、x＝240 → 右鍵 → 下一頁（用途只在 shell 的按鍵表，板子層不認識）。"""
         L = lib()
         idx = lambda x: L.ml_key_index_of(self.cls(L, x, 900)[0])
         sysmain = (ROOT / "firmware/idf/metalio/main/system_main.cpp").read_text(encoding="utf-8")
@@ -364,9 +364,9 @@ class TouchClassify(unittest.TestCase):
         self.assertEqual(pkey["ML_KEYIDX_RIGHT"], "EW_PKEY_RIGHT")
         self.assertEqual(idx(400), 1)
         self.assertEqual(idx(240), 2)
-        keyroute = (ROOT / "firmware/ew_system/keyroute.c").read_text(encoding="utf-8")
-        self.assertRegex(keyroute, r"role\[EW_PKEY_MIDDLE\] = EW_ROLE_PREV;")
-        self.assertRegex(keyroute, r"role\[EW_PKEY_RIGHT\] = EW_ROLE_NEXT;")
+        keyroute = (ROOT / "firmware/ew_system/metalio/metalio_shell.c").read_text(encoding="utf-8")   # 按鍵表是 Metalio shell 的資料
+        self.assertRegex(keyroute, r"\[EW_PKEY_MIDDLE\] = EW_ROLE_PREV,")
+        self.assertRegex(keyroute, r"\[EW_PKEY_RIGHT\] = EW_ROLE_NEXT,")
         source = (ROOT / "firmware/idf/metalio/components/metalio_board/SOURCE.md").read_text(encoding="utf-8")
         self.assertRegex(source, r"(?m)^\| 56 \| 蓋板中鍵與右鍵的座標")
         self.assertNotIn("中鍵與右鍵順序", source[source.index("## 還沒在真機驗過"):])

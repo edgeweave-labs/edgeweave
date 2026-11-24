@@ -8,6 +8,8 @@ if(CONFIG_EW_RESCUE_IMAGE)
     list(APPEND MAIN_SRCS "rescue_main.c")
 else()
     list(APPEND MAIN_SRCS "font_card.c" "system_main.cpp")   # 系統層與板子的接線：只有主映像
+    # 這塊板子的 shell（鍵、鎖定畫面的版面、電源的數字）與關機畫面：板子自己的檔案，系統層（SDK）不含
+    list(APPEND MAIN_SRCS "${EW_SYSTEM_DIR}/metalio/metalio_shell.c" "${EW_SYSTEM_DIR}/metalio/shutdown_screen.c")
     # 電源與時鐘（T4）：待機、light sleep、電源鍵關機、RTC＋SNTP。救援映像不要（它要一直醒著、不依賴時間）。
     # 電源政策（可攜純函式 firmware/ew_system/power_policy.c）和系統層一起編在 ew_system_idf 元件裡。
     list(APPEND MAIN_SRCS "power_main.cpp" "clock_main.cpp" "panic_main.cpp")
@@ -21,6 +23,6 @@ endif()
 
 idf_component_register(
     SRCS ${MAIN_SRCS}
-    INCLUDE_DIRS "." "${EW_GEN_DIR}" "${EW_CONFIG_DIR}" "${EW_SYSTEM_DIR}"
+    INCLUDE_DIRS "." "${EW_GEN_DIR}" "${EW_CONFIG_DIR}" "${EW_SYSTEM_DIR}" "${EW_SYSTEM_DIR}/metalio"
     PRIV_REQUIRES edgeweave_node metalio_board ew_compat ew_fbstore ew_runtime ew_font ew_fonts ew_system_idf nvs_flash esp_wifi esp_netif esp_event lwip esp_timer esp_partition driver esp_hw_support esp_system heap espcoredump
 )

@@ -1,6 +1,6 @@
 """待機頁的滑桿解鎖（firmware/ew_system/ew_swipe.c，可攜純函式）：編成 .so 用 ctypes 驗；接進系統層的行為在 tests/test_sys_home.py。
 
-事件種類同契約 TouchKind：1 tap、2 down、3 move、4 up。滑桿的軌道是 ew_swipe.h 的 EW_SLIDER_*（待機 app 照同一組數字畫）：
+事件種類同契約 TouchKind：1 tap、2 down、3 move、4 up。滑桿的軌道與門檻是 shell 的資料（Metalio 的是 firmware/ew_system/metalio/metalio_shell.h 的 EW_SLIDER_*；待機 app 照同一組數字畫）：
 x 32–448、y 668–732（480x800 螢幕）；第一個看到的點要在最左 70%（x ≤ 323）、垂直 ±24 px，拖到軌道寬度的 80%（x ≥ 364），
 而且從第一個看到的點起往右至少 100 px、水平壓過垂直才解鎖（light sleep 被觸控叫醒時，前面一段可能沒被看到）。
 """
@@ -10,18 +10,16 @@ import unittest
 from pathlib import Path
 
 from tests.support import ROOT, build
+from tests.support_metalio_shell import metalio_shell
+from tests.support_shell import Slider, Swipe
 
 TAP, DOWN, MOVE, UP = 1, 2, 3, 4
-
-
-class Swipe(ctypes.Structure):
-    _fields_ = [("active", ctypes.c_uint8), ("valid", ctypes.c_uint8), ("fired", ctypes.c_uint8), ("x0", ctypes.c_int16), ("y0", ctypes.c_int16)]
 
 
 def lib():
     L = ctypes.CDLL(str(build("build/libew_swipe.so")))
     L.ew_swipe_init.argtypes = [ctypes.POINTER(Swipe)]
-    L.ew_swipe_feed.argtypes = [ctypes.POINTER(Swipe), ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    L.ew_swipe_feed.argtypes = [ctypes.POINTER(Slider), ctypes.POINTER(Swipe), ctypes.c_int, ctypes.c_int, ctypes.c_int]
     L.ew_swipe_feed.restype = ctypes.c_int
     return L
 
@@ -29,26 +27,27 @@ def lib():
 class Gesture:
     """把一串事件餵給同一個狀態，回傳每一個事件之後的結果（1＝解鎖）。"""
 
-    def __init__(self):
+    def __init__(self, slider=None):
         self.L = lib()
+        self.slider = slider if slider is not None else metalio_shell().lock.slider
         self.s = Swipe()
         self.L.ew_swipe_init(ctypes.byref(self.s))
 
     def feed(self, kind, x, y):
-        return self.L.ew_swipe_feed(ctypes.byref(self.s), kind, x, y)
+        return self.L.ew_swipe_feed(ctypes.byref(self.slider), ctypes.byref(self.s), kind, x, y)
 
     def run(self, events):
         return [self.feed(*e) for e in events]
 
 
-SX, SY, SW, SH = 32, 668, 416, 64            # 軌道（= ew_swipe.h 的 EW_SLIDER_X/Y/W/H）
+SX, SY, SW, SH = 32, 668, 416, 64            # 軌道（= metalio_shell.h 的 EW_SLIDER_X/Y/W/H）
 MID = SY + SH // 2                           # 軌道正中的 y
 KNOB_X = SX + 32                             # 滑塊中心
 AT60, AT85 = SX + SW * 60 // 100, SX + SW * 85 // 100
 
 
 def header_value(name):
-    text = (ROOT / "firmware" / "ew_system" / "ew_swipe.h").read_text(encoding="utf-8")
+    text = (ROOT / "firmware" / "ew_system" / "metalio" / "metalio_shell.h").read_text(encoding="utf-8")
     return int(re.search(r"#define %s (\d+)" % name, text).group(1))
 
 
@@ -70,6 +69,8 @@ class SwipeLogic(unittest.TestCase):
         self.assertEqual(ctypes.c_int.in_dll(L, "ew_swipe_dominance").value, 2)
         self.assertEqual([header_value(n) for n in ("EW_SLIDER_X", "EW_SLIDER_Y", "EW_SLIDER_W", "EW_SLIDER_H")], [SX, SY, SW, SH])
         self.assertEqual([header_value(n) for n in ("EW_SLIDER_MARGIN", "EW_SLIDER_START_PCT", "EW_SLIDER_REACH_PCT", "EW_SLIDER_MIN_TRAVEL_PX")], [24, 70, 80, 100])
+        g = metalio_shell().lock.slider            # 系統層讀的是 shell 的資料：它就是上面這組數字
+        self.assertEqual((g.x, g.y, g.w, g.h, g.margin, g.start_pct, g.reach_pct, g.min_travel_px), (SX, SY, SW, SH, 24, 70, 80, 100))
 
     def test_standby_app_draws_the_slider_where_the_gesture_expects_it(self):
         lua = (ROOT / "firmware" / "sysapps" / "standby" / "main.lua").read_text(encoding="utf-8")
@@ -272,7 +273,7 @@ class FirmwareWiring(unittest.TestCase):
         c = (ROOT / "firmware" / "ew_system" / "ew_system.c").read_text(encoding="utf-8")
         i = c.index("case EW_EV_TOUCH:")
         self.assertIn("if (s->standby) {", c[i:i + 400])
-        self.assertIn("ew_swipe_feed(&s->swipe, e->kind, e->x, e->y)", c[i:i + 600])
+        self.assertIn("ew_swipe_feed(&s->p.shell->lock.slider, &s->swipe, e->kind, e->x, e->y)", c[i:i + 600])
 
 
 if __name__ == "__main__":
