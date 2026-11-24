@@ -137,6 +137,7 @@
 
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
+| SET-1 | 設定拆成「本機」與「主機」兩組（owner 2026-11-24）：本機＝網路、按鍵、顯示、省電、本機 App 與權限、關於本機；主機＝連線與同步頻率、主機推送的更新、主機來的通知、主機上的 App、配對與解除配對；介面以畫布 Settings／SetHost 為準 | 畫布確認 | `feat/metalio-settings-split` | 主控（畫布確認後） |
 | SYS-1 | 中文字型擴充（SPEC §5 M4 剩下的部分）：SD 字型加上 sys 分區備用字型；缺字時有退路 | APP-1 | `feat/metalio-sd-fonts` | 可撿（依賴完成後） |
 | SYS-2 | 選用周邊的守門測試（SPEC §11-1）：拿掉 4G、SD 時照常開機，對應能力不出現；`contract_version` 寫進 app.toml 和節點宣告，不認識的方法回「不支援」 | — | `feat/metalio-optional-periph` | 可撿 |
 | SYS-3 | 「本機」小工具的電量和狀態列不一致（實機 84% 對 86%）：兩邊應該讀同一個來源 | — | `fix/metalio-battery-source` | 可撿 |
