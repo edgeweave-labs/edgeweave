@@ -5,6 +5,9 @@ order = 530
 summary = "測試用：宣告式設定、舊寫法的設定、設定改了的事件"
 heap_kb = 512
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [settings]
 legacy_plain = "keep"                 # 舊寫法：保留原意、不出現在設定頁
 

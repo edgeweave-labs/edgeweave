@@ -5,6 +5,9 @@ order = 531
 system = false                         # 一般 app：只能改自己的設定
 summary = "測試用：一般 app 不能改別人的設定、不能改系統設定"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [settings.mode]
 kind = "choice"
 label = "模式"

@@ -4,6 +4,9 @@ mark = "測"
 order = 532
 summary = "測試用：每點一下畫一個位置不同的小方塊（看局部刷新與整頁刷新的比例）"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [needs.screen]
 kind  = "display.scene"
 count = "one"

@@ -10,7 +10,7 @@ from PIL import Image
 
 from cli import imaging
 from tests.support import ROOT
-from tests.support_sys import SysHost
+from tests.support_sys import SysHost, check_ref
 from tests.test_ew_settings import tap
 
 def Host(*opts, **kw):
@@ -38,13 +38,7 @@ def shot(h):
 
 def same_as_ref(case, im, name):
     refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
-    ref = refs / (name + ".png")
-    if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        refs.mkdir(parents=True, exist_ok=True)
-        im.save(ref)
-        if os.environ.get("EW_UPDATE_REFS") != "1":
-            case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
-    case.assertEqual(Image.open(ref).convert("RGB").tobytes(), im.convert("RGB").tobytes(), "畫面和 %s 不同（EW_UPDATE_REFS=1 重產後要重新檢視）" % ref)
+    check_ref(case, im, name, refs)
 
 
 def open_menu(h):

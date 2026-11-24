@@ -1,0 +1,24 @@
+id = "t_net"
+name = "網路測試"
+mark = "網"
+order = 522
+summary = "測試用：net.http（點上面 GET、中間 POST、下面一次發三個）與 net.status；結果寫進 log。"
+
+[ui]
+chrome = "fullscreen"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.http]
+kind  = "net.http"
+count = "one"
+
+[needs.net]
+kind  = "net.status"
+count = "one"
+
+[needs.touch]
+kind  = "input.touch"
+count = "one"

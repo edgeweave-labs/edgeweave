@@ -4,6 +4,9 @@ mark = "工"
 order = 520
 summary = "測試用：宣告 small 與 wide 小工具；啟動時發布一張 small，下一頁鍵發布一張 wide。"
 
+[ui]
+chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）
+
 [widget]
 sizes = ["small", "wide"]
 
