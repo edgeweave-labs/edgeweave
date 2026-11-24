@@ -5,27 +5,6 @@
 
 /* ---- 旋轉 */
 
-void ml_rot_portrait_to_panel(const uint8_t *src, uint8_t *dst)
-{
-    int lx, ly;
-
-    memset(dst, 0xFF, ML_PANEL_BYTES);                                  /* 原廠 BlitA2i1ToPanelFb：先整面刷白 */
-    for (ly = 0; ly < ML_LOGIC_H; ly++) {
-        for (lx = 0; lx < ML_LOGIC_W; lx++) {
-            const int white = (src[ly * ML_LOGIC_STRIDE + (lx >> 3)] & (0x80u >> (lx & 7))) != 0;
-            const int px = ly;                                          /* 面板 x＝邏輯 y */
-            const int py = ML_PANEL_H - 1 - lx;                         /* 面板 y＝479－邏輯 x */
-            uint8_t *b = &dst[py * (ML_PANEL_W / 8) + (px >> 3)];
-            const uint8_t mask = (uint8_t)(0x80u >> (px & 7));
-            if (white) {
-                *b |= mask;
-            } else {
-                *b = (uint8_t)(*b & ~mask);
-            }
-        }
-    }
-}
-
 void ml_idx_to_panel(const uint8_t *idx, const uint8_t map[16], uint8_t *dst)
 {
     int lx, ly;
@@ -73,7 +52,7 @@ unsigned ml_build_map(const char *const *palette, unsigned count, uint8_t map[16
 
 int ml_touch_classify(int x, int y, int *out_x, int *out_y)
 {
-    int d_home, d_next, d_prev;
+    int d_left, d_right, d_middle;
 
     if (x < 0 || x >= ML_LOGIC_W || y < 0 || y > ML_TOUCH_Y_MAX) {
         return ML_TOUCH_NONE;
@@ -87,24 +66,24 @@ int ml_touch_classify(int x, int y, int *out_x, int *out_y)
         }
         return ML_TOUCH_SCREEN;
     }
-    d_home = x > ML_VK_HOME_X ? x - ML_VK_HOME_X : ML_VK_HOME_X - x;
-    d_next = x > ML_VK_NEXT_X ? x - ML_VK_NEXT_X : ML_VK_NEXT_X - x;
-    d_prev = x > ML_VK_PREV_X ? x - ML_VK_PREV_X : ML_VK_PREV_X - x;
-    if (d_home <= d_next && d_home <= d_prev) {
-        return ML_KEY_HOME;
+    d_left = x > ML_VK_LEFT_X ? x - ML_VK_LEFT_X : ML_VK_LEFT_X - x;
+    d_right = x > ML_VK_RIGHT_X ? x - ML_VK_RIGHT_X : ML_VK_RIGHT_X - x;
+    d_middle = x > ML_VK_MIDDLE_X ? x - ML_VK_MIDDLE_X : ML_VK_MIDDLE_X - x;
+    if (d_left <= d_right && d_left <= d_middle) {
+        return ML_KEY_LEFT;
     }
-    return d_next <= d_prev ? ML_KEY_NEXT : ML_KEY_PREV;
+    return d_right <= d_middle ? ML_KEY_RIGHT : ML_KEY_MIDDLE;
 }
 
 int ml_key_index_of(int cls)
 {
     switch (cls) {
-    case ML_KEY_HOME:
-        return ML_KEYIDX_HOME;
-    case ML_KEY_PREV:
-        return ML_KEYIDX_PREV;
-    case ML_KEY_NEXT:
-        return ML_KEYIDX_NEXT;
+    case ML_KEY_LEFT:
+        return ML_KEYIDX_LEFT;
+    case ML_KEY_MIDDLE:
+        return ML_KEYIDX_MIDDLE;
+    case ML_KEY_RIGHT:
+        return ML_KEYIDX_RIGHT;
     default:
         return -1;
     }
@@ -121,6 +100,11 @@ int ml_bq27220_soc(uint16_t mv)
         return 0;
     }
     return (int)(((uint32_t)(mv - ML_BATT_EMPTY_MV) * 100u + (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV) / 2u) / (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV));
+}
+
+int ml_battery_pct(uint32_t mv)
+{
+    return mv == 0u ? -1 : ml_bq27220_soc((uint16_t)(mv > 65535u ? 65535u : mv));
 }
 
 /* ---- SSD1677 */
@@ -213,7 +197,6 @@ int ml_epd_post_full(int mode, int opt_path)
 
 int ml_epd_analog_left_on(uint8_t ctrl2) { return (ctrl2 & 0x03u) == 0u; }
 
-int ml_epd_is_gray(int mode) { return mode == ML_RM_GRAY; }
 
 int ml_epd_pick_mode(int want_partial, int want_fast, int want_standby, int panel_known, int last_failed)
 {
@@ -456,7 +439,6 @@ int ml_wake_is_key(uint32_t by)
 
 /* ---- USB 有沒有接 */
 
-const uint32_t ml_usb_hold_ms = ML_USB_HOLD_MS;
 
 void ml_usb_init(ml_usb *s) { memset(s, 0, sizeof(*s)); }
 

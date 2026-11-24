@@ -204,7 +204,6 @@ struct ew_system {
     char open_arg[40];                   /* sys.settings.open：設定 app 要直接停在哪個 App 的設定頁（init 時只用一次） */
     int sample_req;
     uint32_t last_sample;
-    uint32_t launched_ms;
 
     /* 外框（chrome.c）：前景 app 的狀態列與標題列；換前景時回到 app.toml 的預設 */
     uint8_t chrome_mode;                 /* EW_CHROME_* */
@@ -231,14 +230,11 @@ struct ew_system {
     unsigned nhttpq;
     int64_t last_sync;                   /* 最後一次同步結束的 Unix 秒；0＝沒有 */
     volatile int net_cancel;             /* HOME 按下：進行中的請求盡快放棄 */
-    unsigned sync_requests, sync_failed; /* 目前這個窗口已經送出、失敗的請求數 */
-    int net_state_sig;                   /* 最近一次告訴前景 app 的 net.status（link｜online｜hub 編成一個整數）；-1＝還沒告訴過 */
 
     /* 權限（perm.c）與第一次使用的詢問 */
     uint8_t fg_perm[EW_PERM_COUNT];      /* 前景 app 的權限（EW_PERM_*），啟動時讀進來 */
     char ask_app[EW_APP_ID_MAX];         /* 等使用者回答的 app 與權限（空＝沒有）：詢問頁（ask app）從它讀 */
     uint8_t ask_perm;
-    char ask_return[EW_APP_ID_MAX];      /* 答完回到哪個 app */
 
     /* weave.store（store.c）：前景 app 的整份存放（CBOR map），啟動時讀、改了就存 */
     uint8_t *store;
@@ -284,7 +280,6 @@ struct ew_system {
 
     /* 救援組合鍵 */
     uint32_t vold_t;                     /* 音量－按下的時間（0＝沒按著） */
-    int vold_armed;
     int rescue_done;
 
     /* 觀察 */
@@ -321,6 +316,7 @@ unsigned ew_softkeys_mask(const ew_system *s);                        /* 被前�
 int ew_softkeys_number(int pkey);                                     /* 軟鍵的編號：中鍵 2、右鍵 3 */
 void ew_softkeys_clear(ew_system *s);
 size_t ew_result_error(ew_system *s, const char *error);
+size_t ew_result_not_supported(ew_system *s, const char *kind, const char *method);   /* "not_supported: <kind>.<method>" */
 /* 把一行文字點陣化後畫成一張簡單的整頁畫面（fgapp 的備援畫面用）；回 0＝成功 */
 int ew_show_text(ew_system *s, const char *title, const char *line);
 
@@ -328,6 +324,9 @@ int ew_show_text(ew_system *s, const char *title, const char *line);
 size_t ew_prov_chrome(ew_system *s, const char *method, const uint8_t *args, size_t n);
 void ew_chrome_reset(ew_system *s, const ew_app_def *def);                        /* 換前景：外框回到 app.toml 的預設 */
 void ew_chrome_rect(const ew_system *s, int *x, int *y, int *w, int *h);          /* 現在 app 可以畫的矩形 */
+int ew_screen_w(const ew_system *s);                                                /* 螢幕（板子宣告的場景）的寬與高 */
+int ew_screen_h(const ew_system *s);
+const char *ew_chrome_mode_name(int mode);                                          /* EW_CHROME_* 的名字（sys.app.info 與 ui.chrome 回報用） */
 size_t ew_chrome_compose(ew_system *s, const uint8_t *src, size_t n, uint8_t *dst, size_t cap);   /* 附加狀態列／標題列／軟鍵窄帶；0＝什麼都不用加或加不了 */
 int ew_chrome_touch(ew_system *s, int kind, int x, int y);                        /* 觸控落在外框上？回 1＝系統處理了（或吃掉了），不要送給 app */
 void ew_chrome_refresh(ew_system *s, int force);                                  /* 外框的內容和畫上去的不一樣了（分鐘、未讀、網路、電量）就用最後一張畫面重畫；force＝一定重畫 */
@@ -400,7 +399,6 @@ void ew_apphost_announce_offline(ew_system *s);
 void ew_apphost_drop_pending(ew_system *s);                           /* 丟掉排著的呼叫（app 馬上要被停掉） */
 void ew_present_last(ew_system *s, const char *refresh);              /* 把前景 app 最後一張畫面（重新附加外框）再畫一次；refresh 是 show 的 refresh 參數（full…），NULL＝auto */
 void ew_apphost_reply(ew_system *s, int64_t id, size_t rlen);         /* 晚一點才有結果的呼叫（net.http）：把 outbuf 的 result 回給 app */
-void ew_apphost_reply_error(ew_system *s, int64_t id, const char *error);
 const ew_cap *ew_apphost_find_cap(const ew_system *s, const char *id);
 const ew_cap *ew_apphost_role_cap(const ew_system *s, int role);
 int ew_apphost_subscribed(const ew_system *s, const char *kind);
@@ -417,6 +415,5 @@ void ew_full_refresh(ew_system *s);         /* 前景 app 目前那一頁整頁�
 void ew_fg_standby(ew_system *s, int on);   /* 進待機頁／回到進待機之前的前景 */
 void ew_lock_request(ew_system *s);         /* 記下「已經請求鎖定」與開始時間（ew_system_standby 與開機鎖定共用；已經鎖著或請求過就不動） */
 void ew_fg_standby_refresh(ew_system *s);   /* 待機中：重開待機頁（時鐘重畫） */
-int ew_fg_in_pass(const ew_system *s);
 
 #endif

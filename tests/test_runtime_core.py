@@ -179,14 +179,45 @@ class OnlyOneWeaveLua(unittest.TestCase):
     def test_core_loads_exactly_the_files_in_runtime_lua(self):
         names = sorted(p.stem for p in (ROOT / "runtime" / "lua").glob("*.lua"))
         c = CORE.read_text(encoding="utf-8")
-        used = sorted(set(re.findall(r"rt_(\w+)_src\b", c)))
+        used = sorted(set(re.findall(r"rt_(\w+)_bc\b", c)))
         self.assertEqual(used, names)
+
+
+class BuiltinLibrariesLoadOnFirstUse(unittest.TestCase):
+    """weave.layout、weave.forecast、weave.ui 與整頁版面（layout_panels、layout_photo_half）第一次用到才載入，而且載的是去掉除錯資訊的位元碼：
+    每個 app 一個 Lua state，用不到的函式庫不該佔它的記憶體上限。量的是 sys-host 的 Lua 記憶體（mem_used）。"""
+
+    def used(self, app):
+        from tests.support_sys import SysHost
+        h = SysHost()
+        try:
+            h.cmd("start")
+            h.cmd("launch " + app)
+            return h.info()["mem_used"]
+        finally:
+            h.close()
+
+    def test_an_app_that_needs_no_library_does_not_pay_for_them(self):
+        hello, with_ui = self.used("t_hello"), self.used("t_ui")
+        self.assertLess(hello, 100_000)                       # 只有 weave.lua（舊版：全部函式庫都載，約 322,000）
+        self.assertLess(with_ui, 200_000)                     # 用 weave.ui 的 app：layout、整頁版面、forecast 都沒載（weave.ui 只要 weave.nav；舊版約 380,000）
+        self.assertGreater(with_ui, hello + 50_000)           # 而且 ui 真的有載進來（不是量到同一個東西）
+
+    def test_the_libraries_are_binary_chunks_without_debug_info(self):
+        src = (ROOT / "build" / "rt_embed.c").read_text(encoding="utf-8")
+        for name in ("weave", "layout", "layout_panels", "layout_photo_half", "forecast", "ui"):
+            m = re.search(r"rt_%s_bc\[\] = \{(\d+),(\d+),(\d+),(\d+)" % name, src)
+            self.assertEqual(tuple(int(x) for x in m.groups()), (0x1b, 0x4c, 0x75, 0x61), name)    # "\x1bLua"：位元碼，不是原始碼
+
+    def test_the_embedded_sources_are_not_in_the_image(self):
+        core = CORE.read_text(encoding="utf-8")
+        self.assertNotIn('"t"', core[core.index("static int run_embedded"):core.index("static void set_init_error")])
 
 
 class FirmwareSelfTest(unittest.TestCase):
     def test_selftest_is_wired_in_and_cannot_stop_the_boot(self):
         k = (ROOT / "firmware" / "idf" / "metalio" / "main" / "Kconfig.projbuild").read_text(encoding="utf-8")
-        self.assertRegex(k, r"config EW_RT_SELFTEST\s+bool[^\n]*\n\s+default y")
+        self.assertRegex(k, r"config EW_RT_SELFTEST\s+bool[^\n]*\n\s+default n")        # 校正做完了，每次開機多花約 2 秒：預設關，要的時候 --sdk-opt 打開
         s = (ROOT / "firmware" / "idf" / "metalio" / "main" / "rt_selftest.c").read_text(encoding="utf-8")
         for needle in ("rt selftest ok", "instr_per_s=", "heap_peak=", "loop_stopped=", "bomb_stopped=", "internal_free="):
             self.assertIn(needle, s)

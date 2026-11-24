@@ -65,9 +65,14 @@ build/lua/%.o: deps/lua/src/%.c
 	@mkdir -p build/lua
 	$(CC) -std=gnu99 -O2 -DLUA_USE_POSIX -c $< -o $@
 
-build/rt_embed.c: runtime/embed.py $(RT_LUA)
+# The built-in Lua files are compiled (without debug info) at build time: the runtime never parses source text of its own libraries (runtime/embed.py, runtime/luastrip.c)
+build/luastrip: runtime/luastrip.c $(LUA_OBJS)
 	@mkdir -p build
-	$(PY) runtime/embed.py $@ $(RT_LUA)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Ideps/lua/src runtime/luastrip.c $(LUA_OBJS) -lm -o $@
+
+build/rt_embed.c: runtime/embed.py build/luastrip $(RT_LUA)
+	@mkdir -p build
+	$(PY) runtime/embed.py $@ build/luastrip $(RT_LUA)
 
 # The portable core rt_core.c + the Linux platform rt_linux.c (the device version is firmware/idf/common/ew_runtime)
 build/weave-rt: runtime/rt_core.c runtime/rt_core.h runtime/rt_linux.c runtime/wcbor.c runtime/wcbor.h build/rt_embed.c $(LUA_OBJS)

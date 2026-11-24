@@ -1,7 +1,6 @@
 -- 編輯首頁（骨架）：首頁上每一格小工具可以上移、下移、拿掉；「還可以加的」列出宣告了小工具、但沒放在首頁上的 App；恢復預設、完成。
 -- 長按首頁空白處進來。全部靠觸控；超過一頁（5 格）時中鍵／右鍵翻頁（畫面上不寫操作說明）。左鍵（回首頁）由系統攔截。
 local weave = require "weave"
-local L = weave.layout
 
 local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
 local chrome = weave.need("chrome")
@@ -14,7 +13,7 @@ local LEFT, ROW_H, ROW_GAP = 20, 56, 8
 local PER_PAGE = 5
 local SIZE_TEXT = { small = "小格", wide = "整排" }
 
-local pager = L.pager({ total = 0, per_page = PER_PAGE })
+local pager = weave.ui.pager({ total = 0, per_page = PER_PAGE })
 local regions = {}
 
 local function act(fn)
@@ -92,7 +91,7 @@ if prevk then prevk:on("event", function(e) if pager:key("prev", e) then draw() 
 if touch then
   touch:on("event", function(t)
     if t.kind ~= "tap" then return end
-    local r = L.hit(regions, t.x, t.y)
+    local r = weave.ui.hit_test(regions, t.x, t.y)
     if not r then return end
     if r.id == "up" then act(function() return widget:place(r.app, -1) end)
     elseif r.id == "down" then act(function() return widget:place(r.app, 1) end)

@@ -5,8 +5,7 @@
 產生裝置離線顯示用的點陣字型檔。不複製字型檔本身，只輸出點陣子集（衍生物）；授權在 firmware/fonts/LICENSE-font。
 
 子命令：
-  build  --px N --set std|digits|m0 --out FILE.ewf   產生字型檔（--set std＝Big5 第一字面＋ASCII＋全形標點＋系統 app 用到的字）
-  m0-text --out FILE.c                                把 M0 試驗頁的 600 字原文輸出成 C 檔（docs/metalio-m0-bench.md 是唯一來源）
+  build  --px N --set std|digits --out FILE.ewf   產生字型檔（--set std＝Big5 第一字面＋ASCII＋全形標點＋系統 app 用到的字）
   charset --set std                                   印出字集（除錯用）
 
 EWF1 檔案格式（小端序）：
@@ -17,7 +16,6 @@ EWF1 檔案格式（小端序）：
 只用標準函式庫加 Pillow（用 /usr/bin/python3）。
 """
 import argparse
-import re
 import struct
 import sys
 from pathlib import Path
@@ -30,16 +28,13 @@ MAGIC = b"EWF1"
 VERSION = 1
 HEADER = struct.Struct("<4sHHHHI")
 ENTRY = struct.Struct("<IIBBBbb")
-DOC = ROOT / "docs" / "metalio-m0-bench.md"
 SYSAPPS = ROOT / "firmware" / "sysapps"
-TEXT_RE = re.compile(r"<!-- m0-text:start -->\n(.*?)\n<!-- m0-text:end -->", re.S)
 # 全形標點與符號（Noto Sans CJK TC 都有）：標點、括號、數學符號、全形的數字與冒號等系統畫面可能出現的字
 FULLWIDTH_PUNCT = ("，。、；：！？「」『』（）《》〈〉【】〔〕—…・～"
                    "％＋－＝／＼＆＠＃＄＊＜＞｜（）０１２３４５６７８９"
                    "℃°±×÷←↑→↓○●□■△▲▽▼★☆")
 DIGITS_SET = "0123456789:/.%- "
 NOTDEF_PROBE = 0x0378          # 沒有指派的碼點：字型畫它就是 .notdef，用來偵測「字集裡有字型沒有的字」
-M0_COUNT = 3000
 
 
 class FontError(Exception):
@@ -94,26 +89,6 @@ def charset_std(sysapps_dir=None, count=None):
 
 def charset_digits():
     return sorted(DIGITS_SET, key=ord)
-
-
-def read_m0_text(doc=DOC):
-    m = TEXT_RE.search(Path(doc).read_text(encoding="utf-8"))
-    if not m:
-        raise FontError("%s 裡找不到 <!-- m0-text:start --> … <!-- m0-text:end --> 區塊" % doc)
-    return m.group(1)
-
-
-def charset_m0(count=M0_COUNT, doc=DOC):
-    """M0 試驗用：600 字原文＋ASCII＋全形標點，再從 Big5 補到 count 字。"""
-    must = {c for c in read_m0_text(doc) if c != "\n"} | ascii_set() | set(FULLWIDTH_PUNCT)
-    if len(must) > count:
-        raise FontError("原文與標點已經 %d 字，超過目標 %d 字" % (len(must), count))
-    chars = set(must)
-    for c in big5_level1():
-        if len(chars) >= count:
-            break
-        chars.add(c)
-    return sorted(chars, key=ord)
 
 
 # ------------------------------------------------------------------ 檔案格式
@@ -211,20 +186,6 @@ def generate(px, chars, font_path=None):
     return data, {"glyphs": len(glyphs), "bytes": len(data), "font": path, "ascent": ascent, "descent": descent}
 
 
-# ------------------------------------------------------------------ M0 試驗的原文 C 檔
-
-def c_text(s):
-    b = s.encode("utf-8")
-    return "\n".join('    "' + "".join("\\x%02x" % c for c in b[i:i + 24]) + '"' for i in range(0, len(b), 24))
-
-
-def m0_text_c(doc=DOC):
-    text = read_m0_text(doc)
-    return "\n".join(["/* 由 tools/ewfont.py m0-text 產生，不要手改（docs/metalio-m0-bench.md）。 */",
-                      "/* 這一頁的原文（UTF-8，段落之間 \\n；%d 字）。 */" % len(text.replace("\n", "")),
-                      "const char m0_text[] =", c_text(text) + ";", ""])
-
-
 # ------------------------------------------------------------------ CLI
 
 def main(argv=None):
@@ -232,28 +193,18 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="產生 .ewf")
     b.add_argument("--px", type=int, required=True)
-    b.add_argument("--set", choices=("std", "digits", "m0"), default="std")
-    b.add_argument("--count", type=int, default=None, help="字數上限（std：依 Big5 順序截；m0 預設 3000）")
+    b.add_argument("--set", choices=("std", "digits"), default="std")
+    b.add_argument("--count", type=int, default=None, help="字數上限（std：依 Big5 順序截）")
     b.add_argument("--sysapps", default=None, help="系統 app 目錄（預設 firmware/sysapps）")
     b.add_argument("--font", default=None)
     b.add_argument("--out", required=True)
-    t = sub.add_parser("m0-text", help="輸出 M0 試驗頁的原文 C 檔")
-    t.add_argument("--out", required=True)
     c = sub.add_parser("charset", help="印出字集")
-    c.add_argument("--set", choices=("std", "digits", "m0"), default="std")
+    c.add_argument("--set", choices=("std", "digits"), default="std")
     c.add_argument("--count", type=int, default=None)
     c.add_argument("--sysapps", default=None)
     a = ap.parse_args(argv)
     try:
-        if a.cmd == "m0-text":
-            Path(a.out).write_text(m0_text_c(), encoding="utf-8")
-            return 0
-        if a.set == "std":
-            chars = charset_std(a.sysapps, a.count)
-        elif a.set == "digits":
-            chars = charset_digits()
-        else:
-            chars = charset_m0(a.count or M0_COUNT)
+        chars = charset_std(a.sysapps, a.count) if a.set == "std" else charset_digits()
         if a.cmd == "charset":
             print("".join(chars))
             return 0

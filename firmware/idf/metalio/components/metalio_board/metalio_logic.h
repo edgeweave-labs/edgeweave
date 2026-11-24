@@ -19,12 +19,8 @@ extern "C" {
 #define ML_PANEL_BYTES (ML_PANEL_W * ML_PANEL_H / 8) /* 48000：1 bpp，1＝白、0＝黑（原廠 VRAM 約定，0xFF＝白） */
 #define ML_LOGIC_STRIDE (ML_LOGIC_W / 8)             /* 60：直向 1 bpp 每列的位元組數 */
 
-/* 直向 480×800 的 1 bpp 畫面（MSB 在左、1＝白、每列 60 位元組）→ 面板 800×480 的 1 bpp 畫面（每列 100 位元組）。
- * 原廠：lv_adapter_display.cc OverlayDirty／BlitA2i1ToPanelFb：px＝ly、py＝ph－1－lx。dst 要 ML_PANEL_BYTES 位元組。 */
-void ml_rot_portrait_to_panel(const uint8_t *src_480x800_1bpp, uint8_t *dst_800x480_1bpp);
-
-/* framebuffer（每像素 1 byte＝palette 索引，直向 480×800，列優先）→ 面板 1 bpp。map[i]＝1：palette 第 i 色是白、0：黑。
- * 和「先打包成 1 bpp 再 ml_rot_portrait_to_panel」逐位元相同（測試核對），但不需要中間緩衝。 */
+/* framebuffer（每像素 1 byte＝palette 索引，直向 480×800，列優先）→ 面板 800×480 的 1 bpp（每列 100 位元組；MSB 在左、1＝白）。map[i]＝1：palette 第 i 色是白、0：黑。
+ * 原廠：lv_adapter_display.cc OverlayDirty／BlitA2i1ToPanelFb：px＝ly、py＝ph－1－lx（先整面刷白）。測試用獨立的 Python 版本（ref_rotate）逐位元核對。dst 要 ML_PANEL_BYTES 位元組。 */
 void ml_idx_to_panel(const uint8_t *idx_fb, const uint8_t map[16], uint8_t *dst_800x480_1bpp);
 
 /* palette（色名陣列，索引就是 framebuffer 的值）→ map[16]：white→1、black→0。不認得的名字（或 count 超過 16）填 0（黑）並計數，
@@ -32,20 +28,21 @@ void ml_idx_to_panel(const uint8_t *idx_fb, const uint8_t map[16], uint8_t *dst_
 unsigned ml_build_map(const char *const *palette, unsigned count, uint8_t map[16]);
 
 /* ---- 觸控座標分類 [CZ config.h TOUCH_VK_*；lv_adapter_display.cc HitVirtualKey] */
-#define ML_VK_Y 900     /* 蓋板虛擬鍵的座標 Y（面板外；原廠要求 x、y 都完全相等） */
-#define ML_VK_HOME_X 80
-#define ML_VK_NEXT_X 240 /* 原廠 config.h 註解「下一页 X（盖板中）」 */
-#define ML_VK_PREV_X 400 /* 原廠 config.h 註解「上一页 X（盖板右）」；原廠說明圖相反，待真機 */
+/* 板子層只用實體位置命名（左、中、右）；鍵的用途（回首頁、上一頁、下一頁）是系統層按鍵表（keyroute.c）的事。
+ * 座標是晶片程式好的固定值，不是幾何位置：真機 2026-11-24 確認 x＝400 是中間那顆灰色膠囊、x＝240 是右邊那顆（原廠 config.h 的註解相反，偏差 56） */
+#define ML_VK_LEFT_X 80
+#define ML_VK_MIDDLE_X 400
+#define ML_VK_RIGHT_X 240
 #define ML_TOUCH_Y_MAX 4095 /* 觸控晶片的 12 bit 上限；再大的不是座標 */
 
-enum { ML_TOUCH_NONE = 0, ML_TOUCH_SCREEN = 1, ML_KEY_HOME = 2, ML_KEY_PREV = 3, ML_KEY_NEXT = 4 };
+enum { ML_TOUCH_NONE = 0, ML_TOUCH_SCREEN = 1, ML_KEY_LEFT = 2, ML_KEY_MIDDLE = 3, ML_KEY_RIGHT = 4 };
 
-/* 一個觸控點（晶片原生直向座標）→ 屏內觸控（座標原樣放進 out）、虛擬鍵（y≥800：依 x 最近的 80／240／400），或無效（x 越界、y 為負或超過晶片上限）。
+/* 一個觸控點（晶片原生直向座標）→ 屏內觸控（座標原樣放進 out）、虛擬鍵（y≥800：依 x 最近的 80／400／240＝左／中／右），或無效（x 越界、y 為負或超過晶片上限）。
  * 和原廠的差別（寫在 SOURCE.md）：原廠只認 (x,y) 恰好等於三個鍵的座標，我們對 y≥800 的點依 x 取最近的鍵。 */
 int ml_touch_classify(int x, int y, int *out_x, int *out_y);
 
 /* node_core 的按鍵順序＝boards/metalio-e-ink4.toml 裡 input.button 的宣告順序 */
-enum { ML_KEYIDX_HOME = 0, ML_KEYIDX_PREV = 1, ML_KEYIDX_NEXT = 2, ML_KEYIDX_VOL_UP = 3, ML_KEYIDX_VOL_DOWN = 4, ML_KEYIDX_SIDE = 5, ML_KEY_COUNT = 6 };
+enum { ML_KEYIDX_LEFT = 0, ML_KEYIDX_MIDDLE = 1, ML_KEYIDX_RIGHT = 2, ML_KEYIDX_VOL_UP = 3, ML_KEYIDX_VOL_DOWN = 4, ML_KEYIDX_SIDE = 5, ML_KEY_COUNT = 6 };
 
 /* ml_touch_classify 的結果（ML_KEY_*）→ 按鍵索引；不是鍵回 -1 */
 int ml_key_index_of(int cls);
@@ -56,6 +53,8 @@ int ml_key_index_of(int cls);
 #define ML_BATT_EMPTY_MV 3300
 #define ML_BATT_FULL_MV 4330
 int ml_bq27220_soc(uint16_t mv);
+/* 電量計讀到的電壓（mV；board::battery_millivolts，讀不到是 0）→ 百分比，讀不到回 -1（呼叫端統一用這一個，不各寫一份「0 就是 -1」）。 */
+int ml_battery_pct(uint32_t mv);
 
 /* ---- SSD1677 [CZ esp_lcd_panel_ssd1677.c、esp_lcd_ssd1677_commands.h（SSD1677_EPD_OPT_PATH＝0）] */
 #define ML_EPD_CMD_SWRST 0x12
@@ -63,7 +62,6 @@ int ml_bq27220_soc(uint16_t mv);
 #define ML_EPD_CMD_GATE_VOLTAGE 0x03
 #define ML_EPD_CMD_SOURCE_VOLTAGE 0x04
 #define ML_EPD_CMD_BOOSTER 0x0C
-#define ML_EPD_CMD_DEEP_SLEEP 0x10
 #define ML_EPD_CMD_ENTRY_MODE 0x11
 #define ML_EPD_CMD_TEMP_SENSOR 0x18
 #define ML_EPD_CMD_ACTIVATE 0x20
@@ -92,7 +90,6 @@ int ml_bq27220_soc(uint16_t mv);
 #define ML_EPD_CTRL1_NORMAL 0x00       /* 4 灰要用 RED 平面，不旁路（原廠：單一位元組 CTRL1_NORMAL） */
 #define ML_EPD_BORDER_FULL 0x01
 #define ML_EPD_BORDER_PARTIAL 0x80 /* 局刷前：邊框 floating（epaper_panel_prepare_for_partial） */
-#define ML_EPD_DEEP_SLEEP_PARAM 0x01
 #define ML_EPD_POST_FULL_PARAM 0x01
 #define ML_EPD_ENTRY_XINC_YDEC 0x01
 #define ML_EPD_LUT_WAVE_BYTES 105
@@ -122,7 +119,7 @@ void ml_epd_lut_regs_of(const uint8_t lut[ML_EPD_LUT_BYTES], ml_epd_lut_regs *ou
 
 /* ---- 刷新模式（原廠 esp_lcd_ssd1677_refresh_mode_t，順序相同）與每種模式用的 0x22 位元組、LUT、全刷後的 0x3F。
  * opt_path＝0 是原廠預設（SSD1677_EPD_OPT_PATH＝0：0xC7／0xCF，每次刷新跑完整電源序列）；＝1 是優化檔（0xC4／0xCC，類比一直開著，刷完要用 0x83 關）。 */
-enum { ML_RM_FULL = 0, ML_RM_FULL_FAST = 1, ML_RM_PARTIAL = 2, ML_RM_STANDBY = 3, ML_RM_GRAY = 4, ML_RM_COUNT = 5 };
+enum { ML_RM_FULL = 0, ML_RM_FULL_FAST = 1, ML_RM_PARTIAL = 2, ML_RM_STANDBY = 3, ML_RM_GRAY = 4 };
 /* 晶片裡現在載著哪一份 LUT（驅動記著，不同才重載；原廠 epd_loaded_lut_t） */
 enum { ML_LUT_NONE = 0, ML_LUT_FAST = 1, ML_LUT_PARTIAL = 2, ML_LUT_GRAY = 3 };
 
@@ -137,7 +134,6 @@ int ml_epd_post_full(int mode, int opt_path);
 /* 這個 0x22 參數跑完之後類比電路還開著嗎（bit1＝跑完關類比、bit0＝跑完關時脈都是 0）：0xC4、0xCC 是（優化檔與 4 灰），0xC7、0xCF、0xD7 不是。 */
 int ml_epd_analog_left_on(uint8_t ctrl2);
 /* 4 灰要寫兩個平面（0x24＝LSB、0x26＝MSB）並先送 0x21 0x00。 */
-int ml_epd_is_gray(int mode);
 /* 板子層的決定：核心要局部（partial）而且面板可信才局部；否則 standby（待機頁／關機畫面）、fast（核心要的快速整頁，清殘影用，面板可信才用）、一般整頁。
  * 面板不可信（第一次、重新初始化之後、上一次失敗）一律一般整頁。 */
 int ml_epd_pick_mode(int want_partial, int want_fast, int want_standby, int panel_known, int last_failed);
@@ -160,7 +156,7 @@ void ml_region_gather(const uint8_t *frame, const ml_rect *r, uint8_t *out);
 /* ---- 按鍵（低電位＝按下；虛擬鍵由觸控分類給 pressed）：去彈跳 30 ms、按住 800 ms 發一次 long；放開發 up，沒發過 long 就再發 click */
 #define ML_KEY_DEBOUNCE_MS 30u
 #define ML_KEY_LONG_MS 800u
-enum { ML_KEY_EV_NONE = 0, ML_KEY_EV_DOWN = 1, ML_KEY_EV_UP = 2, ML_KEY_EV_CLICK = 3, ML_KEY_EV_LONG = 4 }; /* 和 node_core 的 poll_key 同數字 */
+enum { ML_KEY_EV_DOWN = 1, ML_KEY_EV_UP = 2, ML_KEY_EV_CLICK = 3, ML_KEY_EV_LONG = 4 }; /* 和 node_core 的 poll_key 同數字 */
 
 typedef struct {
     uint8_t stable;   /* 去彈跳後的狀態：1＝按著 */
@@ -212,7 +208,6 @@ int ml_wake_is_key(uint32_t by);
  * 證據：vbus_stat≠0（晶片看到輸入）；chg_stat≠0（正在充電）；host＝USB-Serial/JTAG 收得到主機的 SOF（ESP-IDF usb_serial_jtag_is_connected；只接行動電源或壁式充電器不會有）。
  * 讀不到的暫存器給 -1（不算證據）。證據消失之後再撐 ML_USB_HOLD_MS：主機把閒置的序列埠 suspend 時 SOF 會暫時沒有，和 node_core 的「有線待命」同一個 300 秒寬限。 */
 #define ML_USB_HOLD_MS 300000u
-extern const uint32_t ml_usb_hold_ms;
 typedef struct {
     int seen;               /* 看過證據 */
     uint32_t last_ms;       /* 最後一次看到證據 */

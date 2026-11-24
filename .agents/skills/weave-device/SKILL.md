@@ -24,7 +24,7 @@ The list in `bin/weave device --help` comes from `BOARDS` in `cli/device.py`; a 
 
 Per-board measured facts (power-on, buttons, quirks): [`board-bringup`](../board-bringup/SKILL.md) and its `boards/` notes. A real-values build reads the board's secrets file from `secrets_dir`
 (default `~/.config/edgeweave/`, see `bin/weave config`): `edgeweave.env` (epd154g), `edgeweave-touchbar-1.env` (lcd349), `edgeweave-e1002-1.env`, `edgeweave-metalio-1.env`; fields as in `config/edgeweave.env.example`, mode 0600.
-`--test-values` needs none of them. Trial code is switched on with `--sdk-opt CONFIG_X=y` (for example `CONFIG_EW_M0_BENCH=y` or `CONFIG_EW_EPD_BENCH=y` on Metalio, see [`docs/metalio-epd-bench.md`](../../../docs/metalio-epd-bench.md)); an image built with it cannot be announced for OTA.
+`--test-values` needs none of them. Trial code is switched on with `--sdk-opt CONFIG_X=y` (for example `CONFIG_EW_EPD_BENCH=y` or `CONFIG_EW_RT_SELFTEST=y` on Metalio, see [`docs/metalio-epd-bench.md`](../../../docs/metalio-epd-bench.md)); an image built with it cannot be announced for OTA.
 
 For a new board or revision, or for "the driver says success and the hardware does nothing" (black screen, only a backlight, I2C NACK), read [`board-bringup`](../board-bringup/SKILL.md) first.
 On the Waveshare 3.49, for example, the panel has no power until PWR is long-pressed.

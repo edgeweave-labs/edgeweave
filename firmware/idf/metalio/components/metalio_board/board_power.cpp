@@ -246,7 +246,6 @@ bool power_init() {
 
 bool expander_present() { return tca_ready(); }
 bool gauge_present() { return g_gauge != nullptr; }
-bool charger_present() { return charger_ready(); }
 
 uint32_t battery_millivolts() {
   uint16_t mv = 0;

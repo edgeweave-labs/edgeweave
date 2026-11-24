@@ -1,4 +1,4 @@
-// 按鍵：蓋板虛擬鍵（home、prev、next；來自觸控分類）、音量鍵（TCA9555 P1.0／P0.7，低有效）、側鍵（BOOT，GPIO0，低有效）。
+// 按鍵：蓋板虛擬鍵（左、中、右，只用實體位置命名；來自觸控分類）、音量鍵（TCA9555 P1.0／P0.7，低有效）、側鍵（BOOT，GPIO0，低有效）。
 // 這三類事件交給 node_core：1 down、2 up、3 click、4 long（和 node_core 的 poll_key 同數字），按鍵索引用 metalio_logic.h 的 ML_KEYIDX_*（固定順序，不隨宣告變）。
 // 電源鍵（GPIO3）是系統專用的另一條路（sys_key_poll）：永遠不會從 keys_poll 出來，所以 node_core 與 app 看不到它。
 #pragma once

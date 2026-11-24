@@ -6,7 +6,6 @@
 -- 換片＝把已經畫好的那一頁交給螢幕，一次局部刷新；資料每分鐘、連線翻轉、全部看過了才重讀。左鍵（回首頁）由系統攔截。
 local weave = require "weave"
 local UI = weave.ui
-local L = weave.layout
 
 local ui = UI.new(weave.need("screen"), weave.need("text"), { cache = 260 })
 local apps = weave.need("apps")
@@ -19,7 +18,7 @@ local clock = weave.need("clock")
 local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
 
-local W, H = ui.W, ui.H
+local W = ui.W
 local LEFT, BOTTOM = 20, 748
 local HEAD_Y = 54                             -- 標題列的頂端：離狀態列的粗線（y＝36–38）至少 16 px，三片一樣
 local TOP = 112                               -- 通知、App 的內容頂端（標題列與按鈕到 y＝100）
@@ -307,12 +306,12 @@ touch:on("event", function(t)
     local d = down
     down = nil
     if d and not d.moved and weave.now() - d.at >= LONG_S then
-      local r = L.hit(regions, d.x, d.y)
+      local r = UI.hit_test(regions, d.x, d.y)
       if r == nil and cur == 2 then launch("homeedit")              -- 首頁的空白處長按：編輯首頁
       elseif r and r.app then open_app_settings(r.app) end          -- App 那一片：長按一個 App 看它的設定
     end
   elseif t.kind == "tap" then
-    local r = L.hit(regions, t.x, t.y)
+    local r = UI.hit_test(regions, t.x, t.y)
     if not r then return end
     if r.id:sub(1, 3) == "go:" then enter(tonumber(r.id:sub(4)), "first")
     elseif r.id == "settings" then launch("settings")

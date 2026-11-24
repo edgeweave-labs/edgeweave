@@ -442,7 +442,8 @@ class SystemLayer(unittest.TestCase):
 
     def test_weave_lua_is_embedded_by_path_only(self):
         cm = (IDF / "common" / "ew_runtime" / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn('"${RT_DIR}/lua/*.lua"', cm)
+        self.assertIn("EW_RT_EMBED_C", cm)                       # 內建 Lua 位元碼的 C 檔由 Makefile 的 build/rt_embed.c 產生，這個元件只收下
+        self.assertIn("RT_LUA = $(sort $(wildcard runtime/lua/*.lua))", (ROOT / "Makefile").read_text(encoding="utf-8"))
         found = [p for p in ROOT.rglob("weave.lua") if not any(x in p.parts for x in ("build", "deps", ".git", "out"))]
         self.assertEqual([p.relative_to(ROOT).as_posix() for p in found], ["runtime/lua/weave.lua"])
         sysapp_cm = (IDF / "common" / "ew_system_idf" / "CMakeLists.txt").read_text(encoding="utf-8")

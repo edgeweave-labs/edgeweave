@@ -44,7 +44,7 @@ bool g_asleep = false;       // 已寫 0xA5＝0x03（關機）：不再讀
 QueueHandle_t g_q = nullptr;
 TaskHandle_t g_task = nullptr;
 ml_ts g_ts;
-ml_key g_vk[3];  // home、prev、next（索引同 ML_KEYIDX_*）
+ml_key g_vk[3];  // 左、中、右（索引同 ML_KEYIDX_*）
 unsigned g_read_fail = 0;
 int64_t g_fail_log_us = 0;
 std::atomic<uint32_t> g_last_act_ms{0};   // 最後一次中斷或接觸（中斷處理常式也寫它）
@@ -100,7 +100,7 @@ bool feed(bool contact, int x, int y, uint32_t t) {
   const int cls = contact ? ml_touch_classify(x, y, &sx, &sy) : ML_TOUCH_NONE;
   bool busy = contact;
   // 蓋板虛擬鍵（y≥800）不是觸控事件：進按鍵的狀態機；屏內才送觸控事件流
-  for (int k = ML_KEYIDX_HOME; k <= ML_KEYIDX_NEXT; ++k) {
+  for (int k = ML_KEYIDX_LEFT; k <= ML_KEYIDX_RIGHT; ++k) {
     uint8_t ev[3];
     const int n = ml_key_step(&g_vk[k], ml_key_index_of(cls) == k, t, ev);
     for (int i = 0; i < n; ++i) {
@@ -217,8 +217,6 @@ bool touch_poll(int *kind, int *x, int *y) {
   *y = e.y;
   return true;
 }
-
-bool touch_int_low() { return gpio_get_level(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT)) == 0; }
 
 uint32_t touch_last_activity_ms() { return g_last_act_ms.load(std::memory_order_relaxed); }
 

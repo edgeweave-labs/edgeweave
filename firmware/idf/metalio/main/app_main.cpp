@@ -3,10 +3,11 @@
 // 這裡只有「平台相關」的事：Wi-Fi、lwIP socket、面板、NVS、電量、按鍵與觸控。節點的行為（BorrowLink、認證、能力宣告、RPC、display.scene）
 // 全在 firmware/node_core（可攜 C），和 Linux 版（firmware/host）是同一份原始碼。腳位、面板序列、觸控、電源全在板子層 components/metalio_board。
 //
-// 互動型、不深睡的節點（第一波，電源三段是之後的計畫）：開機 → 上電序列 → 面板／觸控／按鍵 → 測試圖 → 連 Wi-Fi 與 Hub → node_run_cycle。
+// 互動型的節點：開機 → 上電序列 → 面板／觸控／按鍵 → 連 Wi-Fi 與 Hub → node_run_cycle。
 // 照 lcd349 的「電池模式」用法：螢幕一直亮著（screen_is_on 恆為 1），node_core 不收尾這一輪、不深睡，連線一直開著；連線斷了就每 30 秒重連。
+// 待機與睡眠（light sleep、深睡）不在這裡：電源迴圈 power_main.cpp 擁有它們，docs/design/metalio-power.md。
 //
-// 這份程式沒有在真機上跑過（只編譯與主機測試）。上機要驗的事見 components/metalio_board/SOURCE.md 與 .agents/skills/board-bringup/boards/metalio-e-ink4.md。
+// 上機要驗的事見 components/metalio_board/SOURCE.md「還沒在真機驗過」與 .agents/skills/board-bringup/boards/metalio-e-ink4.md。
 // 不要把 Wi-Fi 密碼、金鑰、流量卡資訊（ICCID／IMSI／IMEI）寫進 log。
 #include <cerrno>
 #include <cstdio>
@@ -69,11 +70,6 @@ extern "C" {
 #if CONFIG_EW_EPD_BENCH && !CONFIG_EW_RESCUE_IMAGE
 #include "epd_bench.h" /* 電子紙刷新量測（docs/metalio-epd-bench.md）：只在 Kconfig EW_EPD_BENCH 打開時編進來 */
 #endif
-#if CONFIG_EW_M0_BENCH
-extern "C" {
-#include "m0_bench.h" /* 排版試驗（SPEC-METALIO §11-2）：只在 Kconfig EW_M0_BENCH 打開時編進來 */
-}
-#endif
 
 static const char *TAG = "edgeweave";
 
@@ -104,7 +100,7 @@ struct KeyId {
   const char *id;
   int idx;
 };
-constexpr KeyId kKeyIds[] = {{"home", ML_KEYIDX_HOME}, {"prev", ML_KEYIDX_PREV}, {"next", ML_KEYIDX_NEXT},
+constexpr KeyId kKeyIds[] = {{"home", ML_KEYIDX_LEFT}, {"prev", ML_KEYIDX_MIDDLE}, {"next", ML_KEYIDX_RIGHT},
                              {"vol_up", ML_KEYIDX_VOL_UP}, {"vol_down", ML_KEYIDX_VOL_DOWN}, {"side", ML_KEYIDX_SIDE}};
 
 bool cap_present(const char *id) {
@@ -356,7 +352,7 @@ int p_sensor(void *, int which, double *v) {
   if (mv == 0) {
     return -1;
   }
-  *v = which == NODE_SENSOR_BATTERY_MV ? static_cast<double>(mv) : static_cast<double>(ml_bq27220_soc(static_cast<uint16_t>(mv)));
+  *v = which == NODE_SENSOR_BATTERY_MV ? static_cast<double>(mv) : static_cast<double>(ml_battery_pct(mv));
   return 0;
 }
 
@@ -368,7 +364,7 @@ __attribute__((unused)) void drop_hub_link() {   // 救援映像沒有電源迴�
   }
 }
 
-int p_wake(void *) { return NODE_WAKE_FIRST_BOOT; }  // 第一波不深睡：每次都是冷開機
+int p_wake(void *) { return NODE_WAKE_FIRST_BOOT; }  // 螢幕一直亮著、node_core 不深睡：每次進 node_run_cycle 都當第一次（深睡醒來的原因由電源迴圈記，boot_info 回報）
 
 // 按鍵：板子層用固定索引（ML_KEYIDX_*），核心要的是宣告順序的第幾顆；沒宣告的（周邊缺席）丟掉。
 int p_key(void *, int *key, int *code) {
@@ -401,7 +397,7 @@ int p_key_remote(void *, int *key, int *code) {
 int p_touch_remote(void *, int *kind, int *x, int *y) { return system_poll_remote_touch(kind, x, y); }
 #endif
 
-int p_screen_is_on(void *) { return 1; }  // 第一波螢幕一直亮：核心不收尾、不深睡
+int p_screen_is_on(void *) { return 1; }  // 螢幕一直亮：核心不收尾、不深睡（待機與睡眠由電源迴圈管）
 
 // 沒有深睡：核心走到這裡（沒有連線也沒人理我）就在原地等一下再讓核心重跑一輪。
 // 等待用信號量而不是 vTaskDelay：light sleep 時 FreeRTOS 的 tick 不前進（IDF 只在自動 light sleep 的 vApplicationSleep 裡補 tick），
@@ -526,23 +522,6 @@ void draw_testcard() {
 }
 #endif
 
-#if CONFIG_EW_M0_BENCH
-// M0 排版試驗把場景畫進 g_fb 之後，用這個函式交給面板並取回分項時間（板子層量的）。
-int m0_present(void *, int partial, m0_present_stats *out) {
-  board::Present p;
-  p.partial = partial != 0;
-  p.w = g_board.scene.width;
-  p.h = g_board.scene.height;
-  const int rc = board::display_present(g_fb, g_board.scene.width, g_board.scene.height, g_board.scene.palette, g_board.scene.palette_count, &p);
-  const board::PresentStats &s = board::display_last_stats();
-  out->rotate_ms = s.rotate_ms;
-  out->send_ms = s.send_ms;
-  out->busy_ms = s.busy_ms;
-  out->ok = rc == 0;
-  return rc;
-}
-#endif
-
 }  // namespace
 
 extern "C" void app_main(void) {
@@ -586,12 +565,6 @@ extern "C" void app_main(void) {
     epd_bench_run(&env);
   }
 #endif
-#if CONFIG_EW_M0_BENCH
-  {
-    m0_bench_env env = {g_fb, &g_board.scene, nullptr, m0_present};
-    m0_bench_run(&env);
-  }
-#endif
 
   node_config cfg;
   node_config_defaults(&cfg);
@@ -600,9 +573,8 @@ extern "C" void app_main(void) {
   cfg.key = kNodeKey;
   cfg.key_len = sizeof(kNodeKey);
   cfg.deep = 1;
-  cfg.awake_forever = 0;
   cfg.battery_mode = 1;  // 螢幕亮著就不收尾、不深睡（見檔頭）
-  cfg.touch_calibration = 0;  // 觸控座標原樣發布：原廠 portrait 就是晶片原生座標（identity）；預設校準（3.49 的 flip_x）不適用這塊板子
+  cfg.touch_calibration = 0;  // 觸控座標原樣發布：原廠 portrait 就是晶片原生座標（identity）；核心預設不校準，這裡明寫是板子的決定（3.49 的 flip_x 校準不適用這塊板子）
   cfg.standby_checkin_s = kReconnectS;
   cfg.fw_version = EW_FW_VERSION;
 
@@ -634,7 +606,7 @@ extern "C" void app_main(void) {
   plat.poll_key = p_key_remote;
   plat.poll_touch = board::touch_present() ? p_touch_remote : nullptr;
 #endif
-  core_lock_attach(&plat);  // 兩個 task 共用 node 時的互斥鎖（T2；這一版只有網路 task，不會有競爭）
+  core_lock_attach(&plat);  // 網路 task（node_run_cycle）與系統層的 ui／input task（node_local_*）共用 node 的互斥鎖
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
   if (node_init(g_node, &cfg, &plat, g_fb, node_fb_needed(&g_board)) != 0) {
