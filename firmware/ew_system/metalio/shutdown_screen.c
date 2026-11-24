@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "shutdown_screen.h"
+#include "metalio_shell.h"
 #include "weave_contract.h"
 
 #define BLACK "black"

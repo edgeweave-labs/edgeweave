@@ -3,7 +3,7 @@
 -- The clock block (the date line with the time of the last sync, and the big time) is NOT drawn here: the system owns it (firmware/ew_system/lockscreen.c adds it to every scene of this page and redraws it every minute without
 -- running this app). The page is drawn once when the lock begins and again after a sync window brought new data (the system starts the app again).
 -- Going back to the previous page is the system's: a drag of the knob to the right end unlocks (a tap, a short drag, a drag elsewhere do nothing), and so does a short press of the power key; no other key does anything.
--- The gesture is judged in C (ew_swipe.c), so the slider rectangle is a set of fixed constants that agree with EW_SLIDER_* in ew_swipe.h (SLIDER below; tests/test_ew_swipe.py compares both).
+-- The gesture is judged in C (ew_swipe.c), so the slider rectangle is a set of fixed constants that agree with EW_SLIDER_* in firmware/ew_system/metalio/metalio_shell.h (SLIDER below; tests/test_ew_swipe.py compares both).
 -- The app itself takes no touch.
 local weave = require "weave"
 local UI = weave.ui
@@ -15,7 +15,7 @@ local net = weave.need("net")
 local clock = weave.need("clock")
 
 local LEFT, ELEM_BUDGET = 20, 80
-local SLIDER = { x = 32, y = 668, w = 416, h = 64 }       -- 軌道；必須等於 ew_swipe.h 的 EW_SLIDER_X／Y／W／H（W 是 480 減兩邊各 32）
+local SLIDER = { x = 32, y = 668, w = 416, h = 64 }       -- 軌道；必須等於 metalio_shell.h 的 EW_SLIDER_X／Y／W／H（W 是 480 減兩邊各 32）
 local KNOB = 56                                            -- 滑塊（實心圓角方塊），在軌道左端、四周留 4 px
 
 local function draw_once()

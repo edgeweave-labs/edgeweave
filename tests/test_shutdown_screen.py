@@ -1,4 +1,4 @@
-"""動態關機畫面與低電量畫面（wave2 T10）：firmware/ew_system/shutdown_screen.c。
+"""動態關機畫面與低電量畫面（wave2 T10）：firmware/ew_system/metalio/shutdown_screen.c。
 
 在 edgeweave-sys-host 上跑（和韌體同一份原始碼、同一組字型、同一個場景渲染器），畫面輸出 PNG，和 docs/design/metalio-ui/v0.2.8/ 存的參考圖逐像素相同
 （參考圖由同一個工具產生、人工檢視過才存；改了畫面就 EW_UPDATE_REFS=1 重產、再看一次）。版面來自介面設計稿 Shutdown 與原廠 tools/a2i1/bg_shutdown.png（座標待真機核對，
@@ -19,7 +19,7 @@ from tests.support_sys import SysHost
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"     # 側上鍵改成「助理」之後重產（舊版在 v0.2.8）
 PALETTE = ["white", "black"]
-SRC = ROOT / "firmware" / "ew_system" / "shutdown_screen.c"
+SRC = ROOT / "firmware" / "ew_system" / "metalio" / "shutdown_screen.c"
 FORBIDDEN = ("owner", "Metalio", "metalio", "E-INK", "E-Ink", "CloudZao", "CLOUD ZAO", "小程序", "使用说明", "使用說明", "QR", "二維碼", "二维码", "掃碼")
 
 
@@ -115,7 +115,7 @@ class ShutdownScreen(unittest.TestCase):
                 # 沒有大於 100×100 的圖像元素：整張畫面只有字（遮罩）、色塊與折線
                 self.assertEqual(ev["images"], 0)
                 self.assertFalse(ev["max_mask_w"] > 100 and ev["max_mask_h"] > 100, (kind, ev["max_mask_w"], ev["max_mask_h"]))
-        src = strip_comments(SRC.read_text(encoding="utf-8"))
+        src = re.sub(r"(?m)^\s*#\s*include.*$", "", strip_comments(SRC.read_text(encoding="utf-8")))   # 標頭檔名不是畫面上的字
         for bad in FORBIDDEN:
             self.assertNotIn(bad, src, bad)
         self.assertNotIn("WEAVE_ELEM_IMAGE", src)
@@ -204,7 +204,7 @@ class ShutdownScreen(unittest.TestCase):
         self.assertLess(ev["rc"], 0)
 
     def test_the_workspace_is_small(self):
-        h = (ROOT / "firmware" / "ew_system" / "shutdown_screen.h").read_text(encoding="utf-8")
+        h = (ROOT / "firmware" / "ew_system" / "metalio" / "shutdown_screen.h").read_text(encoding="utf-8")
         m = re.search(r"#define EW_SHUTDOWN_WORK_BYTES \(?(\d+)u? \* 1024u?\)?", h)
         self.assertIsNotNone(m)
         self.assertLessEqual(int(m.group(1)), 64)                           # 放 PSRAM，但不浪費

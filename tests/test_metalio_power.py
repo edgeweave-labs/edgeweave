@@ -18,6 +18,8 @@ from sim import clock as sim_clock
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, asynctest
+from tests.support_metalio_shell import metalio_shell
+from tests.support_shell import PowerDecision, PowerInput
 
 IDF = ROOT / "firmware" / "idf" / "metalio"
 BOARD = IDF / "components" / "metalio_board"
@@ -195,16 +197,9 @@ class LightSleepWakePlan(unittest.TestCase):
         self.assertEqual(self.plan(1 | 2 | BUSY, BUSY), (0, 1 | 2, 0))            # already low: the refresh is done, it is not a source (the caller does not sleep for it)
 
 
-class PowerInput(ctypes.Structure):
-    _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
-                ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("wake", ctypes.c_int), ("lock_ready", ctypes.c_int), ("hub_settled", ctypes.c_int),
-                ("screen_busy", ctypes.c_int), ("sync_window", ctypes.c_int), ("lock_redrawn", ctypes.c_int), ("sync_mode", ctypes.c_int),
-                ("battery_pct", ctypes.c_int), ("clock_paused", ctypes.c_int), ("ms_to_minute", ctypes.c_uint32), ("standby_ms", ctypes.c_uint32)]
-
-
-class PowerDecision(ctypes.Structure):
-    _fields_ = [("action", ctypes.c_int), ("timer_ms", ctypes.c_uint32)]
+def power_profile():
+    """Metalio 的電源 profile（firmware/ew_system/metalio/metalio_shell.c 的 EW_METALIO_SHELL.power）：政策函式的數字都來自它，沒有寫死在政策裡。"""
+    return metalio_shell().power
 
 
 STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP, END_SYNC, PAUSE_CLOCK, RESUME_CLOCK, MODEM_SLEEP = 0, 1, 2, 3, 4, 5, 6, 7
@@ -220,6 +215,7 @@ def policy(**kw):
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
     base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, screen_busy=0, sync_window=0, lock_redrawn=0, sync_mode=SYNC_15, battery_pct=60, clock_paused=0, ms_to_minute=NEVER, standby_ms=0)
     base.update(kw)
+    base.setdefault("profile", ctypes.addressof(power_profile()))
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_ms
 
@@ -348,44 +344,47 @@ class PowerPolicy(unittest.TestCase):
     def test_minute_boundary_is_a_pure_function(self):
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_ms_to_minute.restype = ctypes.c_uint32
-        L.ew_power_ms_to_minute.argtypes = [ctypes.c_int64]
+        L.ew_power_ms_to_minute.argtypes = [ctypes.c_void_p, ctypes.c_int64]
+        P = ctypes.addressof(power_profile())
         base = 1795500300 * 1000                                  # 14:05:00.000 local, a boundary
-        self.assertEqual(L.ew_power_ms_to_minute(base), 30)       # exactly on it: the tick is due now (the margin only)
-        self.assertEqual(L.ew_power_ms_to_minute(base + 1), 60000 - 1 + 30)
-        self.assertEqual(L.ew_power_ms_to_minute(base + 59999), 1 + 30)
-        self.assertEqual(L.ew_power_ms_to_minute(base + 600), 59400 + 30)
-        self.assertEqual(L.ew_power_ms_to_minute(-1), 1 + 30)     # before the epoch: still a boundary in the future, never a wrap
+        self.assertEqual(L.ew_power_ms_to_minute(P, base), 30)       # exactly on it: the tick is due now (the margin only)
+        self.assertEqual(L.ew_power_ms_to_minute(P, base + 1), 60000 - 1 + 30)
+        self.assertEqual(L.ew_power_ms_to_minute(P, base + 59999), 1 + 30)
+        self.assertEqual(L.ew_power_ms_to_minute(P, base + 600), 59400 + 30)
+        self.assertEqual(L.ew_power_ms_to_minute(P, -1), 1 + 30)     # before the epoch: still a boundary in the future, never a wrap
 
     def test_the_sync_period_and_when_a_sync_is_due_come_from_the_mode_and_only_from_there(self):
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_sync_period_ms.restype = ctypes.c_uint32
-        L.ew_power_sync_period_ms.argtypes = [ctypes.c_int]
+        L.ew_power_sync_period_ms.argtypes = [ctypes.c_void_p, ctypes.c_int]
         L.ew_power_sync_due.restype = ctypes.c_int
-        L.ew_power_sync_due.argtypes = [ctypes.c_int, ctypes.c_uint32]
-        self.assertEqual([L.ew_power_sync_period_ms(m) for m in (SYNC_LIVE, SYNC_15, SYNC_HOURLY)], [0, P15, PHOUR])
+        L.ew_power_sync_due.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+        P = ctypes.addressof(power_profile())
+        self.assertEqual([L.ew_power_sync_period_ms(P, m) for m in (SYNC_LIVE, SYNC_15, SYNC_HOURLY)], [0, P15, PHOUR])
         for unknown in (3, 7, -1, 1000):
-            self.assertEqual(L.ew_power_sync_period_ms(unknown), P15, unknown)            # an unknown value is the default, not "never" and not "always"
+            self.assertEqual(L.ew_power_sync_period_ms(P, unknown), P15, unknown)            # an unknown value is the default, not "never" and not "always"
         slack = 30000
         for mode, period in ((SYNC_15, P15), (SYNC_HOURLY, PHOUR)):
-            self.assertEqual([L.ew_power_sync_due(mode, t) for t in (0, period - slack - 1, period - slack, period, 99 * period)], [0, 0, 1, 1, 1], mode)
-        self.assertEqual([L.ew_power_sync_due(SYNC_LIVE, t) for t in (0, P15, PHOUR, 0xFFFFFFFF)], [0, 0, 0, 0])   # LIVE keeps the link: there are no windows to be due
-        self.assertEqual(L.ew_power_sync_due(SYNC_15, 0xFFFFFFFF), 1)                     # no wrap at the top of the range
+            self.assertEqual([L.ew_power_sync_due(P, mode, t) for t in (0, period - slack - 1, period - slack, period, 99 * period)], [0, 0, 1, 1, 1], mode)
+        self.assertEqual([L.ew_power_sync_due(P, SYNC_LIVE, t) for t in (0, P15, PHOUR, 0xFFFFFFFF)], [0, 0, 0, 0])   # LIVE keeps the link: there are no windows to be due
+        self.assertEqual(L.ew_power_sync_due(P, SYNC_15, 0xFFFFFFFF), 1)                     # no wrap at the top of the range
 
     def sixty_minute_loop(self, mode, minutes=60):
         """The power loop as a model, with the real policy functions: wake at each minute boundary; the window is the sync one only when ew_power_sync_due says so."""
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_ms_to_minute.restype = ctypes.c_uint32
-        L.ew_power_ms_to_minute.argtypes = [ctypes.c_int64]
+        L.ew_power_ms_to_minute.argtypes = [ctypes.c_void_p, ctypes.c_int64]
         L.ew_power_sync_due.restype = ctypes.c_int
-        L.ew_power_sync_due.argtypes = [ctypes.c_int, ctypes.c_uint32]
+        L.ew_power_sync_due.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+        P = ctypes.addressof(power_profile())
         epoch_ms = 1795500300 * 1000 + 20000                       # the lock begins 14:05:20
         since_sync, ticks, syncs = 0, 0, 0
         for _ in range(minutes):
-            d = policy(in_standby=1, sync_mode=mode, ms_to_minute=L.ew_power_ms_to_minute(epoch_ms), standby_ms=0)
+            d = policy(in_standby=1, sync_mode=mode, ms_to_minute=L.ew_power_ms_to_minute(P, epoch_ms), standby_ms=0)
             self.assertEqual(d[0], LIGHT_SLEEP)
             epoch_ms += d[1]
             since_sync += d[1]
-            if L.ew_power_sync_due(mode, since_sync):
+            if L.ew_power_sync_due(P, mode, since_sync):
                 syncs += 1
                 since_sync = 0
             ticks += 1
@@ -474,13 +473,14 @@ class PowerPolicy(unittest.TestCase):
         """原廠 power_policy.cc ApplyLocked：除了 AppIdle（設定 80／160／240，預設 240）一律 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ＝240。"""
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_cpu_mhz.restype = ctypes.c_int
-        L.ew_power_cpu_mhz.argtypes = [ctypes.c_int, ctypes.c_int]
+        L.ew_power_cpu_mhz.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        P = ctypes.addressof(power_profile())
         for tier in (1, 2, 3):
             for idle in (80, 160, 240, 0, 999):
-                self.assertEqual(L.ew_power_cpu_mhz(tier, idle), 240, (tier, idle))
+                self.assertEqual(L.ew_power_cpu_mhz(P, tier, idle), 240, (tier, idle))
         for idle in (80, 160, 240):
-            self.assertEqual(L.ew_power_cpu_mhz(0, idle), idle)
-        self.assertEqual(L.ew_power_cpu_mhz(0, 123), 240)        # 原廠 NormalizeIdleMhz：不認得的值歸一成預設 240
+            self.assertEqual(L.ew_power_cpu_mhz(P, 0, idle), idle)
+        self.assertEqual(L.ew_power_cpu_mhz(P, 0, 123), 240)        # 原廠 NormalizeIdleMhz：不認得的值歸一成預設 240
 
     def test_the_policy_source_is_portable_and_pure(self):
         for name in ("power_policy.c", "power_policy.h"):
@@ -583,20 +583,20 @@ class DeepSleepPolicy(unittest.TestCase):
     def test_deep_due_and_ota_allowed_are_pure_functions(self):
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_deep_due.restype = ctypes.c_int
-        L.ew_power_deep_due.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
+        L.ew_power_deep_due.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
         L.ew_power_ota_allowed.restype = ctypes.c_int
-        L.ew_power_ota_allowed.argtypes = [ctypes.c_int, ctypes.c_int]
-        deep = L.ew_power_deep_due
+        L.ew_power_ota_allowed.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        PP = ctypes.addressof(power_profile())
+        deep = lambda *a: L.ew_power_deep_due(PP, *a)
         self.assertEqual([deep(p, 0, 0) for p in (-1, 0, 14, 15, 16, 100)], [0, 1, 1, 0, 0, 0])
         self.assertEqual([deep(60, 0, t) for t in (0, 8 * HOUR - 1, 8 * HOUR, 0xFFFFFFFF)], [0, 0, 1, 1])
         self.assertEqual([deep(p, 1, 99 * HOUR) for p in (-1, 0, 14, 100)], [0, 0, 0, 0])              # USB: never
-        ok = L.ew_power_ota_allowed
+        ok = lambda *a: L.ew_power_ota_allowed(PP, *a)
         self.assertEqual([ok(p, 0) for p in (-1, 0, 29, 30, 31, 100)], [0, 0, 0, 0, 1, 1])            # more than 30, not 30 and above
         self.assertEqual([ok(p, 1) for p in (-1, 0, 5, 30, 100)], [1, 1, 1, 1, 1])                    # on USB at any level
-        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h")
-        self.assertRegex(h, r"#define EW_POWER_DEEP_BATT_PCT 15u")
-        self.assertRegex(h, r"#define EW_POWER_DEEP_IDLE_MS 28800000u")
-        self.assertRegex(h, r"#define EW_OTA_MIN_BATT_PCT 30u")
+        p = power_profile()                                                                # 門檻是 Metalio shell 的資料
+        self.assertEqual((p.deep_batt_pct, p.deep_idle_ms, p.ota_min_batt_pct), (15, 28800000, 30))
+        self.assertEqual((list(p.sync_period_ms), p.sync_slack_ms), ([0, 15 * 60000, 60 * 60000], 30000))
 
     def test_nothing_is_left_of_the_thirty_minute_deep_sleep(self):
         h = code(ROOT / "firmware" / "ew_system" / "power_policy.h") + code(ROOT / "firmware" / "ew_system" / "power_policy.c")
@@ -614,11 +614,12 @@ class LowBatteryRule(unittest.TestCase):
     def L(self):
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_low_battery.restype = ctypes.c_int
-        L.ew_power_low_battery.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
+        L.ew_power_low_battery.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
         return L
 
     def test_low_battery_rule_matches_factory_thresholds(self):
-        f = self.L().ew_power_low_battery
+        g = self.L().ew_power_low_battery
+        f = lambda mv, known, ma: g(ctypes.addressof(power_profile()), mv, known, ma)
         self.assertEqual(f(3199, 1, 0), 1)
         self.assertEqual(f(3200, 1, 0), 0)                # 門檻 kShutdownThresholdMv＝3200：不含
         self.assertEqual(f(2500, 1, 0), 1)                # kValidVbatMinMv＝2500：含
@@ -627,17 +628,17 @@ class LowBatteryRule(unittest.TestCase):
         self.assertEqual(f(4000, 1, -300), 0)
 
     def test_charging_current_above_5_ma_blocks_it(self):
-        f = self.L().ew_power_low_battery
+        g = self.L().ew_power_low_battery
+        f = lambda mv, known, ma: g(ctypes.addressof(power_profile()), mv, known, ma)
         self.assertEqual(f(3100, 1, 5), 1)                # kChargingCurrentMa＝5：要「大於」才算在充
         self.assertEqual(f(3100, 1, 6), 0)
         self.assertEqual(f(3100, 1, -200), 1)             # 放電中
         self.assertEqual(f(3100, 0, 0), 1)                # 讀不到電流：原廠 IsCharging 回 false
 
     def test_the_constants_are_the_factory_numbers(self):
-        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h")
-        for name, val in (("EW_BATT_SHUTDOWN_MV", "3200u"), ("EW_BATT_VALID_MIN_MV", "2500u"), ("EW_BATT_CHARGING_MA", "5"),
-                          ("EW_BATT_NOTICE_MS", "2000u"), ("EW_BATT_CHECK_MS", "1000u")):
-            self.assertRegex(h, r"#define %s\s+%s" % (name, val))
+        """門檻是 Metalio shell 的資料（metalio_shell.c），政策本身（power_policy.[ch]）一個數字都不帶。"""
+        p = power_profile()
+        self.assertEqual((p.batt_shutdown_mv, p.batt_valid_min_mv, p.batt_charging_ma, p.batt_notice_ms, p.batt_check_ms), (3200, 2500, 5, 2000, 1000))
 
 
 class DeepSleepFirmware(unittest.TestCase):
@@ -736,18 +737,18 @@ class LowBatteryFirmware(unittest.TestCase):
     def test_the_check_skips_ota_runs_every_second_and_reads_the_current_only_when_the_voltage_is_low(self):
         body = func_body(read(MAIN / "power_main.cpp"), "void check_low_battery(")
         self.assertIn("if (ota ||", body)
-        self.assertIn("now + EW_BATT_CHECK_MS", body)
+        self.assertIn("now + METALIO_POWER.batt_check_ms", body)
         i_v = body.index("board::battery_millivolts()")
         i_c = body.index("board::battery_current_ma(")
         self.assertLess(i_v, i_c)
-        self.assertIn("ew_power_low_battery(mv, 0, 0)", body[i_v:i_c])
+        self.assertIn("ew_power_low_battery(&METALIO_POWER, mv, 0, 0)", body[i_v:i_c])
         self.assertIn("low_battery_shutdown(mv)", body)
         loop = read(MAIN / "power_main.cpp")
         self.assertIn("check_low_battery(now, ota);", loop)
 
     def test_notice_then_wait_then_the_normal_shutdown(self):
         body = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void low_battery_shutdown(")
-        order = [body.index(sname) for sname in ("power_off_prepare()", "display_acquire(", "draw_screen(1,", "vTaskDelay(pdMS_TO_TICKS(EW_BATT_NOTICE_MS))", "shutdown_now(EW_SHUTDOWN_LOW_BATTERY)")]
+        order = [body.index(sname) for sname in ("power_off_prepare()", "display_acquire(", "draw_screen(1,", "vTaskDelay(pdMS_TO_TICKS(METALIO_POWER.batt_notice_ms))", "shutdown_now(EW_SHUTDOWN_LOW_BATTERY)")]
         self.assertEqual(order, sorted(order))                                            # 觸控先睡 → 提示（整頁）→ 停 2 秒 → 一般關機（關機畫面、脈衝）
         self.assertNotIn("portMAX_DELAY", body)
 

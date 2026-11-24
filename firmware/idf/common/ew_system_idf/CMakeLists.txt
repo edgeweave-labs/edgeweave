@@ -5,7 +5,7 @@
 # 救援映像（EW_RESCUE_IMAGE）不引用這個元件：連結時整個被丟掉（見 firmware/idf/metalio/main/CMakeLists.txt）。
 get_filename_component(EW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
 set(SYS_DIR "${EW_ROOT}/firmware/ew_system")
-file(GLOB SYS_SRCS "${SYS_DIR}/*.c")
+file(GLOB SYS_SRCS "${SYS_DIR}/*.c")    # 系統層（SDK）：只有這一層的檔案；板子自己的 shell 與畫面（firmware/ew_system/metalio）由板子的 main 元件編進去
 
 set(SYS_TABLE "")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)

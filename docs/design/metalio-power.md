@@ -144,7 +144,7 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
   sync window below.
 - **No fixed wake grace.** `EW_POWER_WAKE_GRACE_MS` (45 s) is gone. A timer wake is a sync window that ends when the Hub
   says it has nothing more queued, after at least 4 s (the lock screen redraw), and never later than 20 s. A user wake
-  (touch without a swipe) ends 4 s after the last input (`EW_POWER_TOUCH_IDLE_MS`), without Wi-Fi coming up; the marker does not count there. A deep sleep wake boots into the lock screen and keeps the device awake for at least 15 s.
+  (touch without a swipe) ends 4 s after the last input (`touch_idle_ms` of the power profile), without Wi-Fi coming up; the marker does not count there. A deep sleep wake boots into the lock screen and keeps the device awake for at least 15 s.
 - **End-of-queue marker.** A new method `node.sleep.settled` (no arguments, replies `ok`). It is the least invasive
   place: `node.sleep` already owns "when does this node sleep", the method is additive, and a node only receives it if
   its manifest declares it, so old firmware is never sent a method it lacks. Old Hubs never send it and the node falls

@@ -502,6 +502,7 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.unlock = sys_unlock;
     s_plat.wake = sys_wake;
     s_plat.sleep_ms = sys_sleep_ms;     /* ui task 等 Hub 的綁定回覆時讓出 CPU（remote.c） */
+    s_plat.shell = cfg->shell;
     s_plat.boot = cfg->boot;
     s_plat.lock_load = cfg->lock_load;
     s_plat.lock_store = cfg->lock_store;
