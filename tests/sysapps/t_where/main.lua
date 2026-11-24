@@ -1,2 +1,6 @@
 local weave = require "weave"
-weave.log("where screen=" .. tostring(weave.need("screen") ~= nil) .. " huge=" .. tostring(weave.need("huge")) .. " home=" .. tostring(weave.need("nobtn")))
+local function state(c)
+  if c == nil then return "nil" end
+  return c.online and "online" or "offline"
+end
+weave.log("where screen=" .. state(weave.need("screen")) .. " huge=" .. state(weave.need("huge")) .. " home=" .. state(weave.need("nobtn")))

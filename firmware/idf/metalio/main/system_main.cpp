@@ -133,6 +133,29 @@ void scene_stash(void *, const uint8_t *cbor, size_t len) {
   }
 }
 
+// 裝置上的 app 向 Hub 借能力：node_core 的 remote_next／remote_done／remote_data／hub_link 交給系統層（firmware/ew_system/remote.c）
+int remote_next(void *, node_remote_req *out) {
+  return g_sys != nullptr ? ew_system_remote_next(g_sys, out) : 0;
+}
+
+void remote_done(void *, uint32_t token, int ok, const uint8_t *result, size_t len, const char *error) {
+  if (g_sys != nullptr) {
+    ew_system_remote_done(g_sys, token, ok, result, len, error);
+  }
+}
+
+void remote_data(void *, uint64_t source, uint16_t topic, const uint8_t *cbor, size_t len) {
+  if (g_sys != nullptr) {
+    ew_system_remote_data(g_sys, source, topic, cbor, len);
+  }
+}
+
+void hub_link(void *, int up) {
+  if (g_sys != nullptr) {
+    ew_system_hub_changed(g_sys, up);   // 向 Hub 借來的能力：斷了收到 lost、呼叫回 offline；回來重新綁定、收到 found
+  }
+}
+
 // Hub 上的 app 經節點發布首頁小工具（ui.widget）：node_core 的 ext_call 交給系統層
 int ext_call(void *, const char *kind, const char *method, const uint8_t *args, size_t args_len, uint8_t *out, size_t out_cap, size_t *out_len) {
   return g_sys != nullptr ? ew_system_ext_call(g_sys, kind, method, args, args_len, out, out_cap, out_len) : -1;
@@ -218,6 +241,10 @@ void system_attach(node_platform *plat) {
   plat->scene_gate = scene_gate;
   plat->scene_stash = scene_stash;
   plat->ext_call = ext_call;
+  plat->remote_next = remote_next;
+  plat->remote_done = remote_done;
+  plat->remote_data = remote_data;
+  plat->hub_link = hub_link;
 }
 
 int system_keep_awake(void) {
@@ -262,12 +289,6 @@ unsigned system_standby_min(void) {
 
 const char *system_device_title(void) {
   return g_sys != nullptr ? ew_system_device_title(g_sys) : "PDA";
-}
-
-void system_hub_changed(int connected) {
-  if (g_sys != nullptr) {
-    ew_system_hub_changed(g_sys, connected);
-  }
 }
 
 void system_wifi_changed(int up) {

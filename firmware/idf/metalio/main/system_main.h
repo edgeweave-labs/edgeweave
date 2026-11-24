@@ -46,8 +46,6 @@ int system_keep_awake(void);   // 前景 app 要求保持清醒（sys.app.keep_a
 // 目前的按鍵對照表（實體鍵 → 語意）：電源迴圈畫關機畫面時讀它，標籤跟著用途變。系統層還沒起來就給預設。任何 task 都可以呼叫。
 void system_keymap(ew_keymap *out);
 
-// 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
-void system_hub_changed(int connected);
 // Wi-Fi 狀態變了（拿到 IP／斷線；Wi-Fi 事件的 task 呼叫）：首頁的狀態列與「本機」小格馬上更新，不等每分鐘的計時器。
 void system_wifi_changed(int up);
 

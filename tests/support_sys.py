@@ -56,9 +56,10 @@ def check_ref(case, im, name, old_dir, new_dir=None):
 class SysHost:
     """一個模擬裝置。cmd() 送一行命令，收集到 done 之前的所有事件。"""
 
-    def __init__(self, *opts, fonts=True, shots=False, kv=False, examples=False, sd=None, internal=None):
+    def __init__(self, *opts, fonts=True, shots=False, kv=False, examples=False, sd=None, internal=None, hub=None):
         """sd、internal：SD 卡與內建儲存的模擬資料夾（模擬裝置的 --sd、--internal）；True＝一個空的暫存資料夾（self.sd_dir、self.internal_dir）。
-        examples：firmware/sysapps 那一組 app，加上 SD 卡上的 examples/metalio-*（和真機一樣用 hub.apppack 打包放在 <SD>/apps/<id>/；weave app test examples/metalio-<app> 用）。"""
+        examples：firmware/sysapps 那一組 app，加上 SD 卡上的 examples/metalio-*（和真機一樣用 hub.apppack 打包放在 <SD>/apps/<id>/；weave app test examples/metalio-<app> 用）。
+        hub：(port, token, name)＝真的連到這個 Hub（node_core 在另一條執行緒，裝置上的 app 向 Hub 借能力走真的 BorrowLink）；這時 Hub 要在別的執行緒（asyncio 的事件迴圈）跑，命令用 acmd／pump。"""
         args = [str(build(SYS_HOST_SHOTS if (shots or examples) else SYS_HOST))]
         self.sd_dir = self.internal_dir = None
         self._tmp = []
@@ -84,6 +85,8 @@ class SysHost:
         if kv:                    # 持久的小設定（sys 分區）的模擬：一個暫存目錄；reboot 之後還在
             self.kv_dir = tempfile.mkdtemp(prefix="ew-kv-", dir="/var/tmp")
             args += ["--kv", self.kv_dir]
+        if hub is not None:
+            args += ["--hub", str(hub[0]), "--token", hub[1], "--name", hub[2]]
         args += list(opts)
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.events = []          # 全部事件（依序）
@@ -108,6 +111,24 @@ class SysHost:
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
         return self.read_until("done")
+
+    async def acmd(self, line):
+        """cmd，但不擋住 asyncio 的事件迴圈（同一個行程裡的 Hub 要能回答裝置）。"""
+        import asyncio
+        return await asyncio.to_thread(self.cmd, line)
+
+    async def pump(self, until, timeout=15.0, step_ms=20):
+        """一直 step，直到 until() 為真（Hub 的回覆要在別的執行緒到、再由 ui task 交給 app）；逾時就失敗。"""
+        import asyncio
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while True:
+            await self.acmd("step %d" % step_ms)
+            if until():
+                return
+            if loop.time() > end:
+                raise AssertionError("等不到條件成立；最後的 log：%s" % self.logs[-12:])
+            await asyncio.sleep(0.02)
 
     def send(self, line):
         """只送、不等（race_home 之後立刻要送下一個命令）。"""

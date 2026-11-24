@@ -456,7 +456,7 @@ class SystemLayer(unittest.TestCase):
         self.assertIn('"system_main.cpp"', main_branch)
         app = (METALIO_MAIN / "app_main.cpp").read_text(encoding="utf-8")
         self.assertRegex(app, r"#if !CONFIG_EW_RESCUE_IMAGE\s*\n#include \"system_main\.h\"")
-        for call in ("system_start(", "system_attach(", "system_hub_changed("):
+        for call in ("system_start(", "system_attach("):
             for m in re.finditer(re.escape(call), app):
                 head = app[:m.start()]
                 self.assertGreater(head.rfind("#if !CONFIG_EW_RESCUE_IMAGE"), head.rfind("#endif"), "%s 不在 #if !CONFIG_EW_RESCUE_IMAGE 裡" % call)

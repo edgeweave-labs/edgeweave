@@ -12,7 +12,7 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import ids
+from hub import binding, ids
 from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
@@ -204,15 +204,14 @@ class AppHost:
                 found = self.hub.directory.query(n["kind"], n["where"])
             except ValueError as e:
                 raise AppError("needs.%s 的 where 不合法：%s" % (name, e)) from None
-            found.sort(key=lambda c: (c.node_id, c.id))
+            found = binding.order(found)
             if self.select is not None:
                 found = self.select(name, n, found)
             if not found and not n["optional"]:
                 t.emit("bind_failed", node_id=self.ep.node_id, app=self.spec["id"], need=name, kind=n["kind"],
                        reason="能力池裡沒有符合的能力")
                 raise AppError("需要 %s（%s），但能力池裡沒有符合的" % (name, n["kind"]))
-            chosen = found if n["count"] == "all" else found[:1]
-            multiple = n["count"] == "one" and len(found) > 1
+            chosen, multiple = binding.pick(found, n)
             caps = []
             for c in chosen:
                 handle += 1
@@ -248,7 +247,7 @@ class AppHost:
                 continue
             found = self.hub.directory.query(n["kind"], n["where"])
             if self.select is not None:
-                found = self.select(name, n, sorted(found, key=lambda c: (c.node_id, c.id)))
+                found = self.select(name, n, binding.order(found))
             if not found:
                 return False
         return True

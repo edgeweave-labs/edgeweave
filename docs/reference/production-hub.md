@@ -171,6 +171,13 @@ check point.
   `builtin` (the ids of the device's own apps); `approved` (the permission classes the owner has answered for each app); `sd` (the card was there at the last read).
   It is rewritten from every read-back; an app that is gone from the device is gone from the record. For an offline device the replies say `stale`.
 
+## Apps on devices that use the Hub (`hub.bind`)
+
+`hub.bind` (`hub/devbind.py`; every Hub that has the control interface mounts it) is for the system layer of a device: `bind` binds the needs of the app that starts on the device with the rule of
+`hub/binding.py` (the node's own providers first) and records the app and the permissions the device reported; `release` forgets it. The Hub lends `hub.apps` to such apps (an extension marked `bindable`).
+The per-app permission check is `DeviceBinder.check`; the trace has `app_bound`, `app_released` and a `perm` event with the subject `app:<id>@<device>`. The design is in
+[apps that use the Hub](../design/metalio-remote.md).
+
 ## My devices (`hub.devices`)
 
 `hub.devices` (`hub/devices.py`; the live Hub mounts it) has the methods `list`, `rename`, `remove`, `restore`, `pair` and `unpair`. The workbench's

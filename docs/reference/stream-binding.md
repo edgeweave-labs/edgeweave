@@ -94,12 +94,14 @@ The topics the platform uses on top of the Message profile are defined in [`cont
 - A node PUBLISHes `0x0001`, `0x0002` and `0x0003` **to the Hub**; the Hub handles them itself and does not forward them to subscribers.
   Any other PUBLISH below `0x0100` is answered `REJECTED`. A PUBLISH on a data topic must be declared in the node's manifest and its
   payload must match the contract type, otherwise `REJECTED`.
+- An `RpcRequest` may carry `app` (`AppIdentity`: `id`, `version`, `contract_version`): a device's system layer sends it for the calls of the app that runs on it (after `hub.bind`). The Hub then checks the
+  permission for that app first ([apps that use the Hub](../design/metalio-remote.md)) and then for the node as for every node. Requests without it (tools, Hub apps) are unchanged.
 - To deliver an RPC request, the Hub sends a DELIVER to the target node with `source_node_id` set to the verified id of the caller; the
   reply goes back the same way. There is **no matching SUBSCRIBE**: the target could not have subscribed in advance because it does not
   know who will call. This is the one place where the platform steps outside the text of PROTOCOL.md.
 - The directory (`0x0004`, source = the Hub) is published again on every change. Its queue policy is LATEST, so a new subscriber receives
   the full directory as soon as it subscribes.
-- A node may subscribe to a data topic only if the source has announced it and the permission policy of the Hub allows it
+- A node may subscribe to a data topic only if the source has announced it and the permission policy of the Hub allows it (for a device that has an app bound with `hub.bind`, that app's own permissions too)
   (`UNKNOWN_SOURCE`, `REJECTED` or `NOT_AUTHORIZED` otherwise). The only topic a node can subscribe to on the Hub itself is the directory.
 
 ## 5. Broker semantics that PROTOCOL.md leaves open

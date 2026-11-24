@@ -2,7 +2,7 @@ id = "t_optional"
 name = "選用能力"
 mark = "測"
 order = 514
-summary = "測試用：選用的能力沒有就是 nil"
+summary = "測試用：本機沒有、又問不到 Hub 的選用能力：離線的能力（不是 nil）"
 
 [ui]
 chrome = "fullscreen"   # 測試用 app 自己畫整個螢幕（不要系統的狀態列與標題列）

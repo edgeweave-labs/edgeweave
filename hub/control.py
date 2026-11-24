@@ -14,6 +14,7 @@ from pathlib import Path
 
 import contract
 from hub.apphost import AppError, AppHost, load_app
+from hub.devbind import DeviceBinder
 from plugins import sources as plugin_sources
 from link import message as M
 
@@ -71,13 +72,14 @@ class HubControl:
         self.watch = watch
         self.poll, self.quiet = poll, quiet
         self.entries = {}
-        self.extensions = {}            # RPC 的 cap 名 -> 處理者（有 handle_rpc(ep, req)）；正式場的 hub.deploy 掛在這裡
+        self.extensions = {}            # RPC 的 cap 名 -> 處理者（有 handle_rpc(ep, req)）；正式場的 hub.deploy 掛在這裡。處理者可以有 kind（契約的能力種類）與 bindable＝True：app 就能 need 它（hub.apps）
         self._wake = set()
         self._tasks = set()
         self._watch_task = None
         self.c = contract.load()
         self.ck = contract.checker()
         hub.control = self
+        self.extensions["bind"] = DeviceBinder(hub, self)         # 裝置上的 app 綁定能力（hub.bind）
         hub.trace.listeners.append(self._on_trace)
         if watch:
             self._ensure_watcher()
@@ -255,6 +257,11 @@ class HubControl:
             self.hub.trace.listeners.remove(self._on_trace)
         if self.hub.control is self:
             self.hub.control = None
+        binder = self.extensions.get("bind")
+        if binder is not None and self.hub.devbind is binder:
+            self.hub.devbind = None
+            if binder.node_down in self.hub.node_down_hooks:
+                self.hub.node_down_hooks.remove(binder.node_down)
 
     # ------------------------------------------------------------ 存檔就重跑
 

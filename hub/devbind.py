@@ -1,0 +1,191 @@
+"""hub.bind: the apps that run on a device use the capabilities of the pool (SPEC-METALIO 4.1-2, 4.1-3). The Hub is the one owner of the binding and of the per-app permission check.
+
+What the device's system layer does: when an app starts and the Hub is reachable it hands the app's `needs`, the app's identity (id, version, contract version), the permissions its owner chose
+for the app and the list of the providers the device has itself (`own`) to `hub.bind.bind`. The answer says, for every need, what it is bound to: the rule is hub/binding.py (the one the apps that
+run on the Hub use too) with one more line: the device's own providers come first. Then the device calls and subscribes directly (RPC with the app's identity, SUBSCRIBE); there is no second path.
+
+What the Hub keeps, per node, in memory only: the app that is bound now (a device has one foreground app) and the permissions the device reported for it. They are facts the device reports, the way the
+record of installed apps is (hub/appinstall.py): the owner answers on the device (the question page, `設定` > `App`), the answer is stored there, and every bind carries the current answers. A restarted Hub
+knows nothing until the devices bind again, which they do as soon as they are connected.
+
+The check (`check`) is the Hub's per-app permission point. The permission category of the capability decides the class: `control` is `control` ("控制其他裝置") and `network` is `net`; reading data needs no
+answer of the owner (the node-level policy of the Hub still applies, as for every node). `auto` passes, `deny` answers `denied:`, `ask` answers `ask:` (the device shows its question page and restarts the app after
+the answer, so the next bind carries it). A request of a node that has no bound app, or of another app than the bound one, is `not_bound:`.
+"""
+from hub import binding
+from hub.directory import CapRef, match_where
+from link import message as M
+
+CLASS_OF_CATEGORY = {"control": "control", "network": "net"}
+CLASSES = ("net", "notify", "control")
+MODES = ("auto", "ask", "deny")
+
+
+class Bound:
+    """The app a node has bound now."""
+
+    def __init__(self, app, perms, node):
+        self.id, self.version, self.contract_version = app["id"], app["version"], app["contract_version"]
+        self.perms = perms
+        self.node = node
+
+    def subject(self):
+        return "app:%s@%s" % (self.id, self.node)
+
+
+class DeviceBinder:
+    kind = "hub.bind"
+    bindable = False                       # the Hub lends hub.apps to apps; this one is for the device's system layer
+
+    def __init__(self, hub, control):
+        self.hub, self.control = hub, control
+        self.c = hub.c
+        self.ck = hub.ck
+        self.bound = {}                    # node_id -> Bound
+        hub.devbind = self
+        hub.node_down_hooks.append(self.node_down)
+
+    # ------------------------------------------------------------------ what the Hub lends
+
+    def provided(self):
+        """The capabilities the Hub itself offers to apps, as pool entries (node `hub`): the extensions that say they are bindable (hub.apps)."""
+        hub = self.hub
+        out = []
+        for cap_id, ext in sorted(self.control.extensions.items()):
+            kind = getattr(ext, "kind", None)
+            if not getattr(ext, "bindable", False) or kind not in self.c["capabilities"]:
+                continue
+            out.append(CapRef(hub.hub_id, "hub", "hub", {"id": cap_id, "kind": kind, "spec": {}, "data": {}, "methods": sorted(self.c["capabilities"][kind]["methods"])}))
+        return out
+
+    def kind_of(self, node_id, cap_id):
+        """The kind of a capability a request names (the Hub's own extension or a node's declaration); None when there is no such capability."""
+        hub = self.hub
+        if node_id == hub.hub_id:
+            if cap_id == "hub":
+                return "hub.control"
+            ext = self.control.extensions.get(cap_id)
+            kind = getattr(ext, "kind", None) or "hub." + cap_id
+            return kind if ext is not None and kind in self.c["capabilities"] else None
+        rec = hub.registry.get(node_id)
+        d = next((d for d in rec.caps if d["id"] == cap_id), None) if rec is not None else None
+        return d["kind"] if d else None
+
+    # ------------------------------------------------------------------ the check
+
+    def check(self, ep, app, category, kind, method):
+        """None when the bound app of this node may do it; else the reason, written as the error of the reply (`denied:`, `ask:`, `not_bound:`)."""
+        b = self.bound.get(ep.node_id)
+        if b is None or (app is not None and app["id"] != b.id):
+            self.hub.trace.emit("perm", subject="app:%s@%s" % (app["id"] if app else "?", ep.name), category=category, cap=kind, action=method, target="hub", mode="unbound", decision="deny")
+            return "not_bound: %s has not bound this app (hub.bind first)" % ep.name
+        cls = CLASS_OF_CATEGORY.get(category)
+        mode = b.perms.get(cls, "ask") if cls else "auto"
+        self.hub.trace.emit("perm", subject=b.subject(), category=category, cap=kind, action=method, target="hub", mode=mode, decision="allow" if mode == "auto" else "deny")
+        if mode == "auto":
+            return None
+        label = self.c["permissions"][category]
+        if mode == "deny":
+            return "denied: the owner did not allow %s to use \"%s\"" % (b.id, label)
+        return "ask: %s has to be allowed first (\"%s\"); the device asks its owner" % (b.id, label)
+
+    # ------------------------------------------------------------------ node lifecycle
+
+    def node_down(self, ep):
+        self.bound.pop(ep.node_id, None)
+
+    def _drop_subs(self, node_id):
+        """The data subscriptions a node made for the app it had bound: gone with the app (the device unsubscribes as well; this keeps a crashed one from leaking)."""
+        for key in [k for k in self.hub.broker.subs if k[0] == node_id and k[1] != self.hub.hub_id]:
+            self.hub.broker.unsubscribe(*key)
+
+    # ------------------------------------------------------------------ RPC entry (hub.control's extensions hand requests here)
+
+    def handle_rpc(self, ep, req):
+        h = self.hub
+        mdef = self.c["capabilities"]["hub.bind"]["methods"].get(req["method"])
+        err, args = None, {}
+        if req["cap"] != "bind":
+            err = "no_such_capability: the Hub's capability for binding is called bind, not %s" % req["cap"]
+        elif mdef is None:
+            err = "no_such_method: hub.bind has no method %s" % req["method"]
+        else:
+            try:
+                args = self.ck.fields(mdef["args"], req["args"], "args")
+            except ValueError as e:
+                err = "bad_args: %s" % e
+        if err is None and not h.policy.decide("read")[0] == "allow":
+            err = "permission_denied: %s" % self.c["permissions"]["read"]
+        if err is not None:
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            return M.ACK_ACCEPTED
+        try:
+            result = getattr(self, "m_" + req["method"])(ep, args)
+        except Exception as e:  # noqa: BLE001  a request that the rule cannot take must not take the Hub down
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            return M.ACK_ACCEPTED
+        h._send_reply(ep.node_id, req["id"], h.hub_id, True, result)
+        return M.ACK_ACCEPTED
+
+    # ------------------------------------------------------------------ methods
+
+    def _candidates(self, ep, own_kinds, need):
+        """Everything this node's app may be bound to for a need: the pool except this node's declarations, the node's own providers, and what the Hub lends."""
+        h = self.hub
+        found = [c for c in h.directory.query(need["kind"], need["where"]) if c.node_id != ep.node_id]
+        rec = h.registry.get(ep.node_id)
+        mine = {c.id: c for c in h.directory.query(need["kind"], need["where"], node=ep.node_id)}
+        for cid, kind in own_kinds.items():
+            if kind != need["kind"]:
+                continue
+            ref = mine.get(cid)
+            if ref is None:
+                if not match_where({}, need["where"]):
+                    continue
+                ref = binding.own_refs(ep.node_id, ep.name, rec.board if rec else "", [{"id": cid, "kind": kind}])[0]
+            found.append(ref)
+        found += [p for p in self.provided() if p.kind == need["kind"] and match_where(p.spec, need["where"])]
+        return binding.order(found, prefer=ep.node_id)
+
+    def m_bind(self, ep, a):
+        h = self.hub
+        app = a["app"]
+        own_kinds = {c["id"]: c["kind"] for c in a["own"]}
+        perms = {k: v for k, v in (a.get("perms") or {}).items() if k in CLASSES and v in MODES}
+        out, reasons = [], []
+        for need in a["needs"]:
+            if need["count"] not in ("one", "all") or need["kind"] not in self.c["capabilities"]:
+                return {"ok": False, "code": "bad_need", "message": "need %s: count is one or all and the kind has to be in the contract" % need["name"], "reasons": [need["name"]],
+                        "rev": h.directory.rev, "bindings": []}
+            try:
+                found = self._candidates(ep, own_kinds, need)
+            except ValueError as e:
+                return {"ok": False, "code": "bad_need", "message": "need %s: %s" % (need["name"], e), "reasons": [need["name"]], "rev": h.directory.rev, "bindings": []}
+            chosen, multiple = binding.pick(found, need)
+            if not chosen and not need["optional"]:
+                reasons.append("%s (%s)" % (need["name"], need["kind"]))
+            h.trace.emit("bind", node_id=ep.node_id, app="%s@%s" % (app["id"], ep.name), need=need["name"], kind=need["kind"], count=need["count"], optional=need["optional"],
+                         bound=["%s/%s" % (c.node_name, c.id) for c in chosen], multiple_candidates=multiple,
+                         candidates=["%s/%s" % (c.node_name, c.id) for c in found] if multiple else None,
+                         rule="own providers first, then the lowest node id" if multiple else None)
+            out.append({"name": need["name"], "caps": [self._bound_cap(ep, c) for c in chosen]})
+        if reasons:
+            return {"ok": False, "code": "unbound", "message": "the pool has nothing for: %s" % ", ".join(reasons), "reasons": reasons, "rev": h.directory.rev, "bindings": out}
+        self._drop_subs(ep.node_id)                                  # the new app replaces whatever the node had bound
+        self.bound[ep.node_id] = Bound(app, perms, ep.name)
+        h.trace.emit("app_bound", node_id=ep.node_id, node=ep.name, app=app["id"], version=app["version"], contract_version=app["contract_version"], perms=perms)
+        return {"ok": True, "code": None, "message": "bound", "reasons": [], "rev": h.directory.rev, "bindings": out}
+
+    @staticmethod
+    def _bound_cap(ep, c):
+        own = c.node_id == ep.node_id
+        return {"node": c.node_name, "node_id": c.node_id, "id": c.id, "kind": c.kind, "spec": {} if own else c.spec, "data": {} if own else dict(c.data),
+                "methods": [] if own else list(c.methods), "own": own}
+
+    def m_release(self, ep, a):
+        b = self.bound.get(ep.node_id)
+        if b is not None and b.id == a["app"]["id"]:
+            del self.bound[ep.node_id]
+            self._drop_subs(ep.node_id)
+            self.hub.trace.emit("app_released", node_id=ep.node_id, node=ep.name, app=b.id)
+        return {"ok": True}

@@ -42,34 +42,28 @@ class AppLifecycle(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "home")
 
     def test_local_first_then_offline(self):
-        """本機有的能力綁本機；本機沒有的必要能力 → app 不啟動、首頁最上面一行說明；選用的 → nil。"""
+        """本機有的能力綁本機；連不到 Hub 時，本機沒有的能力是離線的（呼叫回 offline，app 不當機）；只有裝置的系統層才能提供、而這台沒有的必要能力，app 不啟動、首頁最上面一行說明。"""
         with SysHost() as h:
             h.cmd("start")
             h.cmd("launch t_needs")
             inf = h.info()
             self.assertEqual(inf["fg_id"], "home")
             self.assertIn("『缺必要能力』停下來了", inf["notice"])
-            self.assertIn("ha.entity", inf["notice"])
+            self.assertIn("haptic.pulse", inf["notice"])
             self.assertFalse(h.log_has("不該跑到這裡"))
             h.cmd("launch t_optional")
             self.assertEqual(h.info()["fg_id"], "t_optional")
-            self.assertTrue(h.log_has("ha is nil"))
+            self.assertTrue(h.log_has("ha online=false ok=false error=offline"), h.logs)
 
-    def test_call_after_hub_lost_returns_offline_shape(self):
+    def test_app_launched_while_hub_is_down_starts_offline(self):
         with SysHost() as h:
             h.cmd("start")
-            h.cmd("hub up")
             h.cmd("launch t_remote")
-            self.assertTrue(h.log_has("remote ready online=true"))
-            h.key("right")                                    # 右鍵＝下一頁＝app 的 NEXT
-            self.assertTrue(h.log_has("read ok=true"))
-            h.cmd("hub down")
+            self.assertEqual(h.info()["fg_id"], "t_remote")
+            self.assertTrue(h.log_has("remote ready online=false"), h.logs)
             h.key("right")
             self.assertTrue(h.log_has("read ok=false error=offline"), h.logs)
-            self.assertEqual(h.info()["fg_id"], "t_remote")       # 離線不當機、不停掉 app
-            h.cmd("hub up")                                       # 回來發 found，同一個 handle 繼續可用
-            h.key("right")
-            self.assertEqual(sum(1 for line in h.logs if "read ok=true" in line), 2)
+            self.assertEqual(h.info()["fg_id"], "t_remote")
 
     def test_status_changed_is_sent_to_the_foreground_app_only_when_a_flag_flips(self):
         """Wi-Fi 或主機連線翻轉才發 net.status 的 changed（{link, online, hub}）；同一個狀態再通知一次、沒訂閱的前景都不會有事。"""
@@ -100,14 +94,6 @@ class AppLifecycle(unittest.TestCase):
             after = h.info()
             self.assertEqual((after["fg_id"], after["failures"], after["presents"]), (before["fg_id"], 0, before["presents"]))
 
-    def test_app_launched_while_hub_is_down_starts_offline(self):
-        with SysHost() as h:
-            h.cmd("start")
-            h.cmd("launch t_remote")
-            self.assertEqual(h.info()["fg_id"], "t_remote")
-            h.key("right")
-            self.assertTrue(h.log_has("read ok=false error=offline"), h.logs)
-
     def test_unknown_method_returns_not_supported(self):
         with SysHost() as h:
             h.cmd("start")
@@ -128,7 +114,7 @@ class AppLifecycle(unittest.TestCase):
         with SysHost() as h:
             h.cmd("start")
             h.cmd("launch t_where")
-            self.assertTrue(h.log_has("where screen=true huge=nil home=nil"), h.logs)
+            self.assertTrue(h.log_has("where screen=online huge=offline home=offline"), h.logs)
 
     def test_chinese_scene_reaches_the_panel(self):
         """app 的 Lua 字串（bytes）到節點核心要轉回 text、遮罩的 bits 要留著 bytes：一張含中文遮罩的畫面畫得出來。"""

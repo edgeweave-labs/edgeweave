@@ -449,6 +449,12 @@ static void sys_wake(void *ctx)
     (void)xSemaphoreGive(s_wake);     /* 二元號誌：已經給了就不會累積 */
 }
 
+static void sys_sleep_ms(void *ctx, int ms)
+{
+    (void)ctx;
+    vTaskDelay(pdMS_TO_TICKS(ms) > 0 ? pdMS_TO_TICKS(ms) : 1);
+}
+
 static void ui_task(void *arg)
 {
     (void)arg;
@@ -495,7 +501,7 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.lock = sys_lock;
     s_plat.unlock = sys_unlock;
     s_plat.wake = sys_wake;
-    s_plat.remote = cfg->remote;
+    s_plat.sleep_ms = sys_sleep_ms;     /* ui task 等 Hub 的綁定回覆時讓出 CPU（remote.c） */
     s_plat.boot = cfg->boot;
     s_plat.lock_load = cfg->lock_load;
     s_plat.lock_store = cfg->lock_store;
