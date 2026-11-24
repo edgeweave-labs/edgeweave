@@ -422,6 +422,7 @@ int p_power_record(void *, node_power_record *out) {
   power_main_record(out);
   return 0;
 }
+void p_power_record_sent(void *) { system_latency_commit(); }
 #else
 void nudge_reconnect() {}
 #endif
@@ -593,6 +594,7 @@ extern "C" void app_main(void) {
   plat.wake_reason = p_wake;
 #if !CONFIG_EW_RESCUE_IMAGE
   plat.power_record = p_power_record;  // 每次 woke 帶電源紀錄（Hub 存進 trace，weave device health 讀）
+  plat.power_record_sent = p_power_record_sent;  // woke 送出之後：紀錄裡的互動延遲才歸零
 #endif
   plat.poll_key = p_key;
   plat.poll_touch = board::touch_present() ? p_touch : nullptr;  // 觸控 IC 讀不到就不登記

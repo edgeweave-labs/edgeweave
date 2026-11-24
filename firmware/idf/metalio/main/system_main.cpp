@@ -1,6 +1,8 @@
 // 系統層與 Metalio 板子的接線。見 system_main.h。
 #include "system_main.h"
 
+#include <string.h>
+
 #include "board_keys.hpp"
 #include "board_power.hpp"
 #include "board_touch.hpp"
@@ -170,6 +172,20 @@ void system_lock_redraw(void) {
 int system_busy(void) { return g_sys != nullptr ? ew_system_busy(g_sys) : 0; }
 
 unsigned system_lock_ticks(void) { return g_sys != nullptr ? ew_system_lock_ticks(g_sys) : 0u; }
+
+void system_latency_take(node_lat_record *out) {
+  if (g_sys != nullptr) {
+    ew_system_latency_take(g_sys, out);
+  } else {
+    memset(out, 0, sizeof(*out));
+  }
+}
+
+void system_latency_commit(void) {
+  if (g_sys != nullptr) {
+    ew_system_latency_commit(g_sys);
+  }
+}
 
 int system_poll_remote_key(int *board_key, int *code) {
   int role = 0;

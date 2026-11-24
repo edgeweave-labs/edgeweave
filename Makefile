@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: all gen test clean firmware check-clean check-docs
 
-all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots build/fw/edgeweave-sys-host-examples
+all: gen build/libew_font.so build/libweave_scene.so build/weave-rt build/libborrowlink_wire.so build/libmolt_logring.so build/libe1002_logic.so build/libmetalio_logic.so build/libew_power.so build/libew_swipe.so build/libew_latency.so build/libew_panic.so build/libew_pivot.so build/libnode_refresh.so build/fw/edgeweave-node-host build/fw/edgeweave-node-host-349 build/fw/edgeweave-node-host-e1002 build/fw/edgeweave-node-host-e1002-default-limits build/fw/node-local-test build/fw/node-clock-test build/fw/edgeweave-sys-host build/fw/edgeweave-sys-host-shots build/fw/edgeweave-sys-host-examples
 gen:
 	$(PY) contract/gen.py
 
@@ -200,6 +200,11 @@ build/libew_power.so: firmware/ew_system/power_policy.c firmware/ew_system/power
 build/libew_swipe.so: firmware/ew_system/ew_swipe.c firmware/ew_system/ew_swipe.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
+
+# The interaction latency histogram (firmware/ew_system/ew_latency.c, a portable pure function: buckets, take and commit): compiled into a .so for tests/test_ew_latency.py; the system layer builds the same source
+build/libew_latency.so: firmware/ew_system/ew_latency.c firmware/ew_system/ew_latency.h build/gen/weave_contract.h firmware/node_core/node_core.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system -Ifirmware/node_core -Iscene -Ibuild/gen -Ideps/borrowlink/include -Ideps/borrowlink/adapters/common $< -o $@
 
 # The pivot panel swipe gesture of the home page (firmware/ew_system/ew_pivot.c, a portable pure function, next to ew_swipe): compiled into a .so for tests/test_ew_pivot.py; the system layer builds the same source
 build/libew_pivot.so: firmware/ew_system/ew_pivot.c firmware/ew_system/ew_pivot.h

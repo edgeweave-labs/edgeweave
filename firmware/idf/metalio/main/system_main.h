@@ -31,6 +31,9 @@ void system_timer_wake(void);
 void system_lock_redraw(void);
 int system_busy(void);
 unsigned system_lock_ticks(void);
+// 互動延遲（電源紀錄的 lat，契約 PowerRecord.lat）：take 取走自上一次成功回報以來的直方圖，commit 在 woke 送出之後歸零（ew_system.h）。系統層還沒起來：take 給全 0、commit 什麼都不做。任何 task 都可以呼叫。
+void system_latency_take(node_lat_record *out);
+void system_latency_commit(void);
 // 鎖定狀態：EW_LOCK_OFF／EW_LOCK_PENDING（已請求、待機頁還沒畫好：不能睡）／EW_LOCK_ON；*since_ms（可為 NULL）＝這一次鎖定的開始時間（esp_timer 毫秒，和電源迴圈同一條時間軸）。
 // 系統層還沒起來回 EW_LOCK_OFF。任何 task 都可以呼叫。
 int system_lock_state(uint32_t *since_ms);

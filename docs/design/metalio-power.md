@@ -158,7 +158,9 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
 - **Power record.** `woke.power` (`PowerRecord`): `mv`, `pct`, `vbus`, `awake_ms[T0..T3]`, `asleep_ms`, `ticks`,
   `syncs`, cumulative since boot. The Hub trace stores it with the `woke` event; `weave device health` differences
   consecutive records inside one boot for drain per hour (battery-only pairs) and the tier shares. The device also logs
-  a `stats(...)` line every 10 minutes awake and before every sleep.
+  a `stats(...)` line every 10 minutes awake and before every sleep. The optional `lat` field is not cumulative: it is the interaction
+  latency histogram since the last record that was sent (cleared by the node core's `power_record_sent` hook once the `woke` went out),
+  added up by the Hub over the period; see `docs/reference/sleep-cycle.md`.
 
 ## Interaction refreshes and energy (2026-11-24)
 

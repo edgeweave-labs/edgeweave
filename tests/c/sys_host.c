@@ -33,6 +33,8 @@
  *   http_set <網址前綴> <狀態碼|err:代碼> <內容>   假的網路回覆（net.http 的 plat.http）：網址以前綴開頭就回這個（同一個前綴再設一次＝換掉）；err:timeout 之類＝失敗；沒有符合的回 dns。內容裡的 \n 換成換行
  *   app_removed <id>            ew_system_app_removed
  *   sync_done <請求數> <失敗數>   電源迴圈那邊的同步窗口結束（ew_system_sync_done）
+ *   lat_take                    ew_system_latency_take：印 {"event":"lat","entries":[{"kind","phase","hist":[…],"max"}…]}（只列有次數的；電源紀錄的 lat 就是這份）
+ *   lat_commit                  ew_system_latency_commit：woke 送出之後歸零
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
@@ -739,6 +741,30 @@ int main(int argc, char **argv)
             run_steps();
         } else if (!strncmp(line, "shutdown ", 9)) {
             cmd_shutdown(line);
+        } else if (!strcmp(line, "lat_take") || !strcmp(line, "lat_commit")) {
+            if (line[4] == 'c') {
+                ew_system_latency_commit(SYS);
+            } else {
+                static const char *const kinds[] = WEAVE_LATKIND_NAMES;
+                static const char *const phases[] = WEAVE_LATPHASE_NAMES;
+                node_lat_record rec;
+                unsigned k, p, b, first = 1u;
+                ew_system_latency_take(SYS, &rec);
+                printf("{\"event\":\"lat\",\"entries\":[");
+                for (k = 0; k < WEAVE_LATKIND__COUNT; ++k) {
+                    for (p = 0; p < WEAVE_LATPHASE__COUNT; ++p) {
+                        const node_lat_stat *st = &rec.stat[k][p];
+                        unsigned total = 0u;
+                        for (b = 0; b < WEAVE_LAT_BUCKETS; ++b) { total += st->hist[b]; }
+                        if (total == 0u) { continue; }
+                        printf("%s{\"kind\":\"%s\",\"phase\":\"%s\",\"hist\":[", first ? "" : ",", kinds[k], phases[p]);
+                        for (b = 0; b < WEAVE_LAT_BUCKETS; ++b) { printf("%s%u", b ? "," : "", (unsigned)st->hist[b]); }
+                        printf("],\"max\":%u}", (unsigned)st->max);
+                        first = 0u;
+                    }
+                }
+                printf("]}\n");
+            }
         } else if (!strcmp(line, "info")) {
             ew_system_info inf;
             rt_stats st;
@@ -760,13 +786,13 @@ int main(int argc, char **argv)
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"mem_used\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
                    "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
-                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"busy\":%d,\"lock_ticks\":%u,\"title\":",
+                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"busy\":%d,\"lock_ticks\":%u,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, st.mem_used, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_ghost_scale_pct(SYS), glow, ghard, gmax, kv_sets,
                    ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
-                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, ew_system_keep_awake(SYS), ew_system_busy(SYS), ew_system_lock_ticks(SYS));
+                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, g_now, ew_system_keep_awake(SYS), ew_system_busy(SYS), ew_system_lock_ticks(SYS));
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {

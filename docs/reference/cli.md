@@ -248,6 +248,26 @@ current options. What it offers today:
 | `rename`, `remove`, `undo-remove` | Change the name people see / remove an offline device with no app (undoable for 30 days) / bring it back |
 | `add` | Add a device in three steps: choose a model, connect it (already connected, network pairing or USB), check that it answers. See [add a device](../guides/add-a-device.md). |
 
+`weave device health DEVICE [--since TIME] [--json]` reads the Hub's trace file and the abnormal-reboot records in the state folder (nothing else, and it does not connect to the Hub or the device).
+`--since` is a local time or an age (`3h`, `90m`, `2d`; default `24h`). It prints, in this order: how many check-ins the period holds, the power section (last battery reading, drain per hour on battery,
+how the time was spent), the interaction latency, then reboots (counted from the boot number, with their reasons), uptime and the log before the latest abnormal reboot.
+
+The interaction latency section appears only when the firmware reported it (see [power record](sleep-cycle.md#power-record-and-interaction-latency)). It adds the `lat` of every check-in in the period and
+shows one row for each kind of interaction: the count, then for each phase `p50/p90/max` in milliseconds. A percentile is the upper edge of the histogram bucket that holds it, never more than the
+longest sample, so read it as "no more than"; the third number is the real maximum. A dash means the phase has no samples. Example:
+
+```
+metalio-1：11-20 10:00:00 到 11-20 12:59:59，共 2 次 check-in
+互動延遲（毫秒；每格是 p50／p90／最長，p50 與 p90 取直方圖桶的上緣，所以是「不超過」）：
+  種類  次數  輸入→畫完      畫完→刷新開始  刷新開始→結束
+  輕點    42  50/100/130     50/50/790      800/800/1100
+  按鍵     5  100/3600/3600  70/70/70       800/870/870
+  滑動     2  40/40/40       50/400/400     800/850/850
+  解鎖     1  20/20/20       40/40/40       900/900/900
+```
+
+`--json` prints the same data under `lat`: a list of `{"kind", "count", "phases": {"draw"|"queue"|"epd": {"p50", "p90", "max"}}}`, kinds and phases in the contract's order.
+
 ### `weave ble-bridge DEVICE`
 
 Host-side Bluetooth bridge: connects a BorrowLink GATT device (by Bluetooth address, paired first) to the Hub and forwards frames; it runs no session

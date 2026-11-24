@@ -488,6 +488,7 @@ void power_main_record(node_power_record *out) {
   out->asleep_ms = A.asleep_ms.load(std::memory_order_relaxed);
   out->ticks = system_lock_ticks();   // the minute ticks of the lock screen (T0)
   out->syncs = A.syncs.load(std::memory_order_relaxed);
+  system_latency_take(&out->lat);     // 互動延遲：自上一次成功回報以來的直方圖（送出之後 node 核心呼叫 power_record_sent，app_main 轉給 system_latency_commit）
 }
 
 void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void)) {

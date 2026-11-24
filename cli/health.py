@@ -1,8 +1,9 @@
 """weave device health <節點>：一眼看出這台節點穩不穩——這段時間重開機幾次、為什麼、最近一次異常前的 log、已連續開機多久。
 
-資料只有兩個來源，沒有第二套：
+資料只有這幾個來源，沒有第二套：
   1. Hub 的 trace 檔裡節點發布的 woke（reset＝開機原因、boot＝第幾次開機）：讀檔用 cli/timeline.py 的函式（import，不複製）。
-  2. Hub 的 nodehealth（hub/nodehealth.py）在「異常原因的開機」那一刻從 Molt 遠端 log 讀走、存在狀態目錄的 resets.jsonl（log 尾巴、韌體版本、槽）。
+  2. 互動延遲：woke 的電源紀錄裡的 lat（自上一次成功回報以來的直方圖），視窗內各筆相加之後算 p50／p90／最長（hub/nodehealth.py 的純函式）。
+  3. Hub 的 nodehealth（hub/nodehealth.py）在「異常原因的開機」那一刻從 Molt 遠端 log 讀走、存在狀態目錄的 resets.jsonl（log 尾巴、韌體版本、槽）。
 只讀檔，不連 Hub、不碰節點。
 
 重開機次數用 boot 序號算，不用連線次數：light sleep 醒來、Hub 重連都不會讓序號變。
@@ -13,6 +14,7 @@
 import json
 import sys
 import time
+import unicodedata
 
 from cli import timeline
 from cli.lang import T
@@ -150,6 +152,16 @@ def power_summary(rows, since):
             "drain_pct_per_h": drain_pct / (drain_s / 3600.0) if drain_s >= 600 else None, "battery_hours": drain_s / 3600.0, "last": last}
 
 
+KIND_ZH = {"tap": "輕點", "key": "按鍵", "swipe": "滑動", "unlock": "解鎖"}
+PHASE_ZH = {"draw": "輸入→畫完", "queue": "畫完→刷新開始", "epd": "刷新開始→結束"}
+
+
+def lat_summary(rows, since):
+    """視窗內每次 check-in 帶的互動延遲直方圖（woke.power.lat，每筆是自上一次成功回報以來的量，不是累計值）相加，算每個種類、每個階段的 p50／p90／最長。
+    視窗內沒有任何一筆帶 lat（韌體沒回報，或這段時間沒有互動）就回 None。"""
+    return nodehealth.summarize_lat(r["power"].get("lat") for r in rows if r["at"] >= since and isinstance(r.get("power"), dict))
+
+
 def build(state_dir, node, since, now=None):
     """state_dir：Hub 的狀態目錄（trace 在底下的 logs/）；since：視窗開始的 epoch。"""
     from pathlib import Path
@@ -167,7 +179,7 @@ def build(state_dir, node, since, now=None):
     boot_reported = any(r["boot"] is not None for r in inwin)
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
-           "last_seen": rows[-1]["at"], "power": power_summary(rows, since)}
+           "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since)}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -220,6 +232,30 @@ def render_power(p):
     return out
 
 
+def _width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def _pad(text, width, right=False):
+    gap = " " * max(0, width - _width(text))
+    return gap + text if right else text + gap
+
+
+def render_lat(lat):
+    """互動延遲表：每個種類一列，次數，然後每個階段一格 p50/p90/最長（毫秒）。百分位是直方圖桶的上緣（不超過），最長是實際最長的一次。"""
+    if not lat:
+        return []
+    phases = [p for p in PHASE_ZH if any(p in row["phases"] for row in lat)]
+    cells = [[KIND_ZH.get(row["kind"], row["kind"]), str(row["count"])] + [
+        "%s/%s/%s" % tuple(row["phases"][p][x] for x in ("p50", "p90", "max")) if p in row["phases"] else "-" for p in phases] for row in lat]
+    head = ["種類", "次數"] + [PHASE_ZH[p] for p in phases]
+    w = [max(_width(line[i]) for line in cells + [head]) for i in range(len(head))]
+    out = ["互動延遲（毫秒；每格是 p50／p90／最長，p50 與 p90 取直方圖桶的上緣，所以是「不超過」）："]
+    for line in [head] + cells:
+        out.append("  " + "  ".join(_pad(c, w[i], right=i == 1) for i, c in enumerate(line)).rstrip())
+    return out
+
+
 def render(r):
     out = []
     head = "%s：%s 到 %s" % (r["node"], timeline.fmt_time(r["since"]), timeline.fmt_time(r["until"]))
@@ -227,6 +263,7 @@ def render(r):
         return [head + "，這段時間沒有 check-in（最後一次在 %s）" % timeline.fmt_time(r["last_seen"])]
     out.append(head + "，共 %d 次 check-in" % r["checkins"])
     out += render_power(r.get("power"))
+    out += render_lat(r.get("lat"))
     if not r["boot_reported"]:
         out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
         return out
@@ -281,7 +318,7 @@ def as_json(r):
             "checkins": r["checkins"], "reboots": r["reboots"], "abnormal": r["abnormal"],
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
-            "uptime_since": iso(r["uptime_since"]), "power": r.get("power")}
+            "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat")}
 
 
 def add_arguments(q):

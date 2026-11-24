@@ -141,6 +141,61 @@ class PowerRecord(unittest.TestCase):
                 await hub.stop()
         run(go())
 
+    def test_woke_carries_the_latency_histogram_and_the_core_reports_it_sent(self):
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            node = FwNode("pw3", hub.port, deep=True, wait_ms=1500, extra=("--power-record", "2"))
+            await node.start()
+            try:
+                ev = await read_event(node)
+                woke = [e for e in hub.trace.events if e["ev"] == "publish" and e.get("data") == "woke"]
+                self.assertEqual(len(woke), 1)
+                self.assertEqual(woke[0]["status"], "ACCEPTED", woke[0])
+                power = woke[0]["value"]["power"]
+                self.assertEqual(power["syncs"], 2)                                  # 其餘欄位照舊
+                self.assertEqual(power["lat"], [                                     # 次數為 0 的種類不帶；順序照契約（種類、階段）
+                    {"kind": "tap", "phase": "draw", "hist": [4, 1, 0, 0, 0, 0, 0], "max": 60},
+                    {"kind": "tap", "phase": "queue", "hist": [0, 0, 0, 0, 5, 0, 0], "max": 790},
+                    {"kind": "tap", "phase": "epd", "hist": [0, 0, 0, 0, 0, 5, 0], "max": 1100},
+                    {"kind": "key", "phase": "draw", "hist": [0, 0, 0, 0, 0, 0, 1], "max": 3600},
+                    {"kind": "key", "phase": "queue", "hist": [0, 0, 0, 0, 0, 0, 1], "max": 3600},
+                    {"kind": "key", "phase": "epd", "hist": [0, 0, 0, 0, 0, 0, 1], "max": 3600}])
+                self.assertEqual(ev["power_sent"], 1, ev)                            # woke 送出之後核心才通知平台（歸零的時機）
+            finally:
+                await node.close()
+                await hub.stop()
+        run(go())
+
+    def test_a_record_without_lat_has_no_lat_and_is_still_reported_sent(self):
+        async def go():
+            hub = Hub(TOKEN)
+            await hub.start()
+            node = FwNode("pw4", hub.port, deep=True, wait_ms=1500, extra=("--power-record", "1"))
+            await node.start()
+            try:
+                ev = await read_event(node)
+                woke = [e for e in hub.trace.events if e["ev"] == "publish" and e.get("data") == "woke"]
+                self.assertEqual(woke[0]["status"], "ACCEPTED", woke[0])
+                self.assertNotIn("lat", woke[0]["value"]["power"])                   # 沒有互動就不帶（舊韌體也一樣）
+                self.assertEqual(ev["power_sent"], 1, ev)
+            finally:
+                await node.close()
+                await hub.stop()
+        run(go())
+
+    def test_the_contract_accepts_the_record_with_and_without_lat_and_rejects_a_bad_one(self):
+        import contract
+        ck = contract.checker()
+        base = {"mv": 4012, "awake_ms": [0, 0, 0, 0], "asleep_ms": 0, "ticks": 0, "syncs": 0}
+        entry = {"kind": "key", "phase": "epd", "hist": [0, 0, 0, 0, 0, 0, 1], "max": 3600}
+        ck.check("PowerRecord", base)                                                # 舊韌體：沒有 lat
+        ck.check("PowerRecord", dict(base, lat=[entry]))
+        ck.check("PowerRecord", dict(base, lat=[]))
+        for bad in (dict(entry, kind="scroll"), dict(entry, phase="paint"), dict(entry, hist="x"), {k: v for k, v in entry.items() if k != "max"}):
+            with self.assertRaises(ValueError, msg=bad):
+                ck.check("PowerRecord", dict(base, lat=[bad]))
+
     def test_old_firmware_without_the_record_is_still_accepted(self):
         async def go():
             hub = Hub(TOKEN)
@@ -239,6 +294,23 @@ class FirmwareWiring(unittest.TestCase):
             self.assertIn(needle, body)
         self.assertIn("log_stats(\"awake\", now)", c)
         self.assertIn("log_stats(\"sleep\"", c)
+
+    def test_the_latency_record_is_taken_with_the_power_record_and_cleared_only_when_it_was_sent(self):
+        p = (MAIN / "power_main.cpp").read_text()
+        body = p[p.index("void power_main_record("):]
+        self.assertIn("system_latency_take(&out->lat)", body)
+        a = (MAIN / "app_main.cpp").read_text()
+        self.assertIn("plat.power_record_sent = p_power_record_sent", a)
+        sent = a[a.index("void p_power_record_sent("):]
+        self.assertIn("system_latency_commit()", sent[:200])
+        core = (ROOT / "firmware" / "node_core" / "node_core.c").read_text()
+        woke = core[core.index("static int publish_woke("):]
+        woke = woke[:woke.index("\n}\n")]
+        self.assertLess(woke.index('publish_data(n, "node.sleep", "woke"'), woke.index("power_record_sent"))   # 先送、送成功才通知
+
+    def test_there_is_no_twenty_interaction_log_summary_any_more(self):
+        self.assertNotIn("lat summary", (ROOT / "firmware" / "ew_system" / "ew_system.c").read_text())
+        self.assertNotIn("lat summary", (ROOT / "docs" / "design" / "metalio-ui.md").read_text())
 
     def test_source_md_records_the_new_deviations(self):
         s = (BOARD / "SOURCE.md").read_text()
