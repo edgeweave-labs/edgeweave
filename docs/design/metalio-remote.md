@@ -39,7 +39,7 @@ The Hub keeps nothing on disk for this: the device binds again when it is connec
 ## Calls and subscriptions
 
 After the binding the app uses the capability exactly as a local one. A call becomes a `RpcRequest` to the node that provides the capability (`to` is the node id, the Hub itself for `hub.apps`), with
-the app's identity in `app`. The Hub forwards it as for any node and checks the permission twice: per app first (`DeviceBinder.check`), then for the node as before.
+the app's identity in `app`. The Hub checks the permission twice: per app first (`DeviceBinder.check`), then for the node as before. `app` goes no further than the Hub: the request it forwards to the node is built again without it ([RpcRequest](../reference/rpc-request.md)).
 
 | Category of the capability | Class of the app | Hub's answer when the class is `auto`, `deny`, `ask` |
 |---|---|---|
