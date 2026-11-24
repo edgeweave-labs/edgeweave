@@ -18,8 +18,16 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 ## Screen and shared elements
 
 - 480 x 800 pixels, portrait, 1 bit per pixel (white and black). Touch coordinates use the same space; `y` grows downwards.
-- Status bar ("day bar", 38 px high, used by the three home panels): the clock on the left (`14:05`), and on the right a bell with the unread count, the Wi-Fi mark, and the battery with its percentage. A 2 px rule closes it at `y` = 36. Tapping the bell jumps to the `通知` panel.
-- Text is rasterised through `raster.text`; sizes used are 16, 20, 28 and 96 px. Small icons are 1 bit masks (`bell`, `wifi`, `gear`, `chevron_right` in `firmware/sysapps/_lib/sysui.lua`).
+- **Chrome (owned by the system).** The status bar and the app title row are drawn by the system on top of every foreground app (`firmware/ew_system/chrome.c`, the capability `ui.chrome`); no app draws them and no app can cover them (the system wipes the area and draws it again on every `show`). An app chooses `full`, `bare` or `fullscreen` (`[ui] chrome` in `app.toml`, or `chrome:set`) and is told its usable rectangle.
+
+  | Mode | Drawn by the system | Usable rect starts at `y` |
+  |---|---|---|
+  | `full` (default) | status bar, title row | 98 |
+  | `bare` | status bar | 38 |
+  | `fullscreen` | nothing (lock screen, readers) | 0 |
+
+  Status bar (38 px high): the clock on the left (`14:05`; nothing while the clock was never set), and on the right, from the right edge: the battery percentage and icon, the network (a Wi-Fi mark, struck through when there is no link; `4G` for a cellular link), and a bell with the unread count. A 2 px rule closes it at `y` = 36. The bar redraws by itself at every minute and when the unread count, the network or the battery changed; a refresh only happens when something in it is different. Title row (`full`, `y` = 38 to 97): the app name or the title the app set at 28 px, `‹` at the left when the app asked for a back arrow, a gear at the right when the app declares settings (it opens that app's settings page), and a 2 px rule at `y` = 96. A touch that starts in the chrome never reaches the app. Tapping the bell goes to the `通知` panel of the home page, unless the app subscribed to the `bell` event (the home page does, to switch panels in place).
+- Text is rasterised through `raster.text`; sizes used are 16, 20, 28 and 96 px. Small icons are 1 bit masks (`bell`, `wifi`, `gear`, `chevron_right`, page dots) in the UI kit `runtime/lua/ui.lua` (`weave.ui`, one copy for every app, system apps included). The system draws the status bar icons in C with the same art.
 
 ## Keys
 
@@ -42,7 +50,7 @@ The device has seven keys. The bottom bezel has three touch keys below the panel
 
 ### Soft keys
 
-An app can define keys 2 and 3 itself with the `sys.softkeys` capability (`contract/capabilities.toml`). It is a capability, not a shared Lua helper: the label position and the reserved strip are the system's business (they have to line up with the physical keys), an app from the SD card has no `sysui`, and the call, the event delivery and the clean-up on exit all use the existing app host routes (the same `subscribe` and data points as `sys.status`'s `changed`), so no new system call exists.
+An app can define keys 2 and 3 itself with the `sys.softkeys` capability (`contract/capabilities.toml`). It is a capability, not a Lua helper: the label position and the reserved strip are the system's business (they have to line up with the physical keys), and the call, the event delivery and the clean-up on exit all use the existing app host routes (the same `subscribe` and data points as `net.status`'s `changed`), so no new system call exists. `weave.ui.softkeys(sk, { [2] = {label, fn}, [3] = {label, fn} })` does the call and the subscription together.
 
 ```lua
 local sk = weave.need("softkeys")                 -- app.toml: [needs.softkeys] kind = "sys.softkeys"
@@ -53,10 +61,11 @@ sk:clear()                                         -- both keys are global again
 ```
 
 - **Labels.** `set` replaces all labels; a key that is not given keeps its global function. A label is at most 8 characters (cut, never split inside a character). Call `set` before drawing; the strip only appears with the next `show`.
-- **The strip.** While at least one label is set, the system reserves the bottom 36 px (`y` = 764 to 800): on every `show` it appends, on top of the app's scene, a white rectangle that wipes the strip, a 1 px rule at `y` = 764, and the labels, centred at `x` = 240 (key 2) and `x` = 400 (key 3), directly above the physical keys. Anything the app draws into the strip is hidden. With no label, nothing is drawn and the app has the full 800 px. The strip is composed in C (`firmware/ew_system/softkeys.c`), so every app gets the same strip.
+- **The strip.** While at least one label is set, the system reserves the bottom 36 px (`y` = 764 to 800): on every `show` it appends, on top of the app's scene, a white rectangle that wipes the strip, a 1 px rule at `y` = 764, and the labels, centred at `x` = 240 (key 2) and `x` = 400 (key 3), directly above the physical keys. Anything the app draws into the strip is hidden. With no label, nothing is drawn and the app has the full 800 px. The strip is composed in C next to the status bar (`firmware/ew_system/chrome.c`; `softkeys.c` keeps only the labels), so every app gets the same strip and the same usable rectangle: `sk:set` returns `rect`, the area below the status bar and title row and above the strip (`usable_h` is the strip's top edge).
 - **Events.** There is one routing path, `keyroute` (`firmware/ew_system/keyroute.c`): before each key event the system tells it which physical keys the foreground app has overridden (a label is set and the app subscribed to `press`); an overridden key becomes the action `EW_KACT_SOFTKEY` (the app gets `press`, `click` or `long`, instead of `PREV` or `NEXT`; its `down` and `up` are swallowed), every other key keeps its global action. No app id is special-cased in C. If the app set a label but did not subscribe to `press`, the key stays global (a key never disappears). The volume keys stay global paging (or `VOL+`, `VOL-`), the 5 and 6 keys have no spot for a label on screen, so they are not part of this API.
 - **Lifetime.** Labels belong to the foreground app and are cleared when it exits or another app comes to the front.
-- **Budget.** The strip adds three to five elements to a scene (the scene limit is 128), so an app that uses soft keys keeps a few elements spare.
+- **Budget.** The chrome adds up to about 20 elements to a scene (status bar 11 to 13, title row 3, the strip 3 to 5; the scene limit is 128), so an app keeps about 100 for itself.
+- **Which keys an app can receive.** Keys 2, 3, 5 and 6 only: as `NEXT` and `PREV` (`input.button`, events `down`, `up`, `click`, `long`; keys 5 and 6 are the same two while the volume keys are set to `翻頁`, and `VOL+`, `VOL-` while they are set to `調音量`), or as soft key `press` events for keys 2 and 3. Keys 1, 4 and 7 never reach an app.
 
 ## Pages
 
@@ -68,7 +77,7 @@ The home is a pivot in the style of Windows Phone: three panels side by side in 
 
 ```
 +--------------------------------------+
-| 14:05                  (bell) wifi 55%|   shared status bar
+| 14:05                  (bell) wifi 55%|   status bar (drawn by the system)
 +--------------------------------------+
 | 通知  [首頁]  App               設定 |   pivot header: the current title is bold and large
 +--------------------------------------+
@@ -81,19 +90,19 @@ The home is a pivot in the style of Windows Phone: three panels side by side in 
 ```
 
 - **Boot and home key.** The device boots into `首頁`. Key 1 always returns to `首頁` (the long press opens `通知`).
-- **Header.** The status bar stays on top. Below it the pivot header `通知  首頁  App` is left-aligned: the current title is 28 px and bold, the others 16 px. Tapping a title jumps to that panel. Tapping the bell in the status bar jumps to `通知`. The header sits 16 px below the status bar rule on all three panels (the bold title is never clipped), and the right end of the header row belongs to the panel: `設定` on `首頁`, `全部看過了` on `通知`, nothing on `App`.
+- **Header.** The status bar stays on top. Below it the pivot header `通知  首頁  App` is left-aligned: the current title is 28 px and bold, the others 16 px. Tapping a title jumps to that panel. Tapping the bell in the status bar jumps to `通知` (the system delivers the tap as the `bell` event of `ui.chrome`, because the home page subscribed to it). The header sits 16 px below the status bar rule on all three panels (the bold title is never clipped), and the right end of the header row belongs to the panel: `設定` on `首頁`, `全部看過了` on `通知`, nothing on `App`.
 - **Page dots.** `○ ● ○` at the bottom centre; when a panel has more than one page, `2 / 3` sits at the bottom right.
 - **Swipe.** A horizontal swipe of at least 100 px with `|dx| > 2 * |dy|` moves one panel; swipe left goes to the right. It is judged in C (`firmware/ew_system/ew_pivot.c`, next to `ew_swipe`, tested in `tests/test_ew_pivot.py`) and delivered to the app as the `swipe` data point of `input.touch` (`{dir, x, y}`). The system only judges the swipe when the foreground app subscribed to it, so no other app loses touch events. It fires on the `move` that crosses the threshold, not on release, and swallows the rest of that contact (no stray tap after it). The swipe is never read on the lock screen, where only the unlock slider counts.
 - **Overflow.** When a panel has more content than one screen, a vertical swipe (finger up = next page) or keys 2 and 3 page within the panel. Key 3 on the last page moves to the next panel, key 2 on the first page to the previous panel (landing on its last page). There is no wrap-around.
 - **No relaunch per switch.** Switching panels or pages does not restart the Lua app. The three data sets (widgets, app list, notifications) are read once and kept; every drawn page is kept too and reused until the data changes (every minute, a connection flip, `全部看過了`). A switch hands a drawn page to the screen: one partial refresh. The key 1 press and a launch from another app do restart the home (it runs the widget snapshot pass first).
 - **`首頁` panel.** Today's widgets (see below) with the `設定` button at the top right (a 96 x 48 frame at `x` = 364, `y` = 52; the touch target is 112 x 52). The date `11月24日 星期二` is its own line below the header (28 px, left-aligned at `x` = 20, `y` = 106), so the header row holds only the three titles and the button; the widgets start at `y` = 158.
 - **`通知` panel.** Three groups: `需要決定` (a black frame, things that need a decision; the row shows the title and, when known, the time), reminders, and others, with an unread dot; `全部看過了` is on the header row. The empty state is the single line `目前沒有通知`. Today the system posts one kind of notice (a new system version, in the others group).
-- **`App` panel.** A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host), 12 per page. Tap opens the app, a long press opens that app's settings (the page does not say so). Hidden system apps (the home itself, the standby page, edit home) are not listed.
+- **`App` panel.** A grid of three columns of tiles (the 48 x 48 app icon from `app.toml` `icon`, or the default icon: a rounded black square with the first character of the name; the name; a small tag for apps that come from the SD card or run on the host), 12 per page. Tap opens the app, a long press opens that app's settings (the page does not say so). Hidden system apps (the home itself, the standby page, edit home) are not listed.
 - Reference images: [home.png](metalio-ui/v0.2.12/home.png), [notify.png](metalio-ui/v0.2.12/notify.png), [applist.png](metalio-ui/v0.2.12/applist.png); variants [no widgets](metalio-ui/v0.2.12/home-default.png), [remote widgets offline](metalio-ui/v0.2.12/home-offline.png) and [empty notifications](metalio-ui/v0.2.12/notify-empty.png).
 
 Widgets on the `首頁` panel: today's information, one card per widget, from `y` = 158 to 748: two columns of small cards (214 x 120) or one full-width card (440 x 100), 12 px apart. A widget is the last snapshot an app published (`ui.widget`); an app that is not running still shows its last card, marked with its age after 30 minutes. A remote app that is offline is shown greyed. Widgets with no data are not drawn.
 
-- The status bar and the `本機` widget follow the connection at once: when Wi-Fi or the Hub connects or drops, the system sends the foreground app a `changed` event on `sys.status` (`{wifi, hub}`, only when a flag really flips), and the home refreshes its snapshots without waiting for its one-minute timer. A flip also makes the next local-card snapshot pass run even if the last one was less than 20 seconds ago. When nothing flips, nothing is redrawn.
+- The status bar and the `本機` widget follow the connection at once: when Wi-Fi or the Hub connects or drops, the system sends the foreground app a `changed` event on `net.status` (`{link, online, hub}`, only when something really flips), and the home refreshes its snapshots without waiting for its one-minute timer. A flip also makes the next local-card snapshot pass run even if the last one was less than 20 seconds ago. When nothing flips, nothing is redrawn.
 - Tap a widget: open its app. Long press on an empty place of the `首頁` panel: edit home.
 
 ### Standby (lock screen)

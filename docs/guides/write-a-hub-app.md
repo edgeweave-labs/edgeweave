@@ -1,4 +1,6 @@
-# Write an app
+# Write an app for the Hub
+
+This guide is for apps that run on the Hub and use any device of the pool (screens, sensors, buttons). An app that runs on the Metalio PDA itself, with the system status bar, soft keys, network, store and widgets, is in [write-an-app.md](write-an-app.md).
 
 An EdgeWeave app is a small Lua program that shows things on screens and reacts to sensors and buttons. It never talks to a particular
 board: it asks for **capabilities** ("a screen", "a thermometer") and the platform connects it to whichever devices offer them. The same app
