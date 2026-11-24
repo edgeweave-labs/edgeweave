@@ -119,7 +119,7 @@
 | APP-ASSIST | 個人助理 App（id `assistant`，側上鍵打開）；owner 2026-11-24 預期：可以透過個人助理 vibe 出 App（vibe 完經商店安裝，見 APP-STORE） | APP-STORE | — | 等 owner（owner：先做商店，這項晚點） |
 
 - **APP-STORE 細節**（決策在 SPEC §11-12）
-  - 商店是系統 app（`firmware/sysapps/store`，id `store`），出現在 App 面板；只是主機目錄的介面，**目錄與安裝都歸主機**，裝置不自己判斷版本。
+  - 商店是系統 app（`firmware/sysapps/appstore`，id `appstore`，避免和 `weave.store` 混淆），出現在 App 面板；只是主機目錄的介面，**目錄與安裝都歸主機**，裝置不自己判斷版本。
   - 列表來源＝主機的 App 來源（範例、工作區、外掛的 App 來源），由主機依這台的板子與能力篩掉裝不了的；每項：圖示、名稱、`app.toml` 的一句說明、狀態（未安裝／已安裝／有更新）。
   - 詳情頁：說明、版本時間、要的權限（連網路、發通知、控制其他裝置）、`安裝`／`更新`／`移除`／`退回上一版`；安裝時照「自動／先問我」在裝置上問。
   - 安裝、更新、退回一律走 APP-3 的推送安裝，不另開一條路；裝置經新的契約方法向主機要目錄、送安裝請求（方法定義在 `contract/capabilities.toml`）。
