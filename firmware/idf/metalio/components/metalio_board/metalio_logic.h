@@ -33,19 +33,21 @@ unsigned ml_build_map(const char *const *palette, unsigned count, uint8_t map[16
 
 /* ---- 觸控座標分類 [CZ config.h TOUCH_VK_*；lv_adapter_display.cc HitVirtualKey] */
 #define ML_VK_Y 900     /* 蓋板虛擬鍵的座標 Y（面板外；原廠要求 x、y 都完全相等） */
-#define ML_VK_HOME_X 80
-#define ML_VK_NEXT_X 240 /* 原廠 config.h 註解「下一页 X（盖板中）」 */
-#define ML_VK_PREV_X 400 /* 原廠 config.h 註解「上一页 X（盖板右）」；原廠說明圖相反，待真機 */
+/* 板子層只用實體位置命名（左、中、右）；鍵的用途（回首頁、上一頁、下一頁）是系統層按鍵表（keyroute.c）的事。
+ * 座標是晶片程式好的固定值，不是幾何位置：真機 2026-11-24 確認 x＝400 是中間那顆灰色膠囊、x＝240 是右邊那顆（原廠 config.h 的註解相反，偏差 56） */
+#define ML_VK_LEFT_X 80
+#define ML_VK_MIDDLE_X 400
+#define ML_VK_RIGHT_X 240
 #define ML_TOUCH_Y_MAX 4095 /* 觸控晶片的 12 bit 上限；再大的不是座標 */
 
-enum { ML_TOUCH_NONE = 0, ML_TOUCH_SCREEN = 1, ML_KEY_HOME = 2, ML_KEY_PREV = 3, ML_KEY_NEXT = 4 };
+enum { ML_TOUCH_NONE = 0, ML_TOUCH_SCREEN = 1, ML_KEY_LEFT = 2, ML_KEY_MIDDLE = 3, ML_KEY_RIGHT = 4 };
 
-/* 一個觸控點（晶片原生直向座標）→ 屏內觸控（座標原樣放進 out）、虛擬鍵（y≥800：依 x 最近的 80／240／400），或無效（x 越界、y 為負或超過晶片上限）。
+/* 一個觸控點（晶片原生直向座標）→ 屏內觸控（座標原樣放進 out）、虛擬鍵（y≥800：依 x 最近的 80／400／240＝左／中／右），或無效（x 越界、y 為負或超過晶片上限）。
  * 和原廠的差別（寫在 SOURCE.md）：原廠只認 (x,y) 恰好等於三個鍵的座標，我們對 y≥800 的點依 x 取最近的鍵。 */
 int ml_touch_classify(int x, int y, int *out_x, int *out_y);
 
 /* node_core 的按鍵順序＝boards/metalio-e-ink4.toml 裡 input.button 的宣告順序 */
-enum { ML_KEYIDX_HOME = 0, ML_KEYIDX_PREV = 1, ML_KEYIDX_NEXT = 2, ML_KEYIDX_VOL_UP = 3, ML_KEYIDX_VOL_DOWN = 4, ML_KEYIDX_SIDE = 5, ML_KEY_COUNT = 6 };
+enum { ML_KEYIDX_LEFT = 0, ML_KEYIDX_MIDDLE = 1, ML_KEYIDX_RIGHT = 2, ML_KEYIDX_VOL_UP = 3, ML_KEYIDX_VOL_DOWN = 4, ML_KEYIDX_SIDE = 5, ML_KEY_COUNT = 6 };
 
 /* ml_touch_classify 的結果（ML_KEY_*）→ 按鍵索引；不是鍵回 -1 */
 int ml_key_index_of(int cls);

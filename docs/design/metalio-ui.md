@@ -31,7 +31,7 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 
 ## Keys
 
-The device has seven keys. The bottom bezel has three touch keys below the panel: key 1 (x = 80) is an orange round button, keys 2 (x = 240) and 3 (x = 400) are grey pills. The right edge has, from top to bottom, the side key (4), the volume rocker (5 +, 6 -) and the power key (7). The positions are in `boards/metalio-e-ink4.toml` (`[pins.vkeys]`), the side key sizes follow the shutdown picture.
+The device has seven keys. The bottom bezel has three touch keys below the panel: key 1 (x = 80) is an orange round button, key 2 (the middle pill, x = 400) and key 3 (the right pill, x = 240) are grey pills; the touch controller reports the three keys at fixed coordinates (y = 900), so the x values are not geometric positions. The right edge has, from top to bottom, the side key (4), the volume rocker (5 +, 6 -) and the power key (7). The positions are in `boards/metalio-e-ink4.toml` (`[pins.vkeys]`), the side key sizes follow the shutdown picture.
 
 | # | Key | Role | Long press |
 |---|---|---|---|

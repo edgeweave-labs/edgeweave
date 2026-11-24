@@ -104,7 +104,7 @@ struct KeyId {
   const char *id;
   int idx;
 };
-constexpr KeyId kKeyIds[] = {{"home", ML_KEYIDX_HOME}, {"prev", ML_KEYIDX_PREV}, {"next", ML_KEYIDX_NEXT},
+constexpr KeyId kKeyIds[] = {{"home", ML_KEYIDX_LEFT}, {"prev", ML_KEYIDX_MIDDLE}, {"next", ML_KEYIDX_RIGHT},
                              {"vol_up", ML_KEYIDX_VOL_UP}, {"vol_down", ML_KEYIDX_VOL_DOWN}, {"side", ML_KEYIDX_SIDE}};
 
 bool cap_present(const char *id) {

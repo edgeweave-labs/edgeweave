@@ -80,10 +80,11 @@ usb_dm       = 19     # [CZ config.h USB_OTG_DM_PIN]：經 FSUSB42UMX，見 usb_
 usb_dp       = 20     # [CZ config.h USB_OTG_DP_PIN]
 
 [pins.vkeys]          # 蓋板虛擬鍵：CST816S 原生直向座標，Y=900 在面板外（面板 y 範圍 0..799）[CZ config.h TOUCH_VK_*]
-y     = 900           # [CZ config.h TOUCH_VK_HOME_Y／PREV_Y／NEXT_Y]
-home_x = 80           # [CZ config.h TOUCH_VK_HOME_X]
-next_x = 240          # [CZ config.h TOUCH_VK_NEXT_X]（註解「下一页 X（盖板中）」）
-prev_x = 400          # [CZ config.h TOUCH_VK_PREV_X]（註解「上一页 X（盖板右）」）；原廠說明圖與此相反，待真機確認
+# 只用實體位置命名（左、中、右）；座標是觸控晶片程式好的固定值，不是幾何位置。哪顆鍵做什麼是系統層按鍵表（keyroute.c）的事。
+y        = 900        # [CZ config.h TOUCH_VK_HOME_Y／PREV_Y／NEXT_Y]
+left_x   = 80         # [CZ config.h TOUCH_VK_HOME_X]：左邊那顆（橘色圓鍵）
+middle_x = 400        # [DEV 真機 2026-11-24]：中間那顆灰色膠囊。原廠 config.h 的 TOUCH_VK_PREV_X 註解寫「盖板右」是錯的，原廠說明圖才對（SOURCE.md 偏差 56）
+right_x  = 240        # [DEV 真機 2026-11-24]：右邊那顆灰色膠囊。原廠 config.h 的 TOUCH_VK_NEXT_X 註解寫「盖板中」是錯的（SOURCE.md 偏差 56）
 
 [[capability]]
 id   = "screen"
@@ -114,19 +115,19 @@ kind = "input.touch"
   width = 480
   height = 800
 
-# 蓋板左鍵（x=80、原廠叫 HOME）不宣告：它永遠屬於系統（點一下回首頁、長按通知中心），裝置上的 app 和 Hub 上的 app 都拿不到（SPEC-METALIO §11-4）。
+# 蓋板左鍵（x=80）不宣告：它永遠屬於系統（點一下回首頁、長按通知中心），裝置上的 app 和 Hub 上的 app 都拿不到（SPEC-METALIO §11-4）。
 
 [[capability]]
 id   = "prev"
 kind = "input.button"
   [capability.spec]
-  label = "PREV"            # 蓋板虛擬鍵（x=400；原廠 config.h 註解「蓋板右」）。板子層的名字照原廠；系統層的按鍵表決定實體鍵對應哪個語意：右鍵＝下一頁（NEXT）
+  label = "PREV"            # 蓋板中鍵（x=400）。宣告的名字是用途（出廠按鍵表：中＝上一頁）；實體鍵對應哪個用途由系統層的按鍵表決定
 
 [[capability]]
 id   = "next"
 kind = "input.button"
   [capability.spec]
-  label = "NEXT"            # 蓋板虛擬鍵（x=240；原廠 config.h 註解「蓋板中」）。系統層的按鍵表：中鍵＝上一頁（PREV）
+  label = "NEXT"            # 蓋板右鍵（x=240）。出廠按鍵表：右＝下一頁
 
 [[capability]]
 id   = "vol_up"

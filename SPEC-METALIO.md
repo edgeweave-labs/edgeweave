@@ -63,7 +63,7 @@ B＝精簡底層韌體＋把 EdgeWeave 的 Lua 執行器移植到裝置上，app
 
 TCA9555 [CZ]：P0.0 USB_MUX_SEL、P0.1 PA_SWITCH、P0.4 PA、P0.5 SCREEN_SOCKET_PWR、P0.6 MAIN_PWR、P0.7 音量−（低有效）、P1.0 音量＋、P1.1 TOUCH_RST、P1.3 PWR_KEY_PULSE（軟體關機脈衝）、P1.4 ACCEL_INT。原廠開機輸出 `out=0x0a73`［DEV］。
 
-面板虛擬鍵 [CZ]：觸控座標 Y=900（面板外），HOME x=80、NEXT x=240、PREV x=400。
+面板虛擬鍵 [CZ]：觸控座標 Y=900（面板外），左鍵（橘色圓鍵）x=80、中鍵 x=400、右鍵 x=240（真機 2026-11-24 確認；座標是觸控晶片的固定值，不是幾何位置）。
 
 **開機必做 [CZ][DEV]**：TCA9555 拉 MAIN_PWR、SCREEN_SOCKET_PWR、**USB_MUX_SEL=高**（否則下次燒不了錄）、TOUCH_RST 低→高、PWR_KEY 維持高、PA 關。
 

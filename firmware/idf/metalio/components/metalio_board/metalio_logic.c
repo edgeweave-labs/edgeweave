@@ -73,7 +73,7 @@ unsigned ml_build_map(const char *const *palette, unsigned count, uint8_t map[16
 
 int ml_touch_classify(int x, int y, int *out_x, int *out_y)
 {
-    int d_home, d_next, d_prev;
+    int d_left, d_right, d_middle;
 
     if (x < 0 || x >= ML_LOGIC_W || y < 0 || y > ML_TOUCH_Y_MAX) {
         return ML_TOUCH_NONE;
@@ -87,24 +87,24 @@ int ml_touch_classify(int x, int y, int *out_x, int *out_y)
         }
         return ML_TOUCH_SCREEN;
     }
-    d_home = x > ML_VK_HOME_X ? x - ML_VK_HOME_X : ML_VK_HOME_X - x;
-    d_next = x > ML_VK_NEXT_X ? x - ML_VK_NEXT_X : ML_VK_NEXT_X - x;
-    d_prev = x > ML_VK_PREV_X ? x - ML_VK_PREV_X : ML_VK_PREV_X - x;
-    if (d_home <= d_next && d_home <= d_prev) {
-        return ML_KEY_HOME;
+    d_left = x > ML_VK_LEFT_X ? x - ML_VK_LEFT_X : ML_VK_LEFT_X - x;
+    d_right = x > ML_VK_RIGHT_X ? x - ML_VK_RIGHT_X : ML_VK_RIGHT_X - x;
+    d_middle = x > ML_VK_MIDDLE_X ? x - ML_VK_MIDDLE_X : ML_VK_MIDDLE_X - x;
+    if (d_left <= d_right && d_left <= d_middle) {
+        return ML_KEY_LEFT;
     }
-    return d_next <= d_prev ? ML_KEY_NEXT : ML_KEY_PREV;
+    return d_right <= d_middle ? ML_KEY_RIGHT : ML_KEY_MIDDLE;
 }
 
 int ml_key_index_of(int cls)
 {
     switch (cls) {
-    case ML_KEY_HOME:
-        return ML_KEYIDX_HOME;
-    case ML_KEY_PREV:
-        return ML_KEYIDX_PREV;
-    case ML_KEY_NEXT:
-        return ML_KEYIDX_NEXT;
+    case ML_KEY_LEFT:
+        return ML_KEYIDX_LEFT;
+    case ML_KEY_MIDDLE:
+        return ML_KEYIDX_MIDDLE;
+    case ML_KEY_RIGHT:
+        return ML_KEYIDX_RIGHT;
     default:
         return -1;
     }

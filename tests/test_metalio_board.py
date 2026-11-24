@@ -71,7 +71,7 @@ class BoardData(unittest.TestCase):
 
     def test_virtual_keys_are_outside_the_panel_at_y_900(self):
         v = toml_board()["pins"]["vkeys"]
-        self.assertEqual((v["y"], v["home_x"], v["next_x"], v["prev_x"]), (900, 80, 240, 400))
+        self.assertEqual((v["y"], v["left_x"], v["middle_x"], v["right_x"]), (900, 80, 400, 240))
 
     def test_every_pin_key_names_its_source_in_an_inline_comment(self):
         """每個 [pins.*] 的鍵都要在同一行的註解寫出處（[CZ …] 或 [DEV …]）：沒有出處的腳位等於沒有。"""
@@ -354,32 +354,54 @@ class TouchClassify(unittest.TestCase):
         r = L.ml_touch_classify(x, y, ctypes.byref(ox), ctypes.byref(oy))
         return r, ox.value, oy.value
 
-    # lib 的列舉值：ML_TOUCH_NONE 0、ML_TOUCH_SCREEN 1、ML_KEY_HOME 2、ML_KEY_PREV 3、ML_KEY_NEXT 4
-    NONE, SCREEN, HOME, PREV, NEXT = 0, 1, 2, 3, 4
+    # lib 的列舉值：ML_TOUCH_NONE 0、ML_TOUCH_SCREEN 1、ML_KEY_LEFT 2、ML_KEY_MIDDLE 3、ML_KEY_RIGHT 4（板子層只用實體位置命名）
+    NONE, SCREEN, LEFT, MIDDLE, RIGHT = 0, 1, 2, 3, 4
 
     def test_touch_classify(self):
         L = lib()
-        self.assertEqual(self.cls(L, 80, 900)[0], self.HOME)
-        self.assertEqual(self.cls(L, 240, 900)[0], self.NEXT)      # 原廠 config.h：TOUCH_VK_NEXT_X＝240（盖板中）
-        self.assertEqual(self.cls(L, 400, 900)[0], self.PREV)      # 原廠 config.h：TOUCH_VK_PREV_X＝400（盖板右）；原廠說明圖相反，待真機
+        self.assertEqual(self.cls(L, 80, 900)[0], self.LEFT)
+        self.assertEqual(self.cls(L, 400, 900)[0], self.MIDDLE)    # 真機 2026-11-24：x＝400 是中間那顆灰色膠囊（原廠 config.h 的註解相反，SOURCE.md 偏差 56）
+        self.assertEqual(self.cls(L, 240, 900)[0], self.RIGHT)     # 真機 2026-11-24：x＝240 是右邊那顆
         self.assertEqual(self.cls(L, 100, 100), (self.SCREEN, 100, 100))
         self.assertEqual(self.cls(L, 500, 100)[0], self.NONE)
+
+    def test_the_middle_key_is_previous_page_and_the_right_key_is_next_page(self):
+        """從座標一路到用途：x＝400 → 中鍵 → 上一頁、x＝240 → 右鍵 → 下一頁（用途只在系統層的按鍵表，板子層不認識）。"""
+        L = lib()
+        idx = lambda x: L.ml_key_index_of(self.cls(L, x, 900)[0])
+        sysmain = (ROOT / "firmware/idf/metalio/main/system_main.cpp").read_text(encoding="utf-8")
+        pkey = dict(re.findall(r"case (ML_KEYIDX_\w+): return (EW_PKEY_\w+);", sysmain))
+        self.assertEqual(pkey["ML_KEYIDX_LEFT"], "EW_PKEY_LEFT")
+        self.assertEqual(pkey["ML_KEYIDX_MIDDLE"], "EW_PKEY_MIDDLE")
+        self.assertEqual(pkey["ML_KEYIDX_RIGHT"], "EW_PKEY_RIGHT")
+        self.assertEqual(idx(400), 1)
+        self.assertEqual(idx(240), 2)
+        keyroute = (ROOT / "firmware/ew_system/keyroute.c").read_text(encoding="utf-8")
+        self.assertRegex(keyroute, r"role\[EW_PKEY_MIDDLE\] = EW_ROLE_PREV;")
+        self.assertRegex(keyroute, r"role\[EW_PKEY_RIGHT\] = EW_ROLE_NEXT;")
+        source = (ROOT / "firmware/idf/metalio/components/metalio_board/SOURCE.md").read_text(encoding="utf-8")
+        self.assertRegex(source, r"(?m)^\| 56 \| 蓋板中鍵與右鍵的座標")
+        self.assertNotIn("中鍵與右鍵順序", source[source.index("## 還沒在真機驗過"):])
+        for gone in ("ML_KEY_PREV", "ML_KEY_NEXT", "ML_KEYIDX_PREV", "ML_KEYIDX_NEXT", "ML_KEY_HOME", "ML_KEYIDX_HOME"):
+            for f in (ROOT / "firmware/idf/metalio").rglob("*"):
+                if f.suffix in (".c", ".cpp", ".h", ".hpp"):
+                    self.assertNotIn(gone, f.read_text(encoding="utf-8"), (gone, str(f)))
 
     def test_screen_edges_are_screen_and_the_first_row_outside_is_a_key(self):
         L = lib()
         self.assertEqual(self.cls(L, 0, 0), (self.SCREEN, 0, 0))
         self.assertEqual(self.cls(L, 479, 799), (self.SCREEN, 479, 799))
-        self.assertEqual(self.cls(L, 479, 800)[0], self.PREV)      # y≥800 不是觸控事件、也不丟掉：是鍵
-        self.assertEqual(self.cls(L, 0, 800)[0], self.HOME)
+        self.assertEqual(self.cls(L, 479, 800)[0], self.MIDDLE)    # y≥800 不是觸控事件、也不丟掉：是鍵
+        self.assertEqual(self.cls(L, 0, 800)[0], self.LEFT)
 
     def test_keys_are_chosen_by_the_nearest_x_and_never_become_screen_touches(self):
         L = lib()
         for x in range(0, 480):
             for y in (800, 900, 1000):
                 c = self.cls(L, x, y)[0]
-                want = min(((abs(x - 80), 80, self.HOME), (abs(x - 240), 240, self.NEXT), (abs(x - 400), 400, self.PREV)))[2]   # 平手取 x 較小的
+                want = min(((abs(x - 80), 80, self.LEFT), (abs(x - 240), 240, self.RIGHT), (abs(x - 400), 400, self.MIDDLE)))[2]   # 平手取 x 較小的
                 self.assertEqual(c, want, (x, y))
-        self.assertEqual(self.cls(L, 81, 899)[0], self.HOME)       # 原廠只認恰好相等；我們容許偏差（SOURCE.md 記錄）
+        self.assertEqual(self.cls(L, 81, 899)[0], self.LEFT)       # 原廠只認恰好相等；我們容許偏差（SOURCE.md 記錄）
 
     def test_invalid_points_are_none(self):
         L = lib()
@@ -389,9 +411,9 @@ class TouchClassify(unittest.TestCase):
     def test_key_indices_follow_the_declaration_order_in_the_toml(self):
         L = lib()
         ids = [c["id"] for c in toml_board()["capability"] if c["kind"] == "input.button"]
-        # 固定索引 ML_KEYIDX_*：HOME＝0（系統保留，不宣告）、其餘照宣告順序接下去
+        # 固定索引 ML_KEYIDX_*：左＝0（系統保留，不宣告）、其餘照宣告順序接下去
         self.assertEqual(ids, ["prev", "next", "vol_up", "vol_down", "side"])
-        self.assertEqual([L.ml_key_index_of(c) for c in (self.HOME, self.PREV, self.NEXT)], [0, 1, 2])
+        self.assertEqual([L.ml_key_index_of(c) for c in (self.LEFT, self.MIDDLE, self.RIGHT)], [0, 1, 2])
         self.assertEqual([L.ml_key_index_of(c) for c in (self.NONE, self.SCREEN)], [-1, -1])
 
 

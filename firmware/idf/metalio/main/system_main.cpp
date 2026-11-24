@@ -21,13 +21,12 @@ const char *TAG = "sys";
 ew_system *g_sys = nullptr;
 const node_platform *g_plat = nullptr;  // boot_info（重開機原因與次數）從這裡問，由 ew_compat 接 Molt
 
-// 板子的固定按鍵索引（ML_KEYIDX_*）→ 系統層的實體鍵。中間那顆（x=240）板子層叫 NEXT、右邊（x=400）叫 PREV（照原廠 config.h 的註解），
-// 但 SPEC-METALIO §11-4 與原廠關機圖的用途是中＝上一頁、右＝下一頁，所以這裡的對照是交叉的；語意由系統層的 keymap 決定（keyroute.c）。
+// 板子的固定按鍵索引（ML_KEYIDX_*，只用實體位置命名）→ 系統層的實體鍵（EW_PKEY_*）：位置對位置；鍵的用途由系統層的按鍵表決定（keyroute.c）。
 int pkey_of(int board_key) {
   switch (board_key) {
-    case ML_KEYIDX_HOME: return EW_PKEY_LEFT;
-    case ML_KEYIDX_NEXT: return EW_PKEY_MIDDLE;
-    case ML_KEYIDX_PREV: return EW_PKEY_RIGHT;
+    case ML_KEYIDX_LEFT: return EW_PKEY_LEFT;
+    case ML_KEYIDX_MIDDLE: return EW_PKEY_MIDDLE;
+    case ML_KEYIDX_RIGHT: return EW_PKEY_RIGHT;
     case ML_KEYIDX_VOL_UP: return EW_PKEY_VOL_UP;
     case ML_KEYIDX_VOL_DOWN: return EW_PKEY_VOL_DOWN;
     case ML_KEYIDX_SIDE: return EW_PKEY_SIDE;
@@ -38,8 +37,8 @@ int pkey_of(int board_key) {
 // 系統層的語意鍵 → 板子宣告的按鍵索引（Hub 上的 app 綁的是宣告出去的 input.button，語意名字和宣告的 id 一樣）
 int board_key_of_role(int role) {
   switch (role) {
-    case EW_ROLE_PREV: return ML_KEYIDX_PREV;
-    case EW_ROLE_NEXT: return ML_KEYIDX_NEXT;
+    case EW_ROLE_PREV: return ML_KEYIDX_MIDDLE;      // 出廠的按鍵表：中＝上一頁、右＝下一頁（宣告的 input.button 叫 prev／next，見 boards/metalio-e-ink4.toml）
+    case EW_ROLE_NEXT: return ML_KEYIDX_RIGHT;
     case EW_ROLE_VOL_UP: return ML_KEYIDX_VOL_UP;
     case EW_ROLE_VOL_DOWN: return ML_KEYIDX_VOL_DOWN;
     default: return -1;
