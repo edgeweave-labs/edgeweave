@@ -1,0 +1,16 @@
+id = "t_hubsub"
+name = "向主機訂閱"
+mark = "訂"
+version = "0.3"
+summary = "測試用：訂閱別的節點的溫度（經 Hub 綁定與訂閱），本機沒有溫度計；收到的值寫進 log。"
+
+[ui]
+chrome = "fullscreen"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.temp]
+kind  = "sense.temperature"
+count = "one"

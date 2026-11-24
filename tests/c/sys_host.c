@@ -10,7 +10,7 @@
  *   key <left|middle|right|vol_up|vol_down|side> <down|up|click|long>
  *   touch <tap|down|move|up> <x> <y>
  *   step [ms]                   時鐘前進 ms 毫秒，然後把到期的事做完
- *   hub up|down                 Hub 連線狀態
+ *   hub up|down                 Hub 連線狀態（沒有 --hub 的時候：只翻轉旗標，沒有真的連線；有 --hub 時連線狀態是真的，不要用）
  *   wifi up|down                Wi-Fi 狀態（預設 up；sys.status 的 wifi 欄位讀的就是它，ew_system_wifi_changed 通知系統層）
  *   boot <power_on|software|deep_sleep|crash|unknown>   下一次 reboot 的開機原因（預設 power_on）
  *   lock_saved <-1|0|1>         重開機前存下的鎖定狀態（預設：系統層自己存的，起始 -1＝不知道）
@@ -48,12 +48,18 @@
  *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
  *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
- * 選項：--net（有網路提供者：net.http 出現）、--haptic（有震動馬達：haptic.pulse 出現；每次震動印一行 haptic 事件）、--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
+ * 選項：--hub PORT（真的連到 127.0.0.1:PORT 的 Hub：node_core 在另一條執行緒跑 node_run_cycle，和韌體的網路 task 一樣；向 Hub 借能力走真的 BorrowLink）、--token T、--name NAME（節點名稱，預設 sys-host）、
+ *       --net（有網路提供者：net.http 出現）、--haptic（有震動馬達：haptic.pulse 出現；每次震動印一行 haptic 事件）、--epd-ms 局部毫秒 整頁毫秒（模擬面板刷新要這麼久：時鐘往前走，量互動延遲用）、--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
  *       --sd DIR（SD 卡的模擬：這個目錄是卡的根，apps/<id>/ 在它下面）、--internal DIR（內建儲存的模擬，同上）、--kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
  */
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <pthread.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -71,7 +77,7 @@
 
 static node N;
 static uint8_t *FB;
-static uint32_t g_now = 1000u;
+static volatile uint32_t g_now = 1000u;
 static int presents, full_presents, partial_presents, restarts, factory_calls, hub_up, wifi_ok = 1;
 static int factory_mode = 1;      /* 1＝ok，0＝fail，-1＝沒有救援映像 */
 static double battery = 55.0;
@@ -101,11 +107,109 @@ static void jstr(const char *s)
     putchar('"');
 }
 
-/* ---- node_core 的假平台 */
-static int p_connect(void *c) { (void)c; return -1; }
-static int p_send(void *c, const uint8_t *b, size_t n) { (void)c; (void)b; (void)n; return -1; }
-static int p_recv(void *c, uint8_t *b, size_t cap, int t) { (void)c; (void)b; (void)cap; (void)t; return -1; }
-static void p_close(void *c) { (void)c; }
+/* ---- 輸出：主執行緒（命令）直接印；node_core 的執行緒（--hub）印的行先排隊，主執行緒在每個命令開頭與 done 之前印出來（一行 JSON 不會被切開） */
+static pthread_t g_main_th;
+static pthread_mutex_t g_logmu = PTHREAD_MUTEX_INITIALIZER;
+#define LOGQ 256
+static char g_logq[LOGQ][400];
+static unsigned g_logn;
+
+static void jbuf(char *out, size_t cap, const char *s)
+{
+    size_t n = 0;
+    for (; *s && n + 8 < cap; ++s) {
+        if (*s == '"' || *s == '\\') { out[n++] = '\\'; out[n++] = *s; }
+        else if ((unsigned char)*s < 0x20) { n += (size_t)snprintf(out + n, cap - n, "\\u%04x", (unsigned char)*s); }
+        else { out[n++] = *s; }
+    }
+    out[n] = '\0';
+}
+static void flush_lines(void)
+{
+    unsigned i;
+    pthread_mutex_lock(&g_logmu);
+    for (i = 0; i < g_logn; ++i) { fputs(g_logq[i], stdout); }
+    g_logn = 0;
+    pthread_mutex_unlock(&g_logmu);
+}
+/* 一行事件（已經是完整的一行 JSON，含換行） */
+static void emit_line(const char *line)
+{
+    if (pthread_equal(pthread_self(), g_main_th)) {
+        flush_lines();
+        fputs(line, stdout);
+        return;
+    }
+    pthread_mutex_lock(&g_logmu);
+    if (g_logn < LOGQ) { snprintf(g_logq[g_logn++], sizeof(g_logq[0]), "%s", line); }
+    pthread_mutex_unlock(&g_logmu);
+}
+static void emit_log(const char *event, const char *text)
+{
+    char esc[300], line[400];
+    jbuf(esc, sizeof(esc), text);
+    snprintf(line, sizeof(line), "{\"event\":\"%s\",\"line\":\"%s\"}\n", event, esc);
+    emit_line(line);
+}
+
+/* ---- node_core 的假平台（--hub 時連到真的 Hub：127.0.0.1 的 TCP，node_core 在另一條執行緒跑，和韌體的網路 task 一樣） */
+static int g_hub_port, g_fd = -1;
+static const char *g_hub_token = "", *g_name = "sys-host";
+static volatile int g_quit;
+static pthread_t g_net_th;
+static pthread_mutex_t g_node_mu = PTHREAD_MUTEX_INITIALIZER, g_sys_mu = PTHREAD_MUTEX_INITIALIZER;
+static void n_lock(void *c) { (void)c; pthread_mutex_lock(&g_node_mu); }
+static void n_unlock(void *c) { (void)c; pthread_mutex_unlock(&g_node_mu); }
+static void y_lock(void *c) { (void)c; pthread_mutex_lock(&g_sys_mu); }
+static void y_unlock(void *c) { (void)c; pthread_mutex_unlock(&g_sys_mu); }
+static void y_sleep(void *c, int ms) { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L}; (void)c; nanosleep(&ts, NULL); }
+static int p_connect(void *c)
+{
+    struct sockaddr_in a;
+    int fd, one = 1;
+    (void)c;
+    if (g_hub_port == 0 || g_quit) { return -1; }
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { return -1; }
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)g_hub_port);
+    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    g_fd = fd;
+    return 0;
+}
+static int p_send(void *c, const uint8_t *b, size_t n)
+{
+    (void)c;
+    while (n > 0) {
+        const ssize_t w = send(g_fd, b, n, MSG_NOSIGNAL);
+        if (w < 0) { if (errno == EINTR) { continue; } return -1; }
+        b += w; n -= (size_t)w;
+    }
+    return 0;
+}
+static int p_recv(void *c, uint8_t *b, size_t cap, int t)
+{
+    fd_set rd;
+    struct timeval tv = {t / 1000, (t % 1000) * 1000};
+    int r;
+    ssize_t n;
+    (void)c;
+    FD_ZERO(&rd);
+    FD_SET(g_fd, &rd);
+    r = select(g_fd + 1, &rd, NULL, NULL, &tv);
+    if (r < 0) { return -1; }
+    if (r == 0) { return NODE_RECV_TIMEOUT; }
+    n = recv(g_fd, b, cap, 0);
+    return n < 0 ? -1 : (int)n;
+}
+static void p_close(void *c)
+{
+    (void)c;
+    if (g_fd >= 0) { close(g_fd); g_fd = -1; }
+}
 static uint32_t p_now(void *c) { (void)c; return g_now; }
 static int p_random(void *c, void *b, size_t n) { (void)c; memset(b, 0xa5, n); return 0; }
 static int p_present_ex(void *c, const uint8_t *fb, int w, int h, const node_present *info)
@@ -114,8 +218,12 @@ static int p_present_ex(void *c, const uint8_t *fb, int w, int h, const node_pre
     ++presents;
     if (info->partial) { ++partial_presents; } else { ++full_presents; }
     g_now += info->partial ? epd_partial_ms : epd_full_ms;     /* 同步刷新：呼叫端等到面板刷完（真機是 BUSY 輪詢） */
-    printf("{\"event\":\"present\",\"partial\":%d,\"n\":%d,\"rect\":[%d,%d,%d,%d],\"fast\":%d}\n", info->partial, presents,
-           info->rect.x, info->rect.y, info->rect.w, info->rect.h, info->fast);
+    {
+        char line[200];
+        snprintf(line, sizeof(line), "{\"event\":\"present\",\"partial\":%d,\"n\":%d,\"rect\":[%d,%d,%d,%d],\"fast\":%d}\n", info->partial, presents,
+                 info->rect.x, info->rect.y, info->rect.w, info->rect.h, info->fast);
+        emit_line(line);
+    }
     return 0;
 }
 /* 小量持久資料放記憶體（真機是 NVS＋fbstore）：node_core 要靠存檔裡的舊畫面（"fb"）比出改變的外框，局部刷新才有得測 */
@@ -160,9 +268,7 @@ static void p_sleep(void *c, uint32_t s) { (void)c; (void)s; }
 static void p_log(void *c, const char *line)
 {
     (void)c;
-    printf("{\"event\":\"nodelog\",\"line\":");
-    jstr(line);
-    printf("}\n");
+    emit_log("nodelog", line);
 }
 static int64_t cur_epoch(void) { return epoch0 + (int64_t)(g_now - 1000u) / 1000; }
 static int p_clock(void *c, node_clock *out)
@@ -178,10 +284,14 @@ static int p_clock(void *c, node_clock *out)
     return 0;
 }
 static int p_factory(void *c) { (void)c; ++factory_calls; return factory_mode == 1 ? 0 : -1; }
-static void p_restart(void *c) { (void)c; ++restarts; printf("{\"event\":\"restart\"}\n"); }
+static void p_restart(void *c) { (void)c; ++restarts; emit_line("{\"event\":\"restart\"}\n"); }
 static void on_publish(void *c, const char *cap, const char *data, const uint8_t *cbor, size_t len) { (void)c; ew_system_on_publish(SYS, cap, data, cbor, len); }
 static int on_gate(void *c, int origin) { (void)c; return ew_system_scene_gate(SYS, origin); }
 static void on_stash(void *c, const uint8_t *cbor, size_t len) { (void)c; ew_system_scene_stash(SYS, cbor, len); }
+static int on_remote_next(void *c, node_remote_req *out) { (void)c; return SYS != NULL ? ew_system_remote_next(SYS, out) : 0; }
+static void on_remote_done(void *c, uint32_t token, int ok, const uint8_t *res, size_t len, const char *error) { (void)c; if (SYS != NULL) { ew_system_remote_done(SYS, token, ok, res, len, error); } }
+static void on_remote_data(void *c, uint64_t src, uint16_t topic, const uint8_t *cbor, size_t len) { (void)c; if (SYS != NULL) { ew_system_remote_data(SYS, src, topic, cbor, len); } }
+static void on_hub_link(void *c, int up) { (void)c; hub_up = up; if (SYS != NULL) { ew_system_hub_changed(SYS, up); } }
 static int on_ext(void *c, const char *kind, const char *method, const uint8_t *a, size_t an, uint8_t *out, size_t cap, size_t *len)
 {
     (void)c;
@@ -199,9 +309,7 @@ static void *s_alloc(void *c, void *ptr, size_t n)
 static void s_log(void *c, const char *line)
 {
     (void)c;
-    printf("{\"event\":\"log\",\"line\":");
-    jstr(line);
-    printf("}\n");
+    emit_log("log", line);
 }
 static const ew_font *s_font(void *c, int px)
 {
@@ -301,27 +409,6 @@ static int s_http(void *c, const ew_http_req *rq, uint8_t *buf, ew_http_resp *rs
     snprintf(rs->err, sizeof(rs->err), "dns: no such host");
     return -1;
 }
-
-/* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
-static const uint8_t R_SPEC[] = {0xa0};
-static int r_bind(void *c, const char *kind, const uint8_t *w, size_t wn, ew_remote_cap *out, int max)
-{
-    (void)c; (void)w; (void)wn;
-    if (strcmp(kind, "host.status") != 0 || max < 1) { return 0; }
-    out[0].rid = 1; out[0].node = "hub-fake"; out[0].id = "status"; out[0].kind = "host.status";
-    out[0].spec = R_SPEC; out[0].spec_len = sizeof(R_SPEC);
-    return 1;
-}
-static int r_call(void *c, int rid, const char *m, const uint8_t *a, size_t an, uint8_t *out, size_t cap, size_t *len)
-{
-    (void)c; (void)rid; (void)m; (void)a; (void)an; (void)cap;
-    if (!hub_up) { return EW_REMOTE_OFFLINE; }
-    out[0] = 0xa1; out[1] = 0x62; out[2] = 'o'; out[3] = 'k'; out[4] = 0xf5;   /* {"ok": true} */
-    *len = 5;
-    return EW_REMOTE_OK;
-}
-static int r_sub(void *c, int rid, const char *d) { (void)c; (void)rid; (void)d; return 0; }
-static ew_remote_source REMOTE = {NULL, r_bind, r_call, r_sub};
 
 static int load_file(const char *dir, const char *name, ew_font *f)
 {
@@ -592,6 +679,18 @@ static void hf_setup(int which, const char *root)
     SP.fs[which] = &EFS[which];
 }
 
+/* node_core 的網路 task：連線、服務，結束了（Hub 斷了）隔一下再連；和韌體的 app_main 一樣 */
+static void *net_thread(void *arg)
+{
+    (void)arg;
+    while (!g_quit) {
+        struct timespec ts = {0, 150 * 1000000L};
+        (void)node_run_cycle(&N);
+        nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     const char *sd_root = NULL, *internal_root = NULL;
@@ -613,6 +712,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--kv") && i + 1 < argc) { kv_dir = argv[++i]; }
         else if (!strcmp(argv[i], "--sd") && i + 1 < argc) { sd_root = argv[++i]; }
         else if (!strcmp(argv[i], "--internal") && i + 1 < argc) { internal_root = argv[++i]; }
+        else if (!strcmp(argv[i], "--hub") && i + 1 < argc) { g_hub_port = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--token") && i + 1 < argc) { g_hub_token = argv[++i]; }
+        else if (!strcmp(argv[i], "--name") && i + 1 < argc) { g_name = argv[++i]; }
         else if (!strcmp(argv[i], "--net")) { sp.http = s_http; }
         else if (!strcmp(argv[i], "--haptic")) { sp.haptic = s_haptic; }
         else if (!strcmp(argv[i], "--epd-ms") && i + 2 < argc) { epd_partial_ms = (unsigned)atoi(argv[i + 1]); epd_full_ms = (unsigned)atoi(argv[i + 2]); i += 2; }
@@ -631,9 +733,10 @@ int main(int argc, char **argv)
     }
     node_config_defaults(&cfg);
     cfg.board = &EDGEWEAVE_BOARD;
-    cfg.name = "sys-host";
-    cfg.token = "";
+    cfg.name = g_name;
+    cfg.token = g_hub_token;
     cfg.awake_forever = 1;
+    cfg.offline_after = 0xffffffffu;       /* Hub 不在的時候不要在畫面上畫離線標記：測試看的是 app 的畫面 */
     cfg.fw_version = "v0.0.0-test";
     memset(&plat, 0, sizeof(plat));
     plat.net_connect = p_connect; plat.net_send = p_send; plat.net_recv = p_recv; plat.net_close = p_close;
@@ -641,6 +744,10 @@ int main(int argc, char **argv)
     plat.store_get = p_get; plat.store_put = p_put; plat.read_sensor = p_sensor; plat.wake_reason = p_wake;
     plat.deep_sleep = p_sleep; plat.log = p_log;
     plat.on_publish = on_publish; plat.scene_gate = on_gate; plat.scene_stash = on_stash;
+    if (g_hub_port != 0) {                 /* 真的連到 Hub：node_core 在自己的執行緒，兩邊都要有鎖 */
+        plat.lock = n_lock; plat.unlock = n_unlock;
+        plat.remote_next = on_remote_next; plat.remote_done = on_remote_done; plat.remote_data = on_remote_data; plat.hub_link = on_hub_link;
+    }
     if (factory_mode != -1) { plat.ota_boot_factory = p_factory; }
     plat.restart = p_restart;
     plat.clock_now = p_clock;
@@ -651,12 +758,13 @@ int main(int argc, char **argv)
         return 4;
     }
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
-    sp.remote = &REMOTE;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
     sp.boot = EW_BOOT_POWER_ON; sp.lock_load = s_lock_load; sp.lock_store = s_lock_store;
     if (sd_root != NULL) { hf_setup(EW_STORE_SD, sd_root); sp.fs[EW_STORE_SD] = SP.fs[EW_STORE_SD]; }
     if (internal_root != NULL) { hf_setup(EW_STORE_INTERNAL, internal_root); sp.fs[EW_STORE_INTERNAL] = SP.fs[EW_STORE_INTERNAL]; }
+    if (g_hub_port != 0) { sp.lock = y_lock; sp.unlock = y_unlock; sp.sleep_ms = y_sleep; }
     SP = sp;
+    g_main_th = pthread_self();
     SYS = ew_system_new(&sp, &N);
     if (SYS == NULL) {
         fprintf(stderr, "ew_system_new failed\n");
@@ -664,11 +772,16 @@ int main(int argc, char **argv)
     }
     printf("{\"event\":\"ready\",\"fonts\":%d}\n", fonts_ok);
     fflush(stdout);
+    if (g_hub_port != 0 && pthread_create(&g_net_th, NULL, net_thread, NULL) != 0) {
+        fprintf(stderr, "cannot start the node thread\n");
+        return 6;
+    }
     while (getline(&line, &cap, stdin) > 0) {
         char a[64], b[64];
         int x = 0, y = 0;
 
         line[strcspn(line, "\r\n")] = '\0';
+        flush_lines();
         if (!strcmp(line, "quit")) {
             break;
         }
@@ -950,8 +1063,14 @@ int main(int argc, char **argv)
             }
             printf("{\"event\":\"fb\",\"path\":\"%s\"}\n", a);
         }
+        flush_lines();
         printf("{\"event\":\"done\"}\n");
         fflush(stdout);
+    }
+    g_quit = 1;
+    if (g_hub_port != 0) {
+        if (g_fd >= 0) { shutdown(g_fd, SHUT_RDWR); }
+        pthread_join(g_net_th, NULL);
     }
     free(line);
     return 0;

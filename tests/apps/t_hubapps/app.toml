@@ -1,0 +1,21 @@
+id = "t_hubapps"
+name = "向主機要 App"
+mark = "商"
+version = "1.2"
+summary = "測試用：不是系統 app，經 Hub 綁定 hub.apps：點上面 catalog、再來 install 到 SD、install 到內建儲存、remove、installed；結果寫進 log。"
+
+[ui]
+chrome = "fullscreen"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.touch]
+kind  = "input.touch"
+count = "one"
+
+[needs.apps]
+kind  = "hub.apps"
+count = "one"
+
