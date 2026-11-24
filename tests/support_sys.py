@@ -30,10 +30,14 @@ def font_dir():
 class SysHost:
     """一個模擬裝置。cmd() 送一行命令，收集到 done 之前的所有事件。"""
 
-    def __init__(self, *opts, fonts=True, shots=False):
+    def __init__(self, *opts, fonts=True, shots=False, kv=False):
         args = [str(build(SYS_HOST_SHOTS if shots else SYS_HOST))]
         if fonts:
             args += ["--fonts", str(font_dir())]
+        self.kv_dir = None
+        if kv:                    # 持久的小設定（sys 分區）的模擬：一個暫存目錄；reboot 之後還在
+            self.kv_dir = tempfile.mkdtemp(prefix="ew-kv-", dir="/var/tmp")
+            args += ["--kv", self.kv_dir]
         args += list(opts)
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.events = []          # 全部事件（依序）
@@ -80,6 +84,25 @@ class SysHost:
         self.cmd("fb %s" % path)
         return Path(path).read_bytes()
 
+    def reboot(self):
+        """重開機：系統層整個重建（持久的小設定留著），再開首頁。"""
+        self.logs.clear()
+        return self.cmd("reboot")
+
+    def clock(self, epoch):
+        """sys.clock 的時間；None＝時鐘還沒校準。"""
+        return self.cmd("clock %s" % ("none" if epoch is None else int(epoch)))
+
+    def check(self, decl, value):
+        """一筆設定值驗證（裝置端 C 版本）：decl、value 用契約的 CBOR 編。"""
+        from contract import cbor
+        r = self.cmd("check %s %s" % (cbor.dumps(decl).hex(), cbor.dumps(value).hex()))
+        return [e for e in r if e["event"] == "check"][0]["ok"]
+
+    def kv_put(self, ns, key, data):
+        """直接塞一筆設定（鍵 set.<分類>.<名字>）：測壞資料。"""
+        return self.cmd("kv_put %s %s %s" % (ns, key, data.hex()))
+
     def log_has(self, text):
         return any(text in line for line in self.logs)
 
@@ -96,6 +119,8 @@ class SysHost:
             self.proc.wait()
         self.proc.stdout.close()
         self.proc.stdin.close()
+        if self.kv_dir:
+            shutil.rmtree(self.kv_dir, True)
 
     def __enter__(self):
         return self

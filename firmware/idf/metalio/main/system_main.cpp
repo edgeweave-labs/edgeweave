@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "metalio_logic.h"
+#include "power_policy.h"
 
 namespace {
 
@@ -155,6 +156,22 @@ int system_start(node *n, const node_platform *plat) {
     return -1;
   }
   return 0;
+}
+
+void system_keymap(ew_keymap *out) {
+  if (g_sys != nullptr) {
+    ew_system_keymap_get(g_sys, out);
+  } else {
+    ew_keymap_default(out);
+  }
+}
+
+unsigned system_standby_min(void) {
+  return g_sys != nullptr ? ew_system_standby_min(g_sys) : EW_POWER_STANDBY_MIN_DEFAULT;
+}
+
+const char *system_device_title(void) {
+  return g_sys != nullptr ? ew_system_device_title(g_sys) : "PDA";
 }
 
 void system_hub_changed(int connected) {

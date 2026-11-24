@@ -2,6 +2,7 @@
 // 板子層（按鍵、觸控、電量）→ 系統層的投遞函式；系統層 → node_core 的 hook；node_core 看不到系統層、板子層也看不到。
 #pragma once
 
+#include "ew_system.h"
 #include "node_core.h"
 
 #ifdef __cplusplus
@@ -23,9 +24,17 @@ int system_poll_remote_touch(int *kind, int *x, int *y);
 // 電源迴圈（T4 的 power_main）通知系統層：進／出待機（待機頁）、light sleep 的計時器醒來（待機頁重畫時鐘）。
 void system_standby(int on);
 void system_timer_wake(void);
+// 目前的按鍵對照表（實體鍵 → 語意）：電源迴圈畫關機畫面時讀它，標籤跟著用途變。系統層還沒起來就給預設。任何 task 都可以呼叫。
+void system_keymap(ew_keymap *out);
 
 // 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
 void system_hub_changed(int connected);
+
+// 系統設定「待機時間」（分鐘：1、3、10）：電源迴圈每一輪問一次，交給電源政策。系統層還沒起來時回預設值（3）。
+unsigned system_standby_min(void);
+
+// 關機畫面上方的裝置名稱（節點的顯示名稱；系統層還沒起來或沒有名稱＝"PDA"）。指標活到系統層結束。
+const char *system_device_title(void);
 
 #ifdef __cplusplus
 }

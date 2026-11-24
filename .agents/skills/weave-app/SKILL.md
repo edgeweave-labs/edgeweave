@@ -123,6 +123,33 @@ Rules (details in `build/gen/api.md`):
 - Sleeping and e-paper screens: do not `show` when the content did not change (every refresh costs power). Every round still tells the device when to come back, with `node.sleep` `hint(seconds)` or the second argument of `show(scene, seconds)`. Full-page e-paper refresh takes 15-20 s: do not update a clock every minute; update on the hour or show only the date.
   Rules of the sleep cycle: [`docs/reference/sleep-cycle.md`](../../../docs/reference/sleep-cycle.md).
 - Settings of the app go in `[settings]` of `app.toml` (the top level may have `interval_minutes`) and are read with `weave.settings`. `app.toml` may have `version = "1.3"` (a label for people, 1-24 characters; the workbench shows it as the app's version).
+- Options a user may change on the device's settings page are declared (`[settings.<key>]`, only four `kind`s; the system draws the settings page, an app never builds its own; the single definition of the rules is `hub/settingsdecl.py`):
+
+  ```toml
+  [settings.sort]                       # choice: pick one of 2-6 large options
+  kind = "choice"
+  label = "Sort"                        # name on the settings page (default: the key)
+  options = ["Due date", "Added order"]
+  default = "Due date"
+  [settings.sound]                      # toggle: on / off
+  kind = "toggle"
+  default = true
+  [settings.every]                      # number: integer, min and max are required (adjusted with - / +)
+  kind = "number"
+  min = 5
+  max = 60
+  step = 5
+  unit = "min"
+  default = 30
+  [settings.title]                      # text: the device has no keyboard, so the page only shows it; change it from the host or phone
+  kind = "text"
+  max_len = 32
+  default = ""
+  ```
+
+  Values are still read with `weave.settings.<key>`. When they change while the app runs, `weave.on_settings(function(settings) ... end)` receives the whole new set (`weave.settings` is already replaced in place).
+  `weave deploy set <app> key=value` and the device's settings page use the same validation (a choice must be one of the options, a number within range, text no longer than `max_len`). The old plain `key = value` form is unchanged and does not appear on the settings page.
+  An app declares at most 8 options; keep them coarse. A home-screen widget is declared separately with `[widget]`; "show on home: no / small tile / full row" is handled by the system on the same page.
 - The sandbox has only `weave`, `string`, `table`, `math`, `coroutine`; no `io` or `os`. `print` is `weave.log`. `require "ui.keys"` loads `ui/keys.lua` of the app's own folder (only its own `.lua` files, same sandbox, loaded once).
 - When `main.lua` ends and there is no `weave.every` or `on` callback left, the app ends and its state shows "stopped". An app that draws once and ends is legal; keep a callback if it must update on a timer or react to buttons.
 - An app starts only when the capabilities it **needs** are in the pool (plus 0.6 s for devices that came online together). Binding is fixed at start, so an optional capability such as `raster.text` has to be online before the app.

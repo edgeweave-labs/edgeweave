@@ -193,14 +193,15 @@ class LightSleepWakePlan(unittest.TestCase):
 class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("power_click", ctypes.c_int)]
+                ("in_standby", ctypes.c_int), ("power_click", ctypes.c_int),
+                ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
 
 
 class PowerDecision(ctypes.Structure):
     _fields_ = [("action", ctypes.c_int), ("timer_s", ctypes.c_uint32)]
 
 
-STAY, ENTER_STANDBY, LIGHT_SLEEP = 0, 1, 2
+STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP = 0, 1, 2, 3
 NEVER = 0xFFFFFFFF
 
 
@@ -208,7 +209,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, power_click=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, power_click=0, standby_ms=0, deep_sleep_min=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_s
@@ -261,6 +262,234 @@ class PowerPolicy(unittest.TestCase):
             for bad in (r"esp_", r"freertos", r"FreeRTOS", r"molt", r"driver/", r"\bgpio_", r"#include\s+<(?!stdint)"):
                 self.assertIsNone(re.search(bad, c), (name, bad))
             self.assertIsNone(re.search(r"(?m)^static\s+(?!const)[^(]*;", c), name)   # 沒有可變的檔案層級狀態：輸入全由呼叫端給
+
+
+class DeepSleepPolicy(unittest.TestCase):
+    """T10：電池、待機之後再閒置 30 分鐘 → 深睡（SPEC §4.2）。原廠沒有深睡（待機 30 分鐘直接關機，[CZ] power_policy_priv.h:28-33）。"""
+
+    def test_deep_sleep_after_30_min_on_battery_only(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1)[0], LIGHT_SLEEP)       # 還沒滿 30 分鐘：照舊 light sleep
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN)[0], DEEP_SLEEP)
+        self.assertEqual(policy(in_standby=1, standby_ms=31 * MIN, since_wake_ms=0)[0], DEEP_SLEEP)   # 剛醒來的 45 秒保護不擋深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=10 * MIN, deep_sleep_min=10)[0], DEEP_SLEEP)  # 設定值
+        self.assertEqual(policy(in_standby=1, standby_ms=999 * MIN, deep_sleep_min=NEVER)[0], LIGHT_SLEEP)  # 設定成不深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=2000 * MIN, deep_sleep_min=100000)[0], DEEP_SLEEP)  # 離譜的設定值被夾住
+
+    def test_usb_never_deep_sleeps(self):
+        for standby in (0, 30 * MIN, 600 * MIN):
+            self.assertEqual(policy(in_standby=1, on_usb=1, standby_ms=standby)[0], STAY, standby)
+
+    def test_ota_and_keep_awake_block_deep_sleep(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, ota_active=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, keep_awake=1)[0], STAY)
+
+    def test_not_in_standby_never_deep_sleeps(self):
+        self.assertEqual(policy(in_standby=0, idle_ms=99 * MIN, standby_ms=99 * MIN)[0], ENTER_STANDBY)
+
+    def test_the_last_light_sleep_ends_at_the_deep_sleep_boundary(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=0), (LIGHT_SLEEP, 600))
+        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN), (LIGHT_SLEEP, 300))       # 離 30 分鐘只剩 5 分鐘：睡 5 分鐘就醒來深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1500), (LIGHT_SLEEP, 2))  # 進位，至少 1 秒
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1), (LIGHT_SLEEP, 1))
+        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN, deep_sleep_min=NEVER), (LIGHT_SLEEP, 600))
+
+    def test_the_boundary_is_reached_even_if_every_wake_is_a_timer_wake(self):
+        """從進待機起算：第一次睡 600 秒、之後每次醒來至少醒 45 秒再睡，最後一次被截短；累計不會超過 30 分鐘太多。"""
+        standby_ms, wakes = 0, 0
+        for _ in range(20):
+            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 45000)
+            if act == DEEP_SLEEP:
+                break
+            self.assertEqual(act, LIGHT_SLEEP)
+            standby_ms += timer * 1000 + 45000
+            wakes += 1
+        self.assertEqual(act, DEEP_SLEEP)
+        self.assertLess(standby_ms, 30 * MIN + 10 * MIN)
+
+
+class LowBatteryRule(unittest.TestCase):
+    """[CZ] battery_uv_shutdown.cc:21-24,86-104：VBAT 在 2500–3200 mV（含 2500、不含 3200）且沒有在充電（電流 ≤ 5 mA；讀不到電流當沒在充）→ 低電量關機。"""
+
+    def L(self):
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_low_battery.restype = ctypes.c_int
+        L.ew_power_low_battery.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
+        return L
+
+    def test_low_battery_rule_matches_factory_thresholds(self):
+        f = self.L().ew_power_low_battery
+        self.assertEqual(f(3199, 1, 0), 1)
+        self.assertEqual(f(3200, 1, 0), 0)                # 門檻 kShutdownThresholdMv＝3200：不含
+        self.assertEqual(f(2500, 1, 0), 1)                # kValidVbatMinMv＝2500：含
+        self.assertEqual(f(2499, 1, 0), 0)                # 低於它當成讀壞了
+        self.assertEqual(f(0, 1, 0), 0)                   # 讀不到電壓（board::battery_millivolts 回 0）
+        self.assertEqual(f(4000, 1, -300), 0)
+
+    def test_charging_current_above_5_ma_blocks_it(self):
+        f = self.L().ew_power_low_battery
+        self.assertEqual(f(3100, 1, 5), 1)                # kChargingCurrentMa＝5：要「大於」才算在充
+        self.assertEqual(f(3100, 1, 6), 0)
+        self.assertEqual(f(3100, 1, -200), 1)             # 放電中
+        self.assertEqual(f(3100, 0, 0), 1)                # 讀不到電流：原廠 IsCharging 回 false
+
+    def test_the_constants_are_the_factory_numbers(self):
+        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h")
+        for name, val in (("EW_BATT_SHUTDOWN_MV", "3200u"), ("EW_BATT_VALID_MIN_MV", "2500u"), ("EW_BATT_CHARGING_MA", "5"),
+                          ("EW_BATT_NOTICE_MS", "2000u"), ("EW_BATT_CHECK_MS", "1000u")):
+            self.assertRegex(h, r"#define %s\s+%s" % (name, val))
+
+
+class DeepSleepFirmware(unittest.TestCase):
+    """T10：深睡的喚醒來源與進出順序（偏差 41、44）。原廠沒有深睡，這裡是 EdgeWeave 自己的。"""
+
+    def body(self):
+        return func_body(read(BOARD / "board_power.cpp"), "int deep_sleep(")
+
+    def test_deep_sleep_wake_sources_ext1_gpio3_gpio1(self):
+        b = self.body()
+        self.assertIn("wake_mask &= ML_WAKE_POWER | ML_WAKE_TOUCH;", b)                   # 只認電源鍵與觸控
+        self.assertIn("esp_sleep_enable_ext1_wakeup_io(ext1, ESP_EXT1_WAKEUP_ANY_LOW)", b)   # 任一為低
+        self.assertNotIn("HIGH", b)
+        self.assertIn("esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON)", b)  # 內部上拉才有用
+        self.assertIn("rtc_gpio_pullup_en(g)", b)
+        h = (BOARD / "include" / "metalio_pins.h").read_text()
+        self.assertRegex(h, r"#define ML_PIN_POWER 3\b")
+        self.assertRegex(h, r"#define ML_PIN_TOUCH_INT 1\b")
+        fn = func_body(read(BOARD / "board_power.cpp"), "int wake_gpio_of(")
+        self.assertRegex(fn, r"case ML_WAKE_POWER: return ML_PIN_POWER;")
+        self.assertRegex(fn, r"case ML_WAKE_TOUCH: return ML_PIN_TOUCH_INT;")
+
+    def test_deep_sleep_needs_the_power_key_and_leaves_out_stuck_wake_pins(self):
+        b = self.body()
+        self.assertIn("ml_ls_plan(wake_mask, levels_low(wake_mask), &enable, &stuck)", b)   # 已經是低電位的腳不當喚醒源（不然一睡就醒）
+        self.assertIn("(enable & ML_WAKE_POWER) == 0", b)                                    # 沒有電源鍵可叫醒就不睡
+        i = b.index("(enable & ML_WAKE_POWER) == 0")
+        self.assertIn("return -1;", b[i:i + 400])
+
+    def test_everything_is_quiesced_and_held_before_the_sleep_and_given_back_if_refused(self):
+        b = self.body()
+        start = b.index("esp_deep_sleep_start()")
+        for sname in ("display_acquire(", "tca_read_fresh(", "i2c_quiesce(", "touch_before_sleep()", "esp_sleep_enable_ext1_wakeup_io(",
+                      "gpio_hold_en(static_cast<gpio_num_t>(ML_PIN_EPD_RST))", "gpio_deep_sleep_hold_en()"):
+            self.assertLess(b.index(sname), start, sname)
+        after = b[start:]
+        for sname in ("gpio_hold_dis(", "gpio_deep_sleep_hold_dis()", "touch_after_wake(false)", "i2c_resume()", "display_release()", "return -1;"):
+            self.assertIn(sname, after, sname)                                            # 被拒絕時狀態全恢復，呼叫者過一陣子再試
+        self.assertGreaterEqual(b.count("display_release()"), b.count("display_acquire("))
+        self.assertGreaterEqual(b.count("i2c_resume()"), b.count("i2c_quiesce("))
+
+    def test_deep_sleep_never_turns_a_rail_off_or_writes_usb_mux(self):
+        b = self.body()
+        for bad in ("tca_set", "MAIN_PWR", "USB_MUX_SEL", "SCREEN_SOCKET_PWR", "touch_enter_sleep", "PWR_KEY_PULSE"):
+            self.assertNotIn(bad, b, bad)
+
+    def test_deep_sleep_waits_are_bounded(self):
+        b = self.body()
+        self.assertNotIn("portMAX_DELAY", b)
+        self.assertRegex(b, r"display_acquire\(kDisplayLockMs\)")
+        self.assertRegex(b, r"i2c_quiesce\(kI2cQuiesceMs\)")
+
+    def test_boot_releases_the_pin_holds_a_deep_sleep_left_behind(self):
+        b = func_body(read(BOARD / "board_power.cpp"), "bool power_init()")
+        self.assertLess(b.index("gpio_hold_dis(static_cast<gpio_num_t>(ML_PIN_EPD_RST))"), b.index("i2c_open()"))
+        self.assertIn("gpio_deep_sleep_hold_dis()", b)
+        self.assertIn("esp_sleep_get_ext1_wakeup_status()", b)
+
+    def test_power_main_drops_the_link_and_wifi_before_deep_sleep(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "void do_deep_sleep()")
+        order = [body.index(sname) for sname in ("g_drop_link()", "wifi_pause()", "board::deep_sleep(", "wifi_resume()")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("ML_WAKE_POWER | ML_WAKE_TOUCH", body)
+        self.assertIn("sleep_retry_at_ms", body)                                          # 沒睡成就過一陣子再試
+
+    def test_power_main_feeds_the_policy_and_obeys_the_kconfig(self):
+        c = read(MAIN / "power_main.cpp")
+        self.assertIn("in.standby_ms = standby_ms(now);", c)
+        self.assertIn("in.deep_sleep_min = kDeepSleepMin;", c)
+        self.assertIn("d.action == EW_POWER_DEEP_SLEEP", c)
+        i = c.index("d.action == EW_POWER_DEEP_SLEEP")
+        self.assertIn("#if CONFIG_METALIO_DEEP_SLEEP", c[i:i + 120])
+        self.assertIn("constexpr uint32_t kDeepSleepMin = EW_POWER_DEEP_NEVER;", c)        # 關掉就是政策的「不深睡」，light sleep 照舊
+        k = (MAIN / "Kconfig.projbuild").read_text()
+        self.assertRegex(k, r"config METALIO_DEEP_SLEEP\s+bool[^\n]*\n\s+default y")
+        self.assertRegex(k, r"config METALIO_DEEP_SLEEP_MIN\s+int[^\n]*\n\s+depends on METALIO_DEEP_SLEEP\n\s+default 30\n\s+range 1 1440")
+
+    def test_standby_time_counts_timer_sleeps_even_if_esp_timer_stood_still(self):
+        c = read(MAIN / "power_main.cpp")
+        body = func_body(c, "uint32_t standby_ms(")
+        self.assertIn("elapsed > S.slept_in_standby_ms ? elapsed : S.slept_in_standby_ms", body)
+        self.assertIn("S.slept_in_standby_ms += timer_s * 1000u;", func_body(c, "void do_light_sleep("))
+        self.assertIn("S.slept_in_standby_ms = 0;", c)                                    # 每次進待機重算
+
+    def test_the_power_off_usb_fallback_still_wakes_by_the_power_key_only(self):
+        body = func_body(read(BOARD / "board_power.cpp"), "[[noreturn]] void power_off_now()")
+        self.assertIn("esp_sleep_enable_ext1_wakeup_io(1ULL << ML_PIN_POWER, ESP_EXT1_WAKEUP_ANY_LOW)", body)
+
+
+class LowBatteryFirmware(unittest.TestCase):
+    """T10：低電量關機的流程照原廠 battery_uv_shutdown.cc（偏差 42）。"""
+
+    def test_the_check_skips_ota_runs_every_second_and_reads_the_current_only_when_the_voltage_is_low(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "void check_low_battery(")
+        self.assertIn("if (ota ||", body)
+        self.assertIn("now + EW_BATT_CHECK_MS", body)
+        i_v = body.index("board::battery_millivolts()")
+        i_c = body.index("board::battery_current_ma(")
+        self.assertLess(i_v, i_c)
+        self.assertIn("ew_power_low_battery(mv, 0, 0)", body[i_v:i_c])
+        self.assertIn("low_battery_shutdown(mv)", body)
+        loop = read(MAIN / "power_main.cpp")
+        self.assertIn("check_low_battery(now, ota);", loop)
+
+    def test_notice_then_wait_then_the_normal_shutdown(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void low_battery_shutdown(")
+        order = [body.index(sname) for sname in ("power_off_prepare()", "display_acquire(", "draw_screen(1,", "vTaskDelay(pdMS_TO_TICKS(EW_BATT_NOTICE_MS))", "shutdown_now(EW_SHUTDOWN_LOW_BATTERY)")]
+        self.assertEqual(order, sorted(order))                                            # 觸控先睡 → 提示（整頁）→ 停 2 秒 → 一般關機（關機畫面、脈衝）
+        self.assertNotIn("portMAX_DELAY", body)
+
+    def test_the_shutdown_screen_reads_the_live_keymap_clock_and_battery(self):
+        c = read(MAIN / "power_main.cpp")
+        body = func_body(c, "void draw_screen(")
+        self.assertIn("system_keymap(&in.keymap)", body)
+        self.assertIn("clock_main_now(nullptr, &clk)", body)
+        self.assertIn('strcmp(clk.source, "none") != 0', body)                            # 沒有對時就不印時間
+        self.assertIn("ew_shutdown_render(&cv, &in, nullptr)", body)
+        self.assertIn("ew_lowbatt_render(&cv, battery_pct, nullptr)", body)
+        self.assertNotIn("POWER OFF", c)                                                  # 簡易畫面已換成動態的
+        self.assertIn("in.title = system_device_title();", body)                          # 名稱來自節點的顯示名稱，不寫死
+        self.assertIn("in.todo_n = 0;", body)                                             # 待辦：骨架
+        self.assertIn("MALLOC_CAP_SPIRAM", body)                                          # 大東西放 PSRAM
+        self.assertIn("heap_caps_free(work)", body)
+
+    def test_the_screen_is_presented_as_a_full_refresh_under_the_panel_lock(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "bool present_full(")
+        self.assertIn("board::display_acquire(kShutdownLockMs)", body)
+        self.assertNotIn("p.partial = true", body)
+        self.assertIn("p.standby = true;", body)                                          # T11 的 STANDBY 模式，關機畫面與低電量提示共用這一個函式、不另開路徑
+        self.assertIn("board::display_release()", body)
+
+    def test_a_missing_font_or_workspace_never_stops_the_power_off(self):
+        body = func_body(read(MAIN / "power_main.cpp"), "void draw_screen(")
+        self.assertIn("powering off without it", body)                                    # 畫不出來只記 log，照樣關機
+        sd = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void shutdown_now(int reason)")
+        self.assertIn("board::power_off_now()", sd)
+
+
+class RescueImageHasNone(unittest.TestCase):
+    def test_the_rescue_branch_lists_none_of_the_power_screens_or_policy(self):
+        cm = (MAIN / "CMakeLists.txt").read_text(encoding="utf-8")
+        rescue_branch, main_branch = cm.split("if(CONFIG_EW_RESCUE_IMAGE)")[1].split("else()", 1)
+        for name in ("power_main", "shutdown_screen", "power_policy", "system_main", "clock_main"):
+            self.assertNotIn(name, rescue_branch, name)
+        self.assertIn("power_main.cpp", main_branch)
+        r = code(MAIN / "rescue_main.c")
+        for name in ("shutdown_screen", "ew_shutdown", "ew_lowbatt", "power_policy", "deep_sleep(", "ew_system"):
+            self.assertNotIn(name, r, name)
+
+    def test_the_power_task_is_a_stub_in_the_rescue_image(self):
+        h = (MAIN / "power_main.h").read_text(encoding="utf-8")
+        self.assertIn("#if !CONFIG_EW_RESCUE_IMAGE", h)
+        self.assertIn("static inline void power_main_start(", h)
 
 
 CLOCK_FIELDS = ["epoch", "tz_offset_min", "y", "mo", "d", "h", "mi", "s", "wday", "source"]
@@ -456,7 +685,7 @@ class PowerOffSequence(unittest.TestCase):
             self.assertNotRegex(c, r"tca_set\(\s*\(?1u?\s*<<\s*0\)?\s*,\s*false", p.name)
 
     def test_shutdown_draws_before_pulses_and_freezes_the_panel(self):
-        body = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void shutdown_now()")
+        body = func_body(read(MAIN / "power_main.cpp"), "[[noreturn]] void shutdown_now(int reason)")
         order = [body.index(s) for s in ("power_off_prepare()", "draw_power_off(", "display_freeze()", "power_off_now()")]
         self.assertEqual(order, sorted(order))
         d = read(BOARD / "board_display.cpp")
@@ -690,7 +919,8 @@ class ClockMain(unittest.TestCase):
         self.assertIn('#include "power_policy.h"', c)
         self.assertIn("ew_power_next(&in)", c)
         k = (MAIN / "Kconfig.projbuild").read_text()
-        self.assertRegex(k, r"config METALIO_STANDBY_MIN\s+int[^\n]*\n\s+default 3\n\s+range 1 120")
+        self.assertNotIn("METALIO_STANDBY_MIN", k)                   # 待機分鐘由系統設定（sys.settings）決定，不再是編譯時的固定值
+        self.assertIn("in.standby_min = system_standby_min();", c)
         self.assertIn("config METALIO_LIGHT_SLEEP", k)
         cm = (MAIN / "CMakeLists.txt").read_text()
         self.assertIn("power_policy.c", cm)
@@ -718,6 +948,28 @@ class SourceMdDeviations(unittest.TestCase):
             self.assertTrue(all(len(c) > 8 for c in cells[2:5]), n)
             for w in words:
                 self.assertIn(w, rows[n], (n, w))
+
+    def test_t10_deviations_are_recorded_item_by_item(self):
+        rows = self.rows()
+        want = {41: ("深睡", "ext1", "GPIO3", "GPIO1", "MAIN_PWR 不關", "USB 接著永不深睡", "原廠沒有深睡", "kStandbyToShutdownSecDefault", "30 分鐘"),
+                42: ("battery_uv_shutdown.cc", "3200", "2500", "5 mA", "2000 ms", "待機中也檢查", "沒有按鍵鎖"),
+                43: ("bg_shutdown.a2i1", "QR code", "ew_keymap", "現畫", "display_freeze", "T11"),
+                44: ("gpio_hold_dis", "gpio_deep_sleep_hold_dis", "EPD_RST")}
+        for n, words in want.items():
+            self.assertIn(n, rows, n)
+            cells = [c.strip() for c in rows[n].strip().strip("|").split(" | ")]
+            self.assertEqual(len(cells), 5, n)                                  # # 項目 原廠怎麼做 我們改成什麼 為什麼
+            self.assertTrue(all(len(c) > 20 for c in cells[2:5]), n)
+            for w in words:
+                self.assertIn(w, rows[n], (n, w))
+
+    def test_t10_unconfirmed_facts_are_listed(self):
+        t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")
+        tail = t[t.index("## 還沒在真機驗過"):]
+        for n in (27, 28, 29):
+            self.assertRegex(tail, r"(?m)^%d\. " % n)
+        for w in ("深睡電流", "ext1", "USB_MUX_SEL", "3.2 V", "去彈跳", "對準實體鍵"):
+            self.assertIn(w, tail, w)
 
     def test_the_unconfirmed_hardware_facts_are_listed(self):
         t = (BOARD / "SOURCE.md").read_text(encoding="utf-8")

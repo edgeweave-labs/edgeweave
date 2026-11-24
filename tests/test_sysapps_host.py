@@ -82,7 +82,11 @@ class Screens(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "about")
             h.key("left")
             h.key("right")
-            h.touch(389, 160)                                      # 第三格沒有東西：點了不會開任何 app
+            h.touch(389, 160)                                      # 第三個：設定
+            self.assertEqual(h.info()["fg_id"], "settings")
+            h.key("left")
+            h.key("right")
+            h.touch(89, 292)                                       # 第二列沒有東西：點了不會開任何 app
             self.assertEqual(h.info()["fg_id"], "applist")
 
     def test_about_works_offline_and_says_so(self):

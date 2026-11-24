@@ -18,6 +18,11 @@ count = "one"
 kind  = "sys.apps"
 count = "one"
 
+[needs.settings]
+kind     = "sys.settings"
+count    = "one"
+optional = true
+
 [needs.notify]
 kind     = "sys.notify"
 count    = "one"

@@ -19,9 +19,15 @@
  *   notify <kind> <標題>        系統發一則通知（ew_system_notify_post）
  *   ext <方法> <args 的十六進位 CBOR>   Hub 上的 app 經節點呼叫 ui.widget（直接呼叫 ew_system_ext_call）
  *   nodecall <能力 id> <方法> <args 的十六進位 CBOR>   經 node_core 的 dispatch（node_local_call）呼叫板子宣告的能力，印回覆的 result
+ *   clock <epoch>|none          把現在的時間（sys.clock 與 plat.epoch）設成這個 UTC 秒，之後照 step 走；none＝時鐘還沒校準
+ *   kv_put <分類> <名字> <十六進位>   直接塞一筆設定（鍵 set.<分類>.<名字>；測試壞資料）
+ *   reboot                      重開機：系統層整個重建（持久的小設定 kv 留著），再開首頁
+ *   check <decl 的十六進位 CBOR> <值的十六進位 CBOR>   一筆設定值驗證（和 tests/data/settings_vectors.json 比對）
  *   info                        狀態
  *   fb <路徑>                   把 framebuffer（每像素 1 byte 的調色盤索引）寫成檔案
  *   race_home <ms>              <ms> 毫秒後從另一個執行緒投遞左鍵（模擬 app 正忙的時候按 HOME），接著再下一個命令
+ *   shutdown <user|low|low_notice> [time=月,日,時,分] [battery=百分比] [title=名稱] [todos=甲;乙] [keymap=default|vol_own] [work=工作區位元組] out=<路徑>
+ *                               用韌體同一份程式畫關機畫面（user＝人按的、low＝電量過低關機、low_notice＝低電量提示），framebuffer 寫到 out
  *   quit
  * 選項：--fonts DIR（t16.ewf、t28.ewf、t96.ewf）、--instr-limit N、--heap-limit N、--home ID、--factory none|ok|fail、
  *       --kv DIR（sys 分區的模擬：小工具快照與版面存成這個目錄裡的檔案；同一個目錄再開一次＝重開機）、--epoch N（開機時的 UTC 秒，預設 2026-11-24 14:05 UTC+8）
@@ -33,6 +39,8 @@
 #include <string.h>
 
 #include "ew_system.h"
+#include "shutdown_screen.h"
+#include "node_cbor.h"
 #include "node_core.h"
 #include "node_sha256.h"
 
@@ -51,6 +59,8 @@ static ew_font_set text_set = {text_ptrs, 0};
 static int fonts_ok;
 static const char *kv_dir;
 static int64_t epoch0 = 1795500300;    /* 2026-11-24 14:05:00 UTC+8 */
+static int kv_sets, clock_valid = 1;
+static ew_sysplat SP;
 
 static void jstr(const char *s)
 {
@@ -135,7 +145,7 @@ static int p_clock(void *c, node_clock *out)
     out->epoch = cur_epoch();
     out->tz_offset_min = 480; out->y = tmv.tm_year + 1900; out->mo = tmv.tm_mon + 1; out->d = tmv.tm_mday;
     out->h = tmv.tm_hour; out->mi = tmv.tm_min; out->s = tmv.tm_sec; out->wday = tmv.tm_wday;
-    out->source = "rtc";
+    out->source = clock_valid ? "rtc" : "none";
     return 0;
 }
 static int p_factory(void *c) { (void)c; ++factory_calls; return factory_mode == 1 ? 0 : -1; }
@@ -213,6 +223,7 @@ static int s_kv_put(void *c, const char *key, const uint8_t *buf, size_t len)
     if (fp == NULL) { return -1; }
     fwrite(buf, 1, len, fp);
     fclose(fp);
+    ++kv_sets;
     return 0;
 }
 static int s_kv_del(void *c, const char *key)
@@ -223,7 +234,7 @@ static int s_kv_del(void *c, const char *key)
     kv_path(key, path, sizeof(path));
     return remove(path);
 }
-static int s_epoch(void *c, int64_t *e) { (void)c; *e = cur_epoch(); return 0; }
+static int s_epoch(void *c, int64_t *e) { (void)c; if (!clock_valid) { return -1; } *e = cur_epoch(); return 0; }
 
 /* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
 static const uint8_t R_SPEC[] = {0xa0};
@@ -293,6 +304,53 @@ static int hexv(char c)
     return -1;
 }
 
+
+/* check 命令：decl 與值都是 CBOR（Python 的 contract.cbor 編的）。decl 的欄位：kind、options、min、max、max_len */
+extern int ew_setting_check_cbor(const ew_setting_decl *d, const uint8_t *val, size_t n);
+static int hex_bytes(const char *hex, uint8_t *out, size_t cap)
+{
+    size_t n = 0, hl = strlen(hex);
+    for (size_t q = 0; q + 1 < hl && n < cap; q += 2) { out[n++] = (uint8_t)(hexv(hex[q]) * 16 + hexv(hex[q + 1])); }
+    return (int)n;
+}
+static int cmd_check(const char *a_hex, const char *v_hex)
+{
+    static uint8_t d[2048], v[2048];
+    static char optbuf[8][64];
+    static const char *opts[8];
+    ew_setting_decl decl;
+    int dn = hex_bytes(a_hex, d, sizeof(d)), vn = hex_bytes(v_hex, v, sizeof(v));
+    ncbor_r r;
+    uint64_t pairs, i;
+
+    memset(&decl, 0, sizeof(decl));
+    decl.unit = "";
+    ncbor_r_init(&r, d, (size_t)dn);
+    if (ncbor_r_map(&r, &pairs) != 0) { return -1; }
+    for (i = 0; i < pairs; ++i) {
+        const char *k; size_t kn;
+        if (ncbor_r_text(&r, &k, &kn) != 0) { return -1; }
+        if (kn == 4 && !memcmp(k, "kind", 4)) {
+            const char *s; size_t n;
+            if (ncbor_r_text(&r, &s, &n) != 0) { return -1; }
+            decl.kind = !strncmp(s, "choice", n) ? EW_SET_CHOICE : !strncmp(s, "toggle", n) ? EW_SET_TOGGLE : !strncmp(s, "number", n) ? EW_SET_NUMBER : EW_SET_TEXT;
+        } else if (kn == 7 && !memcmp(k, "options", 7)) {
+            uint64_t cnt, j;
+            if (ncbor_r_array(&r, &cnt) != 0) { return -1; }
+            for (j = 0; j < cnt && j < 8; ++j) {
+                const char *s; size_t n;
+                if (ncbor_r_text(&r, &s, &n) != 0 || n >= 64) { return -1; }
+                memcpy(optbuf[j], s, n); optbuf[j][n] = 0; opts[j] = optbuf[j];
+            }
+            decl.opts = opts; decl.nopts = (uint8_t)cnt;
+        } else if (kn == 3 && !memcmp(k, "min", 3)) { int64_t x; if (ncbor_r_int(&r, &x) != 0) { return -1; } decl.min_i = (int32_t)x; }
+        else if (kn == 3 && !memcmp(k, "max", 3)) { int64_t x; if (ncbor_r_int(&r, &x) != 0) { return -1; } decl.max_i = (int32_t)x; }
+        else if (kn == 7 && !memcmp(k, "max_len", 7)) { int64_t x; if (ncbor_r_int(&r, &x) != 0) { return -1; } decl.max_len = (uint8_t)x; }
+        else if (ncbor_r_skip(&r) != 0) { return -1; }
+    }
+    return ew_setting_check_cbor(&decl, v, (size_t)vn);
+}
+
 static void run_steps(void)
 {
     int i;
@@ -300,6 +358,85 @@ static void run_steps(void)
         ew_system_step(SYS);
         if (ew_system_wait_ms(SYS) != 0) { break; }
     }
+}
+
+static void cmd_shutdown(const char *line)
+{
+    char kind[32] = "", rest[512] = "", out[256] = "";
+    ew_shutdown_info in;
+    ew_shutdown_canvas cv;
+    ew_shutdown_stats st;
+    size_t work_cap = EW_SHUTDOWN_WORK_BYTES;
+    uint8_t *fb, *work;
+    int rc, mon = 0, day = 0, hour = 0, min = 0, i;
+    char *tok, *save = NULL;
+
+    memset(&in, 0, sizeof(in));
+    in.battery_pct = -1;
+    ew_system_keymap_get(SYS, &in.keymap);
+    if (sscanf(line, "shutdown %31s %511[^\n]", kind, rest) < 1) { kind[0] = '\0'; }
+    in.reason = !strcmp(kind, "low") ? EW_SHUTDOWN_LOW_BATTERY : EW_SHUTDOWN_USER;
+    for (tok = strtok_r(rest, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (sscanf(tok, "time=%d,%d,%d,%d", &mon, &day, &hour, &min) == 4) {
+            in.has_time = 1; in.mon = mon; in.day = day; in.hour = hour; in.min = min;
+        } else if (!strncmp(tok, "title=", 6)) {
+            static char title_buf[64];
+            snprintf(title_buf, sizeof(title_buf), "%s", tok + 6);
+            in.title = title_buf;
+        } else if (!strncmp(tok, "battery=", 8)) {
+            in.battery_pct = atoi(tok + 8);
+        } else if (!strncmp(tok, "keymap=", 7)) {
+            if (!strcmp(tok + 7, "vol_own")) { ew_keymap_vol_own(&in.keymap); }
+        } else if (!strncmp(tok, "work=", 5)) {
+            work_cap = (size_t)strtoull(tok + 5, NULL, 10);
+        } else if (!strncmp(tok, "out=", 4)) {
+            snprintf(out, sizeof(out), "%s", tok + 4);
+        } else if (!strncmp(tok, "todos=", 6)) {
+            static char todo_buf[256];
+            char *t2, *sv2 = NULL;
+            snprintf(todo_buf, sizeof(todo_buf), "%s", tok + 6);
+            for (t2 = strtok_r(todo_buf, ";", &sv2); t2 != NULL && in.todo_n < 8; t2 = strtok_r(NULL, ";", &sv2)) {
+                if (in.todo_n < EW_SHUTDOWN_MAX_TODOS) { in.todos[in.todo_n] = t2; }
+                ++in.todo_n;                       /* 超過三件也照實給：由畫面自己只印三件 */
+            }
+            if (in.todo_n > EW_SHUTDOWN_MAX_TODOS) { in.todo_n = EW_SHUTDOWN_MAX_TODOS; }
+        }
+    }
+    fb = (uint8_t *)calloc(1, (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height);
+    work = (uint8_t *)malloc(work_cap > 0 ? work_cap : 1);
+    memset(&cv, 0, sizeof(cv));
+    cv.spec = &EDGEWEAVE_BOARD.scene;
+    cv.f16 = fonts_ok ? &F16 : NULL;
+    cv.f28 = fonts_ok ? &F28 : NULL;
+    cv.work = work;
+    cv.work_cap = work_cap;
+    cv.pixels = fb;
+    cv.pixels_size = (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height;
+    rc = !strcmp(kind, "low_notice") ? ew_lowbatt_render(&cv, in.battery_pct, &st) : ew_shutdown_render(&cv, &in, &st);
+    if (rc == 0 && out[0] != '\0') {
+        FILE *fp = fopen(out, "wb");
+        if (fp != NULL) { fwrite(fb, 1, cv.pixels_size, fp); fclose(fp); }
+    }
+    printf("{\"event\":\"shutdown\",\"rc\":%d,\"weave\":%d,\"elements\":%u,\"missing\":%u,\"max_mask_w\":%u,\"max_mask_h\":%u,\"images\":0,\"work_used\":%u,\"wrote\":%d,\"labels\":[",
+           rc, st.weave_code, st.elements, st.missing, st.max_mask_w, st.max_mask_h, st.work_used, rc == 0 && out[0] != '\0');
+    for (i = 0; i < EW_SHUTDOWN_KEYS; ++i) {
+        if (i > 0) { putchar(','); }
+        jstr(ew_shutdown_key_label(&in.keymap, i));
+    }
+    printf("],\"texts\":[");
+    {
+        char *tx, *sv = NULL, joined[1024];
+        int first = 1;
+        snprintf(joined, sizeof(joined), "%s", st.texts);
+        for (tx = strtok_r(joined, "\n", &sv); tx != NULL; tx = strtok_r(NULL, "\n", &sv)) {
+            if (!first) { putchar(','); }
+            first = 0;
+            jstr(tx);
+        }
+    }
+    printf("]}\n");
+    free(fb);
+    free(work);
 }
 
 int main(int argc, char **argv)
@@ -357,6 +494,7 @@ int main(int argc, char **argv)
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
     sp.remote = &REMOTE;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
+    SP = sp;
     SYS = ew_system_new(&sp, &N);
     if (SYS == NULL) {
         fprintf(stderr, "ew_system_new failed\n");
@@ -403,6 +541,33 @@ int main(int argc, char **argv)
             ew_system_woke(SYS, !strcmp(a, "touch"));
         } else if (sscanf(line, "sensor battery %d", &x) == 1) {
             battery = x;
+        } else if (!strncmp(line, "clock ", 6)) {
+            if (!strcmp(line + 6, "none")) {
+                clock_valid = 0;
+            } else {
+                clock_valid = 1;
+                epoch0 = (int64_t)strtoll(line + 6, NULL, 10) - (int64_t)(g_now - 1000u) / 1000;   /* 現在就是這個時間，之後照時鐘走 */
+            }
+        } else if (!strncmp(line, "kv_put ", 7)) {
+            static uint8_t blob[EW_KV_MAX];
+            char ns[16], key[40], hex[2 * EW_KV_MAX + 2];
+            if (sscanf(line + 7, "%15s %39s %2047s", ns, key, hex) == 3) {
+                const int n = hex_bytes(hex, blob, sizeof(blob));
+                char full[80];
+                snprintf(full, sizeof(full), "set.%s.%s", ns, key);
+                (void)s_kv_put(NULL, full, blob, (size_t)n);
+            }
+        } else if (!strcmp(line, "reboot")) {
+            ew_system_free(SYS);
+            SYS = ew_system_new(&SP, &N);
+            if (SYS == NULL) { fprintf(stderr, "ew_system_new failed after reboot\n"); return 5; }
+            (void)ew_system_start(SYS);
+            run_steps();
+        } else if (!strncmp(line, "check ", 6)) {
+            char *h1 = line + 6, *h2 = strchr(h1, ' ');
+            int ok = -1;
+            if (h2 != NULL) { *h2++ = 0; ok = cmd_check(h1, h2); }
+            printf("{\"event\":\"check\",\"ok\":%d}\n", ok);
         } else if (!strncmp(line, "remote_show ", 12)) {
             static uint8_t scene[NODE_RPC_MAX];
             const char *hex = line + 12;
@@ -463,6 +628,8 @@ int main(int argc, char **argv)
             for (size_t q = 0; rc == 0 && q < rn; ++q) { printf("%02x", res[q]); }
             printf("\"}\n");
             run_steps();
+        } else if (!strncmp(line, "shutdown ", 9)) {
+            cmd_shutdown(line);
         } else if (!strcmp(line, "info")) {
             ew_system_info inf;
             rt_stats st;
@@ -478,10 +645,15 @@ int main(int argc, char **argv)
             jstr(inf.notice);
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
-                   "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u}\n",
+                   "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
+                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d,%d],\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
-                   inf.standby, inf.notify_unread, inf.widget_passes);
+                   inf.standby, inf.notify_unread, inf.widget_passes,
+                   ew_system_standby_min(SYS), ew_system_partial_max(SYS), N.partial_override, kv_sets,
+                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3), ew_system_setting(SYS, 4));
+            jstr(ew_system_device_title(SYS));
+            printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {
             FILE *fp = fopen(a, "wb");
             if (fp != NULL) {
