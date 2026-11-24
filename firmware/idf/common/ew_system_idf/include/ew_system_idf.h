@@ -14,6 +14,9 @@ typedef struct {
     void (*status)(void *ctx, ew_status *out);           /* 電量、Wi-Fi、開機次數…（可為 NULL） */
     void *status_ctx;
     const ew_remote_source *remote;                      /* Hub 來源（這一波 NULL） */
+    int boot;                                            /* EW_BOOT_*：這次開機的原因（power_policy.h；不給＝不明＝鎖著開機） */
+    int (*lock_load)(void *ctx);                         /* 重開機前最後的鎖定狀態（1／0／-1 不知道）；可為 NULL */
+    void (*lock_store)(void *ctx, int locked);           /* 鎖定狀態變了就存（要撐過軟體重開機）；可為 NULL */
 } ew_system_idf_cfg;
 
 /* 建立系統層並啟動 ui task（內部 RAM 堆疊 24 KB；Lua 的 C 堆疊深度不能放 PSRAM，Lua heap 與緩衝放 PSRAM）。ui task 開首頁之後

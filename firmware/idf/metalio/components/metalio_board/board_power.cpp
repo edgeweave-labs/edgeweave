@@ -16,6 +16,7 @@
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "driver/rtc_io.h"
+#include "driver/usb_serial_jtag.h"
 #include <cstdio>
 
 #include "freertos/FreeRTOS.h"
@@ -262,19 +263,29 @@ bool battery_current_ma(int16_t *ma) {
 }
 
 bool usb_present() {
-  static bool known = false, last = true;
+  // 唯一的判斷（偏差 51）：證據收齊交給純函式 ml_usb_step。證據讀取一秒內共用（電源迴圈每 250 ms 問一次，另外還有統計 log 與 check-in 的電源紀錄）。
+  static ml_usb usb;
+  static bool inited = false, last = true;
   static int64_t at_us = -kUsbCacheUs;
+  static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
   const int64_t now = esp_timer_get_time();
-  if (now - at_us < kUsbCacheUs && known) {
+  if (now - at_us < kUsbCacheUs && inited) {
     return last;
   }
   at_us = now;
-  uint8_t stat = 0;
-  if (charger_vbus_stat(&stat)) {
-    known = true;
-    last = stat != 0;
+  uint8_t vbus = 0, chg = 0;
+  const int vbus_ev = charger_vbus_stat(&vbus) ? static_cast<int>(vbus) : -1;
+  const int chg_ev = charger_chg_stat(&chg) ? static_cast<int>(chg) : -1;
+  const int host = usb_serial_jtag_is_connected() ? 1 : 0;
+  portENTER_CRITICAL(&mux);
+  if (!inited) {
+    ml_usb_init(&usb);
+    inited = true;
   }
-  return last;
+  last = ml_usb_step(&usb, static_cast<uint32_t>(now / 1000), vbus_ev, chg_ev, host) != 0;
+  const bool result = last;
+  portEXIT_CRITICAL(&mux);
+  return result;
 }
 
 int cpu_freq_set(int mhz) {
@@ -385,7 +396,7 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_
   charger_resume_after_sleep();
   i2c_resume();
   if (gpio_wake) {
-    input_after_wake(by != ML_WAKE_TOUCH);   // 人叫醒的：吃掉叫醒的那一下，並記成輸入活動；只有觸控叫醒時不吃（它是待機頁滑桿解鎖的起點）
+    input_after_wake();   // 人叫醒的：觸控 task 立刻開始追蹤（叫醒的接觸不吃，它是待機頁滑桿的第一批點）、吃掉還按著的鍵、記成輸入活動
   } else {
     touch_after_wake(false);   // 計時器叫醒：不是使用者在動，只把觸控中斷恢復成下降沿
   }

@@ -1,6 +1,7 @@
 // CST816S 觸控。流程照原廠 metalio_touch.c＋Espressif esp_lcd_touch_cst816s 1.1.x：probe 200 ms → 建 device（400 kHz）→ 讀 ID 暫存器 0xA7（印「IC id」）；
 // 之後每次讀 5 個位元組（暫存器 0x02 起：點數、x 高 4 位元、x 低、y 高 4 位元、y 低）。晶片讀不到、讀失敗都不 abort、不重開機，只是沒有觸控事件。
-// 和原廠的差別：原廠每 10 ms 無條件輪詢；這裡改成 INT 下降沿中斷喚醒觸控 task，手指在時才每 10 ms 讀（偏差 5、23）。
+// 和原廠的差別：原廠每 10 ms 無條件輪詢；這裡改成 INT 下降沿中斷喚醒觸控 task，手指在時才每 10 ms 讀（偏差 5、23）；
+// 最後一次中斷或接觸之後再讀 kLingerMs（讀不到、晶片剛醒還在 NACK 也照讀）：觸控叫醒 light sleep 時，手指碰到到晶片第一次讀得到座標之間不會漏掉（偏差 52）。
 #include "board_touch.hpp"
 
 #include <atomic>
@@ -31,7 +32,7 @@ constexpr int kReadTimeoutMs = 50;     // 原廠沒有逾時（面板 IO 預設�
 constexpr int kQueueDepth = 32;
 constexpr int kActivePeriodMs = 10;    // 手指在時的讀取週期＝原廠 kTouchFeedPeriodMs
 constexpr int kIdleWaitMs = 1000;      // 等中斷的上限：逾時就保險讀一次（INT 的實際行為還沒在真機驗過，見「還沒在真機驗過」）
-constexpr uint32_t kSwallowMaxMs = 3000;
+constexpr uint32_t kLingerMs = 150;    // 中斷或接觸之後繼續每 10 ms 讀這麼久：晶片醒來要幾十毫秒才回應 I2C、INT 在手指按住時不一定持續有邊緣
 
 struct Event {
   int kind, x, y;
@@ -46,9 +47,7 @@ ml_ts g_ts;
 ml_key g_vk[3];  // home、prev、next（索引同 ML_KEYIDX_*）
 unsigned g_read_fail = 0;
 int64_t g_fail_log_us = 0;
-std::atomic<uint32_t> g_last_act_ms{0};
-std::atomic<bool> g_swallow{false};
-std::atomic<uint32_t> g_swallow_since_ms{0};
+std::atomic<uint32_t> g_last_act_ms{0};   // 最後一次中斷或接觸（中斷處理常式也寫它）
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -137,22 +136,8 @@ void touch_task(void *) {
     if (contact) {
       g_last_act_ms.store(t, std::memory_order_relaxed);
     }
-    if (g_swallow.load(std::memory_order_acquire)) {
-      // 叫醒的那一下：不送給 app，到手指放開為止（或逾時）
-      const bool timed_out = (t - g_swallow_since_ms.load(std::memory_order_relaxed)) >= kSwallowMaxMs;
-      if (contact && !timed_out) {
-        active = true;
-        continue;
-      }
-      g_swallow.store(false, std::memory_order_release);
-      if (contact) {
-        active = feed(contact, x, y, t);   // 逾時還在接觸：從現在起照常送
-      } else {
-        active = false;
-      }
-      continue;
-    }
-    active = feed(contact, x, y, t);
+    // 手指在、或虛擬鍵／放開去彈跳還沒結束、或最後一次中斷／接觸還在 kLingerMs 之內：繼續每 10 ms 讀（閒置時不輪詢）
+    active = feed(contact, x, y, t) || static_cast<uint32_t>(t - g_last_act_ms.load(std::memory_order_relaxed)) < kLingerMs;
   }
 }
 
@@ -244,20 +229,18 @@ void touch_before_sleep() {
   gpio_intr_disable(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT));
 }
 
-void touch_after_wake(bool swallow) {
+void touch_after_wake(bool user_wake) {
   if (!g_present) {
     return;
   }
   gpio_wakeup_disable(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT));
   gpio_set_intr_type(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT), GPIO_INTR_NEGEDGE);   // gpio_wakeup_enable 把它改成低電位，這裡改回下降沿
-  if (swallow) {
-    g_swallow_since_ms.store(now_ms(), std::memory_order_relaxed);
-    g_swallow.store(true, std::memory_order_release);
-    g_last_act_ms.store(now_ms(), std::memory_order_relaxed);
+  if (user_wake) {
+    g_last_act_ms.store(now_ms(), std::memory_order_relaxed);   // 人叫醒的：記成輸入活動，並開始 kLingerMs 的追蹤窗口（手指可能還壓著、晶片還沒回應）
   }
   gpio_intr_enable(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT));
   if (g_task != nullptr) {
-    xTaskNotifyGive(g_task);   // 手指可能還壓著（INT 沒有新的下降沿）：讓 task 讀一次
+    xTaskNotifyGive(g_task);   // 手指可能還壓著（INT 沒有新的下降沿）：讓 task 立刻讀，不等中斷
   }
 }
 

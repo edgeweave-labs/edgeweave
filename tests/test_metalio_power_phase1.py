@@ -228,7 +228,9 @@ class FirmwareWiring(unittest.TestCase):
         body = a[a.index("void p_sleep("):a.index("void p_sleep(") + 700]
         self.assertIn("xSemaphoreTake(S.nudge", body)
         p = (MAIN / "power_main.cpp").read_text()
-        self.assertLess(p.index("wifi_resume();\n  if (g_node"), p.index("g_nudge();"))
+        up = p[p.index("void radio_up()"):]
+        self.assertLess(up.index("wifi_resume();"), up.index("node_hub_settled_clear(g_node);"))
+        self.assertLess(up.index("node_hub_settled_clear(g_node);"), up.index("g_nudge();"))
 
     def test_stats_line_records_the_drain_inputs(self):
         c = (MAIN / "power_main.cpp").read_text()

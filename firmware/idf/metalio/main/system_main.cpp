@@ -6,7 +6,9 @@
 #include "board_touch.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "ew_system_idf.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -62,6 +64,30 @@ void status_cb(void *, ew_status *st) {
   st->heap_free_kb = static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
 }
 
+// ---- 開機鎖定（power_policy.h 的 ew_boot_locked）：這次開機的原因，和重開機前最後的鎖定狀態。
+// 鎖定狀態放在 RTC 的 noinit 記憶體，一個字（高 24 位元是魔術數字，最低位元是 1＝鎖著）：軟體重開機（韌體更新）、當機之後仍在；斷電後內容不可信（魔術數字不對＝-1＝不知道）。
+// 規則本身（誰鎖、誰不鎖）只在 ew_boot_locked 一個地方；這裡只換算原因、存取一個字。
+constexpr uint32_t kLockMagic = 0xE10C4B00u;
+RTC_NOINIT_ATTR uint32_t g_lock_rec;
+
+int boot_kind() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return EW_BOOT_POWER_ON;
+    case ESP_RST_SW: return EW_BOOT_SOFTWARE;
+    case ESP_RST_DEEPSLEEP: return EW_BOOT_DEEP_SLEEP;
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+    case ESP_RST_BROWNOUT: return EW_BOOT_CRASH;
+    default: return EW_BOOT_UNKNOWN;
+  }
+}
+
+int lock_load(void *) { return (g_lock_rec & 0xFFFFFF00u) == kLockMagic ? static_cast<int>(g_lock_rec & 1u) : -1; }
+
+void lock_store(void *, int locked) { g_lock_rec = kLockMagic | (locked != 0 ? 1u : 0u); }
+
 // 輸入 task：板子層的事件 → 系統層的投遞佇列。獨立於 ui task：app 卡在長迴圈時，左鍵（HOME）還是第一時間被看到並中止它。
 void input_task(void *) {
   for (;;) {
@@ -115,8 +141,14 @@ void system_standby(int on) {
   }
 }
 
-int system_in_standby(void) {
-  return g_sys != nullptr ? ew_system_in_standby(g_sys) : 0;
+int system_lock_state(uint32_t *since_ms) {
+  if (g_sys == nullptr) {
+    if (since_ms != nullptr) {
+      *since_ms = 0;
+    }
+    return EW_LOCK_OFF;
+  }
+  return ew_system_lock_state(g_sys, since_ms);
 }
 
 void system_timer_wake(void) {
@@ -150,6 +182,9 @@ int system_start(node *n, const node_platform *plat) {
   ew_system_idf_cfg cfg = {};
   cfg.node = n;
   cfg.status = status_cb;
+  cfg.boot = boot_kind();
+  cfg.lock_load = lock_load;
+  cfg.lock_store = lock_store;
   g_sys = ew_system_idf_start(&cfg);
   if (g_sys == nullptr) {
     return -1;

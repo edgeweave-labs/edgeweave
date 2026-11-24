@@ -350,6 +350,33 @@ bool charger_vbus_stat(uint8_t *stat) {
   return true;
 }
 
+bool charger_chg_stat(uint8_t *stat) {
+  if (!g_ready || stat == nullptr) {
+    return false;
+  }
+  uint8_t v = 0;
+  if (get_chrg_stat(&v) != ESP_OK) {
+    return false;
+  }
+  *stat = v;
+  return true;
+}
+
+bool charger_status_raw(uint8_t *raw) {
+  if (!g_ready || raw == nullptr) {
+    return false;
+  }
+  uint8_t v = 0;
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  const esp_err_t err = read_bits(REG_STATUS1, 0xFF, 0, &v);
+  xSemaphoreGive(g_lock);
+  if (err != ESP_OK) {
+    return false;
+  }
+  *raw = v;
+  return true;
+}
+
 void charger_suspend_for_sleep() { g_paused = true; }
 void charger_resume_after_sleep() { g_paused = false; }
 

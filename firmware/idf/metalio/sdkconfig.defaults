@@ -45,3 +45,15 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 
 # SNTP 要兩個伺服器（time.google.com、pool.ntp.org，擇一可用就好）：lwIP 預設只有 1 個名額。
 CONFIG_LWIP_SNTP_MAX_SERVERS=2
+
+# 當機要留得下證據（不接 USB 也看得到回溯）：core dump 寫進 flash 的 coredump 分區（partitions.csv 本來就有，64 KB；不動分區表、不動 OTA 槽的大小）。
+# 設定逐項照原廠 sdkconfig（CONFIG_ESP_COREDUMP_*：flash、ELF、CRC32、最多 32 個 task、專用堆疊 1792、不覆蓋舊的、不抓 .bss／heap）；
+# 原廠有開但沒有讀它，這裡開機時把摘要（當機的 task、例外原因、PC、回溯）寫進遠端 log（main/panic_main.cpp），讀完就擦掉，所以「不覆蓋」不會卡住下一次當機。
+# 專用堆疊：dump 在當機的 task／中斷堆疊上做，堆疊溢位的當機會做不成（PSRAM 堆疊的設定下 IDF 本來就強制要）。ELF 才有摘要 API。
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
+CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=32
+CONFIG_ESP_COREDUMP_STACK_SIZE=1792
+CONFIG_ESP_COREDUMP_FLASH_NO_OVERWRITE=y
+CONFIG_ESP_COREDUMP_LOGS=n

@@ -12,10 +12,13 @@
  *   step [ms]                   時鐘前進 ms 毫秒，然後把到期的事做完
  *   hub up|down                 Hub 連線狀態
  *   wifi up|down                Wi-Fi 狀態（預設 up；sys.status 的 wifi 欄位讀的就是它，ew_system_wifi_changed 通知系統層）
- *   woke touch|key              light sleep 醒來
+ *   boot <power_on|software|deep_sleep|crash|unknown>   下一次 reboot 的開機原因（預設 power_on）
+ *   lock_saved <-1|0|1>         重開機前存下的鎖定狀態（預設：系統層自己存的，起始 -1＝不知道）
+ *   lock                        印鎖定狀態：{"event":"lock","state":0 沒鎖／1 請求中／2 鎖著,"since":鎖定開始的時間,"saved":最後存的鎖定狀態}
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
  *   standby on|off              電源政策進／出待機（ew_system_standby）
+ *   post_standby on|off         同 standby，但只投遞、不處理（測「請求中」的鎖定狀態）
  *   timer_wake                  light sleep 的計時器醒來（待機頁重畫時鐘）
  *   notify <kind> <標題>        系統發一則通知（ew_system_notify_post）
  *   ext <方法> <args 的十六進位 CBOR>   Hub 上的 app 經節點呼叫 ui.widget（直接呼叫 ew_system_ext_call）
@@ -54,6 +57,7 @@ static int presents, full_presents, partial_presents, restarts, factory_calls, h
 static int factory_mode = 1;      /* 1＝ok，0＝fail，-1＝沒有救援映像 */
 static double battery = 55.0;
 static ew_system *SYS;
+static int g_lock_saved = -1;          /* 平台存的鎖定狀態（模擬重開機前最後的鎖定；-1＝不知道） */
 static ew_font F16, F28, F96;
 static const ew_font *text_ptrs[2];
 static ew_font_set text_set = {text_ptrs, 0};
@@ -237,6 +241,8 @@ static int s_kv_del(void *c, const char *key)
     kv_path(key, path, sizeof(path));
     return remove(path);
 }
+static int s_lock_load(void *ctx) { (void)ctx; return g_lock_saved; }
+static void s_lock_store(void *ctx, int locked) { (void)ctx; g_lock_saved = locked; }
 static int s_epoch(void *c, int64_t *e) { (void)c; if (!clock_valid) { return -1; } *e = cur_epoch(); return 0; }
 
 /* 假的 Hub 來源：只有 host.status（讓測試驗「綁到之後斷線」）；Hub 斷線時 call 回離線 */
@@ -498,6 +504,7 @@ int main(int argc, char **argv)
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
     sp.remote = &REMOTE;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
+    sp.boot = EW_BOOT_POWER_ON; sp.lock_load = s_lock_load; sp.lock_store = s_lock_store;
     SP = sp;
     SYS = ew_system_new(&sp, &N);
     if (SYS == NULL) {
@@ -545,8 +552,14 @@ int main(int argc, char **argv)
             wifi_ok = !strcmp(a, "up");
             ew_system_wifi_changed(SYS, wifi_ok);
             run_steps();
-        } else if (sscanf(line, "woke %63s", a) == 1) {
-            ew_system_woke(SYS, !strcmp(a, "touch"));
+        } else if (sscanf(line, "boot %63s", a) == 1) {
+            SP.boot = !strcmp(a, "power_on") ? EW_BOOT_POWER_ON : !strcmp(a, "software") ? EW_BOOT_SOFTWARE : !strcmp(a, "deep_sleep") ? EW_BOOT_DEEP_SLEEP : !strcmp(a, "crash") ? EW_BOOT_CRASH : EW_BOOT_UNKNOWN;
+        } else if (sscanf(line, "lock_saved %d", &x) == 1) {
+            g_lock_saved = x;
+        } else if (!strcmp(line, "lock")) {
+            uint32_t since = 0;
+            const int st = ew_system_lock_state(SYS, &since);
+            printf("{\"event\":\"lock\",\"state\":%d,\"since\":%u,\"saved\":%d}\n", st, (unsigned)since, g_lock_saved);
         } else if (sscanf(line, "sensor battery %d", &x) == 1) {
             battery = x;
         } else if (!strncmp(line, "clock ", 6)) {
@@ -595,6 +608,8 @@ int main(int argc, char **argv)
         } else if (sscanf(line, "standby %63s", a) == 1) {
             ew_system_standby(SYS, !strcmp(a, "on"));
             run_steps();
+        } else if (sscanf(line, "post_standby %63s", a) == 1) {
+            ew_system_standby(SYS, !strcmp(a, "on"));
         } else if (!strcmp(line, "timer_wake")) {
             ew_system_timer_wake(SYS);
             run_steps();

@@ -38,7 +38,7 @@ The device has seven keys. The bottom bezel has three touch keys below the panel
 - Keys 1, 4 and 7 belong to the system, so the user can always get home, always reach the assistant, and always shut down. Only keys 2, 3, 5 and 6 can be given to an app.
 - The only global functions of keys 2 and 3 are previous page and next page. The old system-level long-press extras (`jump to the first page`, `keep paging, one page per second`) are gone: detailed operations belong to the apps.
 - The side top key used to force a full refresh. That is now a settings action, see [Refresh strategy](#refresh-strategy).
-- A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the start of the unlock slide instead, see [Unlock by the slider](#unlock-by-the-slider).
+- A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the first points of the unlock slide instead (one drag unlocks, no second touch), see [Unlock by the slider](#unlock-by-the-slider).
 
 ### Soft keys
 
@@ -166,19 +166,27 @@ The gesture is judged in C, so the slider rectangle is a set of fixed constants 
 | Constant | Value | Meaning |
 |---|---|---|
 | `EW_SLIDER_X`, `EW_SLIDER_Y`, `EW_SLIDER_W`, `EW_SLIDER_H` | 32, 668, 416, 64 | The track, just above the battery line |
-| `EW_SLIDER_MARGIN` | 24 px | The start point may be this far above or below the track (a finger does not have to be exact) |
-| `EW_SLIDER_START_PCT` | 40 | The start point must be in the left 40 percent of the track (where the knob is) |
+| `EW_SLIDER_MARGIN` | 24 px | The first seen point may be this far above or below the track (a finger does not have to be exact) |
+| `EW_SLIDER_START_PCT` | 70 | The first point the system sees must be in the left 70 percent of the track. It is not necessarily the knob: after a touch wake the chip needs a moment before it reports, and the finger is already part-way along |
 | `EW_SLIDER_REACH_PCT` | 80 | The finger must reach 80 percent of the track width |
+| `EW_SLIDER_MIN_TRAVEL_PX` | 100 px | At least this far to the right of the first seen point, so a tap or a jitter anywhere on the track never unlocks |
 | `ew_swipe_dominance` | 2 | Horizontal movement must dominate: `|dx| > 2 * |dy|` |
 
-- The start of a contact is the first point the system sees, whether a `down` or a `move`. When a touch also wakes the chip from light sleep, the first `down` can be lost; the first `move` is then the start, so the drag that woke the device counts. A contact whose start is outside the start area never unlocks, however it moves afterwards.
+- The start of a contact is the first point the system sees, whether a `down` or a `move`. When a touch also wakes the chip from light sleep, the first `down` can be lost; the first `move` is then the start, so the drag that woke the device counts. A contact whose first seen point is outside the start area never unlocks, however it moves afterwards.
 - It unlocks on the `move` that crosses the threshold (the finger does not have to lift); a single big jump is judged on `up`. One contact unlocks once. There is no knob animation and no intermediate refresh: an e-paper refresh is expensive, so the screen changes once, when the device unlocks.
-- Taps, short drags, drags elsewhere, drags that start right of 40 percent, right-to-left drags and vertical or diagonal drags are swallowed: nothing happens and nothing is redrawn.
+- Taps, short drags, drags elsewhere, drags whose first point is right of 70 percent, drags shorter than 100 px, right-to-left drags and vertical or diagonal drags are swallowed: nothing happens and nothing is redrawn.
 - The rest of the contact that unlocked is swallowed too, so it never reaches the app that comes back.
 - Physical keys still unlock with any key, as before. The power key unlocks too.
 - Whatever was in the foreground before standby comes back, including a remote app (`~remote`).
-- Firmware wiring (so the slide is seen): a wake caused only by touch does not leave standby in the power loop, and the board layer does not swallow that touch. The power loop leaves standby only when the system layer has (`ew_system_in_standby`), so an ignored touch lets the device go back to sleep once 15 seconds have passed since the last touch (`EW_POWER_USER_GRACE_MS`).
+- Firmware wiring (one drag from light sleep must be enough). The system layer is the only owner of the lock (`ew_system_lock_state`: off, pending, on; `since`); the power loop asks every tick and keeps no copy. A touch (or a wake source that has already gone away again, which is almost always the short touch interrupt) does not unlock and does not bring up Wi-Fi; the board layer starts reading the touch chip at once, at the factory rate (every 10 ms, 5 bytes from register `0x02`), and keeps reading for 150 ms after the last interrupt or contact even when the chip does not answer yet (it needs a few tens of ms to wake). Every point goes to the slider rule above. Nothing is swallowed on wake. A contact that is not a slider drag lets the device go back to sleep 4 seconds after the last touch (`EW_POWER_TOUCH_IDLE_MS`, it was 15 s) without Wi-Fi ever coming up; unlocking brings Wi-Fi up. A key wake unlocks.
+- Boot is locked: see [Locked at boot](#locked-at-boot).
 - The track corners use the contract's largest rectangle radius (8), so the track is a rounded rectangle rather than a pill.
+
+## Locked at boot
+
+A deep sleep wake is a reboot, and it used to land on home, which skipped the lock. One rule decides it, in one place (`ew_boot_locked` in `firmware/ew_system/power_policy.c`, used by `ew_system_start` when it picks the first foreground app): **the device always boots locked** (the standby page, the slider), with two exceptions where the owner is present: the first power-on after a shutdown (reset reason power-on), and a software restart (a firmware update) when the device was not locked before the restart. Deep sleep wake, panic, watchdog, brown-out, an unknown reason, a restart while locked, and a lock state that cannot be trusted all boot locked. A locked boot goes straight to the standby page (home is not drawn first); sliding then opens home. After a deep sleep wake the device stays awake at least 15 seconds (`EW_POWER_BOOT_LOCK_MS`) so the slider can be seen and used.
+
+The lock state that survives a restart is one word in RTC no-init memory (magic plus one bit), written by the system layer whenever the lock changes; a power loss makes it invalid, which reads as "unknown". When the device is powered by USB at the time of a shutdown, the power-off pulses cannot cut the power and the device deep-sleeps instead; its next wake is then a deep sleep wake and boots locked.
 
 ## Refresh strategy
 
