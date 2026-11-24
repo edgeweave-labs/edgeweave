@@ -1,5 +1,5 @@
 """小工具首頁、全部 App、待機頁、通知與編輯首頁（Metalio 第二波 T8）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
-畫面回歸的參考圖在 docs/metalio-ui/v0.2.6/（EW_UPDATE_REFS=1 重產、人工檢視過才存）。
+畫面回歸的參考圖在 docs/metalio-ui/v0.2.6/（首頁、待機頁在 v0.2.9/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
 測試用的 app（tests/sysapps/t_w*）只進測試版模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶。"""
 import os
 import shutil
@@ -16,6 +16,8 @@ from tests.support import ROOT
 from tests.support_sys import SysHost
 
 REFS = ROOT / "docs" / "metalio-ui" / "v0.2.6"
+REFS_V029 = ROOT / "docs" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）與待機頁（「往上滑解鎖」）改版後的參考圖
+V029 = {"home-default", "home", "home-offline", "standby"}
 PALETTE = ["white", "black"]
 RASTER = RasterText()
 CELL_A = (20, 96, 214, 120)         # 首頁第一格（小格）
@@ -38,9 +40,10 @@ def black(im, box):
 
 
 def same_as_ref(case, im, name):
-    ref = REFS / (name + ".png")
+    refs = REFS_V029 if name in V029 else REFS
+    ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        REFS.mkdir(parents=True, exist_ok=True)
+        refs.mkdir(parents=True, exist_ok=True)
         im.save(ref)
         if os.environ.get("EW_UPDATE_REFS") != "1":
             case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
@@ -314,19 +317,122 @@ class HomeBehavior(unittest.TestCase):
             im = image(h)
             self.assertEqual(black(im, (0, 300, 480, 400)) > 0, True)
 
-    def test_standby_exit_goes_back_and_swallows_the_touch(self):
+    def swipe_up(self, h, x=240, y0=650, y1=450, down=True, steps=5):
+        """一下往上滑：down、幾個 move、up（down=False＝觸控同時叫醒晶片，第一個 down 遺失）。"""
+        if down:
+            h.touch(x, y0, "down")
+        for i in range(1, steps + 1):
+            h.touch(x, y0 + (y1 - y0) * i // steps, "move")
+        h.touch(x, y1, "up")
+
+    def standby_in(self, h, app="t_hello"):
+        h.cmd("start")
+        h.cmd("launch " + app)
+        h.cmd("standby on")
+        self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
+
+    def test_standby_tap_does_not_unlock_or_redraw(self):
+        """不小心碰到不會解鎖，也不會刷新墨水屏（刷新很貴）。"""
         with self.host() as h:
-            h.cmd("start")
-            h.cmd("launch t_hello")
-            h.cmd("standby on")
-            self.assertEqual(h.info()["fg_id"], "standby")
+            self.standby_in(h)
+            before = h.info()
+            for _ in range(3):
+                h.touch(100, 100, "down")
+                h.touch(100, 100, "up")
+                h.touch(100, 100, "tap")
+            after = h.info()
+            self.assertEqual((after["fg_id"], after["standby"]), ("standby", 1))
+            for k in ("presents", "partial", "full", "fb_sha"):
+                self.assertEqual(after[k], before[k], k)
+
+    def test_standby_short_sideways_and_downward_drags_do_not_unlock(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.swipe_up(h, y0=650, y1=550)                                   # 只上滑 100
+            h.touch(40, 400, "down")
+            h.touch(240, 400, "move")
+            h.touch(440, 400, "up")                                            # 橫拖
+            h.touch(240, 200, "down")
+            h.touch(240, 400, "move")
+            h.touch(240, 600, "up")                                            # 往下拖
+            h.touch(100, 700, "down")
+            h.touch(300, 450, "move")
+            h.touch(400, 450, "up")                                            # 斜拖：垂直沒有壓過水平
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
+
+    def test_standby_swipe_up_goes_back_and_swallows_the_rest_of_the_contact(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.swipe_up(h, y0=650, y1=450)                                   # 上滑 200
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            self.assertFalse(h.log_has("touch"))                               # 解鎖的那一下接觸不送給 app（含放開之後的 tap）
+            h.touch(100, 100)                                                  # 滑動沒有 tap：下一下觸控就是新的，照常送給 app
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+    def test_standby_swipe_unlocks_while_the_finger_is_still_down(self):
+        with self.host() as h:
+            self.standby_in(h)
+            h.touch(240, 650, "down")
+            h.touch(240, 600, "move")
+            self.assertEqual(h.info()["standby"], 1)
+            h.touch(240, 480, "move")                                          # 滑了 170：還沒放開就解鎖
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            h.touch(240, 300, "move")
+            h.touch(240, 300, "up")
+            self.assertFalse(h.log_has("touch"))                               # 其餘的 move、up 吃掉
+            h.touch(100, 100)
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+    def test_standby_swipe_with_lost_down_still_unlocks(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.swipe_up(h, y0=700, y1=450, down=False)
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+
+    def test_touch_wake_in_standby_counts_as_the_start_of_the_swipe(self):
+        """light sleep 被觸控叫醒（woke touch）：那一下接觸不是被吃掉、而是滑動的起點，不必滑兩次。"""
+        with self.host() as h:
+            self.standby_in(h)
+            h.cmd("woke touch")
+            self.swipe_up(h, y0=700, y1=450, down=False)
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
+            self.assertFalse(h.log_has("touch"))
+            h.touch(100, 100)                                                  # 之後一切照常，沒有殘留的吃掉狀態
+            self.assertTrue(h.log_has("touch tap 100 100"))
+
+    def test_touch_wake_with_only_a_tap_stays_in_standby_and_leaves_no_swallow_behind(self):
+        with self.host() as h:
+            self.standby_in(h)
+            h.cmd("woke touch")
             h.touch(100, 100, "down")
             h.touch(100, 100, "up")
             h.touch(100, 100, "tap")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
+            h.key("right")                                                     # 實體鍵照舊解鎖
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
-            self.assertFalse(h.log_has("touch tap"))         # 叫醒的那一下接觸不送給 app
             h.touch(100, 100)
-            self.assertTrue(h.log_has("touch tap 100 100"))
+            self.assertTrue(h.log_has("touch tap 100 100"))                    # 叫醒時留下的吃掉旗標已清掉，第一下觸控不會被吃
+
+    def test_standby_swipe_restores_remote_foreground(self):
+        with self.host() as h:
+            h.cmd("start")
+            scene = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
+            h.cmd("remote_show " + cbor.dumps(scene).hex())
+            h.cmd("launch ~remote")
+            self.assertEqual((h.info()["fg_kind"], h.info()["fg_id"]), (2, "~remote"))
+            h.cmd("standby on")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
+            h.touch(100, 100)
+            self.assertEqual(h.info()["standby"], 1)                           # 輕點不解鎖
+            self.swipe_up(h)
+            inf = h.info()
+            self.assertEqual((inf["fg_kind"], inf["fg_id"], inf["standby"]), (2, "~remote", 0))
+
+    def test_physical_keys_still_unlock_standby(self):
+        with self.host() as h:
+            self.standby_in(h)
+            h.key("right")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
 
     def test_standby_exit_by_key_does_not_reach_the_app(self):
         with self.host() as h:
@@ -376,6 +482,29 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("start")
             h.touch(354, 18)
             self.assertEqual(h.info()["fg_id"], "notify")
+
+    def test_tap_settings_button_opens_settings_in_one_tap(self):
+        """首頁日期行右端的「設定」按鈕：一下就開設定（不用繞全部 App）；範圍至少 64x48，不蓋到鈴鐺。"""
+        with self.host() as h:
+            h.cmd("start")
+            for x, y in ((412, 68), (370, 46), (456, 90)):               # 按鈕中心與兩個角落
+                h.cmd("launch home")
+                h.touch(x, y)
+                self.assertEqual(h.info()["fg_id"], "settings", (x, y))
+            h.cmd("launch home")
+            h.touch(354, 18)                                             # 鈴鐺還是開通知
+            self.assertEqual(h.info()["fg_id"], "notify")
+            h.cmd("launch home")
+            h.touch(200, 68)                                             # 日期那一段不是按鈕
+            self.assertEqual(h.info()["fg_id"], "home")
+
+    def test_settings_button_is_drawn_without_touching_the_day_bar_or_the_widgets(self):
+        with self.host(shots=True) as h:
+            h.cmd("start")
+            im = image(h)
+            self.assertGreater(black(im, (364, 44, 96, 48)), 150)       # 框與字
+            self.assertEqual(black(im, (340, 39, 140, 4)), 0)           # 和狀態列的粗線之間留白
+            self.assertEqual(black(im, (340, 93, 140, 2)), 0)           # 和小工具（y＝96 起）之間留白
 
     def test_notify_post_is_for_the_system_only(self):
         with self.host() as h:

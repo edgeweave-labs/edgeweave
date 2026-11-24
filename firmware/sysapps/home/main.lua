@@ -1,7 +1,7 @@
--- 首頁（小工具）：狀態列（時間、鈴鐺數、電量）、日期、小工具兩欄（小格兩欄、整排一欄），最下面「全部 App ›」。
+-- 首頁（小工具）：狀態列（時間、鈴鐺數、電量）、日期（右端「設定」按鈕）、小工具兩欄（小格兩欄、整排一欄），最下面「全部 App ›」。
 -- 小工具是各個 App 發布的最後一張快照（ui.widget）：App 沒在跑也照樣顯示，超過 30 分鐘沒更新就標出時間。沒有資料的小工具（行事曆、待辦、主機）
 -- 不畫格子、也不放假資料。按鍵：右＝下一頁（最後一頁再按就到「全部 App」）、中＝上一頁（長按＝第一頁）；左鍵（回首頁）由系統攔截。
--- 長按空白處進「編輯首頁」；點小工具開它的 App；點狀態列的鈴鐺開通知。
+-- 長按空白處進「編輯首頁」；點小工具開它的 App；點狀態列的鈴鐺開通知；點日期那一行右端的「設定」一下就開設定（不用繞「全部 App」）。
 local weave = require "weave"
 local sysui = require "sysui"
 local L = weave.layout
@@ -17,6 +17,8 @@ local nextk, prevk = weave.need("next"), weave.need("prev")
 
 local LEFT, TOP, BOTTOM, ELEM_BUDGET = 20, 96, 760, 100
 local LONG_S = 0.6
+-- 日期那一行右端的「設定」按鈕（畫出來的框 96x48；點擊範圍再放大一點，手指好按）：在狀態列（y 0–38）下面、小工具（TOP＝96）上面
+local SET_BTN = { x = 364, y = 44, w = 96, h = 48 }
 
 local pager = L.pager({ total = 1, per_page = 1 })
 local pages = {}
@@ -49,6 +51,11 @@ local function draw_once()
   if bell then regions[#regions + 1] = { x = bell.x, y = bell.y, w = bell.w, h = bell.h, id = "bell", z = 5 } end
   local date = sysui.date_text(clock)
   if date then ui:draw_text(LEFT, 48, date, 28) end
+  ui:rect(SET_BTN.x, SET_BTN.y, SET_BTN.w, SET_BTN.h, { radius = 8 })
+  local gw = ui:icon("gear", SET_BTN.x + 16, SET_BTN.y + (SET_BTN.h - 16) // 2, "black")
+  local lm = ui:mask("設定", 20)
+  ui:draw_text(SET_BTN.x + 16 + gw + 8, SET_BTN.y + (SET_BTN.h - (lm and lm.h or 20)) // 2, "設定", 20)
+  regions[#regions + 1] = { x = SET_BTN.x - 8, y = SET_BTN.y - 4, w = SET_BTN.w + 16, h = SET_BTN.h + 4, id = "settings", z = 5 }
 
   local page = pages[pager.page]
   if page == nil then
@@ -113,6 +120,7 @@ if touch then
       local r = L.hit(regions, t.x, t.y)
       if not r then return end
       if r.id == "bell" then launch("notify")
+      elseif r.id == "settings" then launch("settings")
       elseif r.id == "next" then go_next()
       elseif r.id:sub(1, 2) == "w:" then launch(r.id:sub(3)) end
     end

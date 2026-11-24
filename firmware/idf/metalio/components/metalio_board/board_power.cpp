@@ -358,7 +358,7 @@ int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by) {
   charger_resume_after_sleep();
   i2c_resume();
   if (gpio_wake) {
-    input_after_wake();   // 人叫醒的：吃掉叫醒的那一下，並記成輸入活動
+    input_after_wake(by != ML_WAKE_TOUCH);   // 人叫醒的：吃掉叫醒的那一下，並記成輸入活動；只有觸控叫醒時不吃（它是待機頁上滑解鎖的起點）
   } else {
     touch_after_wake(false);   // 計時器叫醒：不是使用者在動，只把觸控中斷恢復成下降沿
   }

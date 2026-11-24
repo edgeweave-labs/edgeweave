@@ -1,6 +1,7 @@
 -- 待機頁：日期、大數字時鐘（96 px）、「時間每 10 分鐘更新一次」，下面沿用首頁小工具的快照（同一份快照，格子不另外排）；
--- 沒有資料的（行事曆、待辦、主機狀態）不畫、不放假資料。右下角電量、左下角「點一下畫面回到使用狀態」。
--- 回到原來那一頁由系統做（任何一下觸控或按鍵）；light sleep 每 10 分鐘醒來時系統重開這一頁，時鐘就更新了（節點只局部刷新有變的那一塊）。
+-- 沒有資料的（行事曆、待辦、主機狀態）不畫、不放假資料。右下角電量、左下角「↑ 往上滑解鎖」。
+-- 回到原來那一頁由系統做：觸控要往上滑才解鎖（輕點、短拖、橫拖都不算，不小心碰到不會解鎖；手勢在系統層 ew_swipe.c），實體鍵按任何一顆照舊回去。
+-- 這個 app 自己不收觸控、不重畫；light sleep 每 10 分鐘醒來時系統重開這一頁，時鐘就更新了（節點只局部刷新有變的那一塊）。
 local weave = require "weave"
 local sysui = require "sysui"
 
@@ -31,7 +32,8 @@ local function draw_once()
     local e = cell.entry
     ui:draw_cell(cell, { remote_off = e.remote and not st.hub, stamp = sysui.stamp_text(e, now, tz, st.hub) })
   end
-  ui:draw_text(32, ui.H - 36, "點一下畫面回到使用狀態", 16)
+  local iw = ui:icon("chevron_up", 32, ui.H - 33, "black")
+  ui:draw_text(32 + iw + 8, ui.H - 36, "往上滑解鎖", 16)
   if st.ok and st.battery and st.battery >= 0 then
     local w = ui:draw_text(0, ui.H - 36, st.battery .. "%", 16, { right = ui.W - 32 })
     ui:battery(ui.W - 32 - w - 8, ui.H - 27, st.battery)

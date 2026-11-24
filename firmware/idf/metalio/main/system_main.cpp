@@ -116,6 +116,10 @@ void system_standby(int on) {
   }
 }
 
+int system_in_standby(void) {
+  return g_sys != nullptr ? ew_system_in_standby(g_sys) : 0;
+}
+
 void system_timer_wake(void) {
   if (g_sys != nullptr) {
     ew_system_timer_wake(g_sys);
