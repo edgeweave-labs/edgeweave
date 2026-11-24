@@ -80,8 +80,12 @@ class Screen:
 
 
 class Workbench:
+    RECONNECT_MIN = 1.0                       # seconds before the first attempt to connect back to the Hub
+    RECONNECT_MAX = 30.0                      # the wait doubles after each failed attempt, up to this
+
     def __init__(self, info, boards_dir, hub_label="own"):
         self.info = info                      # {host, port, token}
+        self.reload_info = None               # optional fn() -> info: a restarted Hub has a new token (and maybe port), so read where it wrote them
         self.boards_dir = boards_dir
         self.mode = hub_label                 # own＝自己起的 Hub；attached＝接上現有的
         self.c = contract.load()
@@ -101,6 +105,8 @@ class Workbench:
         self.sims = {}                        # 我們起的假節點
         self.streams = set()
         self._tasks = set()
+        self._conn_tasks = set()              # the tasks that belong to one connection (the event pump); cancelled when it ends
+        self._loops_started = set()           # the periodic fetchers of deploy / devices, started once and kept across connections
         self._snap_locks = {}
         self._notify_timer = None
         self._apps_timer = None
@@ -119,25 +125,70 @@ class Workbench:
     # ------------------------------------------------------------------ 啟動／結束
 
     async def start(self):
-        self.client = Client("workbench", "workbench", [], self.info["token"])
-        await self.client.connect(self.info["host"], self.info["port"])
-        await self.client.watch_directory()
-        self.connected = True
-        try:
-            r = await self._hub("info")
-            self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
-        except RpcError:
-            self.has_control = False
-        if await self.deploy.refresh():
-            self._spawn(self.deploy.loop())
-        if await self.devices.refresh():
-            self._spawn(self.devices.loop())
-        self._refresh_nodes()
-        if self.has_control:
-            await self._refresh_apps()
-            self._spawn(self._pump())
+        await self._attach(self.info)
         self._spawn(self._resync_loop())
-        self._spawn(self._watch_connection())
+        self._spawn(self._supervise())
+
+    async def _attach(self, info):
+        """Connect to the Hub and fetch everything the workbench shows. Used for the first connection and every reconnection."""
+        client = Client("workbench", "workbench", [], info["token"])
+        await client.connect(info["host"], info["port"])
+        try:
+            await client.watch_directory()
+        except BaseException:
+            await client.close()
+            raise
+        self.info, self.client = info, client
+        self.connected = True
+        self._schedule_hub_view()
+        try:
+            try:
+                r = await self._hub("info")
+                self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
+            except RpcError:
+                self.has_control = False
+            if await self.deploy.refresh() and "deploy" not in self._loops_started:
+                self._loops_started.add("deploy")
+                self._spawn(self.deploy.loop())
+            if await self.devices.refresh() and "devices" not in self._loops_started:
+                self._loops_started.add("devices")
+                self._spawn(self.devices.loop())
+            self._refresh_nodes()
+            if self.has_control:
+                await self._refresh_apps()
+                self._spawn(self._pump(), conn=True)
+        except BaseException:
+            self.connected = False
+            await client.close()
+            raise
+
+    def _schedule_hub_view(self):
+        self._broadcast("hub", lambda lang: self.hub_view())
+
+    async def _supervise(self):
+        """Keep the connection to the Hub: when it ends, say so, then try again (waits grow up to RECONNECT_MAX; no busy loop)
+        until it is back, and fetch everything again."""
+        while True:
+            await self.client.closed.wait()
+            self.connected = False
+            for t in list(self._conn_tasks):
+                t.cancel()
+            for n in self.nodes.values():            # nothing is known about the devices while the Hub is away
+                n["online"] = False
+            self._notify_nodes()
+            self._schedule_hub_view()
+            wait = self.RECONNECT_MIN
+            while True:
+                await asyncio.sleep(wait)
+                wait = min(wait * 2, self.RECONNECT_MAX)
+                try:
+                    info = self.reload_info() if self.reload_info is not None else self.info
+                    await self._attach(info)
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001  the Hub is not there yet (no file, stale file, refused, no answer): try again later
+                    continue
 
     async def stop(self):
         for t in list(self._tasks):
@@ -161,16 +212,14 @@ class Workbench:
         for s in list(self.streams):
             s.close()
 
-    def _spawn(self, coro):
+    def _spawn(self, coro, conn=False):
         t = asyncio.ensure_future(coro)
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
+        if conn:
+            self._conn_tasks.add(t)
+            t.add_done_callback(self._conn_tasks.discard)
         return t
-
-    async def _watch_connection(self):
-        await self.client.closed.wait()
-        self.connected = False
-        self._broadcast("hub", lambda lang: self.hub_view())
 
     # ------------------------------------------------------------------ 對 Hub 的呼叫
 
@@ -434,6 +483,12 @@ class Workbench:
     # ------------------------------------------------------------------ 事件
 
     async def _pump(self):
+        try:
+            await self._pump_events()
+        except (RpcError, asyncio.TimeoutError, ConnectionError):
+            pass                  # the connection ended: _supervise connects again and starts a new pump
+
+    async def _pump_events(self):
         info = await self._hub("info")
         live_from = info["last"]
         after, self.replaying = 0, info["last"] > 0

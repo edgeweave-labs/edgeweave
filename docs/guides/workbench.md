@@ -50,7 +50,9 @@ screen, for example text rendering or the photo folder). A card shows:
 
 - the screen as it is now, enlarged by whole numbers so pixels stay sharp (e-paper and LCD look different), read back from the device
   (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page;
-- the name, simulated or physical, online, asleep (with the next wake) or offline, and how long ago the picture changed;
+- the name, simulated or physical, online, asleep (with the next wake) or offline, and how long ago the picture changed. The words are the same as in
+  `weave device list`: a device that sleeps between wake-ups is **Asleep** until its expected wake time has passed by too much; only then is it
+  **Offline**;
 - on a simulated device you can press: tap the screen for touch, press the button row, move a slider for a sensor value. A physical device can only be
   watched.
 
@@ -60,6 +62,10 @@ screen, for example text rendering or the photo folder). A card shows:
 Click a card to open the device page: a large picture, the **picture history** (every picture the screen showed; drag the slider or step to look at an
 earlier update), what the device offers, its controls and the events about it. On the Live Hub the list also supports rename, remove and restore
 (removed devices can be restored for 30 days).
+
+When the Hub restarts, the workbench shows "Hub disconnected" and connects again by itself (it reads the Hub file again, because a restarted Hub has a
+new token), waiting longer between tries up to 30 seconds; the state is fetched again and the devices appear as they reconnect. There is no need to
+restart `weave ui`.
 
 ### Apps
 
