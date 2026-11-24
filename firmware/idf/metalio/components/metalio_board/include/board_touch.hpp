@@ -14,8 +14,6 @@ bool touch_present();
 // 取一個屏內觸控事件：kind 1 tap、2 down、3 move、4 up（和契約 TouchKind 同順序）。座標是直向 480×800 的場景座標（晶片原生座標，不鏡射）。
 bool touch_poll(int *kind, int *x, int *y);
 
-// INT 腳現在是不是低電位（light sleep 前判斷「卡住的中斷」、醒來後判斷是不是它叫醒的）。
-bool touch_int_low();
 // 最近一次中斷或接觸的時間（毫秒，單調時鐘）；從沒有過是 0。
 uint32_t touch_last_activity_ms();
 

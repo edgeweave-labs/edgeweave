@@ -16,8 +16,6 @@ int ew_fonts_init(void);
 const ew_font_set *ew_fonts_text(void);
 /* 數字字型（96 px，只有 0-9 : / . % - 與空白）。 */
 const ew_font *ew_fonts_digits(void);
-/* 韌體內嵌這個來源（給 ew_font_lookup 用；SD 卡來源之後再加在它前面）。 */
-const ew_font_source *ew_fonts_builtin_source(void);
 
 #ifdef __cplusplus
 }

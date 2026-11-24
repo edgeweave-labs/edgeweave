@@ -24,7 +24,4 @@ esp_err_t i2c_probe_gated(i2c_master_bus_handle_t bus, uint8_t addr, int timeout
 bool i2c_quiesce(int timeout_ms);
 void i2c_resume();
 
-// 到目前為止恢復過幾次（診斷用，印在開機後的 log）。
-unsigned i2c_recoveries();
-
 }  // namespace board

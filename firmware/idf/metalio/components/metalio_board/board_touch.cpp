@@ -218,8 +218,6 @@ bool touch_poll(int *kind, int *x, int *y) {
   return true;
 }
 
-bool touch_int_low() { return gpio_get_level(static_cast<gpio_num_t>(ML_PIN_TOUCH_INT)) == 0; }
-
 uint32_t touch_last_activity_ms() { return g_last_act_ms.load(std::memory_order_relaxed); }
 
 void touch_before_sleep() {

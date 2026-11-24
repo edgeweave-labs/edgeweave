@@ -22,10 +22,9 @@
 #include "freertos/task.h"
 #include "metalio_logic.h"
 #include "power_policy.h"
-#include "system_main.h"   // 進／出待機頁、待機頁的時鐘（T8）
 #include "sdkconfig.h"
 #include "shutdown_screen.h"
-#include "system_main.h"
+#include "system_main.h"   // 進／出待機頁、待機頁的時鐘
 #include "weave_contract.h"
 
 namespace {

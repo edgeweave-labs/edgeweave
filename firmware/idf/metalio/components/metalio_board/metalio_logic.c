@@ -5,27 +5,6 @@
 
 /* ---- 旋轉 */
 
-void ml_rot_portrait_to_panel(const uint8_t *src, uint8_t *dst)
-{
-    int lx, ly;
-
-    memset(dst, 0xFF, ML_PANEL_BYTES);                                  /* 原廠 BlitA2i1ToPanelFb：先整面刷白 */
-    for (ly = 0; ly < ML_LOGIC_H; ly++) {
-        for (lx = 0; lx < ML_LOGIC_W; lx++) {
-            const int white = (src[ly * ML_LOGIC_STRIDE + (lx >> 3)] & (0x80u >> (lx & 7))) != 0;
-            const int px = ly;                                          /* 面板 x＝邏輯 y */
-            const int py = ML_PANEL_H - 1 - lx;                         /* 面板 y＝479－邏輯 x */
-            uint8_t *b = &dst[py * (ML_PANEL_W / 8) + (px >> 3)];
-            const uint8_t mask = (uint8_t)(0x80u >> (px & 7));
-            if (white) {
-                *b |= mask;
-            } else {
-                *b = (uint8_t)(*b & ~mask);
-            }
-        }
-    }
-}
-
 void ml_idx_to_panel(const uint8_t *idx, const uint8_t map[16], uint8_t *dst)
 {
     int lx, ly;
@@ -213,7 +192,6 @@ int ml_epd_post_full(int mode, int opt_path)
 
 int ml_epd_analog_left_on(uint8_t ctrl2) { return (ctrl2 & 0x03u) == 0u; }
 
-int ml_epd_is_gray(int mode) { return mode == ML_RM_GRAY; }
 
 int ml_epd_pick_mode(int want_partial, int want_fast, int want_standby, int panel_known, int last_failed)
 {
@@ -456,7 +434,6 @@ int ml_wake_is_key(uint32_t by)
 
 /* ---- USB 有沒有接 */
 
-const uint32_t ml_usb_hold_ms = ML_USB_HOLD_MS;
 
 void ml_usb_init(ml_usb *s) { memset(s, 0, sizeof(*s)); }
 

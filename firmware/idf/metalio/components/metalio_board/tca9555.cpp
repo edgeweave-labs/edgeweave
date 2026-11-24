@@ -155,14 +155,4 @@ bool tca_read_fresh(uint16_t *inputs) {
   return tca_read(inputs);
 }
 
-bool tca_rewrite() {
-  if (!g_ready) {
-    return false;
-  }
-  xSemaphoreTake(g_lock, portMAX_DELAY);
-  const bool ok = write_reg16(kRegOutput, g_out) && write_reg16(kRegDirection, g_dir);
-  xSemaphoreGive(g_lock);
-  return ok;
-}
-
 }  // namespace board

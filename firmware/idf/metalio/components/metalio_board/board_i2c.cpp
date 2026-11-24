@@ -101,8 +101,6 @@ esp_err_t i2c_note(esp_err_t err) {
   return err;
 }
 
-unsigned i2c_recoveries() { return g_recoveries; }
-
 namespace {
 // 取閘門；沒有閘門（i2c_open 之前）或等不到都回 false。不拿閘門就不做交易：回 ESP_ERR_TIMEOUT 讓呼叫端照一般逾時處理。
 bool gate_take(int timeout_ms) { return g_gate != nullptr && xSemaphoreTake(g_gate, pdMS_TO_TICKS(timeout_ms + kGateExtraMs)) == pdTRUE; }

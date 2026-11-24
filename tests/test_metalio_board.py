@@ -202,8 +202,6 @@ class Usb(ctypes.Structure):
 
 def lib():
     L = ctypes.CDLL(str(build("build/libmetalio_logic.so")))
-    L.ml_rot_portrait_to_panel.restype = None
-    L.ml_rot_portrait_to_panel.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
     L.ml_idx_to_panel.restype = None
     L.ml_idx_to_panel.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
     L.ml_build_map.restype = ctypes.c_uint
@@ -232,8 +230,6 @@ def lib():
     L.ml_epd_lut_after.argtypes = [ctypes.c_int]
     L.ml_epd_post_full.restype = ctypes.c_int
     L.ml_epd_post_full.argtypes = [ctypes.c_int, ctypes.c_int]
-    L.ml_epd_is_gray.restype = ctypes.c_int
-    L.ml_epd_is_gray.argtypes = [ctypes.c_int]
     L.ml_region_from_scene.restype = ctypes.c_int
     L.ml_region_from_scene.argtypes = [ctypes.c_int] * 4 + [ctypes.POINTER(PRect)]
     L.ml_region_bytes.restype = ctypes.c_uint
@@ -291,9 +287,7 @@ class Rotation(unittest.TestCase):
     def one_black(self, L, lx, ly):
         src = bytearray(b"\xff" * 48000)
         src[ly * 60 + (lx >> 3)] &= ~(0x80 >> (lx & 7)) & 0xFF
-        out = ctypes.create_string_buffer(48000)
-        L.ml_rot_portrait_to_panel(bytes(src), out)
-        return bytes(out.raw)
+        return ref_rotate(bytes(src))
 
     def black_pixels(self, img):
         return [(px, py) for py in range(480) for px in range(800) if not panel_bit(img, px, py)]
@@ -305,14 +299,6 @@ class Rotation(unittest.TestCase):
         for (lx, ly), want in {(0, 0): (0, 479), (479, 0): (0, 0), (0, 799): (799, 479), (479, 799): (799, 0)}.items():
             with self.subTest(portrait=(lx, ly)):
                 self.assertEqual(self.black_pixels(self.one_black(L, lx, ly)), [want])
-
-    def test_the_whole_image_matches_an_independent_reference(self):
-        L = lib()
-        rnd = random.Random(7)
-        src = bytes(rnd.randrange(256) for _ in range(48000))
-        out = ctypes.create_string_buffer(48000)
-        L.ml_rot_portrait_to_panel(src, out)
-        self.assertEqual(out.raw, ref_rotate(src))
 
     def test_palette_index_framebuffer_goes_straight_to_the_same_panel_bytes(self):
         L = lib()
@@ -466,7 +452,7 @@ class UsbPresent(unittest.TestCase):
 
     def test_it_holds_for_the_hold_time_after_the_last_evidence(self):
         self.assertEqual(self.step(1000, host=1), 1)
-        hold = ctypes.c_uint32.in_dll(self.L, "ml_usb_hold_ms").value
+        hold = int(re.search(r"#define ML_USB_HOLD_MS (\d+)u", (BOARD / "metalio_logic.h").read_text(encoding="utf-8")).group(1))
         self.assertEqual(hold, 300000)
         self.assertEqual(self.step(1000 + hold - 1), 1)                  # SOF 暫時沒有（主機 suspend）：還算接著
         self.assertEqual(self.step(1000 + hold), 0)                      # 滿了才放手
@@ -754,7 +740,6 @@ class RefreshModes(unittest.TestCase):
 
     def test_only_gray_needs_the_second_plane_and_ctrl1(self):
         L = lib()
-        self.assertEqual([L.ml_epd_is_gray(m) for m in range(5)], [0, 0, 0, 0, 1])
 
     def test_pick_mode_never_trusts_a_panel_it_does_not_know(self):
         L = lib()

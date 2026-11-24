@@ -22,7 +22,4 @@ bool tca_read(uint16_t *inputs);
 // 同上，但這一次一定真的讀硬體（略過快取與失敗冷卻）：light sleep 前後用，讓 INT 放開。
 bool tca_read_fresh(uint16_t *inputs);
 
-// 重新送一次輸出鎖存與方向（I2C 恢復或懷疑晶片重置之後用）。
-bool tca_rewrite();
-
 }  // namespace board

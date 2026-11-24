@@ -13,7 +13,6 @@ bool power_init();
 // 各周邊有沒有在（power_init／touch_init 之後才有意義）
 bool expander_present();
 bool gauge_present();
-bool charger_present();
 
 // 電池電壓（mV）；讀不到回 0。電量計沒掛上時每 10 秒重試一次（原廠 GetBatteryLevel 的自癒節流）。
 uint32_t battery_millivolts();
