@@ -1,6 +1,8 @@
 local weave = require "weave"
 local set = weave.need("settings")
 local touch = weave.need("touch")
+local screen = weave.need("screen")
+screen:show({ background = "white", elements = { { kind = "rect", x = 10, y = 10, w = 120, h = 80, color = "black", filled = true } } })   -- 有一頁畫過，「清除殘影」才有東西整頁刷新
 local function show(tag, s)
   weave.log(tag .. " sort=" .. tostring(s.sort) .. " sound=" .. tostring(s.sound) .. " every=" .. tostring(s.every) ..
     " title=" .. tostring(s.title) .. " legacy=" .. tostring(s.legacy_plain))
@@ -15,7 +17,7 @@ local rows = {
   function(x) if x < 240 then res("set sort", set:app_set("t_settings", "sort", "加入順序"))
               else res("set every", set:app_set("t_settings", "every", 99)) end end,
   function() res("set vol", set:set("vol", "調音量")) end,
-  function() res("set side", set:set("side", "打開通知")) end,
+  function() res("clear afterimage", set:clear_afterimage()) end,
   function() res("set afterimage", set:set("afterimage", "多")) end,
   function() res("set standby", set:set("standby", "10 分鐘")) end,
   function() res("set notify", set:set("notify", "不震")) end,
@@ -36,6 +38,12 @@ local rows = {
   function() res("set text", set:app_set("t_settings", "title", "一二三四五六七")) end,
   function() res("set text ok", set:app_set("t_settings", "title", "一二三")) end,
   function() res("open", set:open("t_settings")) end,
+  function() res("set side", set:set("side", "打開通知")) end,                     -- 側上鍵已不是設定項：要被拒絕
+  function()
+    local keys = {}
+    for _, it in ipairs(set:system().items or {}) do keys[#keys + 1] = it.key end
+    weave.log("system keys " .. table.concat(keys, ","))
+  end,
 }
 if touch then
   touch:on("event", function(t)

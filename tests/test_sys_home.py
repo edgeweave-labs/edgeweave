@@ -1,5 +1,5 @@
 """小工具首頁、全部 App、待機頁、通知與編輯首頁（Metalio 第二波 T8）：在 build/fw/edgeweave-sys-host（和韌體同一份系統層與 app）上跑腳本情境。
-畫面回歸的參考圖在 docs/metalio-ui/v0.2.6/（首頁、待機頁在 v0.2.9/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
+畫面回歸的參考圖在 docs/design/metalio-ui/v0.2.6/（首頁、待機頁在 v0.2.9/；EW_UPDATE_REFS=1 重產、人工檢視過才存）。
 測試用的 app（tests/sysapps/t_w*）只進測試版模擬，韌體要 Kconfig EW_SYS_TESTAPPS 才帶。"""
 import os
 import shutil
@@ -15,8 +15,8 @@ from sim.raster import RasterText
 from tests.support import ROOT
 from tests.support_sys import SysHost
 
-REFS = ROOT / "docs" / "metalio-ui" / "v0.2.6"
-REFS_V029 = ROOT / "docs" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）與待機頁（「往上滑解鎖」）改版後的參考圖
+REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
+REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）與待機頁（「往上滑解鎖」）改版後的參考圖
 V029 = {"home-default", "home", "home-offline", "standby"}
 PALETTE = ["white", "black"]
 RASTER = RasterText()

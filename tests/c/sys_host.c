@@ -646,12 +646,12 @@ int main(int argc, char **argv)
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
-                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d,%d],\"title\":",
+                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_partial_max(SYS), N.partial_override, kv_sets,
-                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3), ew_system_setting(SYS, 4));
+                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3));
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {

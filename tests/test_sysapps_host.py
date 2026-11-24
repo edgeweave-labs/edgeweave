@@ -1,5 +1,5 @@
 """裝置端系統 app（firmware/sysapps）：首頁與關於本機。
-- 在裝置模擬（edgeweave-sys-host-shots，和韌體同一組 app）上跑，輸出和 docs/metalio-ui/v0.2.5/ 存的參考圖逐像素相同
+- 在裝置模擬（edgeweave-sys-host-shots，和韌體同一組 app）上跑，輸出和 docs/design/metalio-ui/v0.2.5/ 存的參考圖逐像素相同
   （參考圖由同一個工具產生、人工檢視過才存；改了畫面就 EW_UPDATE_REFS=1 重產、再看一次）。
 - 同一份 app 也在 Linux 的 weave-rt＋Hub 的 AppHost 上跑得起來（假的能力）：證明沒有只有裝置才能用的 API。
 - embed_apps.py 的產生是決定性的、拒絕壞的 app。"""
@@ -23,7 +23,7 @@ from tests.support import ROOT, build
 from tests.support_async import HubEnv, asynctest
 from tests.support_sys import SysHost
 
-REFS = ROOT / "docs" / "metalio-ui" / "v0.2.6"
+REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
 PALETTE = ["white", "black"]
 SYSAPPS = ROOT / "firmware" / "sysapps"
 
@@ -45,7 +45,7 @@ def same_as_ref(case, im, name):
 
 
 class Screens(unittest.TestCase):
-    """首頁、全部 App、待機頁、通知、編輯首頁的畫面回歸在 tests/test_sys_home.py（docs/metalio-ui/v0.2.6/）；這裡留關於本機。"""
+    """首頁、全部 App、待機頁、通知、編輯首頁的畫面回歸在 tests/test_sys_home.py（docs/design/metalio-ui/v0.2.6/）；這裡留關於本機。"""
 
     def test_about_matches_reference(self):
         with SysHost(shots=True) as h:

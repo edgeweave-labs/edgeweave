@@ -1,5 +1,5 @@
 """局部刷新接進系統層（Metalio 顯示優化 T11）：前景 app／系統 app 換畫面時，節點核心拿新畫面和存檔的舊畫面比出改變的外框，
-面板（這裡是 edgeweave-sys-host 的假面板）收到的就是那一塊，局部到上限／累積面積到了就改快速整頁，側鍵的強制整頁是一般整頁。
+面板（這裡是 edgeweave-sys-host 的假面板）收到的就是那一塊，局部到上限／累積面積到了就改快速整頁，設定頁「清除殘影」的強制整頁是一般整頁。
 走的是和韌體同一份 node_core＋ew_system（tests/c/sys_host.c 用記憶體當 NVS／fbstore）；板子的刷新旋鈕來自 boards/metalio-e-ink4.toml。"""
 import unittest
 
@@ -47,12 +47,23 @@ class RegionPartialThroughTheSystemLayer(unittest.TestCase):
             self.assertTrue(all(p["partial"] and p["rect"] == SMALL for p in seen[:i]), seen)    # 洗之前每一次都只刷那一小塊
             self.assertTrue(seen[i + 1]["partial"], seen)                                       # 洗過之後又回到局部
 
-    def test_the_side_key_forces_a_normal_full_refresh_not_a_fast_one(self):
+    def test_the_side_key_no_longer_refreshes_the_panel(self):
         with SysHost() as h:
             self.launch(h)
-            got = presents(h.key("side"))
-            self.assertEqual(len(got), 1, got)
-            self.assertEqual((got[0]["partial"], got[0]["fast"], got[0]["rect"]), (0, 0, WHOLE))
+            self.assertEqual(presents(h.key("side")), [])                     # 側上鍵＝個人助理（測試版模擬帶了假的）：換前景才會畫，這裡先排除掉
+        with SysHost(shots=True) as h:
+            h.cmd("start")
+            h.cmd("launch about")
+            self.assertEqual(presents(h.key("side")), [])                     # 沒裝個人助理：什麼都不畫
+
+    def test_the_settings_clear_afterimage_button_does_one_normal_full_refresh(self):
+        with SysHost(kv=True) as h:
+            h.cmd("start")
+            h.cmd("launch t_settings")
+            got = presents(h.touch(100, 250))                                 # t_settings 的第三列＝呼叫 sys.settings.clear_afterimage
+            full = [p for p in got if not p["partial"]]
+            self.assertEqual(len(full), 1, got)
+            self.assertEqual((full[0]["fast"], full[0]["rect"]), (0, WHOLE))   # 手動清殘影是一般整頁（不是節點自動洗的快速整頁）
 
 
 if __name__ == "__main__":

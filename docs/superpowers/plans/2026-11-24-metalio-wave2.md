@@ -350,7 +350,7 @@
   - `tests/test_sysapps_host.py`：`about` 與 `home` 在 `edgeweave-sys-host` 上跑，輸出 PNG 與存檔的參考圖逐像素相同（參考圖由同一工具產生後人工檢視一次再存，之後當回歸）；同一份 `firmware/sysapps/about` 也在 Linux 的 `weave-rt`＋Hub 的 `AppHost`（假能力）上跑得起來（證明沒有裝置專用 API）。
   - `tests/test_firmware_layers.py`：`test_system_layer_is_portable`（`firmware/ew_system` 不出現 `esp_`、`freertos`、`molt`、`ota::`）；`test_board_layer_does_not_reach_into_the_system_layer`（板子層只 include `ew_system.h`）；`test_weave_lua_embedded_by_path_only`。
 - [ ] **Step 2: 跑確認失敗**；**Step 3: 實作 ew_system 與 host 模擬**；**Step 4: 系統 app**；**Step 5: IDF 黏合與 Metalio 接線**；**Step 6: 跑確認通過**。
-- [ ] **Step 7: `weave mock` 出圖**：`home`、`about` 兩頁的 PNG 放 `docs/metalio-ui/v0.2.5/`，回報時附上，主控者先給 owner 看。
+- [ ] **Step 7: `weave mock` 出圖**：`home`、`about` 兩頁的 PNG 放 `docs/design/metalio-ui/v0.2.5/`，回報時附上，主控者先給 owner 看。
 - [ ] **Step 8: 全套與建置**；回報映像大小、開機後內部 RAM、從開機到首頁可操作的時間（log 的時間戳）。
 - [ ] **Step 9: Commit** `系統層：裝置端 app host（本機優先、離線不當機）、前景 app、按鍵路由、關於本機`
 
@@ -385,7 +385,7 @@
   - 沒有 PIM 之前首頁的小工具只有「本機」與（Hub 上的 app 發來的）遠端快照，加一張「還沒有小工具」的說明格——一行理由：不能為了好看先寫死假資料。
 
 - [ ] **Step 1: 寫失敗的測試**：`test_home_shows_latest_snapshot_per_app`；`test_snapshot_survives_reboot`（sys-host 模擬重開）；`test_widget_scene_clipped_to_cell`；`test_oversized_snapshot_rejected`；`test_remote_snapshot_greyed_when_offline`；`test_next_goes_to_applist_and_left_returns_home`；`test_long_press_blank_opens_homeedit`；`test_homeedit_reorder_persists`；`test_standby_redraws_clock_on_timer_only_partially`（第二次只刷時鐘那一塊）；`test_notify_badge_count`；`tests/test_layout_hit.py`：`hit` 的邊界（含右下角、重疊時取最上層）、`pager` 的 `prev` 長按跳第一頁；每頁的 PNG 回歸（參考圖同 T7 的做法）。
-- [ ] **Step 2–6**：確認失敗 → 實作 → 確認通過 → `weave mock` 出 Main、AppList、Standby、Notify、HomeEdit 的 PNG 到 `docs/metalio-ui/v0.2.6/` → `make test`、建置。
+- [ ] **Step 2–6**：確認失敗 → 實作 → 確認通過 → `weave mock` 出 Main、AppList、Standby、Notify、HomeEdit 的 PNG 到 `docs/design/metalio-ui/v0.2.6/` → `make test`、建置。
 - [ ] **Step 7: Commit** `系統 app：小工具首頁（快照）、全部 App、待機頁、ui.widget；通知中心與編輯首頁骨架`
 
 **主控者真機驗收**：OTA 到 v0.2.6；首頁↔全部 App 用右鍵、音量鍵、左鍵來回；「本機」小工具在電量變化後更新；重開機首頁仍有快照；閒置 3 分鐘進待機頁、10 分鐘後時鐘局部更新、觸控回到原來那一頁；讀回 framebuffer 與 mock PNG 比對。

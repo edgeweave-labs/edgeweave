@@ -93,7 +93,7 @@ class AppLifecycle(unittest.TestCase):
             h.cmd("start")
             h.cmd("launch t_keys")
             line = [x for x in h.logs if "labels" in x][0]
-            self.assertTrue(line.endswith("labels NEXT,PREV,SIDE,VOL+,VOL-"), line)
+            self.assertTrue(line.endswith("labels NEXT,PREV,VOL+,VOL-"), line)
 
     def test_where_conditions_match_like_the_hub(self):
         with SysHost() as h:
@@ -235,18 +235,40 @@ class Keys(unittest.TestCase):
             self.assertEqual(seq[-1], "NEXT up")
             self.assertEqual(len(seq), 6)
 
-    def test_side_key_full_refresh_then_forwarded(self):
+    def test_side_key_is_the_personal_assistant_not_a_refresh(self):
+        """側上鍵固定打開個人助理：不再整頁刷新，也不再送給 app。"""
         with SysHost() as h:
             h.cmd("start")
             h.cmd("launch t_hello")
             before = h.info()
-            mark = len(h.events)
             h.key("side")
             inf = h.info()
-            self.assertEqual(inf["full_refreshes"], before["full_refreshes"] + 1)
-            self.assertEqual(inf["full"], before["full"] + 1)
-            names = [e["event"] + (":" + e["line"] if e["event"] == "log" else "") for e in h.events[mark:]]
-            self.assertLess(names.index("present"), names.index("log:app t_hello: side click"))
+            self.assertEqual((inf["full_refreshes"], inf["full"]), (before["full_refreshes"], before["full"]))   # 沒有全刷
+            self.assertFalse(h.log_has("side click"))                                                         # app 看不到這顆鍵
+            self.assertEqual(inf["fg_id"], "assistant")                                                       # 測試版模擬帶了假的個人助理
+
+    def test_side_key_with_no_assistant_installed_does_nothing_but_log(self):
+        with SysHost(shots=True) as h:                                   # shots 版只有正式的系統 app（沒有 assistant）
+            h.cmd("start")
+            h.cmd("launch about")
+            before = h.info()
+            mark = len(h.events)
+            h.key("side")
+            h.key("side", "long")
+            inf = h.info()
+            self.assertEqual((inf["fg_kind"], inf["fg_id"]), (before["fg_kind"], before["fg_id"]))            # 前景沒變
+            self.assertEqual((inf["presents"], inf["full"], inf["partial"], inf["full_refreshes"]),
+                             (before["presents"], before["full"], before["partial"], before["full_refreshes"]))   # 不刷畫面
+            self.assertTrue(any("assistant key: no assistant app" in e.get("line", "") for e in h.events[mark:]), h.logs)
+
+    def test_side_key_does_not_reach_a_remote_app(self):
+        with SysHost(shots=True) as h:
+            h.cmd("start")
+            scene = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
+            h.cmd("remote_show " + cbor.dumps(scene).hex())
+            h.cmd("launch ~remote")
+            h.key("side")
+            self.assertEqual(h.info()["fg_id"], "~remote")
 
     def test_wake_touch_is_swallowed(self):
         with SysHost() as h:

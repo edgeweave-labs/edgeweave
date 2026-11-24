@@ -40,7 +40,6 @@ int board_key_of_role(int role) {
     case EW_ROLE_NEXT: return ML_KEYIDX_NEXT;
     case EW_ROLE_VOL_UP: return ML_KEYIDX_VOL_UP;
     case EW_ROLE_VOL_DOWN: return ML_KEYIDX_VOL_DOWN;
-    case EW_ROLE_SIDE: return ML_KEYIDX_SIDE;
     default: return -1;
   }
 }
