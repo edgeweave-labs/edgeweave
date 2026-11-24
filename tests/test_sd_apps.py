@@ -63,7 +63,8 @@ class LoadFromStorage(Source):
     def test_folders_that_are_not_app_ids_and_broken_packages_are_skipped(self):
         with SysHost(shots=True, sd=True) as h:
             good = place(h.sd_dir, self.app("good"))
-            place(h.sd_dir, self.app("staging"), name="staging.new")                       # an install in progress or a previous version: not an app
+            (h.sd_dir / "apps" / "staging.new").mkdir()                                    # an install cut short (the boot cleans it up, see test_install_device): not an app
+            (h.sd_dir / "apps" / "staging.new" / "main.lua").write_text("x", encoding="utf-8")
             place(h.sd_dir, self.app("old"), name="old.prev")
             bad = h.sd_dir / "apps" / "broken"
             bad.mkdir()
