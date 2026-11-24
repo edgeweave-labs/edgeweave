@@ -142,3 +142,4 @@
 42. **一小時的殘影**（偏差 57）：待機放一小時（60 次 tick），看鎖定畫面的時間區塊有沒有鬼影、`epd plan ... why=debt` 的整頁（快速整頁）一小時幾次（主機模擬是 8 次）；調 `ghost_hard` 或「殘影清除」設定的依據。
 43. **鎖定時的輸入**：鎖著時按底部三顆、側上鍵、音量鍵（含長按）都沒有任何反應、畫面不動、也叫不醒機器；碰滑桿以外的地方沒有反應；電源鍵短按解鎖、長按關機；滑桿一次拖動解鎖；解鎖之後各鍵恢復正常；解鎖回原頁是局部刷新（log `why=partial`，沒有黑閃）。
 44. **SD 卡上的 app**（偏差 58、APP-1）：插一張 FAT32 卡，`weave app pack <app> --to <卡>/apps/<id>`（或手動複製打包好的資料夾）後開機：log 有 `sd card mounted at /sdcard`、`apps: N known`；App 面板出現那個 app（SD 角標）、點開能跑；拔卡開機（log `sd card not mounted`）一切照常；量掛卡增加的開機時間（卡很慢或壞掉時 `esp_vfs_fat_sdmmc_mount` 會等多久、有沒有拖住首頁）；長檔名（`metalio-brief.prev`、`app.cbor`）在 `sys` 分區與 SD 都建得起來（CONFIG_FATFS_LFN_HEAP）。
+45. **主機推送安裝**（APP-3，`install.c`）：用 `weave app install <app> --device <裝置>` 裝一個範例 app 到 SD、再裝到內建儲存：寫 SD 時輸入有沒有卡頓（一塊 4 KB 持鎖寫入的時間；看 `lat` 直方圖與 log）、換上到 App 面板出現要幾秒、通知鈴鐺有沒有數字；更新後 `weave app rollback` 回到舊版；拔電源在傳輸中途與換上之間各一次，重開機後 log 有 `install: …` 收拾訊息、app 目錄是一致的；`weave app remove` 後 SD 上沒有任何殘留；SD 不在時安裝回報 fallback 到內建儲存。
