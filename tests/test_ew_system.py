@@ -361,5 +361,73 @@ class Rescue(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "home")
 
 
+class RescueWhileLocked(unittest.TestCase):
+    """The rescue combo works on a locked boot too (deep sleep wake and crash boots are locked): the lock does not stand in front of it, and it is judged in one place (rescue.c)."""
+
+    def locked_boot(self, h, kind="deep_sleep"):
+        h.cmd("boot " + kind)
+        h.reboot()
+        self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
+
+    def test_holding_volume_down_for_five_seconds_after_a_locked_boot_enters_rescue(self):
+        for kind in ("deep_sleep", "crash", "unknown"):
+            with self.subTest(kind=kind), SysHost() as h:
+                self.locked_boot(h, kind)
+                h.key("vol_down", "down")
+                h.step(4000)
+                self.assertEqual(h.info()["factory_calls"], 0)
+                h.step(1100)
+                inf = h.info()
+                self.assertEqual((inf["factory_calls"], inf["restarts"], inf["rescues"]), (1, 1, 1))
+
+    def test_a_locked_boot_still_ignores_the_key_itself(self):
+        with SysHost() as h:
+            self.locked_boot(h)
+            h.key("vol_down", "down")
+            h.key("vol_down", "up")
+            h.key("vol_down", "click")
+            inf = h.info()
+            self.assertEqual((inf["fg_id"], inf["standby"], inf["rescues"]), ("standby", 1, 0))     # a short press is no rescue and no unlock
+
+    def test_released_before_five_seconds_or_pressed_after_the_window_does_not_rescue(self):
+        with SysHost() as h:
+            self.locked_boot(h)
+            h.key("vol_down", "down")
+            h.step(3000)
+            h.key("vol_down", "up")
+            h.step(6000)
+            self.assertEqual(h.info()["factory_calls"], 0)
+        with SysHost() as h:
+            self.locked_boot(h)
+            h.step(6000)
+            h.key("vol_down", "down")
+            h.step(6000)
+            self.assertEqual(h.info()["factory_calls"], 0)
+
+    def test_pressed_in_normal_use_never_rescues_locked_or_unlocked(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.step(60000)
+            h.key("vol_down", "down")
+            h.step(10000)
+            self.assertEqual(h.info()["factory_calls"], 0)                  # unlocked, long after boot
+            h.key("vol_down", "up")
+            h.cmd("standby on")
+            h.key("vol_down", "down")
+            h.step(10000)
+            self.assertEqual(h.info()["factory_calls"], 0)                  # locked, long after boot
+
+    def test_the_rescue_is_judged_in_one_place_before_the_lock_rule(self):
+        from tests.support import ROOT
+        c = (ROOT / "firmware/ew_system/ew_system.c").read_text(encoding="utf-8")
+        body = c[c.index("void ew_system_post_key("):c.index("void ew_system_post_touch(")]
+        self.assertLess(body.index("ew_rescue_key("), body.index("if (locked(s))"))
+        self.assertNotIn("vold_t", c)                                       # not in the input handler, not in the lock rule
+        self.assertNotIn("RESCUE", c[c.index("static int locked("):c.index("void ew_system_post_key(")].replace("rescue combo", ""))
+        for rel in ("fgapp.c", "ew_system.c", "keyroute.c", "lockscreen.c"):
+            self.assertNotIn("node_request_rescue", (ROOT / "firmware/ew_system" / rel).read_text(encoding="utf-8"), rel)
+        self.assertEqual((ROOT / "firmware/ew_system/rescue.c").read_text(encoding="utf-8").count("node_request_rescue"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
