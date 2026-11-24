@@ -404,7 +404,7 @@ class HomeBehavior(unittest.TestCase):
     def test_standby_redraws_clock_on_timer_only_partially(self):
         with self.host(shots=True) as h:
             h.cmd("start")
-            h.cmd("standby on")
+            h.cmd("lock_request")
             inf = h.info()
             self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1))
             sha, partial, full = inf["fb_sha"], inf["partial"], inf["full"]
@@ -477,7 +477,7 @@ class HomeBehavior(unittest.TestCase):
     def standby_in(self, h, app="t_hello"):
         h.cmd("start")
         h.cmd("launch " + app)
-        h.cmd("standby on")
+        h.cmd("lock_request")
         self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
 
     def test_standby_tap_does_not_unlock_or_redraw(self):
@@ -567,10 +567,82 @@ class HomeBehavior(unittest.TestCase):
             h.touch(100, 100, "up")
             h.touch(100, 100, "tap")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
-            h.cmd("standby off")                                               # the power key (the power loop asks the system layer) unlocks
+            h.cmd("power_click")                                               # the power key (the power loop asks the system layer) unlocks
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.touch(100, 100)
             self.assertTrue(h.log_has("touch tap 100 100"))                    # 沒有吃掉旗標留下：第一下觸控不會被吃
+
+    def locked(self, h):
+        return (h.info()["fg_id"], h.info()["standby"], h.lock()["state"])
+
+    def test_power_key_right_after_a_slider_unlock_locks(self):
+        """The press reads the lock state when it is handled, so the unlock that was just done cannot hide behind a stale answer."""
+        with self.host() as h:
+            self.standby_in(h)
+            self.slide(h)
+            self.assertEqual(self.locked(h), ("t_hello", 0, 0))
+            h.cmd("power_click")
+            self.assertEqual(self.locked(h), ("standby", 1, 2))
+            h.cmd("power_click")
+            self.assertEqual(self.locked(h), ("t_hello", 0, 0))                   # and back to the page that was in front
+
+    def test_power_key_right_after_a_power_key_unlock_locks(self):
+        with self.host() as h:
+            self.standby_in(h)
+            h.cmd("post_power_click")                                             # the unlock is queued, not handled yet
+            h.cmd("post_power_click")                                             # the second press arrives before the first was handled
+            h.cmd("step 0")
+            self.assertEqual(self.locked(h), ("standby", 1, 2))                   # unlock, then lock: in the order of the presses
+            h.cmd("power_click")
+            self.assertEqual(self.locked(h), ("t_hello", 0, 0))
+
+    def test_two_quick_presses_lock_then_unlock(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("post_power_click")
+            h.cmd("post_power_click")
+            h.cmd("step 0")
+            self.assertEqual(self.locked(h), ("t_hello", 0, 0))
+            h.cmd("post_power_click")                                             # an odd number of presses ends locked, an even number ends as it began
+            h.cmd("post_power_click")
+            h.cmd("post_power_click")
+            h.cmd("step 0")
+            self.assertEqual(self.locked(h), ("standby", 1, 2))
+
+    def test_power_key_while_the_lock_screen_is_still_being_drawn_unlocks(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("post_lock_request")                                            # asked for, not drawn
+            self.assertEqual(h.lock()["state"], 1)
+            h.cmd("post_power_click")                                             # the press that comes while it is pending
+            h.cmd("step 0")
+            self.assertEqual(self.locked(h), ("t_hello", 0, 0))                   # unlock, back to the page
+            self.assertEqual(h.lock()["saved"], 0)
+
+    def test_power_key_locks_while_an_app_keeps_the_device_awake(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_life")
+            h.touch(100, 100)                                                     # the app asks to keep the device awake
+            self.assertEqual(h.info()["keep_awake"], 1)
+            h.cmd("power_click")
+            self.assertEqual(self.locked(h), ("standby", 1, 2))                   # keep_awake only stops the policy from sleeping, it is not a veto on the user
+            self.assertEqual(h.info()["keep_awake"], 0)
+            h.cmd("power_click")
+            self.assertEqual(h.info()["fg_id"], "t_life")
+
+    def test_the_idle_lock_request_and_a_power_press_do_not_double_lock(self):
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            h.cmd("post_lock_request")
+            h.cmd("post_lock_request")                                            # a repeated request is not queued again
+            n0 = h.info()["launches"]
+            h.cmd("step 0")
+            self.assertEqual(self.locked(h), ("standby", 1, 2))
+            self.assertEqual(h.info()["launches"] - n0, 1)
 
     def test_the_system_layer_is_the_only_owner_of_the_lock(self):
         """電源迴圈問、不自己記：請求中（待機頁還沒畫好）、鎖著、沒鎖三種答案；重複請求不重複投遞；鎖定開始的時間在請求的那一刻。"""
@@ -580,20 +652,20 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual(h.lock()["state"], 0)
             h.cmd("step 1500")
             n0 = h.info()["launches"]
-            h.cmd("post_standby on")                                           # 只投遞、還沒處理（電源迴圈的呼叫就是這樣）
+            h.cmd("post_lock_request")                                           # 只投遞、還沒處理（電源迴圈的呼叫就是這樣）
             lk = h.lock()
             self.assertEqual(lk["state"], 1)                                   # 請求一投遞就不是「沒鎖」：電源迴圈不能在待機頁畫好之前睡
-            h.cmd("post_standby on")                                           # 重複請求：不重複投遞
+            h.cmd("post_lock_request")                                           # 重複請求：不重複投遞
             h.cmd("step 0")
             lk2 = h.lock()
             self.assertEqual((lk2["state"], lk2["saved"], lk2["since"]), (2, 1, lk["since"]))      # 存給重開機規則；開始時間是請求的那一刻
             self.assertEqual(h.info()["launches"] - n0, 1)                     # 只開了一次待機頁
             h.cmd("step 5000")
-            h.cmd("standby on")
+            h.cmd("lock_request")
             self.assertEqual(h.lock()["since"], lk["since"])                   # 已經鎖著再請求：開始時間不變
             h.key("right")                                                     # a key does not unlock
             self.assertEqual(h.lock()["state"], 2)
-            h.cmd("standby off")                                               # the power key does
+            h.cmd("power_click")                                               # the power key does
             lk3 = h.lock()
             self.assertEqual((lk3["state"], lk3["saved"]), (0, 0))
 
@@ -645,7 +717,7 @@ class HomeBehavior(unittest.TestCase):
             inf = self.boot_as(h, "software")                                   # 平台存的狀態是 1
             self.assertEqual((inf["fg_id"], inf["standby"]), ("standby", 1))
             h.cmd("boot software")
-            h.cmd("standby off")                                                # unlock by the power key (stores 0)
+            h.cmd("power_click")                                                # unlock by the power key (stores 0)
             inf = self.boot_as(h, "software")
             self.assertEqual((inf["fg_id"], inf["standby"]), ("home", 0))       # 沒鎖時重開機（韌體更新）：不鎖
 
@@ -663,7 +735,7 @@ class HomeBehavior(unittest.TestCase):
             for k in ("left", "middle", "right", "vol_up", "vol_down", "side"):
                 h.key(k)
             self.assertEqual(h.info()["standby"], 1)
-            h.cmd("standby off")
+            h.cmd("power_click")
             self.assertEqual(h.info()["standby"], 0)
 
     def test_the_slider_unlock_clears_the_lock(self):
@@ -680,7 +752,7 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("remote_show " + cbor.dumps(scene).hex())
             h.cmd("launch ~remote")
             self.assertEqual((h.info()["fg_kind"], h.info()["fg_id"]), (2, "~remote"))
-            h.cmd("standby on")
+            h.cmd("lock_request")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
             h.touch(KNOB, MID)
             self.assertEqual(h.info()["standby"], 1)                           # 輕點不解鎖
@@ -709,7 +781,7 @@ class HomeBehavior(unittest.TestCase):
         with self.host() as h:
             h.cmd("start")
             h.cmd("launch t_hello")
-            h.cmd("post_standby on")                                           # requested, not drawn yet
+            h.cmd("post_lock_request")                                           # requested, not drawn yet
             for k in self.KEYS:
                 h.key(k)
             h.cmd("step 0")
@@ -722,7 +794,7 @@ class HomeBehavior(unittest.TestCase):
             self.standby_in(h)
             h.key("left")
             h.key("left", "long")
-            h.cmd("standby off")
+            h.cmd("power_click")
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.step(1000)
             self.assertEqual(h.info()["fg_id"], "t_hello")
@@ -732,7 +804,7 @@ class HomeBehavior(unittest.TestCase):
             self.standby_in(h)
             h.key("right")                                                     # ignored
             self.assertFalse(h.log_has("next "))
-            h.cmd("standby off")                                               # the power key: the power loop asks, the system layer unlocks
+            h.cmd("power_click")                                               # the power key: the power loop asks, the system layer unlocks
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.key("right")
             self.assertTrue(h.log_has("next click"))                           # the key reaches the app again
@@ -760,13 +832,17 @@ class HomeBehavior(unittest.TestCase):
             for f in ("presents", "partial", "full", "fb_sha", "launches"):
                 self.assertEqual(after[f], before[f], f)
 
-    def test_standby_hidden_apps_and_power_off_flag(self):
+    def test_the_wake_press_unlocks_but_never_locks(self):
+        """The key that woke the CPU from light sleep: unlock if locked, nothing when it is not (it never toggles)."""
         with self.host() as h:
             h.cmd("start")
-            h.cmd("standby off")                             # 沒在待機：什麼都不做
-            self.assertEqual(h.info()["fg_id"], "home")
+            h.cmd("power_wake")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("home", 0))
             h.cmd("timer_wake")
             self.assertEqual(h.info()["fg_id"], "home")
+            self.standby_in(h)
+            h.cmd("power_wake")
+            self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
 
     def test_notify_badge_count_and_mark_read(self):
         with self.host(shots=True) as h:
@@ -877,7 +953,7 @@ class Screens(unittest.TestCase):
             h.cmd("start")
             self.full(h)
             h.cmd("hub up")
-            h.cmd("standby on")
+            h.cmd("lock_request")
             same_as_ref(self, image(h), "standby")
 
     def test_notify_with_items(self):

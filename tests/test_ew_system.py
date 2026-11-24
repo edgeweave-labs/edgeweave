@@ -412,7 +412,7 @@ class RescueWhileLocked(unittest.TestCase):
             h.step(10000)
             self.assertEqual(h.info()["factory_calls"], 0)                  # unlocked, long after boot
             h.key("vol_down", "up")
-            h.cmd("standby on")
+            h.cmd("lock_request")
             h.key("vol_down", "down")
             h.step(10000)
             self.assertEqual(h.info()["factory_calls"], 0)                  # locked, long after boot

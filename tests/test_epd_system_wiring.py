@@ -85,13 +85,13 @@ class RegionPartialThroughTheSystemLayer(unittest.TestCase):
         with SysHost(shots=True) as h:                                                           # no debt: partial
             h.cmd("start")
             h.step(5000)
-            self.assertEqual([p["partial"] for p in presents(h.cmd("standby on"))], [1])
+            self.assertEqual([p["partial"] for p in presents(h.cmd("lock_request"))], [1])
         with SysHost(shots=True) as h:                                                           # with debt at the low threshold: still partial, the debt stays
             h.cmd("start")
             h.step(5000)
             for name in ("notify", "home", "apps"):
                 h.touch(*{"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}[name])
-            got = presents(h.cmd("standby on"))
+            got = presents(h.cmd("lock_request"))
             self.assertEqual([(p["partial"], p["fast"]) for p in got], [(1, 0)], got)
             self.assertGreaterEqual(h.info()["ghost_max"], 512)
             self.assertEqual([p for p in presents(h.step(600000)) if not p["partial"]], [])

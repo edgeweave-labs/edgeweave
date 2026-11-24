@@ -121,7 +121,7 @@ class Telemetry(unittest.TestCase):
         h.touch(250, 405, "move")
         h.touch(250, 405, "up")
         h.step(2500)
-        h.cmd("standby on")
+        h.cmd("lock_request")
         h.step(2500)
         h.lat_take()
         h.lat_commit()                                                       # 進待機的那一刷不算互動；從乾淨的狀態開始數解鎖
@@ -139,7 +139,7 @@ class Telemetry(unittest.TestCase):
 
     def test_a_touch_on_the_lock_screen_that_does_not_unlock_paints_and_records_nothing(self):
         h = self.host()
-        h.cmd("standby on")
+        h.cmd("lock_request")
         h.step(2500)
         h.lat_take()
         h.lat_commit()

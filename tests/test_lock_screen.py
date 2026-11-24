@@ -39,7 +39,7 @@ class Host(unittest.TestCase):
     def locked(self, h):
         h.cmd("start")
         h.step(5000)
-        h.cmd("standby on")
+        h.cmd("lock_request")
         self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
 
 
@@ -172,14 +172,14 @@ class LockRefreshIsAmbient(Host):
     def test_entering_standby_with_debt_is_partial_not_a_ride_along_full_refresh(self):
         with self.host() as h:
             self.debt(h)
-            got = presents(h.cmd("standby on"))
+            got = presents(h.cmd("lock_request"))
             self.assertEqual([(p["partial"], p["fast"]) for p in got], [(1, 0)], got)
             self.assertGreaterEqual(h.info()["ghost_max"], 512)     # nothing was washed
 
     def test_unlocking_back_to_the_previous_page_with_debt_is_partial_too(self):
         with self.host() as h:
             self.debt(h)
-            h.cmd("standby on")
+            h.cmd("lock_request")
             got = self.slide(h)
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("home", 0))
             self.assertEqual([(p["partial"], p["fast"]) for p in got], [(1, 0)], got)
@@ -194,7 +194,7 @@ class LockRefreshIsAmbient(Host):
     def test_the_ambient_hint_belongs_to_the_lock_only_the_next_large_update_rides_along_again(self):
         with self.host() as h:
             self.debt(h)
-            h.cmd("standby on")
+            h.cmd("lock_request")
             self.slide(h)
             got = presents(h.touch(*TITLE["notify"]))               # a panel switch the user made: normal rules, the wash rides along
             self.assertEqual([(p["partial"], p["fast"]) for p in got], [(0, 1)], got)
@@ -226,7 +226,7 @@ class SyncRedraw(Host):
             self.publish(h, "A 23.5")
             h.cmd("launch home")
             h.step(5000)
-            h.cmd("standby on")
+            h.cmd("lock_request")
             start = h.info()["launches"]
             self.publish(h, "B 24.0")                               # the Hub pushed a new snapshot during the sync window
             self.assertEqual(presents(h.step(0)), [])                # nothing is drawn by the snapshot itself
@@ -245,7 +245,7 @@ class SyncRedraw(Host):
             self.publish(h, "A 23.5")
             h.cmd("launch home")
             h.step(5000)
-            h.cmd("standby on")
+            h.cmd("lock_request")
             self.assertEqual(presents(h.cmd("lock_redraw")), [])
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("standby", 1))
 

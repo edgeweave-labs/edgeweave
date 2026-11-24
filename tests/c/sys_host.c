@@ -17,8 +17,11 @@
  *   lock                        印鎖定狀態：{"event":"lock","state":0 沒鎖／1 請求中／2 鎖著,"since":鎖定開始的時間,"saved":最後存的鎖定狀態}
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
- *   standby on|off              電源政策進／出待機（ew_system_standby）
- *   post_standby on|off         同 standby，但只投遞、不處理（測「請求中」的鎖定狀態）
+ *   lock_request                閒置政策請求鎖定（ew_system_request_lock）
+ *   post_lock_request           同 lock_request，但只投遞、不處理（測「請求中」的鎖定狀態）
+ *   power_click                 電源鍵短按（ew_system_power_click：沒鎖就鎖、鎖著或請求中就解）
+ *   post_power_click            同 power_click，但只投遞、不處理（測連按的順序）
+ *   power_wake                  電源鍵把 CPU 從 light sleep 叫醒（ew_system_power_wake：鎖著就解、沒鎖什麼都不做）
  *   timer_wake                  the power loop woke the CPU at a minute boundary (the lock screen draws its minute; the clock does not move)
  *   post_timer_wake            like timer_wake, but only posts it (no step): `busy` in info is 1 until the next step (the power loop must not sleep before)
  *   lock_redraw                 a sync window ended: the lock screen app is started again (ew_system_lock_redraw)
@@ -688,11 +691,19 @@ int main(int argc, char **argv)
                 (void)node_local_call(&N, "screen", "show", args, 7 + n, out, sizeof(out), &olen);
                 printf("{\"event\":\"remote_show\",\"stashed\":0}\n");
             }
-        } else if (sscanf(line, "standby %63s", a) == 1) {
-            ew_system_standby(SYS, !strcmp(a, "on"));
+        } else if (!strcmp(line, "lock_request")) {
+            ew_system_request_lock(SYS);
             run_steps();
-        } else if (sscanf(line, "post_standby %63s", a) == 1) {
-            ew_system_standby(SYS, !strcmp(a, "on"));
+        } else if (!strcmp(line, "post_lock_request")) {
+            ew_system_request_lock(SYS);
+        } else if (!strcmp(line, "power_click")) {
+            ew_system_power_click(SYS);
+            run_steps();
+        } else if (!strcmp(line, "post_power_click")) {
+            ew_system_power_click(SYS);
+        } else if (!strcmp(line, "power_wake")) {
+            ew_system_power_wake(SYS);
+            run_steps();
         } else if (!strcmp(line, "timer_wake")) {
             ew_system_timer_wake(SYS);
             run_steps();
