@@ -533,7 +533,7 @@ class DisplayEvidence(unittest.TestCase):
         self.src = Path(BOARD / "board_display.cpp").read_text(encoding="utf-8")
 
     def test_every_refresh_logs_count_and_busy_time(self):
-        self.assertRegex(self.src, r'"epd refresh mode=%s rect=%d,%d,%d,%d n=%u busy_ms=%u')
+        self.assertRegex(self.src, r'"epd refresh mode=%s rect=%d,%d,%d,%d debt=%u busy_ms=%u')
         self.assertRegex(self.src, r"drf_ms=%u")
         self.assertRegex(self.src, r'win == nullptr \? "full" : "partial"')
         self.assertIn("RTC_DATA_ATTR uint32_t g_refresh_n", self.src)
@@ -670,18 +670,18 @@ class BoardDeclaration(unittest.TestCase):
         self.assertEqual(caps["led"]["spec"]["colors"], ["green"])
 
     def test_partial_and_full_refresh_alternate_in_the_board_description(self):
-        """2026-11-23 owner：局部和整頁交替（局部會漸層偏藍，所以連續最多一次局部）；局部之後沒變也整頁洗一次（partial_clean，通用選項）。"""
+        """2026-11-23 owner：局部和整頁交替（局部會漸層偏藍，所以局部過的格子再變就整頁）；局部之後沒變也整頁洗一次（partial_clean，通用選項）。"""
         s = next(c["spec"] for c in toml_board()["capability"] if c["kind"] == "display.scene")
-        self.assertEqual(s["partial_max"], 1)
+        self.assertEqual((s["ghost_hard"], s["ghost_low"]), (1, 1))
         self.assertIs(s["partial_clean"], True)
         text = TOML.read_text(encoding="utf-8")
-        self.assertRegex(text, r"partial_max\s*=\s*1[^\n]*交替[^\n]*2026-11-23")                  # 註解寫明決定與日期
-        self.assertRegex(text, r"partial_max\s*=\s*1[^\n]*\n[^\n]*偏藍")                           # 原因：局部會偏藍
+        self.assertRegex(text, r"ghost_low\s*=\s*1[^\n]*交替[^\n]*2026-11-23")                  # 註解寫明決定與日期
+        self.assertRegex(text, r"ghost_hard\s*=\s*1[^\n]*偏藍")                           # 原因：局部會偏藍
         self.assertRegex(text, r"partial_clean\s*=\s*true[^\n]*整頁")
         import sys
         sys.path.insert(0, str(ROOT))
         from firmware.tools import gen_board
-        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*1,\n\s*1,\n\s*0,\n\s*0,\n\s*0,\n\s*0\n\};", "生成的板子描述最後六欄是 partial_max、partial_clean，加上沒宣告所以是 0 的 partial_area_pct、partial_budget_pct、full_after_s、clean_fast")
+        self.assertRegex(gen_board.generate("seeed-reterminal-e1002"), r"\n\s*0,\n\s*1,\n\s*1,\n\s*1,\n\s*0,\n\s*0\n\};", "生成的板子描述最後六欄是 emissive（0）、ghost_low、ghost_hard、partial_clean，加上沒宣告所以是 0 的 partial_area_pct、clean_fast")
 
     def test_partial_clean_is_a_generic_board_option_not_an_e1002_special_case(self):
         """沒宣告 partial_clean 的板子產生 0；node_core 與模擬節點只認這個欄位，不認板子名字。"""

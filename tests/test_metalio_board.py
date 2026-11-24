@@ -106,7 +106,7 @@ class BoardData(unittest.TestCase):
         self.assertEqual((s["width"], s["height"]), (480, 800))
         self.assertEqual(s["palette"], ["white", "black"])
         self.assertIs(s["sleepy"], False)
-        self.assertGreater(s["partial_max"], 0)
+        self.assertGreater(s["ghost_hard"], 0)
         self.assertEqual((caps["touch"]["spec"]["width"], caps["touch"]["spec"]["height"]), (480, 800))
         self.assertNotIn("power", caps)                                  # POWER 是系統保留，不宣告成按鍵
 

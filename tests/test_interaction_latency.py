@@ -1,5 +1,5 @@
-"""互動延遲的量測與「互動中不洗殘影」（Metalio，2026-11-24）：系統層每次輸入造成面板刷新就寫一行 lat log（輸入、畫完、刷新開始、刷新結束的毫秒），
-並累計次數與摘要；節點核心在使用者最後一次輸入之後 2 秒內不做因為次數、累積面積、定時而洗殘影的整頁，欠著的等閒置之後補洗。
+"""互動延遲的量測與「清殘影只搭真正的更新」（Metalio，2026-11-24）：系統層每次輸入造成面板刷新就寫一行 lat log（輸入、畫完、刷新開始、刷新結束的毫秒、原因、改變面積、殘影債），
+並累計次數與摘要；節點核心沒有獨立的清殘影刷新：整頁只出現在大更新（搭便車）或碰到債到頂的格子的小更新。
 假面板用 --epd-ms 模擬刷新要多久（局部 650 ms、整頁 1100 ms，數字來自真機的 epd 量測）：時鐘往前走，所以 total 看得到面板那段時間。"""
 import re
 import tempfile
@@ -82,27 +82,29 @@ class Latency(unittest.TestCase):
         self.assertEqual(inf["lat_partial"] + inf["lat_full"], inf["lat_inputs"])
 
 
-class NoFullRefreshWhileUsing(unittest.TestCase):
-    def test_a_burst_of_panel_switches_is_all_partial_and_the_owed_wash_runs_two_seconds_after_the_last_touch(self):
+class OnlyRealUpdatesRefreshThePanel(unittest.TestCase):
+    def test_every_full_refresh_in_a_burst_of_panel_switches_is_the_content_change_itself(self):
+        """十次切面板：債還不到 ghost_low（整格互換兩次）時都是局部，到了的那一次搭便車整頁（快速），洗完又從頭；每次輸入一次刷新，整頁都是 why＝piggyback，沒有多出來的閃，使用者不動之後也不會有整頁。"""
         with SysHost("--epd-ms", str(PARTIAL_MS), str(FULL_MS), shots=True) as h:
             h.cmd("start")
             h.step(5000)
-            f0 = h.info()["full"]
             names = ["notify", "home", "apps", "home", "notify", "home", "apps", "home", "notify", "apps"]
+            kinds = []
             for n in names:
                 got = presents(h.touch(*TITLE[n]))
-                h.step(300)                                                  # 使用者 0.3 秒點一下：一直在操作
-                self.assertTrue(all(p["partial"] for p in got), got)
+                h.step(300)
+                self.assertEqual(len(got), 1, got)                                   # 一次輸入一次刷新
+                kinds.append((got[0]["partial"], got[0]["fast"]))
+            self.assertEqual(kinds, [(1, 0)] * 3 + [(0, 1)] + [(1, 0)] * 3 + [(0, 1)] + [(1, 0)] * 2)
             inf = h.info()
-            self.assertEqual(inf["full"], f0)                                # 十次切換、沒有任何整頁
-            self.assertEqual(inf["lat_full_in_use"], 0)
-            self.assertGreaterEqual(inf["idle_clean_wait"], 0)               # 欠一次洗
-            wash = presents(h.step(2500))
-            self.assertEqual([(p["partial"], p["fast"], p["rect"]) for p in wash], [(0, 1, [0, 0, 480, 800])])
-            self.assertEqual(h.info()["idle_clean_wait"], -1)
+            self.assertEqual((inf["lat_inputs"], inf["lat_full"], inf["lat_full_in_use"]), (10, 2, 0))
+            plans = [parse(l) for l in lat_lines(h)]
+            self.assertEqual([f["why"] for f in plans if f["mode"] == "full_fast"], ["piggyback"] * 2)
+            self.assertTrue(all(int(f["area"].rstrip("%")) >= 40 for f in plans), plans)     # 每一次都是大更新
+            self.assertEqual([p for p in presents(h.step(600000)) if not p["partial"]], [])  # 欠著的債不會自己洗
 
-    def test_the_longest_wait_a_user_sees_is_one_partial_refresh(self):
-        """連續互動 30 下（每下隔 1 秒）：每一下輸入到畫完都只等一次局部刷新（650 ms），沒有 1.1 秒的整頁黑閃穿插在中間。"""
+    def test_the_longest_wait_a_user_sees_is_one_refresh_of_the_update_itself(self):
+        """連續互動 30 下（每下隔 1 秒）：每一下輸入到畫完都只等自己那一次刷新（局部 650 ms 或搭便車的整頁 1100 ms），沒有另外穿插的整頁。"""
         with SysHost("--epd-ms", str(PARTIAL_MS), str(FULL_MS), shots=True) as h:
             h.cmd("start")
             h.step(5000)
@@ -111,15 +113,10 @@ class NoFullRefreshWhileUsing(unittest.TestCase):
                 h.touch(*TITLE[names[i % 4]])
                 h.step(1000 - PARTIAL_MS)
             inf = h.info()
-            self.assertEqual((inf["lat_inputs"], inf["lat_full"], inf["lat_max_ms"]), (30, 0, PARTIAL_MS))
-
-    def test_without_the_quiet_rule_the_same_session_would_wash_in_the_middle(self):
-        """對照：決策函式沒給 quiet_after_ms（舊行為）的話，同樣的互動每第 5 下就是一次整頁（tests/test_epd_refresh.py 的 DeferredCleaning 逐條驗過）。"""
-        from sim import refresh as R
-        old = R.decide("auto", True, (10, 10, 20, 20), 480, 800, 4, 4, False)
-        self.assertEqual((old["mode"], old["why"]), ("full", "cap"))
-        new = R.decide("auto", True, (10, 10, 20, 20), 480, 800, 4, 4, False, quiet_after_ms=2000, since_input_ms=0)
-        self.assertEqual((new["mode"], new["deferred"]), ("partial", True))
+            self.assertEqual(inf["lat_inputs"], 30)
+            self.assertEqual(inf["lat_partial"] + inf["lat_full"], 30)
+            self.assertEqual(inf["lat_full_in_use"], 0)
+            self.assertEqual(inf["lat_max_ms"], FULL_MS)
 
 
 class SwipeOnlyForAppsThatAskForIt(unittest.TestCase):

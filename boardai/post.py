@@ -20,7 +20,7 @@ from scene.binding import lib
 
 TOP_FIELDS = ("chip", "flash_mb", "psram_mb", "revision")
 # spec fields the platform itself decides (limits of its renderer and refresh policy): they are not facts from a document
-PLATFORM_SPEC = {"font_tiers", "max_elements", "max_mask_bytes", "max_image_bytes", "partial_max", "partial_clean"}
+PLATFORM_SPEC = {"font_tiers", "max_elements", "max_mask_bytes", "max_image_bytes", "ghost_low", "ghost_hard", "partial_clean"}
 
 
 def _leaves(prefix, value):

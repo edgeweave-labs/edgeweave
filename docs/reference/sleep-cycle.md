@@ -164,32 +164,34 @@ picture with the stored previous one pixel by pixel and computes the bounding bo
 
 | # | condition | result |
 | --- | --- | --- |
-| 1 | `show` asked for `refresh = full` | full refresh, partial counter reset (even when nothing changed) |
+| 1 | `show` asked for `refresh = full` | full refresh, ghost debt cleared (even when nothing changed) |
 | 2 | no trustworthy previous picture (never stored, cannot be read, last refresh failed) | full |
 | 3 | nothing changed | **skip**: no refresh, and the store is not rewritten (log `epd skip unchanged`); exception: `partial_clean`, below |
-| 4 | the board does not declare `partial_max` | full |
-| 5 | `show` asked for `refresh = partial` | partial (ignores the limits; for experiments) |
-| 6 | the changed box is larger than `partial_area_pct` of the page (default 50 %; 100 or more = no limit) | full, counter reset |
-| 7 | `full_after_s` seconds passed since the last full refresh | full, counter reset |
-| 8 | the partial counter reached `partial_max` | full, counter reset |
-| 9 | the area refreshed partially since the last full refresh reached `partial_budget_pct` of a page | full, counter reset |
-| 10 | otherwise | partial, counter + 1 |
+| 4 | the board does not declare `ghost_hard` | full |
+| 5 | `show` asked for `refresh = partial` | partial (ignores the debt and the area; for experiments) |
+| 6 | the changed box is larger than `partial_area_pct` of the page (default 50 %; 100 or more = no limit) | full |
+| 7 | the update is large (the changed box is at least 40 % of the page) and the highest tile debt on the screen is at least `ghost_low` | full, `why = piggyback` |
+| 8 | the highest debt among the tiles the changed box touches is at least `ghost_hard` | full, `why = debt` |
+| 9 | otherwise | partial; every changed pixel adds 1 to the debt of its tile |
 
-`partial_clean` (a board option, `display.scene.spec.partial_clean`): when the previous refresh was partial, the next wake-up refreshes the
-whole page once even if nothing changed (`why = clean`), to wash out the residue partial refreshes leave, then skips again. With `clean_fast`,
-the washes caused by rules 8, 9 and `partial_clean` may use the panel's fast full waveform; rules 1, 6 and 7 always use the normal one.
-A board that declares none of these options behaves as before.
+The ghost debt is a ledger of 16 x 16 pixel tiles (`node_ghost`, same file) kept in the node core: a partial refresh adds one unit per changed
+pixel to the tile that contains it, a full refresh clears the tiles it covers (the whole screen). There is no counter of partial refreshes and no
+timer. `partial_clean` (a board option, `display.scene.spec.partial_clean`): when nothing changed but the highest debt is at least `ghost_low`, the
+whole page is refreshed once (`why = clean`) to wash out the residue partial refreshes leave, then skips again; for boards whose screen is only
+updated on wake-up, where nobody watches the refresh. With `clean_fast`, the washes caused by rules 7, 8 and `partial_clean` may use the panel's
+fast full waveform; rules 1 and 6 always use the normal one. A board that declares none of these options behaves as before.
 
 Further rules:
 
-- The partial counter lives in the non-volatile `state` record, not in RTC memory, so deep sleep, reboot and a power cut (the panel keeps its
-  content) all continue counting. The "panel uncertain" flag (last refresh failed, or an offline marker was drawn and the stored picture did not
+- The debt ledger (3000 bytes) is appended to the stored picture (the `fb` record) before every refresh and restored together with it, not
+  kept in RTC memory, so deep sleep, reboot and a power cut (the panel keeps its content) all continue counting; a stored picture without a
+  stored ledger counts as very dirty once. The "panel uncertain" flag (last refresh failed, or an offline marker was drawn and the stored picture did not
   follow) forces the next refresh to be full and ignores the stored picture.
 - A self-emitting screen (`spec.emissive`, LCD or OLED) is never compared and refreshes as always. A board that cannot store the picture
   always refreshes fully.
 - The offline marker (10x10 pixels, top-right) is a partial change on boards that support it. The next round that erases it adds that box to the
   difference box.
-- **Nightly full refresh is not done by the device.** The Hub does it (`hub/nightwash.py`): for a screen that declares `partial_max > 0`, the
+- **Nightly full refresh is not done by the device.** The Hub does it (`hub/nightwash.py`): for a screen that declares `ghost_hard > 0`, the
   first `show` of the day without a `refresh` (or `auto`) that arrives inside the time window is forwarded with `refresh = full`. The day is
   marked as washed only when the device answers successfully, otherwise the next `show` tries again. An app that sends `full` itself inside
   the window counts as washed. The window is `03:00-05:00` in the Hub computer's local time; set `EDGEWEAVE_WASH_WINDOW=HH:MM-HH:MM`
@@ -207,8 +209,8 @@ Further rules:
 - Wi-Fi stays on during an early refresh (at the end of a round the core closes the connection and Wi-Fi first). Whether the extra current can
   make the battery voltage sag has not been checked on hardware.
 
-The result of every round is in `node_result` (`present_mode` = none / skip / full / partial, `present_rect`, `partial_n`). The Linux C node's
-`cycle` log line and `SimNode.cycle()` return the same fields (`present`, `rect`, `partial_n`), so tests compare them round by round
+The result of every round is in `node_result` (`present_mode` = none / skip / full / partial, `present_rect`, `ghost_max` = the highest tile debt after the round). The Linux C node's
+`cycle` log line and `SimNode.cycle()` return the same fields (`present`, `rect`, `ghost_max`), so tests compare them round by round
 (`tests/test_epd_refresh.py`).
 
 ## Safe mode

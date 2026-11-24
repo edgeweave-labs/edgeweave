@@ -658,6 +658,10 @@ int main(int argc, char **argv)
             rt_stats st;
             uint8_t d[32];
             char sha[65];
+            unsigned glow, ghard, gmax = 0u, gtouched;
+            node_rect gnone = {0, 0, 0, 0};
+            node_ghost_limits(&N, &glow, &ghard);
+            node_ghost_summary(&N.ghost, &gnone, &gmax, &gtouched);
             ew_system_info_get(SYS, &inf);
             ew_system_rt_stats(SYS, &st);
             node_sha256_oneshot(FB, (size_t)EDGEWEAVE_BOARD.scene.width * (size_t)EDGEWEAVE_BOARD.scene.height, d);
@@ -669,14 +673,14 @@ int main(int argc, char **argv)
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
-                   "\"standby_min\":%u,\"partial_max\":%u,\"partial_override\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
-                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"idle_clean_wait\":%ld,\"title\":",
+                   "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
+                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
-                   ew_system_standby_min(SYS), ew_system_partial_max(SYS), N.partial_override, kv_sets,
+                   ew_system_standby_min(SYS), ew_system_ghost_scale_pct(SYS), glow, ghard, gmax, kv_sets,
                    ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
-                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, node_idle_clean_wait_ms(&N));
+                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now);
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {

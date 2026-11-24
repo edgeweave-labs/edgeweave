@@ -200,14 +200,14 @@ class SameAndLatest(unittest.TestCase):
                 self.assertEqual(snap["pixels"], want, "畫的要是最後那一張")
                 cyc = await r.wait_for("cycle", 1, 20.0)
                 self.assertEqual(len(r.of("present")), 2)
-                second = r.of("present")[1][1]                   # 板子 toml 是 partial_max＝1：第一張整頁之後，第一次變動是局部（外框＝第 2 到第 4 個方塊的聯集）
+                second = r.of("present")[1][1]                   # 板子 toml 是 ghost_hard＝1：第一張整頁之後，第一次變動（那些格子沒有債）是局部（外框＝第 2 到第 4 個方塊的聯集）
                 self.assertEqual((second["partial"], tuple(second["rect"])), (1, (20 + 60, 100 + 30, 30 + 120, 30 + 60)))
                 self.assertEqual(cyc[1]["present"], "partial")
         run(go())
 
     def test_the_board_as_declared_alternates_and_an_early_partial_is_not_washed_in_the_same_round(self):
-        """板子 toml：partial_max＝1、partial_clean＝true（局部和整頁交替，2026-11-23 owner）。
-        同一輪 hold 中：第一張整頁、小變動局部（第一次）、再小變動整頁（第二次變動一定整頁）；局部之後同一輪又收到一模一樣的 show 不會馬上整頁洗白
+        """板子 toml：ghost_hard＝1、ghost_low＝1、partial_clean＝true（局部和整頁交替，2026-11-23 owner）。
+        同一輪 hold 中：第一張整頁、小變動局部（第一次）、再改同一塊整頁（碰到有債的格子）；局部之後同一輪又收到一模一樣的 show 不會馬上整頁洗白
         （洗白留給下一次醒來：這一輪面板才剛刷過）。"""
         async def go():
             async with Rig() as r:
@@ -218,7 +218,7 @@ class SameAndLatest(unittest.TestCase):
                 await r.wait_for("present", 2, 2.0)
                 await r.show(2)                                  # 局部之後一模一樣：同一輪不洗白、不刷
                 self.assertIsNone(await r.wait_for("present", 3, 1.5), "同一輪剛刷過的局部不能馬上又整頁洗白")
-                await r.show(3)                                  # 局部之後又變：第二次變動，一定整頁
+                await r.show(1)                                  # 把剛畫的方塊拿掉：碰到有債的格子，整頁
                 await r.wait_for("present", 3, 2.0)
                 got = [e for _, e in r.of("present")]
                 self.assertEqual([(e["partial"], tuple(e["rect"])) for e in got],

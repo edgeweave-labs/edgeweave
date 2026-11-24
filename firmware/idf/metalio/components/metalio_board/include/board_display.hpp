@@ -10,7 +10,7 @@ struct Present {
   // 局部時：改變的外框（直向場景座標；沒對齊）。板子把它換成面板上的 RAM 視窗（x 對齊 8 個像素，SOURCE.md 偏差 34），只轉換與送出那一塊。
   // 全 0（或和場景一樣大）＝整面板。整頁時只用來記 log。
   int x = 0, y = 0, w = 0, h = 0;
-  unsigned partial_n = 0;  // 這次之後的連續局部次數
+  unsigned ghost = 0;  // 決策當下全螢幕最大的格子殘影債（log 用）
   // 整頁的種類（partial＝false 時才看）：fast＝快速整頁（核心清殘影用，原廠 FULL_FAST）；standby＝待機頁／關機畫面（原廠 STANDBY，和一般整頁同一個命令）。
   // 面板內容不可信（第一次、重新初始化之後、上一次失敗）時一律當一般整頁，不用快速。
   bool fast = false;

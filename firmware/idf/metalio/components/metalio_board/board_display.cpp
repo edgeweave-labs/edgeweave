@@ -284,8 +284,8 @@ static int present_locked(const uint8_t *fb, int w, int h, const char *const *pa
   g_stats.rect_h = windowed ? win.h : ML_PANEL_H;
   if (p != nullptr) {
     static const char *const kName[] = {"full", "fast", "partial", "standby", "gray"};
-    ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d n=%u win=%dx%d busy_ms=%u prep_ms=%u rotate_ms=%u total_ms=%u%s", kName[mode], p->x, p->y, p->w, p->h,
-             p->partial_n, g_stats.rect_w, g_stats.rect_h, static_cast<unsigned>(g_stats.busy_ms), static_cast<unsigned>(g_stats.prep_ms),
+    ESP_LOGI(kTag, "epd refresh mode=%s rect=%d,%d,%d,%d debt=%u win=%dx%d busy_ms=%u prep_ms=%u rotate_ms=%u total_ms=%u%s", kName[mode], p->x, p->y, p->w, p->h,
+             p->ghost, g_stats.rect_w, g_stats.rect_h, static_cast<unsigned>(g_stats.busy_ms), static_cast<unsigned>(g_stats.prep_ms),
              static_cast<unsigned>(g_stats.rotate_ms), static_cast<unsigned>((t3 - t0) / 1000), e == ESP_OK ? "" : " FAILED");
   }
   if (e != ESP_OK) {

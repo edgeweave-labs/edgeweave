@@ -117,7 +117,7 @@ TCA9555 [CZ]：P0.0 USB_MUX_SEL、P0.1 PA_SWITCH、P0.4 PA、P0.5 SCREEN_SOCKET_
 6. **中文離線顯示**：裝置本機提供 `raster.text`（同一個契約，不新增方法），字型檔放 SD `/system/fonts/`（之後），備用字型（常用字，16／28 px 與大數字）**編進韌體映像**（不放 flash `sys` 分區：韌體 OTA 只寫 app 槽，`sys` 分區的內容無法經 OTA 送達，也無法跟著回滾），SD 不在也能顯示主畫面。Hub 版 `raster.text` 照舊；綁定時本機優先。字型與授權由 builder 挑（要可再散布，如 Noto Sans CJK／思源黑體的點陣化版本），寫進 `LICENSE-font`。這修正 ADR-0013「中文一定由 host 點陣化」：改成「由 `raster.text` 能力點陣化，提供者可以是 host 或裝置」，DESIGN.md 同步改。
 7. **app 的資料與設定：沿用既有的 `weave.store`、`weave.settings`，不新增能力**（一件事一個主人）。裝置端 runtime 提供同一份 API、同樣的上限（目前每 app 256KB JSON），存在 `SD:/appdata/<app名稱>/`（SD 不在時存 `sys` 分區）。app 在哪裡跑，它的 store 就存在哪裡，不雙向同步。`weave.settings` 在裝置上由兩個來源寫入：Hub 的 `weave set`（經 BorrowLink 推給裝置）與裝置的設定頁；主機-board 用的 `weave.settings` 因此一行不改就能跑。
 8. **app 安裝**：兩條路，結果都是 `SD:/apps/<名稱>/`。(a) 插卡前在電腦上複製；(b) Hub 推送：Hub 經 BorrowLink 傳整個發布單位（沿用 DESIGN 4.5 的發布契約與版號），裝置寫到暫存目錄、驗 sha256、整個換上（舊版留一份 `.prev`，可退回）。app 安裝**不是**韌體 OTA，不碰任何 app 分區。
-9. **顯示刷新策略**沿用現有通用的 partial／full 決策（node_core 的 refresh 決策、`partial_max`、`partial_clean` 板子選項），SSD1677 支援局部刷新；初值由 builder 依實機殘影決定，寫進 toml。觸控互動要的是「點了馬上有反應」，翻頁用局部刷新、每 N 次全刷一次。
+9. **顯示刷新策略**沿用現有通用的 partial／full 決策（node_core 的 refresh 決策、殘影債的 `ghost_hard`／`ghost_low` 板子選項，見 docs/design/metalio-ui.md），SSD1677 支援局部刷新；初值由 builder 依實機殘影決定，寫進 toml。觸控互動要的是「點了馬上有反應」，翻頁用局部刷新；殘影靠債管，搭大更新一起整頁，沒有固定次數。
 
 ### 4.2 電源
 

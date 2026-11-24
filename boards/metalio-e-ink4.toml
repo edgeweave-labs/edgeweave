@@ -95,16 +95,17 @@ kind = "display.scene"
   font_tiers = ["small", "medium", "large"]
   max_elements = 128        # firmware/idf/metalio/node_limits.h 的 NODE_MAX_ELEMENTS 要容得下
   max_mask_bytes = 48000    # 滿版 480×800 的 1 bpp 遮罩
-  refresh = "slow"          # 契約的 Refresh 只有 fast／slow（沒有 partial）；電子紙整頁刷新要數秒，所以 slow；局部刷新由 partial_max 表達
+  refresh = "slow"          # 契約的 Refresh 只有 fast／slow（沒有 partial）；電子紙整頁刷新要數秒，所以 slow；局部刷新由 ghost_hard 表達
   sleepy = false            # 互動型、不深睡（SPEC-METALIO §4.2）；第一波常連 Hub
-  # ---- 刷新策略（初值；板子層與 node_core 的 node_refresh_decide 共用，沒有第二套決策）。局刷的 BUSY 由波形決定（約 0.56 秒，面積無關），所以：
-  #      小改動／翻頁都走局部（只送改變那一塊的 RAM 視窗），靠下面四個旋鈕在殘影累積之前整頁洗掉。真機看鬼影圖（EW_EPD_BENCH）再調 [DEV 待驗]。
-  partial_max = 4           # 連續局部最多 4 次就整頁一次（初值；T9 的「殘影清除 少／平衡／多」＝8／4／2，這是「平衡」）。計次不分大小：一連串小點擊也有上限
-  partial_clean = true      # 局部之後下一次沒變也整頁洗一次（快速整頁）
-  partial_area_pct = 100    # 單次局部不限面積：SSD1677 的局刷時間和面積無關，翻頁（約整頁八成）也走局部，只有 refresh=full 才整頁；預設的「過半就整頁」是給 Spectra 6 的
-  partial_budget_pct = 250  # 局部累積改變的面積到整頁的 250% 就洗：一次翻頁約八成，連翻三頁就洗一次；大面積改動靠這條、一連串小點擊靠 partial_max
-  full_after_s = 1800       # 距離上一次整頁超過 30 分鐘，下一次要刷新的就整頁（一般整頁，深度清殘影）；關機畫面與待機頁本來就是整頁
-  clean_fast = true         # 因為 partial_max／partial_budget_pct／partial_clean 而洗的那幾次用快速整頁（FULL_FAST，0xD7）；若真機鬼影圖證明洗不乾淨，改 false＝一般整頁
+  # ---- 刷新策略（初值；板子層與 node_core 的 node_refresh_decide 共用，沒有第二套決策）。局刷的 BUSY 由波形決定（約 0.56 秒，面積無關），所以小改動／翻頁都走局部，
+  #      殘影靠「殘影債」管（firmware/node_core/node_refresh.h）：每次局部刷新依黑白互換的像素數替 16x16 的格子記債，整頁刷新歸零；沒有次數、沒有計時器、沒有獨立的清殘影刷新。
+  #      單位是像素：一個格子 256 個像素，整格黑白互換一次記 256。真機看鬼影圖（EW_EPD_BENCH）和 log 的 area／debt 再調 [DEV 待驗]。
+  ghost_hard = 1024         # 小更新碰到的格子債到 1024（同一格整格黑白互換 4 次；舊的「連續局部 4 次」在最壞情況的同一個量）就整頁（快速整頁；SSD1677 沒有區域整頁，一定整片面板）。
+                            # 「殘影清除」少／平衡／多＝這個值的 200／100／50％＝整格互換 8／4／2 次（和舊的 8／4／2 次對得起來），但只算真的互換的像素、也只看碰到的格子：文字更新每次只算幾十
+  ghost_low = 512           # 大更新（外框 ≥ 整頁 40％：切面板、翻頁、開 app、鎖定畫面）時，螢幕上任何格子的債到 512（整格互換兩次，高門檻的一半）就搭這次更新整頁：使用者本來就在看內容換掉，不另外閃一次。同一塊區域大約換過兩次內容才會搭，不是每隔一次就閃。同樣乘上「殘影清除」比例
+  partial_area_pct = 100    # 單次局部不限面積：SSD1677 的局刷時間和面積無關，翻頁（約整頁八成）也走局部（除非債到了 ghost_low），只有 refresh=full 才無條件整頁；預設的「過半就整頁」是給 Spectra 6 的
+  clean_fast = true         # 因為殘影債（搭便車、格子債太高）而洗的那幾次用快速整頁（FULL_FAST，0xD7）；若真機鬼影圖證明洗不乾淨，改 false＝一般整頁
+  # 不宣告 partial_clean：沒有「沒變也洗一次」；待機畫面（鎖定畫面）本身是大更新，債在 ghost_low 以上時它自然搭到這一次整頁。
 
 [[capability]]
 id   = "touch"

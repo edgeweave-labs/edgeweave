@@ -1,12 +1,18 @@
-"""局部刷新接進系統層（Metalio 顯示優化 T11）：前景 app／系統 app 換畫面時，節點核心拿新畫面和存檔的舊畫面比出改變的外框，
-面板（這裡是 edgeweave-sys-host 的假面板）收到的就是那一塊，局部到上限／累積面積到了就改快速整頁，設定頁「清除殘影」的強制整頁是一般整頁。
-走的是和韌體同一份 node_core＋ew_system（tests/c/sys_host.c 用記憶體當 NVS／fbstore）；板子的刷新旋鈕來自 boards/metalio-e-ink4.toml。"""
+"""局部刷新與殘影債接進系統層（Metalio 顯示優化 T11）：前景 app／系統 app 換畫面時，節點核心拿新畫面和存檔的舊畫面比出改變的外框，
+面板（這裡是 edgeweave-sys-host 的假面板）收到的就是那一塊；局部刷新替格子記殘影債，大更新（切面板、開 app、進鎖定畫面）搭便車整頁（快速），
+小更新碰到債到頂的格子才整頁，沒有獨立的清殘影刷新；設定頁「清除殘影」的強制整頁是一般整頁。
+走的是和韌體同一份 node_core＋ew_system（tests/c/sys_host.c 用記憶體當 NVS／fbstore）；板子的門檻來自 boards/metalio-e-ink4.toml。"""
 import unittest
 
 from tests.support_sys import SysHost
 
 SMALL = [300, 500, 60, 40]          # tests/sysapps/t_region 按下一頁鍵翻轉的那個方塊
 WHOLE = [0, 0, 480, 800]
+
+
+def lat_logs(h):
+    """系統層每次輸入造成的刷新寫一行 lat（含原因、改變面積、債）。"""
+    return [l for l in h.logs if l.startswith("lat ") and not l.startswith("lat summary")]
 
 
 def presents(events):
@@ -34,36 +40,61 @@ class RegionPartialThroughTheSystemLayer(unittest.TestCase):
             self.assertEqual(len(got), 1)
             self.assertEqual(got[0]["partial"], 1)                                      # partial_area_pct＝100：換頁不因為面積大就整頁
 
-    def test_the_count_cap_wash_waits_for_the_user_to_be_idle_and_is_then_one_fast_full_refresh(self):
-        """連按八下：每一下都只刷那一小塊（互動中不洗殘影）；使用者閒置 2 秒之後才補洗一次快速整頁，洗過之後又回到局部。"""
+    def test_the_same_tile_flipped_over_and_over_is_washed_by_one_fast_full_refresh_when_its_debt_reaches_the_hard_threshold(self):
+        """t_region 每按一下把同一個 60x40 的方塊整個黑白互換：它蓋到的格子每次記 256，到 1024（整格互換 4 次）時，下一次小更新碰到它就整頁（快速），債歸零，之後又是局部。"""
         with SysHost() as h:
             self.launch(h)
             seen = []
-            for _ in range(8):
+            for _ in range(5):
                 seen += presents(h.key("vol_up"))
-            self.assertTrue(all(p["partial"] and p["rect"] == SMALL for p in seen), seen)       # 連按中沒有任何整頁
-            self.assertEqual(h.info()["idle_clean_wait"], 2000)                                 # 欠一次洗：還要等 2 秒
-            self.assertEqual(presents(h.step(1999)), [])
-            washes = presents(h.step(1))
-            self.assertEqual(len(washes), 1, washes)
-            self.assertEqual((washes[0]["partial"], washes[0]["fast"], washes[0]["rect"]), (0, 1, WHOLE))   # 清殘影的整頁是快速整頁
-            self.assertEqual(h.info()["idle_clean_wait"], -1)                                   # 洗過了，不再欠
-            self.assertTrue(presents(h.key("vol_up"))[0]["partial"])                            # 洗過之後又回到局部
-            self.assertEqual(presents(h.step(60000)), [])                                       # 沒欠就不會自己洗
+            self.assertEqual([(p["partial"], p["fast"]) for p in seen], [(1, 0)] * 4 + [(0, 1)], seen)
+            self.assertEqual(seen[4]["rect"], WHOLE)
+            self.assertEqual(h.info()["ghost_max"], 0)                                          # 整頁之後債歸零
+            self.assertEqual([p["partial"] for p in presents(h.key("vol_up"))], [1])             # 洗過之後又回到局部
+            self.assertIn("why=debt", lat_logs(h)[-2])
+            self.assertEqual(h.info()["lat_full_in_use"], 1)                                     # 這是使用中唯一多出來的一次閃
 
-    def test_spaced_out_taps_never_get_a_full_refresh_in_the_middle_of_use(self):
-        """每一下之間隔 3 秒（使用者看一下再點）：點下去的那一次永遠是局部；欠的洗留到閒置之後，一輪最多一次整頁。"""
+    def test_nothing_is_washed_while_the_user_is_not_doing_anything(self):
+        """沒有計時器、沒有閒置後補洗：債再高，使用者不碰、畫面不更新，面板就不動（狀態列自己的小更新不算整頁）。"""
         with SysHost() as h:
             self.launch(h)
-            during = []
-            for _ in range(12):
-                during += presents(h.key("vol_up"))
-                during_idle = presents(h.step(3000))
-                self.assertLessEqual(len(during_idle), 1)
-                if during_idle:
-                    self.assertEqual((during_idle[0]["partial"], during_idle[0]["fast"]), (0, 1))
-            self.assertTrue(all(p["partial"] for p in during), during)
-            self.assertEqual(h.info()["lat_full_in_use"], 0)
+            for _ in range(4):
+                h.key("vol_up")
+            self.assertGreaterEqual(h.info()["ghost_max"], 1024)
+            self.assertEqual([p for p in presents(h.step(600000)) if not p["partial"]], [])
+            self.assertGreaterEqual(h.info()["ghost_max"], 1024)                                 # 債還在，等下一次真的更新
+
+    def test_a_panel_switch_is_a_large_update_that_carries_the_wash_when_there_is_debt(self):
+        """切面板（外框遠超過 40％）：前幾次局部、在同一塊區域留下債；債到 ghost_low（整格互換兩次）之後的那一次切面板搭便車整頁（快速、why＝piggyback），債歸零。"""
+        title = {"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}
+        with SysHost(shots=True) as h:
+            h.cmd("start")
+            h.step(5000)
+            for name in ("notify", "home", "apps"):
+                got = presents(h.touch(*title[name]))
+                self.assertEqual([(p["partial"], p["fast"]) for p in got], [(1, 0)], (name, got))   # 債還不到 512：大更新也不閃
+            self.assertGreaterEqual(h.info()["ghost_max"], 512)                                  # 同一塊區域換過幾次，債到了低門檻
+            second = presents(h.touch(*title["home"]))
+            self.assertEqual([(p["partial"], p["fast"], p["rect"]) for p in second], [(0, 1, WHOLE)], second)
+            self.assertIn("why=piggyback", lat_logs(h)[-1])
+            self.assertEqual(h.info()["ghost_max"], 0)
+            self.assertEqual(h.info()["lat_full_in_use"], 0)                                     # 搭便車的整頁不算「使用中多出來的」
+
+    def test_entering_standby_draws_the_lock_screen_which_carries_the_wash_only_when_there_is_debt(self):
+        title = (36, 60)
+        with SysHost(shots=True) as h:                                                           # 沒有債（開機整頁之後）：鎖定畫面是局部
+            h.cmd("start")
+            h.step(5000)
+            self.assertEqual([p["partial"] for p in presents(h.cmd("standby on"))], [1])
+        with SysHost(shots=True) as h:                                                           # 有債：鎖定畫面是一次快速整頁，沒有另外的整頁
+            h.cmd("start")
+            h.step(5000)
+            for name in ("notify", "home", "apps"):                                              # 大更新、局部，留下債（到低門檻 512）
+                h.touch(*{"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}[name])
+            got = presents(h.cmd("standby on"))
+            self.assertEqual([(p["partial"], p["fast"], p["rect"]) for p in got], [(0, 1, WHOLE)], got)
+            self.assertEqual(h.info()["ghost_max"], 0)
+            self.assertEqual([p for p in presents(h.step(600000)) if not p["partial"]], [])
 
     def test_the_side_key_no_longer_refreshes_the_panel(self):
         with SysHost() as h:

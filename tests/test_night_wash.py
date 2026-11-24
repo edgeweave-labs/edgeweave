@@ -1,4 +1,4 @@
-"""夜間整頁洗白（hub/nightwash.py ＋ hub/hub.py 的 _night_wash）：每天一次、時段內、對宣告了 partial_max 的螢幕，Hub 把 show 的 refresh 改成 full。
+"""夜間整頁洗白（hub/nightwash.py ＋ hub/hub.py 的 _night_wash）：每天一次、時段內、對宣告了 ghost_hard 的螢幕，Hub 把 show 的 refresh 改成 full。
 
 節點端的反應用模擬節點驗（一直醒著的模式：show 完馬上處理面板，present_log 記每次是整頁、局部還是跳過）。這裡不碰真機。
 """
@@ -11,9 +11,9 @@ from pathlib import Path
 from hub import ids
 from hub.client import Client
 from hub.hub import Hub
-from hub.nightwash import NightWash, parse_window
+from hub.nightwash import NightWash, declares_partial, parse_window
 from sim.node import SimNode
-from tests.support import e1002_partial_board
+from tests.support import e1002_ghost_board, e1002_legacy_board
 from tests.support_env import EPAPER, TOKEN
 
 E1002 = "seeed-reterminal-e1002"
@@ -84,8 +84,8 @@ class Window(unittest.TestCase):
 
 class Rig:
     def __init__(self, board=None, clock=None, wash=True):
-        # E1002 的 partial_max 現在是 1（局部和整頁交替）並開了 partial_clean，洗白機制用 partial_max＝4、不洗白的副本測各條規則
-        self.board, self.clock, self.use_wash = board or e1002_partial_board(4), clock or Clock(at(24, 3, 30)), wash
+        # E1002 的殘影債門檻現在是 1／1（局部和整頁交替）並開了 partial_clean，洗白機制用 200／100、不洗白的副本測各條規則
+        self.board, self.clock, self.use_wash = board or e1002_ghost_board(200, 100), clock or Clock(at(24, 3, 30)), wash
 
     async def __aenter__(self):
         self.hub = Hub(TOKEN, night_wash=NightWash(wall=self.clock) if self.use_wash else None)
@@ -114,6 +114,33 @@ class Rig:
 
     def modes(self):
         return [r["mode"] for r in self.screen.present_log]
+
+
+def legacy_rule(spec):
+    """合併前 Hub 的判斷（逐字照抄當時的實作）：宣告了 partial_max > 0。"""
+    return (spec.get("partial_max") or 0) > 0
+
+
+class WhichScreensGetWashed(unittest.TestCase):
+    """舊韌體（只宣告已淘汰的 partial_max）與新韌體（宣告 ghost_hard）都對應到同一個判斷；舊宣告的每個決策和合併前完全一樣。"""
+
+    def test_a_node_that_only_declares_partial_max_is_decided_exactly_as_before(self):
+        for pm in (None, 0, 1, 2, 4, 15):
+            spec = {} if pm is None else {"partial_max": pm}
+            self.assertEqual(declares_partial(spec), legacy_rule(spec), spec)
+            spec = dict(spec, partial_clean=True, partial_area_pct=100, clean_fast=True)       # 其他欄位不影響
+            self.assertEqual(declares_partial(spec), legacy_rule(spec), spec)
+        self.assertIs(declares_partial({"width": 800}), False)
+
+    def test_a_node_that_declares_ghost_hard_is_washed_when_it_is_above_zero(self):
+        self.assertIs(declares_partial({"ghost_hard": 1}), True)
+        self.assertIs(declares_partial({"ghost_hard": 1024, "ghost_low": 512}), True)
+        self.assertIs(declares_partial({"ghost_hard": 0}), False)
+        self.assertIs(declares_partial({}), False)
+
+    def test_the_new_declaration_wins_when_both_are_there(self):
+        self.assertIs(declares_partial({"ghost_hard": 0, "partial_max": 4}), False)
+        self.assertIs(declares_partial({"ghost_hard": 1, "partial_max": 0}), True)
 
 
 class Washing(unittest.TestCase):
@@ -153,11 +180,11 @@ class Washing(unittest.TestCase):
         self.assertEqual(asyncio.run(asyncio.wait_for(go(wash=False), 60)), ([None, None], ["full", "partial"]))
 
     def test_the_e1002_as_declared_is_back_on_the_wash_list(self):
-        """2026-11-23 owner：局部和整頁交替（partial_max＝1）。宣告了 partial_max>0，Hub 夜間洗白對它照做：時段內第一則 show 帶 refresh=full。"""
+        """2026-11-23 owner：局部和整頁交替（ghost_hard＝1）。宣告了 ghost_hard>0，Hub 夜間洗白對它照做：時段內第一則 show 帶 refresh=full。"""
         async def go():
             async with Rig(board=E1002) as r:
                 spec = next(c["spec"] for c in r.hub.directory.nodes[r.nid]["caps"] if c["kind"] == "display.scene")
-                self.assertEqual(spec.get("partial_max"), 1)
+                self.assertEqual(spec.get("ghost_hard"), 1)
                 self.assertIs(spec.get("partial_clean"), True)
                 await r.show(1)
                 await r.show(2)
@@ -165,13 +192,36 @@ class Washing(unittest.TestCase):
                 return [e["args"].get("refresh") for e in r.forwarded()], r.modes()
         refresh, modes = asyncio.run(asyncio.wait_for(go(), 60))
         self.assertEqual(refresh, ["full", None, None])
-        self.assertEqual(modes, ["full", "partial", "full"])           # 第三張：局部之後又變，partial_max＝1 一定整頁
+        self.assertEqual(modes, ["full", "partial", "partial"])        # 第三張：加的方塊在別的格子（沒有債），仍是局部
 
-    def test_a_screen_without_partial_max_is_never_touched(self):
+    def test_the_old_e1002_declaration_gets_the_same_night_wash_decisions_as_the_new_one(self):
+        """已出貨的舊 E1002 韌體只宣告 partial_max＝1：同一串 show，Hub 轉送的 refresh 逐則和新宣告（ghost_hard）一樣，也和合併前的期望值一樣。"""
+        async def go(board, clock=None):
+            async with Rig(board=board, clock=clock) as r:
+                spec = next(c["spec"] for c in r.hub.directory.nodes[r.nid]["caps"] if c["kind"] == "display.scene")
+                await r.show(1)                                       # 時段內第一則：改成 full
+                await r.show(2)                                       # 今天洗過了
+                await r.show(3, refresh="partial")                    # app 明說：不改
+                r.clock.t = at(25, 3, 10)                             # 隔天
+                await r.show(4)                                       # 又洗
+                await r.show(5, refresh="full")                       # app 自己洗：算洗過
+                await r.show(6)
+                r.clock.t = at(25, 12, 0)                             # 時段外
+                await r.show(7)
+                return spec, [e["args"].get("refresh") for e in r.forwarded()]
+        want = ["full", None, "partial", "full", "full", None, None]
+        old_spec, old = asyncio.run(asyncio.wait_for(go(e1002_legacy_board()), 90))
+        new_spec, new = asyncio.run(asyncio.wait_for(go(E1002), 90))
+        self.assertEqual((old_spec.get("partial_max"), old_spec.get("ghost_hard")), (1, None))   # 真的是舊宣告
+        self.assertEqual((new_spec.get("partial_max"), new_spec.get("ghost_hard")), (None, 1))
+        self.assertEqual(old, want)
+        self.assertEqual(new, want)
+
+    def test_a_screen_without_ghost_hard_is_never_touched(self):
         async def go():
             async with Rig(board=EPAPER) as r:
                 spec = next(c["spec"] for c in r.hub.directory.nodes[r.nid]["caps"] if c["kind"] == "display.scene")
-                self.assertFalse(spec.get("partial_max"))
+                self.assertFalse(spec.get("ghost_hard"))
                 ok = await r.tool.rpc(r.nid, "screen", "show", {"scene": {"background": "white", "elements": []}})
                 self.assertTrue(ok["ok"])
                 return [e["args"].get("refresh") for e in r.forwarded()]

@@ -312,7 +312,7 @@ int p_present_ex(void *, const uint8_t *fb, int w, int h, const node_present *in
   p.y = info->rect.y;
   p.w = info->rect.w;
   p.h = info->rect.h;
-  p.partial_n = info->partial_n;
+  p.ghost = info->ghost;
   p.owner = board::kOwnerNode;  // 核心的局部外框是拿它存檔的上一張比出來的：只有上一次也是核心送的才信（見 Present.owner）
   p.fast = info->fast != 0;  // 核心判斷這次整頁是清殘影（板子 toml 的 clean_fast）：用快速整頁
   return board::display_present(fb, w, h, g_board.scene.palette, g_board.scene.palette_count, &p);
