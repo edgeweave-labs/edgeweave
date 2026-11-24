@@ -36,6 +36,31 @@ static int sys_haptic(void *ctx, int ms)
     return s_haptic != NULL ? s_haptic(ms) : -1;
 }
 static ew_sysplat s_plat;
+static void (*s_board_status)(void *ctx, ew_status *out);
+static void *s_board_status_ctx;
+static int (*s_board_power)(void *ctx, node_power_record *out);
+static void *s_board_power_ctx;
+
+/* 板子填它知道的（電量、Wi-Fi、開機次數…）；記憶體的數字每塊板子都一樣，在這裡補（板子沒填＝-1 才補）。heap_min 是開機以來內部 RAM 最低的剩餘。 */
+static void sys_status(void *ctx, ew_status *out)
+{
+    (void)ctx;
+    if (s_board_status != NULL) {
+        s_board_status(s_board_status_ctx, out);
+    }
+    if (out->heap_min_kb < 0) {
+        out->heap_min_kb = (int)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024u);
+    }
+    if (out->psram_free_kb < 0) {
+        out->psram_free_kb = (int)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024u);
+    }
+}
+
+static int sys_power(void *ctx, node_power_record *out)
+{
+    (void)ctx;
+    return s_board_power != NULL ? s_board_power(s_board_power_ctx, out) : -1;
+}
 
 static uint32_t sys_now_ms(void *ctx)
 {
@@ -275,6 +300,20 @@ static int pf_remove(void *ctx, const char *path)
     return unlink(p) == 0 || rmdir(p) == 0 ? 0 : -1;
 }
 
+/* 這個儲存的總量與已用（KB）。FAT 的剩餘簇數 FatFS 開機時從 FSInfo 讀進來、之後記著，所以通常不用掃 FAT；系統層也只在背景量測（resources.c）時才問，不在 app 的呼叫裡。 */
+static int pf_space(void *ctx, uint32_t *total_kb, uint32_t *used_kb)
+{
+    const posix_fs *f = (const posix_fs *)ctx;
+    uint64_t total = 0, free_b = 0;
+
+    if (esp_vfs_fat_info(f->root, &total, &free_b) != ESP_OK || free_b > total) {
+        return -1;
+    }
+    *total_kb = (uint32_t)(total / 1024u);
+    *used_kb = (uint32_t)((total - free_b) / 1024u);
+    return 0;
+}
+
 static int sd_mounted(void)
 {
     return s_sd_ok;
@@ -287,8 +326,8 @@ static int sys_mounted(void)
 
 static posix_fs s_sd_fs = {SD_MOUNT, sd_mounted};
 static posix_fs s_sys_fs = {SYS_MOUNT, sys_mounted};
-static ew_fs s_fs_sd = {&s_sd_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove};
-static ew_fs s_fs_sys = {&s_sys_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove};
+static ew_fs s_fs_sd = {&s_sd_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove, pf_space};
+static ew_fs s_fs_sys = {&s_sys_fs, pf_present, pf_list, pf_stat, pf_read, pf_mkdir, pf_write, pf_rename, pf_remove, pf_space};
 
 /* 現在的 UTC 秒；系統時間還沒對過（SNTP／RTC 之前）就不可信 */
 static int sys_epoch(void *ctx, int64_t *epoch_s)
@@ -496,8 +535,13 @@ ew_system *ew_system_idf_start(const ew_system_idf_cfg *cfg)
     s_plat.alloc = sys_alloc;
     s_plat.log = sys_log;
     s_plat.font_for_px = sys_font;
-    s_plat.status = cfg->status;
-    s_plat.ctx = cfg->status_ctx;       /* status 用；其他函式不看 ctx */
+    s_board_status = cfg->status;
+    s_board_status_ctx = cfg->status_ctx;
+    s_board_power = cfg->power;
+    s_board_power_ctx = cfg->status_ctx;
+    s_plat.status = sys_status;
+    s_plat.power = cfg->power != NULL ? sys_power : NULL;
+    s_plat.ctx = cfg->status_ctx;       /* status、lock_load、lock_store 用；其他函式不看 ctx */
     s_plat.lock = sys_lock;
     s_plat.unlock = sys_unlock;
     s_plat.wake = sys_wake;

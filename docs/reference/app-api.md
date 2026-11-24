@@ -53,7 +53,7 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | Chrome | [`ui.chrome`](#uichrome) | Status bar, title row, your usable rect | no |
 | Lifecycle | [`sys.app`](#sysapp) | foreground, background, keep awake, own info | no |
 | Clock | [`sys.clock`](#sysclock) | Date, time, the minute event | no |
-| Device | [`sys.status`](#sysstatus) | Battery, version, boot count | no |
+| Device | [`sys.status`](#sysstatus) | Battery, version, boot count, memory, storage, 24 hours of power use | no |
 | Network state | [`net.status`](#netstatus) | Link, online, last sync | no |
 | HTTP | [`net.http`](#nethttp) | Requests | `net` |
 | Notifications | [`sys.notify`](#sysnotify) | Post and clear | `notify` |
@@ -130,7 +130,7 @@ Lifecycle and the app's own facts. The device has one foreground app and stops t
 |---|---|
 | `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen. Sent after `main` finished, so every handler you registered exists. |
 | `app:on("background", fn)` | `{ reason }`: the system is about to stop the app. `home`, `switch` (another app opens) or `lock` (standby). The handler gets one turn to save state with `weave.store`; calls it makes (drawing, network) are not executed. |
-| `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. |
+| `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. While an app runs, `get` also carries its own Lua memory in KB: `lua_kb` (now), `lua_peak_kb` (the highest of this run) and `lua_limit_kb` (the limit that stops it, `heap_kb` of `app.toml` or the system default; see [Resources](#resources)). |
 | `app:keep_awake(seconds)` | Asks the system not to enter standby for `seconds` (1 to 600, larger is cut to 600); `0` cancels. Each call restarts the timer (no adding up); it ends by itself and when the app leaves the foreground. Returns `{ ok, seconds }` with the granted seconds. Use it while something is happening (a countdown, a transfer), never permanently. |
 
 When a background-capable app model arrives, `background` will stop meaning "about to be stopped"; handlers written as above keep working.
@@ -144,7 +144,50 @@ all apps share one timer, and the system sleeps until it. The status bar redraws
 
 ### `sys.status`
 
-`status:get()` returns `{ name, version, battery, boots, reset, uptime_s, heap_free_kb }`. `battery` is a percentage (`-1` unknown). It is the same value the status bar shows. Network facts moved to `net.status`.
+`status:get()` returns `{ name, version, battery, boots, reset, uptime_s, heap_free_kb, heap_min_kb?, psram_free_kb?, reboots_24h? }`. `battery` is a percentage (`-1` unknown). It is the same value the status bar shows. Network facts moved to `net.status`.
+The three optional fields are left out when unknown: `heap_min_kb` (the lowest internal RAM that was free since boot), `psram_free_kb`, and `reboots_24h` (boots in the last 24 hours; left out while the clock is not set).
+`status:storage()` and `status:power()` are described under [Resources](#resources).
+
+### Resources
+
+Read-only numbers for an app that shows what the device is using (the resource manager is such an app). Nothing here asks for a permission and nothing can change the device. The numbers come from the owners that already
+keep them (the power record that `woke.power` sends, the panel's refresh counter, the app catalogue, `weave.store`, the platform's heap); this API only reads them. Everything is optional, so an app written
+before it existed runs as before, and a field that is not known is **left out**, never made up. Sizes are in bytes unless the name says `kb`.
+
+**Measured in the background.** Sizes of storages and apps have to be measured (a directory walk, one read of `weave.store`). A call never does that itself: it reads a cache and, when the cache is stale (never measured,
+an app or the card changed, older than 10 minutes), asks the system to measure again. The system measures one unit per round (one storage, then one app) in the ui task's idle time, and not at all while the device is
+locked. So the first call answers `ready = false` with what is known so far; ask again after a second or two. The measuring costs the lock screen nothing, because it never runs there.
+
+`status:storage()` returns `{ ready, sd, internal }`; each of the last two is `{ present, total_kb?, used_kb? }`. `present = false` (no card, no slot) has no numbers. `used_kb` is what the file system reports (clusters, not
+bytes of files), so it is more than the sum of the app sizes.
+
+`apps:list(true)` is `sys.apps.list` with usage: every entry also has `store` (`builtin`, `sd` or `internal`) and, when measured, `bytes` (the program: for `sd` and `internal` every file under `apps/<id>/`; for `builtin` the Lua sources
+in the firmware image, which take flash and no storage), `data_bytes` (the `weave.store` record, kept in the internal storage), `prev_bytes` (the earlier version kept for rollback, only when there is one) and, once the
+app ran since boot, `lua_peak_kb` (the highest Lua memory it reached; reset by a reboot). The reply has `ready` as above. `apps:list()` without the argument is unchanged and cheap.
+
+`status:power()` returns the last 24 hours, one point per hour, kept by the device itself (so it works offline):
+
+| Field | Meaning |
+|---|---|
+| `battery`, `vbus?` | Now. `battery` is the same value as in `get`; `vbus` is whether external power is present. |
+| `curve` | 24 integers, the battery percentage at the end of each hour, **oldest first**; the last one is the current hour (the live value). `-1` = no record for that hour. |
+| `hours` | How many of the 24 hours have a record. |
+| `drain_x10?` | Percent points lost per hour times 10 (`15` is 1.5 %/h): the mean of the drops between two neighbouring hours that were both on battery. Left out with fewer than two such pairs. |
+| `remain_h?` | `battery / drain` in whole hours. Left out on external power and when `drain_x10` is missing or zero. |
+| `asleep_pct?` | Share of the recorded time spent asleep, 0 to 100. |
+| `awake_s` | Four integers, seconds awake in the 24 hours by tier: T0 lock-screen clock, T1 sync, T2 in use, T3 update and maintenance ([the tiers](../design/metalio-power.md)). |
+| `asleep_s`, `wakes`, `refreshes`, `wifi_s` | In the 24 hours: seconds asleep, wake-ups from sleep (timer, power key, touch), panel refreshes (partial and full), seconds with the Wi-Fi radio on. |
+
+Each hour is the difference of two readings of the power record (so `awake_s`, `wakes` and `wifi_s` are what the Hub also sees in `woke.power`), taken at most every 5 minutes while the clock is set; without a trusted clock
+nothing is recorded. The record is written to the internal storage once an hour: after a reboot the earlier hours are still there, and a power cut loses at most the hour in progress. A record that does not pass its
+check is dropped and the day starts again. The last point of `curve` and the totals include the hour in progress, up to five minutes old.
+
+**Not provided: wake-ups per app.** Nothing in the device counts which app caused a wake: apps cannot wake the device (there is no background app model yet) and the power record has no owner field. So an app list with
+a "wakes" column cannot be built today; it needs the refresh and wake accounting of PWR-4 first.
+
+**In the simulator** (`weave app test`, `SysHost`): the same code answers. The storages are 30 GB (`sd`) and 5408 KB (`internal`) with the real size of the simulated folders as used; memory numbers are fixed (`heap_free_kb` 200,
+`heap_min_kb` 88, `psram_free_kb` 5632). The power record follows the simulated clock (all awake time is T2) until a test adds explicit numbers with `h.power_add(...)`, `h.battery(pct)` and `h.vbus(on)`; `h.step(3600000)` then
+moves the clock one hour.
 
 ### `net.status`
 
@@ -199,7 +242,7 @@ must be declared in `app.toml` as `[widget] sizes = ["small", "wide"]`. The scen
 
 ### `sys.apps`
 
-`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }` (`tag` is `SD` for an app on the SD card, `""` otherwise); `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
+`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }` (`tag` is `SD` for an app on the SD card, `""` otherwise); `apps:list(true)` adds each app's space and Lua memory ([Resources](#resources)); `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
 icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system.
 
 ### `sys.settings`

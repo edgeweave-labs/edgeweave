@@ -241,6 +241,7 @@ A device that measures its own power use sends a `PowerRecord` in `woke.power` a
 | `mv`, `pct`, `vbus` | battery voltage (mV), charge (%, optional), external power present (optional) |
 | `awake_ms` | list of four: milliseconds awake since boot, by tier (clock minute, sync, user, maintenance such as OTA) |
 | `asleep_ms`, `ticks`, `syncs` | milliseconds asleep, clock redraws and syncs, all since boot |
+| `wakes`, `wifi_ms` (optional) | times the CPU woke from light sleep (timer, power key, touch) and milliseconds with the Wi-Fi radio on, both since boot; older firmware leaves them out |
 | `lat` (optional) | the interaction latency since the last record that was sent; see below |
 
 Everything above `lat` is a **running total since boot**: two records of the same boot are subtracted. `lat` is the opposite: it is **the amount since the last report**, so the Hub adds the

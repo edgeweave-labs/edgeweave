@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "metalio_logic.h"
 #include "metalio_shell.h"
+#include "power_main.h"
 #include "power_policy.h"
 
 namespace {
@@ -263,12 +264,19 @@ int system_keep_awake(void) {
 // microSD（板子層）：系統層的 ui task 開機時呼叫，掛好之後才掃描 app；掛不上就只有內建與內建儲存的 app
 int sd_mount_cb(const char *mount_point) { return board::sd_mount(mount_point) ? 0 : -1; }
 
+// 24 小時電源帳讀的電源紀錄（和 woke.power 同一組計數，不取走互動延遲）
+static int power_cb(void *, node_power_record *out) {
+  power_main_counters(out);
+  return 0;
+}
+
 int system_start(node *n, const node_platform *plat) {
   g_plat = plat;
   ew_system_idf_cfg cfg = {};
   cfg.node = n;
   cfg.shell = &EW_METALIO_SHELL;
   cfg.status = status_cb;
+  cfg.power = power_cb;
   cfg.boot = boot_kind();
   cfg.lock_load = lock_load;
   cfg.lock_store = lock_store;
