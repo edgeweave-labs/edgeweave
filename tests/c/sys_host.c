@@ -17,6 +17,8 @@
  *   lock                        印鎖定狀態：{"event":"lock","state":0 沒鎖／1 請求中／2 鎖著,"since":鎖定開始的時間,"saved":最後存的鎖定狀態}
  *   remote_show <scene 的十六進位 CBOR>   模擬 Hub 上的 app 送一張畫面來（經 scene_gate）
  *   sensor battery <百分比>
+ *   power_add <T0> <T1> <T2> <T3> <睡著> <醒來次數> <Wi-Fi>   電源紀錄（plat.power）的累計值加上這些毫秒與次數；下過一次之後，醒著的時間不再照模擬時鐘算
+ *   vbus 0|1                    電源紀錄的外部供電旗標（預設 0）
  *   lock_request                閒置政策請求鎖定（ew_system_request_lock）
  *   post_lock_request           同 lock_request，但只投遞、不處理（測「請求中」的鎖定狀態）
  *   power_click                 電源鍵短按（ew_system_power_click：沒鎖就鎖、鎖著或請求中就解）
@@ -329,6 +331,27 @@ static void s_status(void *c, ew_status *st)
     st->boots = 7;
     st->reset = "software";
     st->heap_free_kb = 200;
+    st->heap_min_kb = 88;
+    st->psram_free_kb = 5632;
+}
+
+/* 電源紀錄（plat.power，和 woke.power 同一組計數）：自開機起的累計值。`power_add` 一次都沒下過的時候，醒著的時間照模擬時鐘算（全部在 T2：使用中），電量照 `sensor battery`，
+ * 這樣 app 在模擬器上問 sys.status.power 就有合理的值；下過 power_add 之後只認明確給的數字（測試要精確的帳）。 */
+static struct { uint32_t awake[4], asleep, wakes, wifi; int vbus, explicit_; } PW = {{0, 0, 0, 0}, 0, 0, 0, 0, 0};
+static int s_power(void *c, node_power_record *o)
+{
+    unsigned i;
+    (void)c;
+    memset(o, 0, sizeof(*o));
+    o->mv = 3900u;
+    o->pct = (int)battery;
+    o->vbus = PW.vbus;
+    for (i = 0; i < 4; ++i) { o->awake_ms[i] = PW.awake[i]; }
+    if (!PW.explicit_) { o->awake_ms[2] = g_now - 1000u; o->wifi_ms = g_now - 1000u; }
+    o->asleep_ms = PW.asleep;
+    o->wakes = PW.wakes;
+    if (PW.explicit_) { o->wifi_ms = PW.wifi; }
+    return 0;
 }
 
 static void kv_path(const char *key, char *out, size_t cap)
@@ -673,11 +696,37 @@ static int hf_remove(void *c, const char *path)
     if (hf_path((hostfs *)c, path, p, sizeof(p)) != 0) { return -1; }
     return remove(p);
 }
+/* 空間：總量是模擬的卡與分區（SD 30 GB；內建儲存和 Metalio 的 sys 分區一樣 0x548000 位元組），已用是這個資料夾裡全部檔案的大小（每個檔案進位到 4 KB 的簇） */
+static uint32_t hf_used_kb(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    uint32_t kb = 0;
+
+    if (d == NULL) { return 0; }
+    while ((e = readdir(d)) != NULL) {
+        char q[1400];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
+        snprintf(q, sizeof(q), "%s/%s", dir, e->d_name);
+        if (stat(q, &st) != 0) { continue; }
+        kb += S_ISDIR(st.st_mode) ? 4u + hf_used_kb(q) : (uint32_t)(((uint64_t)st.st_size + 4095u) / 4096u) * 4u;
+    }
+    closedir(d);
+    return kb;
+}
+static int hf_space(void *c, uint32_t *total_kb, uint32_t *used_kb)
+{
+    hostfs *h = (hostfs *)c;
+    *total_kb = h == &HFS[EW_STORE_SD] ? 31457280u : 5408u;
+    *used_kb = hf_used_kb(h->root);
+    return 0;
+}
 static void hf_setup(int which, const char *root)
 {
     snprintf(HFS[which].root, sizeof(HFS[which].root), "%s", root);
     HFS[which].present = 1;
-    EFS[which] = (ew_fs){&HFS[which], hf_present, hf_list, hf_stat, hf_read, hf_mkdir, hf_write, hf_rename, hf_remove};
+    EFS[which] = (ew_fs){&HFS[which], hf_present, hf_list, hf_stat, hf_read, hf_mkdir, hf_write, hf_rename, hf_remove, hf_space};
     SP.fs[which] = &EFS[which];
 }
 
@@ -761,6 +810,7 @@ int main(int argc, char **argv)
     }
     sp.now_ms = s_now; sp.alloc = s_alloc; sp.log = s_log; sp.font_for_px = s_font; sp.status = s_status;
     sp.shell = &EW_METALIO_SHELL;
+    sp.power = s_power;
     sp.kv_get = s_kv_get; sp.kv_put = s_kv_put; sp.kv_del = s_kv_del; sp.epoch = s_epoch;
     sp.boot = EW_BOOT_POWER_ON; sp.lock_load = s_lock_load; sp.lock_store = s_lock_store;
     if (sd_root != NULL) { hf_setup(EW_STORE_SD, sd_root); sp.fs[EW_STORE_SD] = SP.fs[EW_STORE_SD]; }
@@ -916,7 +966,18 @@ int main(int argc, char **argv)
                 snprintf(full, sizeof(full), "set.%s.%s", ns, key);
                 (void)s_kv_put(NULL, full, blob, (size_t)n);
             }
+        } else if (!strncmp(line, "power_add ", 10)) {
+            unsigned t0, t1, t2, t3, as, wk, wf;
+            if (sscanf(line + 10, "%u %u %u %u %u %u %u", &t0, &t1, &t2, &t3, &as, &wk, &wf) == 7) {
+                PW.awake[0] += t0; PW.awake[1] += t1; PW.awake[2] += t2; PW.awake[3] += t3;
+                PW.asleep += as; PW.wakes += wk; PW.wifi += wf;
+                PW.explicit_ = 1;
+            }
+        } else if (sscanf(line, "vbus %d", &x) == 1) {
+            PW.vbus = x != 0;
         } else if (!strcmp(line, "reboot")) {
+            memset(&PW.awake, 0, sizeof(PW.awake));        /* 累計值是自開機起的：重開機歸零 */
+            PW.asleep = PW.wakes = PW.wifi = 0;
             ew_system_free(SYS);
             SYS = ew_system_new(&SP, &N);
             if (SYS == NULL) { fprintf(stderr, "ew_system_new failed after reboot\n"); return 5; }

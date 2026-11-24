@@ -156,6 +156,17 @@ class SysHost:
         """woke 送出之後：已取走的那一份歸零。"""
         return self.cmd("lat_commit")
 
+    def battery(self, pct):
+        """The battery percentage that `sys.status`, the status bar and the power record all read (the simulated sensor)."""
+        return self.cmd("sensor battery %d" % pct)
+
+    def power_add(self, t0=0, t1=0, t2=0, t3=0, asleep=0, wakes=0, wifi=0):
+        """Add milliseconds (per tier, asleep, Wi-Fi) and wake counts to the simulated power record, the cumulative counters since boot that `woke.power` carries. After the first call only what is given counts."""
+        return self.cmd("power_add %d %d %d %d %d %d %d" % (t0, t1, t2, t3, asleep, wakes, wifi))
+
+    def vbus(self, on):
+        return self.cmd("vbus %d" % (1 if on else 0))
+
     def lock(self):
         """鎖定狀態：state 0 沒鎖、1 請求中（待機頁還沒畫好）、2 鎖著；since＝這一次鎖定的開始時間；saved＝平台最後存下的鎖定狀態。"""
         return [e for e in self.cmd("lock") if e["event"] == "lock"][0]

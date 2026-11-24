@@ -14,6 +14,7 @@ typedef struct {
     const ew_shell *shell;                               /* 這台裝置的描述（鍵、鎖定畫面的版面、電源的數字、救援組合鍵；ew_shell.h）：必填，要活到系統層結束 */
     void (*status)(void *ctx, ew_status *out);           /* 電量、Wi-Fi、開機次數…（可為 NULL） */
     void *status_ctx;
+    int (*power)(void *ctx, node_power_record *out);     /* 電源紀錄（和 woke.power 同一份，不取走延遲統計；status_ctx 當 ctx）；NULL＝沒有 24 小時電源資料（sys.status.power） */
     int boot;                                            /* EW_BOOT_*：這次開機的原因（power_policy.h；不給＝不明＝鎖著開機） */
     int (*lock_load)(void *ctx);                         /* 重開機前最後的鎖定狀態（1／0／-1 不知道）；可為 NULL */
     void (*lock_store)(void *ctx, int locked);           /* 鎖定狀態變了就存（要撐過軟體重開機）；可為 NULL */
