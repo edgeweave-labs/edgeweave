@@ -135,7 +135,7 @@ class PowerRecord(unittest.TestCase):
                 self.assertEqual(len(woke), 1)
                 self.assertEqual(woke[0]["status"], "ACCEPTED", woke[0])
                 self.assertEqual(woke[0]["value"]["power"], {"mv": 4012, "pct": 87, "vbus": False, "awake_ms": [0, 3000, 61000, 0],
-                                                             "asleep_ms": 1200000, "ticks": 0, "syncs": 2})
+                                                             "asleep_ms": 1200000, "ticks": 0, "syncs": 2, "wakes": 7, "wifi_ms": 64000})
             finally:
                 await node.close()
                 await hub.stop()
