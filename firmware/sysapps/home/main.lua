@@ -19,15 +19,18 @@ local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
 
 local W, H = ui.W, ui.H
-local LEFT, TOP, BOTTOM = 20, 100, 748            -- 每一片的內容範圍（上面是狀態列與標題列，下面是頁點）
+local LEFT, BOTTOM = 20, 748
+local HEAD_Y = 54                             -- 標題列的頂端：離狀態列的粗線（y＝36–38）至少 16 px，三片一樣
+local TOP = 112                               -- 通知、App 的內容頂端（標題列與按鈕到 y＝100）
+local DATE_Y, TOP_HOME = 106, 158             -- 首頁：日期一行（28 px）在標題列下面，小工具從 158 開始
 local ELEM_BUDGET = 88                            -- 一頁小工具最多放幾個元素（整張場景上限 128，標題列與頁點占二十幾個）
 local LONG_S = 0.6
 local DOT_Y = 774
 local PANELS = { "notify", "home", "apps" }
 local TITLES = { notify = "通知", home = "首頁", apps = "App" }
 -- 標題列右邊的按鈕（畫出來的框；點擊範圍再放大一點，手指好按）
-local SET_BTN = { x = 364, y = 44, w = 96, h = 48 }
-local READ_BTN = { x = W - LEFT - 150, y = 46, w = 150, h = 44 }
+local SET_BTN = { x = 364, y = 52, w = 96, h = 48 }
+local READ_BTN = { x = W - LEFT - 150, y = 54, w = 150, h = 44 }
 local COLS, TILE_H, GAP = 3, 120, 12
 local TILE_W = (W - 2 * LEFT - (COLS - 1) * GAP) // COLS
 local ROWS = (BOTTOM - TOP + GAP) // (TILE_H + GAP)
@@ -91,7 +94,7 @@ end
 
 local function relayout()
   layout = {
-    home = sysui.pack_cells(snap.widgets, LEFT, TOP, BOTTOM, ELEM_BUDGET),
+    home = sysui.pack_cells(snap.widgets, LEFT, TOP_HOME, BOTTOM, ELEM_BUDGET),
     notify = notify_pages(),
     apps = {},
   }
@@ -148,8 +151,8 @@ end
 
 local function paint_home(pg)
   if #pg.cells == 0 then
-    ui:rect(LEFT, TOP, W - 2 * LEFT, 72, { radius = 8 })
-    ui:draw_text(LEFT + 16, TOP + 20, "還沒有小工具", 28)
+    ui:rect(LEFT, TOP_HOME, W - 2 * LEFT, 72, { radius = 8 })
+    ui:draw_text(LEFT + 16, TOP_HOME + 20, "還沒有小工具", 28)
     return
   end
   for _, cell in ipairs(pg.cells) do
@@ -194,11 +197,11 @@ local function paint(pi, pn)
   local bell = ui:day_bar({ clock = clock, unread = snap.unread, wifi = st.ok and st.wifi or nil, battery = st.ok and st.battery or nil })
   if bell then regions[#regions + 1] = { x = bell.x, y = bell.y, w = bell.w, h = bell.h, id = "go:1", z = 5 } end
   -- 標題列：通知　首頁　App（現在這個又粗又大），點一下跳過去
-  local tr, tx = ui:pivot_header({ TITLES.notify, TITLES.home, TITLES.apps }, pi, LEFT, 46)
+  local tr = ui:pivot_header({ TITLES.notify, TITLES.home, TITLES.apps }, pi, LEFT, HEAD_Y)
   for i, r in ipairs(tr) do regions[#regions + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = "go:" .. i, z = 5 } end
   if name == "home" then
     local date = sysui.date_text(clock)
-    if date then ui:draw_text(tx + 28, 56, date, 16) end
+    if date then ui:draw_text(LEFT, DATE_Y, date, 28) end
     ui:rect(SET_BTN.x, SET_BTN.y, SET_BTN.w, SET_BTN.h, { radius = 8 })
     local gw = ui:icon("gear", SET_BTN.x + 16, SET_BTN.y + (SET_BTN.h - 16) // 2, "black")
     local lm = ui:mask("設定", 20)

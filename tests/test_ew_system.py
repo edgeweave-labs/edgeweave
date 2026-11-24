@@ -8,7 +8,7 @@ from pathlib import Path
 from contract import cbor
 from tests.support_sys import SysHost
 
-TILE0 = (89, 160)               # App 那一片的第一個方塊（「關於本機」，order 最小；通知併進首頁的第一片了，不在清單裡）；首頁按右鍵進 App 那一片（三片面板：通知｜首頁｜App）
+TILE0 = (89, 172)               # App 那一片的第一個方塊（「關於本機」，order 最小；通知併進首頁的第一片了，不在清單裡）；首頁按右鍵進 App 那一片（三片面板：通知｜首頁｜App）
 SCENE = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
 
 

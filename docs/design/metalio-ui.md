@@ -70,9 +70,9 @@ The home is a pivot in the style of Windows Phone: three panels side by side in 
 +--------------------------------------+
 | 14:05                  (bell) wifi 55%|   shared status bar
 +--------------------------------------+
-| 通知  [首頁]  App  11月24日 星期二 設定|   pivot header: the current title is bold and large
+| 通知  [首頁]  App               設定 |   pivot header: the current title is bold and large
 +--------------------------------------+
-|                                      |
+| 11月24日 星期二      (首頁 panel only)|   date line, 28 px
 |   (the content of the current panel) |
 |                                      |
 +--------------------------------------+
@@ -81,17 +81,17 @@ The home is a pivot in the style of Windows Phone: three panels side by side in 
 ```
 
 - **Boot and home key.** The device boots into `首頁`. Key 1 always returns to `首頁` (the long press opens `通知`).
-- **Header.** The status bar stays on top. Below it the pivot header `通知  首頁  App` is left-aligned: the current title is 28 px and bold, the others 16 px. Tapping a title jumps to that panel. Tapping the bell in the status bar jumps to `通知`. The right end of the header row belongs to the panel: `設定` on `首頁`, `全部看過了` on `通知`, nothing on `App`.
+- **Header.** The status bar stays on top. Below it the pivot header `通知  首頁  App` is left-aligned: the current title is 28 px and bold, the others 16 px. Tapping a title jumps to that panel. Tapping the bell in the status bar jumps to `通知`. The header sits 16 px below the status bar rule on all three panels (the bold title is never clipped), and the right end of the header row belongs to the panel: `設定` on `首頁`, `全部看過了` on `通知`, nothing on `App`.
 - **Page dots.** `○ ● ○` at the bottom centre; when a panel has more than one page, `2 / 3` sits at the bottom right.
 - **Swipe.** A horizontal swipe of at least 100 px with `|dx| > 2 * |dy|` moves one panel; swipe left goes to the right. It is judged in C (`firmware/ew_system/ew_pivot.c`, next to `ew_swipe`, tested in `tests/test_ew_pivot.py`) and delivered to the app as the `swipe` data point of `input.touch` (`{dir, x, y}`). The system only judges the swipe when the foreground app subscribed to it, so no other app loses touch events. It fires on the `move` that crosses the threshold, not on release, and swallows the rest of that contact (no stray tap after it). The swipe is never read on the lock screen, where only the unlock slider counts.
 - **Overflow.** When a panel has more content than one screen, a vertical swipe (finger up = next page) or keys 2 and 3 page within the panel. Key 3 on the last page moves to the next panel, key 2 on the first page to the previous panel (landing on its last page). There is no wrap-around.
 - **No relaunch per switch.** Switching panels or pages does not restart the Lua app. The three data sets (widgets, app list, notifications) are read once and kept; every drawn page is kept too and reused until the data changes (every minute, a connection flip, `全部看過了`). A switch hands a drawn page to the screen: one partial refresh. The key 1 press and a launch from another app do restart the home (it runs the widget snapshot pass first).
-- **`首頁` panel.** Today's widgets (see below) with the `設定` button at the top right (a 96 x 48 frame at `x` = 364, `y` = 44; the touch target is 112 x 52). The date `11月24日 星期二` sits in the header row between the titles and the button.
+- **`首頁` panel.** Today's widgets (see below) with the `設定` button at the top right (a 96 x 48 frame at `x` = 364, `y` = 52; the touch target is 112 x 52). The date `11月24日 星期二` is its own line below the header (28 px, left-aligned at `x` = 20, `y` = 106), so the header row holds only the three titles and the button; the widgets start at `y` = 158.
 - **`通知` panel.** Three groups: `需要決定` (a black frame, things that need a decision; the row shows the title and, when known, the time), reminders, and others, with an unread dot; `全部看過了` is on the header row. The empty state is the single line `目前沒有通知`. Today the system posts one kind of notice (a new system version, in the others group).
-- **`App` panel.** A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host), 15 per page. Tap opens the app, a long press opens that app's settings (the page does not say so). Hidden system apps (the home itself, the standby page, edit home) are not listed.
+- **`App` panel.** A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host), 12 per page. Tap opens the app, a long press opens that app's settings (the page does not say so). Hidden system apps (the home itself, the standby page, edit home) are not listed.
 - Reference images: [home.png](metalio-ui/v0.2.12/home.png), [notify.png](metalio-ui/v0.2.12/notify.png), [applist.png](metalio-ui/v0.2.12/applist.png); variants [no widgets](metalio-ui/v0.2.12/home-default.png), [remote widgets offline](metalio-ui/v0.2.12/home-offline.png) and [empty notifications](metalio-ui/v0.2.12/notify-empty.png).
 
-Widgets on the `首頁` panel: today's information, one card per widget, from `y` = 100 to 748: two columns of small cards (214 x 120) or one full-width card (440 x 100), 12 px apart. A widget is the last snapshot an app published (`ui.widget`); an app that is not running still shows its last card, marked with its age after 30 minutes. A remote app that is offline is shown greyed. Widgets with no data are not drawn.
+Widgets on the `首頁` panel: today's information, one card per widget, from `y` = 158 to 748: two columns of small cards (214 x 120) or one full-width card (440 x 100), 12 px apart. A widget is the last snapshot an app published (`ui.widget`); an app that is not running still shows its last card, marked with its age after 30 minutes. A remote app that is offline is shown greyed. Widgets with no data are not drawn.
 
 - The status bar and the `本機` widget follow the connection at once: when Wi-Fi or the Hub connects or drops, the system sends the foreground app a `changed` event on `sys.status` (`{wifi, hub}`, only when a flag really flips), and the home refreshes its snapshots without waiting for its one-minute timer. A flip also makes the next local-card snapshot pass run even if the last one was less than 20 seconds ago. When nothing flips, nothing is redrawn.
 - Tap a widget: open its app. Long press on an empty place of the `首頁` panel: edit home.

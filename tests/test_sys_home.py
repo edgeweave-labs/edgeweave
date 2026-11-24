@@ -27,8 +27,8 @@ MID = 668 + 32                       # 滑桿軌道（ew_swipe.h：x 32–448、
 KNOB = 64                            # 滑塊中心的 x
 PALETTE = ["white", "black"]
 RASTER = RasterText()
-CELL_A = (20, 100, 214, 120)        # 首頁第一格（小格）
-CELL_B = (246, 100, 214, 120)       # 第二個小格
+CELL_A = (20, 158, 214, 120)        # 首頁第一格（小格）
+CELL_B = (246, 158, 214, 120)       # 第二個小格
 BELL = (354, 18)                    # 狀態列的鈴鐺
 TITLE = {"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}   # 樞紐標題列的三個標題（點一下跳過去）
 
@@ -94,7 +94,7 @@ def ext(h, method, args_hex):
     return ev["rc"], res
 
 
-def tile_xy(i, cols=3, left=20, top=100, w=138, h=120, gap=12):
+def tile_xy(i, cols=3, left=20, top=112, w=138, h=120, gap=12):
     return left + (i % cols) * (w + gap) + w // 2, top + (i // cols) * (h + gap) + h // 2
 
 
@@ -140,7 +140,7 @@ class HomeBehavior(unittest.TestCase):
             h.key("left")
             home2 = image(h)
             self.assertNotEqual(crop(home2, CELL_B), before)
-            self.assertGreater(black(home2, (20, 232, 440, 90)), 200)   # wide 整排在第二列
+            self.assertGreater(black(home2, (20, 290, 440, 90)), 200)   # wide 整排在第二列
 
     def test_snapshot_survives_reboot(self):
         with self.host() as h:
@@ -187,9 +187,9 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("hub down")
             h.step(61000)
             down = image(h)
-            box = (20, 232, 440, 100)
+            box = (20, 290, 440, 100)
             self.assertNotEqual(crop(up, box), crop(down, box))
-            row = lambda im: [v < 128 for v in im.convert("L").crop((20, 232, 460, 233)).tobytes()]
+            row = lambda im: [v < 128 for v in im.convert("L").crop((20, 290, 460, 291)).tobytes()]
             self.assertTrue(all(row(up)[20:420]))            # 主機連著：實線外框
             self.assertFalse(all(row(down)[20:420]))         # 離線：虛線外框
             self.assertGreater(black(down, box), 100)        # 最後一張快照仍然顯示
@@ -278,7 +278,7 @@ class HomeBehavior(unittest.TestCase):
             swipe(h, 300, 400, 220, 400)                                               # 80 px：不夠
             swipe(h, 400, 400, 250, 480)                                               # 斜的
             self.assertEqual((panel(h)[0], h.info()["presents"]), ("home", n))
-            swipe(h, 400, 130, 250, 140)                                               # 起點在小工具上：滑動不會變成點小工具
+            swipe(h, 400, 170, 250, 180)                                               # 起點在小工具上：滑動不會變成點小工具
             self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "apps"))
 
     def test_apps_panel_pages_with_keys_and_vertical_swipes(self):
@@ -363,7 +363,7 @@ class HomeBehavior(unittest.TestCase):
             self.assertEqual(h.info()["fg_id"], "home")
             long_press(h, 240, 500, 300)                     # 太短不算
             self.assertEqual(h.info()["fg_id"], "home")
-            long_press(h, 100, 150)                          # 長按小工具：不是空白處
+            long_press(h, 100, 190)                          # 長按小工具：不是空白處
             self.assertEqual(h.info()["fg_id"], "home")
             long_press(h, 240, 500)
             self.assertEqual(h.info()["fg_id"], "homeedit")
@@ -640,14 +640,14 @@ class HomeBehavior(unittest.TestCase):
             self.assertNotEqual(crop(image(h), (300, 0, 180, 38)), crop(quiet, (300, 0, 180, 38)))   # 鈴鐺旁有數字
             h.key("left", "long")                            # 左鍵長按＝首頁的通知那一片
             self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
-            h.touch(390, 68)                                 # 全部看過了（標題列右邊）
+            h.touch(390, 76)                                 # 全部看過了（標題列右邊）
             self.assertEqual(h.info()["notify_unread"], 0)
 
     def test_tap_settings_button_opens_settings_in_one_tap(self):
         """首頁標題列右端的「設定」按鈕：一下就開設定（不用繞 App）；範圍至少 64x48，不蓋到鈴鐺和標題。"""
         with self.host() as h:
             h.cmd("start")
-            for x, y in ((412, 68), (370, 46), (456, 90)):               # 按鈕中心與兩個角落
+            for x, y in ((412, 76), (370, 54), (456, 98)):               # 按鈕中心與兩個角落
                 h.cmd("launch home")
                 h.touch(x, y)
                 self.assertEqual(h.info()["fg_id"], "settings", (x, y))
@@ -655,23 +655,23 @@ class HomeBehavior(unittest.TestCase):
             h.touch(*BELL)                                               # 鈴鐺是換到通知那一片
             self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "notify"))
             h.cmd("launch home")
-            h.touch(280, 68)                                             # 日期那一段不是按鈕
+            h.touch(100, 120)                                            # 日期那一行不是按鈕
             self.assertEqual((h.info()["fg_id"], panel(h)[0]), ("home", "home"))
 
     def test_settings_button_only_exists_on_the_home_panel(self):
         with self.host() as h:
             h.cmd("start")
             h.touch(*TITLE["apps"])
-            h.touch(412, 68)                                             # App 那一片沒有這顆按鈕
+            h.touch(412, 76)                                             # App 那一片沒有這顆按鈕
             self.assertEqual(h.info()["fg_id"], "home")
 
     def test_settings_button_is_drawn_without_touching_the_day_bar_or_the_widgets(self):
         with self.host(shots=True) as h:
             h.cmd("start")
             im = image(h)
-            self.assertGreater(black(im, (364, 44, 96, 48)), 150)       # 框與字
-            self.assertEqual(black(im, (340, 39, 140, 4)), 0)           # 和狀態列的粗線之間留白
-            self.assertEqual(black(im, (340, 93, 140, 2)), 0)           # 和小工具（y＝100 起）之間留白
+            self.assertGreater(black(im, (364, 52, 96, 48)), 150)       # 框與字
+            self.assertEqual(black(im, (340, 39, 140, 8)), 0)           # 和狀態列的粗線之間留白
+            self.assertEqual(black(im, (340, 101, 140, 6)), 0)          # 和下面的內容之間留白
 
     def test_notify_post_is_for_the_system_only(self):
         with self.host() as h:
