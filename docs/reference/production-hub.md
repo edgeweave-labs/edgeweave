@@ -126,6 +126,11 @@ Back the file up, then fix it.
   sha256 (checked against the capability pool), saved as a PNG. For a sleeping device the Hub asks it to stay awake a few seconds on its first wake
   (`node.sleep.hold`, 30 s) so it can read back; when that is not possible the status says `readback: unavailable` and why.
   `weave deploy status --readback` reads back the screens that are online right now.
+  A device that sleeps is also read back on **every later wake-up** in which its app sent a picture the device accepted: right after the
+  picture is accepted, while the device is still awake, the Hub reads the screen once and replaces the evidence (same PNG name, new time; the status
+  shows "screen read back (N ago)"). This read does not hold the device (it sleeps on its own time), is tried once and within a few seconds, and is
+  skipped without an error when it cannot be done. With a screen schedule only the app whose page is on the screen is credited; an app whose show was
+  held back by the schedule writes no new picture.
 - **Settings.** `weave deploy set <app> key=value` overrides a setting that exists in this version, with the same type. It creates no new version, and
   the override survives a version change.
 

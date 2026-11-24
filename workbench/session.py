@@ -57,6 +57,8 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
             say(T("cli.ui.own_hub", port=hub.port))
 
         wb = Workbench(info, plugin_sources.board_dirs(), mode)
+        if mode == "attached":
+            wb.reload_info = lambda: hubfile.read(hub_file)      # after the Hub restarts it writes a new token (and maybe port) here
         await wb.start()
         if mode == "own" and defaults:
             for board, name in list(STANDARD) + [HOST]:

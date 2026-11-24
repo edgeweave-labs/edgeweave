@@ -72,6 +72,13 @@ class Client:
             await self.sess.close()
         self.closed.set()
 
+    async def _send(self, payload):
+        """Send one message. A session that has ended is a ConnectionError, like every other way a connection can be gone."""
+        try:
+            await self.sess.send_message(payload)
+        except (session.LinkClosed, session.LinkReset) as e:
+            raise ConnectionError("連線結束") from e
+
     def _next(self):
         self._ids = (self._ids % 0xFFFF) + 1
         return self._ids
@@ -101,6 +108,7 @@ class Client:
             for f in list(self._acks.values()) + list(self._rpcs.values()):
                 if not f.done():
                     f.set_exception(ConnectionError("連線結束"))
+                    f.exception()               # the one waiting may be gone already: do not leave a "never retrieved" warning
 
     async def _on_deliver(self, cmd):
         topic, src = cmd["topic"], cmd["source_node_id"]
@@ -136,7 +144,10 @@ class Client:
             rep = {"id": req["id"], "ok": False, "error": str(e)}
         except Exception as e:  # noqa: BLE001
             rep = {"id": req["id"], "ok": False, "error": "internal: %s: %s" % (type(e).__name__, e)}
-        await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)
+        try:
+            await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)
+        except ConnectionError:
+            pass                                # the caller's connection ended while we worked: nobody is waiting for the reply
 
     # ------------------------------------------------------------ 發布／訂閱／RPC
 
@@ -146,7 +157,11 @@ class Client:
         if wait:
             fut = asyncio.get_running_loop().create_future()
             self._acks[mid] = fut
-        await self.sess.send_message(M.encode_publish(mid, topic, payload))
+        try:
+            await self._send(M.encode_publish(mid, topic, payload))
+        except BaseException:
+            self._acks.pop(mid, None)
+            raise
         if fut:
             try:
                 return await asyncio.wait_for(fut, timeout)
@@ -161,8 +176,12 @@ class Client:
         self._acks[rid] = fut
         if callback:
             self._subs[(source_id, topic)] = callback
-        await self.sess.send_message(M.encode_subscribe(rid, source_id, topic, lease, policy))
-        return await asyncio.wait_for(fut, timeout)
+        try:
+            await self._send(M.encode_subscribe(rid, source_id, topic, lease, policy))
+            return await asyncio.wait_for(fut, timeout)
+        except BaseException:
+            self._acks.pop(rid, None)
+            raise
 
     async def watch_directory(self, timeout=5.0):
         st = await self.subscribe(self.hub_id, self.T["directory"], None, 0, M.QUEUE_LATEST, timeout)

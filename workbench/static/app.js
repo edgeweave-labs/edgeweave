@@ -196,8 +196,14 @@ function modePill(n) {
   if (n.mode !== 'sim' && kind === 'unknown') return h('span', { class: 'pill warn' }, T('pill.not_added'));
   return n.mode === 'sim' ? h('span', { class: 'pill' }, T('pill.simulated')) : h('span', { class: 'pill accent' }, T('pill.physical'));
 }
+/* The state dot, worded like `weave device list`: a device that sleeps between wake-ups (the Live Hub says sleepy) is Asleep until its
+   expected wake time has passed; only when it did not wake in time (overdue / lost) is it Offline. Without a Live Hub: Online / Offline. */
 function onlinePill(n) {
-  return h('span', { class: 'pill', style: { border: 0, padding: 0 } }, h('span', { class: 'dot ' + (n.online ? 'on' : '') }), n.online ? T('state.online') : T('state.offline'));
+  const d = n.deploy;
+  let cls = '', text = T('state.offline');
+  if (n.online) { cls = 'on'; text = T('state.online'); }
+  else if (d && d.sleepy && d.link === 'sleeping') { cls = 'warn'; text = T('dev.state.asleep_unknown'); }
+  return h('span', { class: 'pill', style: { border: 0, padding: 0 } }, h('span', { class: 'dot ' + cls }), text);
 }
 /* 裝置給人看的名字：改過名就是新名字，沒有就是裝置自己的 id */
 function nameOf(id) {

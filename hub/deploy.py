@@ -44,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FAULT_THRESHOLD = 3          # how many errors in a row stop an app
 KEEP_VERSIONS = 5            # how many installed versions of an app are kept
 HOLD_SECONDS = 30            # a deep-sleeping device is asked to stay awake this long on its first wake, so the picture can be read back
+WAKE_READ_SECONDS = 5.0      # on every other wake the read-back must be done within this (the device is not held; it sleeps again on its own)
 DEFAULT_WAIT = 15.0
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
@@ -100,6 +101,9 @@ class _Caller(Endpoint):
         except asyncio.TimeoutError:
             self.futs.pop(rid, None)
             raise RuntimeError(msg.M("rpc.silent", seconds="%.0f" % timeout)) from None
+        except BaseException:
+            self.futs.pop(rid, None)           # cancelled by the caller (for example a read that ran out of time)
+            raise
         if not rep.get("ok"):
             raise RuntimeError(str(rep.get("error", "unknown")).split(": ", 1)[-1])
         return rep.get("result") or {}
@@ -125,7 +129,7 @@ class Run:
 class Deployer:
     def __init__(self, hub, state_dir=None, sources=None, clock=time.time, rt_path=RT_PATH, virtual_clock=False,
                  fault_threshold=FAULT_THRESHOLD, keep_versions=KEEP_VERSIONS, hold_seconds=HOLD_SECONDS, sim_check=True,
-                 sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None):
+                 wake_read_seconds=WAKE_READ_SECONDS, sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None):
         """sim_check = False is for unit tests that do not care about the simulation check (the result says "skipped"). virtual_clock is for tests: apps use a virtual clock.
         tz_offset_minutes: the local-time offset of screen schedules (minutes; default: this machine's local time, tests give a fixed value).
         sources: where apps come from (plugins.sources.app_sources(): the workspace and the examples; each app is taken from its own repository's commit); default: the configured ones."""
@@ -135,6 +139,8 @@ class Deployer:
         self.clock, self.rt_path, self.virtual_clock = clock, Path(rt_path), virtual_clock
         self.fault_threshold, self.keep_versions, self.hold_seconds = fault_threshold, keep_versions, hold_seconds
         self.sim_check, self.sim_timeout, self.debounce, self.prune_min_age = sim_check, sim_timeout, debounce, prune_min_age
+        self.wake_read_seconds = wake_read_seconds
+        self._waking = {}                      # node name -> True when its picture changed again while a wake-up read-back was running
         self.c = contract.load()
         self.ck = contract.checker()
         self.data = None
@@ -328,6 +334,45 @@ class Deployer:
         if node in run.evidence_pending:
             run.evidence_pending.discard(node)
             self._spawn(self._capture(run, node))
+        elif self._sleepy(node):
+            self._spawn(self._capture_wake(run, node))
+
+    async def _capture_wake(self, run, node):
+        """A device that sleeps between wake-ups was just given a picture by its app (this is only called for a show that the device accepted:
+        a show held back by a screen schedule never gets here). Read the screen back once, now, while the device is still awake, and keep it as
+        the evidence (the same PNG and facts as the read-back after an install). One try, no hold and no retry: the device is not kept awake
+        for it and goes back to sleep on its own time. When the read does not work out in time it is skipped without a word."""
+        if node in self._waking:
+            self._waking[node] = True          # the picture changed again during the read: read once more at the end
+            return
+        self._waking[node] = False
+        try:
+            while True:
+                await self._read_wake(run, node)
+                if not self._waking[node]:
+                    return
+                self._waking[node] = False
+        except Exception as e:  # noqa: BLE001  a read-back that fails must never become an error of the app or the Hub
+            self.hub.trace.emit("deploy_error", where="wake_read", msg="%s: %s" % (type(e).__name__, e))
+        finally:
+            self._waking.pop(node, None)
+
+    async def _read_wake(self, run, node):
+        def live():
+            rec = self.data["deployments"].get(run.app)
+            return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run and rec["state"] == "active" else None
+        nid, cap = self._online().get(node), self._cap_id(node, "display.scene")
+        if live() is None or nid is None or cap is None:
+            return
+        try:
+            s = await asyncio.wait_for(self.caller.call(nid, cap, "snapshot", {}), self.wake_read_seconds)
+        except (RuntimeError, asyncio.TimeoutError):
+            return
+        rec = live()
+        if rec is None or self._online().get(node) != nid:
+            return
+        rec["evidence"][node] = self._evidence(rec, node, nid, s)
+        self.save()
 
     # ================================================================ 讀回畫面
 

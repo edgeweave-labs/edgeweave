@@ -214,8 +214,8 @@ class ProdEnv:
         await self.settle()
         return n
 
-    async def cycle(self, name, reason="timer", wait=3.0):
-        r = await self.nodes[name].cycle("127.0.0.1", self.hub.port, reason, wait)
+    async def cycle(self, name, reason="timer", wait=3.0, linger=0.0):
+        r = await self.nodes[name].cycle("127.0.0.1", self.hub.port, reason, wait, linger)
         await self.settle()
         return r
 
