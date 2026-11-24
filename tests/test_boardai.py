@@ -14,6 +14,7 @@ from boardai import guard as bguard
 from cli import fetch
 from boardai import post, prompt, research
 from contract import boardlib, boardprofile as bp
+from plugins import library
 from tests.support import ROOT, build
 from tests.support_boardai import GOOD_CALL, PY, WIKI, BoardAiCase, fixture, test_config
 from vibe import config as vconfig
@@ -122,7 +123,7 @@ class Generate(Base):
         self.assertEqual(sorted(p.name for p in self.mine.glob("*.toml")), [])
         self.assertTrue(Path(res["kept_at"]).exists())
         self.assertEqual(Path(res["kept_at"]).parent, self.mine / ".failed")
-        self.assertEqual([m["id"] for m in boardlib.list_models() if m["origin"] == "mine"], [])      # the library does not list it
+        self.assertEqual([m["id"] for m in library.list_models() if m["origin"] == "mine"], [])      # the library does not list it
 
     def test_no_fix_attempts_configured_means_no_second_call(self):
         self.script([{"write_fixture": "invalid.toml"}, {"result": "x"}])

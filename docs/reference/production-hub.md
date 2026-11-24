@@ -35,13 +35,14 @@ simulated Hub instead, the workbench disables "install on device" and says why.
 
 ### Where apps come from
 
-An app has exactly two possible sources:
+Apps come from **app sources**. Two are built in:
 
 1. **Your workspace** (`workspace` in `edgeweave.toml`): every app is its own git repository inside it, `app.toml` at the repository root.
 2. **`examples/`** of this repository (the sample apps, which move with the platform's version).
 
-When both have an app with the same name, the workspace one wins. The lists and `weave deploy status` show where each app comes from.
-The **version of an app is a commit of its own repository**.
+A [plugin](../guides/write-a-plugin.md#app-sources) can add more sources after these. When several sources have an app with the same name, the first one
+wins (workspace, examples, then the plugins'). The lists and `weave deploy status` show where each app comes from, and `weave plugins` lists the sources.
+The **version of an app** is whatever its source calls one: a commit of its own repository for the workspace and `examples/`.
 
 ### Listening rules
 

@@ -11,8 +11,10 @@ from pathlib import Path
 
 import i18n
 import plugins
+from cli import modelfetch
 from contract import boardlib, boardprofile as bp
-from plugins import sources
+from i18n import boardtext
+from plugins import library, sources
 
 
 def _t(key, **params):
@@ -62,9 +64,9 @@ def _out(a, data, lines, err=False):
 
 def _refuse(a, e, code=1):
     lang = i18n.cli_lang()
-    d = e.to_dict(lang)
+    d = boardtext.error_dict(e, lang)
     lines = [_t("cli.board.error", message=d["message"])]
-    lines += [_t("cli.board.validate.line", where=bp.where(x["path"], lang), reason=x["reason"]) for x in d["problems"]]
+    lines += [_t("cli.board.validate.line", where=boardtext.where(x["path"], lang), reason=x["reason"]) for x in d["problems"]]
     _out(a, {"ok": False, **d}, lines, err=True)
     return code
 
@@ -78,7 +80,7 @@ def run(a):
 
 
 def cmd_list(a):
-    rows = boardlib.list_models()
+    rows = library.list_models()
     mine = [r for r in rows if r["origin"] == sources.MINE]
     folder = plugins.boards_dir()
     if getattr(a, "json", False):
@@ -104,13 +106,13 @@ def cmd_list(a):
 def cmd_validate(a):
     lang = i18n.cli_lang()
     data, problems = bp.load_and_validate(a.file)
-    probs = bp.explain_all(problems, lang)
+    probs = boardtext.explain_all(problems, lang)
     if problems:
         lines = [_t("cli.board.validate.bad", path=a.file, n=len(problems))]
-        lines += [_t("cli.board.validate.line", where=bp.where(x["path"], lang), reason=x["reason"]) for x in probs]
+        lines += [_t("cli.board.validate.line", where=boardtext.where(x["path"], lang), reason=x["reason"]) for x in probs]
         _out(a, {"ok": False, "file": a.file, "problems": probs}, lines)
         return 1
-    status = bp.effective_status(data, boardlib.origin_of(a.file))
+    status = bp.effective_status(data, library.origin_of(a.file))
     todo = len(data.get("todo") or [])
     lines = [_t("cli.board.validate.ok", path=a.file, id=data["id"], status=_t("board.status." + status))]
     if todo:
@@ -122,7 +124,7 @@ def cmd_validate(a):
 def cmd_import(a):
     src = a.source
     if src.lower().startswith(("http://", "https://")):
-        text = boardlib.fetch_text(src)
+        text = modelfetch.fetch_text(src)
     elif "://" in src:
         raise boardlib.LibraryError("url_refused")                       # file://, ftp://, ...: only http(s)
     else:
@@ -133,7 +135,7 @@ def cmd_import(a):
         if len(raw) > boardlib.MAX_BYTES:
             raise boardlib.LibraryError("too_big", kb=boardlib.MAX_BYTES // 1024)
         text = raw
-    r = boardlib.import_text(text, a.id, a.force, a.trust_status)
+    r = library.import_text(text, a.id, a.force, a.trust_status)
     lines = [_t("cli.board.import.replaced" if r["replaced"] else "cli.board.import.ok", id=r["id"], path=r["path"])]
     if r["status"] == "draft":
         lines.append(_t("cli.board.import.next", n=r["todo_count"], id=r["id"]) if r["todo_count"] else _t("cli.board.import.next_clean", id=r["id"]))
@@ -142,7 +144,7 @@ def cmd_import(a):
 
 
 def cmd_verify(a):
-    r = boardlib.verify(a.id)
+    r = library.verify(a.id)
     _out(a, {"ok": True, **r}, [_t("cli.board.verify.ok", id=r["id"], path=r["path"])])
     return 0
 
@@ -214,8 +216,8 @@ def cmd_generate(a):
         _out(a, res, lines)
         return 0
     lines = [_t("cli.board.gen.failed"), _t("cli.board.error", message=error_text(res, lang))]
-    lines += [_t("cli.board.validate.line", where=bp.where(x["path"], lang), reason=x["reason"]) for x in bp.explain_all(res.get("problems") or [], lang)]
+    lines += [_t("cli.board.validate.line", where=boardtext.where(x["path"], lang), reason=x["reason"]) for x in boardtext.explain_all(res.get("problems") or [], lang)]
     if res.get("kept_at"):
         lines.append(_t("cli.board.gen.kept", path=res["kept_at"]))
-    _out(a, dict(res, problems=bp.explain_all(res.get("problems") or [], lang)), lines, err=True)
+    _out(a, dict(res, problems=boardtext.explain_all(res.get("problems") or [], lang)), lines, err=True)
     return 2 if res["code"] in ("no_input", "bad_url", "url_internal", "too_many_urls", "too_many_files", "bad_file_type", "file_too_big", "no_agent", "bad_name") else 1

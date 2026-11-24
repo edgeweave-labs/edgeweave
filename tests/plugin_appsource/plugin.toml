@@ -1,0 +1,11 @@
+# A test plugin that offers an app source ("a shelf of apps" kept in memory, not git). Used by tests/test_app_sources.py.
+id = "shelf"
+name = "Shelf (test app source)"
+version = "0.1.0"
+summary = "An app source without a working folder and without git: it lists apps, knows their versions and hands out their files."
+requires_contract = 0
+
+[extensions.app_source."shelf.apps"]
+label = "Shelf"
+tag = "other"
+module = "shelf_plugin.sources"

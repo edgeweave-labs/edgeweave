@@ -138,7 +138,7 @@ async def _serve(a):
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
         from plugins import sources as plugin_sources
         if getattr(a, "workspace", None):
-            srcs = [plugin_sources.AppSource(plugin_sources.WORKSPACE, Path(a.workspace).expanduser()), plugin_sources.examples_source()]
+            srcs = [plugin_sources.workspace_source(Path(a.workspace).expanduser()), plugin_sources.examples_source()]
         else:
             srcs = plugin_sources.app_sources()
         deployer = Deployer(hub, state, sources=srcs)    # 工作區（每個 app 自己的 repo）、範例（平台 repo）

@@ -222,13 +222,13 @@ class FrontEndFiles(unittest.TestCase):
         import re
         import i18n
         from tests.support import ROOT
-        for f in ("contract/boardlib.py", "workbench/boardapi.py", "workbench/boardjobs.py", "cli/boards.py"):
+        for f in ("contract/boardlib.py", "cli/modelfetch.py", "workbench/boardapi.py", "workbench/boardjobs.py", "cli/boards.py"):
             src = (ROOT / f).read_text(encoding="utf-8")
             for k in {k for k in re.findall(r"""\b_?t\(\s*"([a-z][\w.]*)\"""", src) if not k.endswith(".")}:
                 for lang in i18n.LANGS:
                     self.assertIn(k, i18n.catalog(lang), (f, k))
         for lang in i18n.LANGS:                                                  # LibraryError codes -> board.err.*
-            src = (ROOT / "contract" / "boardlib.py").read_text(encoding="utf-8")
+            src = "".join((ROOT / f).read_text(encoding="utf-8") for f in ("contract/boardlib.py", "cli/modelfetch.py", "cli/boards.py", "workbench/boardapi.py"))
             for code in set(re.findall(r'LibraryError\("(\w+)"', src)):
                 self.assertIn("board.err." + code, i18n.catalog(lang), (lang, code))
             for code in ("no_text", "link_not_ready"):

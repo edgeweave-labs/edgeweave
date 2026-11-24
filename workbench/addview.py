@@ -21,6 +21,7 @@ import uuid
 import i18n
 from cli import adddevice as ad
 from contract import boardlib
+from plugins import library
 from workbench.httpd import HttpError, Response, json_response
 
 DEFAULT_TIMEOUTS = {"online_s": 120.0, "show_s": 90.0, "button_s": 120.0}
@@ -112,7 +113,7 @@ def mount(wb, get, post):
                 "pending": [{"name": d["name"], "board": d["board"], "label": d["label"]} for d in (wb.devices.devices if wb.devices.enabled else []) if not d["added"]]}
         if model_id:
             try:
-                e = boardlib.find_model(model_id)[0]
+                e = library.find_model(model_id)[0]
                 info["model"] = {"id": e["id"], "name": e["name"], "screen": e["screen"], "status": e["status"], "todo_count": e["todo_count"]}
             except boardlib.LibraryError:
                 return refuse(ad.AddError("no_such_model", model=model_id), req.lang)
