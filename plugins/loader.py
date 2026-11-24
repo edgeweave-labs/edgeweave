@@ -364,9 +364,9 @@ def _load_one(root, base, reserved):
         raise PluginError("plugin id %r is reserved by the core (namespaces already used: %s)" % (pid, ", ".join(sorted(reserved))))
     need = meta.get("requires_contract")
     if isinstance(need, bool) or not isinstance(need, int):
-        raise PluginError("plugin.toml needs `requires_contract` (integer: the core contract_version it was written for)")
-    if need != base["version"]:
-        raise PluginError("plugin needs core contract version %d but this core provides %d" % (need, base["version"]))
+        raise PluginError("plugin.toml needs `requires_contract` (integer: the lowest core contract_version it works with)")
+    if need > base["version"]:                # a minimum, not an exact match: a core that is newer than the plugin keeps loading it
+        raise PluginError("plugin needs core contract version %d or newer but this core provides %d" % (need, base["version"]))
     for key in ("providers",):
         v = meta.get(key, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):

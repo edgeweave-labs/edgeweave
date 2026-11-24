@@ -285,8 +285,22 @@ class RefusalTests(PluginCase):
     def test_a_contract_version_mismatch_rejects_the_whole_plugin(self):
         d = self.make("bad", PLUGIN_TOML % ("mine", 7, ""), '[capability."mine.x"]\npermission = "read"\n')
         reason = self.rejected_reason(d)
-        self.assertIn("needs core contract version 7", reason)
+        self.assertIn("needs core contract version 7 or newer", reason)
         self.assertNotIn("mine.x", contract.load()["capabilities"])                       # nothing of it is half-loaded
+
+    def test_requires_contract_is_a_minimum_not_an_exact_match(self):
+        """a plugin names the lowest contract version it works with: a core with a higher version keeps loading it, a core with a lower one refuses it"""
+        from unittest import mock
+        real = contract.base()
+        newer = dict(real, version=real["version"] + 3)
+        ok = self.make("old", PLUGIN_TOML % ("mine", real["version"], ""), '[capability."mine.x"]\npermission = "read"\n')
+        same = self.make("same", PLUGIN_TOML % ("same", real["version"] + 3, ""), '[capability."same.x"]\npermission = "read"\n')
+        newer_need = self.make("future", PLUGIN_TOML % ("future", real["version"] + 4, ""), '[capability."future.x"]\npermission = "read"\n')
+        with mock.patch.object(contract, "base", lambda: newer):
+            d = plugins.loader._discover([str(ok), str(same), str(newer_need)])
+        self.assertEqual([p.id for p in d.loaded], ["mine", "same"])
+        self.assertEqual(len(d.rejected), 1)
+        self.assertIn("needs core contract version %d or newer but this core provides %d" % (real["version"] + 4, real["version"] + 3), d.rejected[0]["reason"])
 
     def test_missing_contract_version_or_plugin_toml(self):
         d = self.make("bad", 'id = "mine"\n')

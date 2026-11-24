@@ -11,7 +11,7 @@ refused (all of it, not half of it) and the reason is printed.
 
 ```
 <plugin>/
-  plugin.toml     id, name, version, the contract version it was written for, provider modules
+  plugin.toml     id, name, version, the lowest contract version it works with, provider modules
   contract.toml   capability kinds, types and enums the plugin adds (optional)
   <package>/      Python package with the providers (any name; listed in plugin.toml)
   boards/         board or service-node descriptions (optional)
@@ -25,7 +25,7 @@ refused (all of it, not half of it) and the reason is printed.
 id = "acme"                         # namespace: lowercase letters, digits, underscore
 name = "Acme extras"
 version = "0.1.0"
-requires_contract = 0               # must equal the platform's contract_version, otherwise the plugin is refused
+requires_contract = 0               # the lowest contract_version the plugin works with; refused only when the platform's is lower
 providers = ["acme_edgeweave.providers"]   # modules imported when a node is built; each has register(reg)
 # python_path = ["."]               # folders (relative to the plugin) added to sys.path; default: the plugin folder itself
 ```
@@ -58,7 +58,7 @@ plugin provides a *source* of apps (next section) instead of putting apps into i
    A name that already exists is a conflict and the plugin is refused. Two plugins with the same id, or a board id that exists already, are conflicts too.
 3. **Permissions are the platform's.** Every capability declares one of the four permission classes (`read`, `control`, `capture`, `network`);
    the Hub checks them for plugin capabilities exactly as for its own. A plugin cannot add a fifth class or skip the check.
-4. **Contract version.** `requires_contract` must equal the platform's `contract_version`. A mismatch refuses the plugin before anything is loaded.
+4. **Contract version.** `requires_contract` is the **lowest** contract version the plugin works with (`>=`): the platform loads it when its own `contract_version` is the same or higher, so a platform that moves on does not lock out a plugin that still works. A platform with a lower version refuses the plugin before anything is loaded.
 5. **One registry.** The platform registers its own providers with `plugins.registry.register(kind, cls)` at import time; a plugin's `register(reg)`
    receives a registrar whose `add(kind, cls)` only accepts kinds in its namespace. Providers are registered all-or-nothing per plugin.
 

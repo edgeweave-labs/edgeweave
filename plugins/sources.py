@@ -59,11 +59,11 @@ def pack_board_id(pack):
 
 def board_sources():
     """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (the simulated and host boards,
-    origin "builtin"), the board packs of the `boards` setting (a folder with a board.toml is one board, origin "builtin" too: they are the boards
-    that ship with the project), each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once
+    origin "builtin"), the folders of the `boards` setting (a board pack, a folder with a board.toml, is one board; any other folder holds <id>.toml files; origin
+    "builtin" too: they are the boards that ship with the project), each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once
     the folder exists). When a model id exists in more than one folder the first one wins."""
     out = [(ROOT / "boards", BUILTIN)]
-    out += [(p, BUILTIN) for p in board_packs() if (p / "board.toml").is_file()]
+    out += [(p, BUILTIN) for p in board_packs() if p.is_dir()]            # a board pack (a folder with a board.toml) or a plain folder of <id>.toml files
     out += [(p.boards_dir, "plugin:" + p.id) for p in plugins.discover().loaded if p.boards_dir.is_dir()]
     mine = plugins.boards_dir()
     if mine.is_dir():

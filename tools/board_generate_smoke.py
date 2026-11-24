@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 
 DEFAULT_URL = "https://wiki.seeedstudio.com/getting_started_with_reterminal_e1002/"
 DEFAULT_NAME = "Seeed reTerminal E1002"
-DEFAULT_COMPARE = ROOT / "boards" / "seeed-reterminal-e1002.toml"
+DEFAULT_COMPARE = ROOT / "tests" / "fixtures" / "boards" / "seeed-reterminal-e1002.toml"          # a real profile to compare a generated one with (the test fixture)
 
 
 GROUP_ALIAS = {"buttons": "keys", "key": "keys", "i2c": "i2c0"}

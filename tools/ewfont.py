@@ -28,7 +28,7 @@ MAGIC = b"EWF1"
 VERSION = 1
 HEADER = struct.Struct("<4sHHHHI")
 ENTRY = struct.Struct("<IIBBBbb")
-SYSAPPS = ROOT / "firmware" / "sysapps"
+SYSAPPS = None                      # the system apps belong to a device product: its build passes their folder with --sysapps
 # 全形標點與符號（Noto Sans CJK TC 都有）：標點、括號、數學符號、全形的數字與冒號等系統畫面可能出現的字
 FULLWIDTH_PUNCT = ("，。、；：！？「」『』（）《》〈〉【】〔〕—…・～"
                    "％＋－＝／＼＆＠＃＄＊＜＞｜（）０１２３４５６７８９"
@@ -62,6 +62,8 @@ def big5_level1():
 def sysapps_chars(sysapps_dir=None):
     """firmware/sysapps/ 底下所有 .lua／.toml 出現的字（系統畫面用到的字一定要有）；目錄不存在就是空集合。"""
     d = Path(sysapps_dir) if sysapps_dir else SYSAPPS
+    if d is None:
+        return set()
     chars = set()
     if d.is_dir():
         for p in sorted(d.rglob("*")):
@@ -195,7 +197,7 @@ def main(argv=None):
     b.add_argument("--px", type=int, required=True)
     b.add_argument("--set", choices=("std", "digits"), default="std")
     b.add_argument("--count", type=int, default=None, help="字數上限（std：依 Big5 順序截）")
-    b.add_argument("--sysapps", default=None, help="系統 app 目錄（預設 firmware/sysapps）")
+    b.add_argument("--sysapps", default=None, help="系統 app 目錄（裝置產品的 sysapps/；沒給就只有標準字集）")
     b.add_argument("--font", default=None)
     b.add_argument("--out", required=True)
     c = sub.add_parser("charset", help="印出字集")
