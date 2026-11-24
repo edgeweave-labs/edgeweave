@@ -47,7 +47,7 @@
 |---|---|---|
 | LOCK-1 | 睡眠中一次拖滑桿就解鎖；當機原因存下來、下次上線回報；插 USB 卻判斷沒電（VBUS）；深睡醒來和當機重開都要先回鎖定畫面 | 主控（`fix/metalio-lock-wake`） |
 | EPD-1 | 智慧殘影清除：每格累積殘影量，取代固定次數；全刷跟著大範圍的畫面更新一起做，不再單獨全刷 | 主控（`feat/metalio-smart-refresh`） |
-| API-1 | OS API 補齊、寫乾淨：狀態列、按鍵、網路、儲存、通知、計時、生命週期事件，加 app 開發文件與範例 app | 待合併（feat/metalio-app-api） |
+| API-1 | OS API 補齊、寫乾淨：狀態列、按鍵、網路、儲存、通知、計時、生命週期事件，加 app 開發文件與範例 app | 已合併（11bcdc4） |
 
 ## 可撿
 
@@ -84,7 +84,7 @@
 | APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 進行中（feat/metalio-sd-apps，為 APP-STORE 鋪路） |
 | APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 待合併（feat/metalio-app-api，API-1 一起做完：sys 分區、每個 App 16 KB、一輪寫一次、`ew_system_app_removed` 清除）；SD 上的存放等 APP-1 |
 | APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 進行中（feat/metalio-app-install，接在 APP-1 之後） |
-| APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3＋畫布 `Store` |
+| APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3 真機打通（owner 2026-11-24：先確保安裝、App 架構、系統 API 都打通）；畫布 `Store`／`StoreDetail`／`StoreInstall` 已畫，等 owner 確認 |
 
 | ICON-1 | App 圖示的正式美術：設計畫布的 `AppIcons` 畫板在畫；畫好之後換掉 `firmware/sysapps/*/icon.png`（現在是照同一套規則畫的暫用圖示：48×48、1 bit，`tools/appicon.py placeholder`） | — | 不開分支，由主控換檔 | 等設計畫布（owner 設計，只讀） |
 
@@ -123,6 +123,8 @@
   - 列表來源＝主機的 App 來源（範例、工作區、外掛的 App 來源），由主機依這台的板子與能力篩掉裝不了的；每項：圖示、名稱、`app.toml` 的一句說明、狀態（未安裝／已安裝／有更新）。
   - 詳情頁：說明、版本時間、要的權限（連網路、發通知、控制其他裝置）、`安裝`／`更新`／`移除`／`退回上一版`；安裝時照「自動／先問我」在裝置上問。
   - 安裝、更新、退回一律走 APP-3 的推送安裝，不另開一條路；裝置經新的契約方法向主機要目錄、送安裝請求（方法定義在 `contract/capabilities.toml`）。
+  - 裝到哪裡（owner 2026-11-24）：安裝時選「SD 卡」（預設）或「內建」；沒插卡時 SD 灰掉、自動選內建，空間不夠的那邊灰掉。APP-3 的安裝請求帶 `target`（`sd`／`internal`），裝置回報已安裝清單時帶各 App 的位置。
+  - 開工前提（owner 2026-11-24）：APP-1、APP-3 先在真機打通——主機推一個非內建的 App 到 SD 與內建各一次、開得起來、更新、退回、移除都過，App 只用 `docs/reference/app-api.md` 的 API——才開始做商店畫面。
   - 系統 app 不列、不能移除；主機離線時只顯示一句短的空狀態，已裝的 App 不受影響。
   - 給 APP-ASSIST 預留（這次不做）：個人助理 vibe 出來的 App 進工作區就自動出現在商店（新版本＝有更新），助理之後呼叫同一組安裝方法，不另開通道。
 - **APP-DEV 細節**
