@@ -238,6 +238,37 @@ def merge_lat(lats):
     return out
 
 
+def merge_lat_why(lat_whys):
+    """Add up many PowerRecord.lat_why (list<LatWhyEntry>; None skipped): {(kind, why): count}. An entry with a kind or class the contract does not have, or a bad count, is skipped as a whole
+    (a node and a Hub of different contract versions must not break health)."""
+    c = contract.base()
+    kinds, whys = c["enums"]["LatKind"], c["enums"]["LatWhy"]
+    out = {}
+    for lw in lat_whys:
+        for e in lw if isinstance(lw, list) else ():
+            try:
+                kind, why, count = e["kind"], e["why"], int(e["count"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if kind not in kinds or why not in whys or count < 0:
+                continue
+            out[(kind, why)] = out.get((kind, why), 0) + count
+    return out
+
+
+def summarize_lat_why(lat_whys):
+    """One row per kind of interaction that had a refresh: [{"kind", "total", "partial", "debt", "piggyback", "page"}], kinds and classes in the contract's order; None when nothing was reported.
+    "debt" is the flash in the middle of use (a small update that met a tile with too much afterimage), the number to keep low."""
+    c = contract.base()
+    merged = merge_lat_why(lat_whys)
+    rows = []
+    for kind in c["enums"]["LatKind"]:
+        counts = {why: merged.get((kind, why), 0) for why in c["enums"]["LatWhy"]}
+        if sum(counts.values()) > 0:
+            rows.append(dict({"kind": kind, "total": sum(counts.values())}, **counts))
+    return rows or None
+
+
 def summarize_lat(lats):
     """合併之後每個種類一列：[{"kind", "count", "phases": {階段: {"p50", "p90", "max"}}}]，種類與階段照契約的順序；沒有任何樣本回 None。
     count 是這個種類的互動次數（三個階段的次數一樣；對不上時取最大的）。"""

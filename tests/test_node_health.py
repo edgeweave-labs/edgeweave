@@ -130,7 +130,7 @@ class HealthCli(unittest.TestCase):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "task_wdt"))
         d = health.as_json(self.run_health(since="09:00:00"))
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
-                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat"})
+                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
         self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record"})
         self.assertEqual(d["abnormal"], 1)
@@ -214,11 +214,35 @@ def lat_of(kind, draw, queue, epd):
     return [entry(kind, "draw", *draw), entry(kind, "queue", *queue), entry(kind, "epd", *epd)]
 
 
-def power(lat=None):
+def power(lat=None, lat_why=None):
     p = {"mv": 4000, "awake_ms": [0, 0, 0, 0], "asleep_ms": 0, "ticks": 0, "syncs": 0}
     if lat is not None:
         p["lat"] = lat
+    if lat_why is not None:
+        p["lat_why"] = lat_why
     return p
+
+
+def why_of(kind, **counts):
+    """LatWhyEntry list: {kind, why, count} for every class given (partial=3 ...)."""
+    return [{"kind": kind, "why": why, "count": n} for why, n in counts.items()]
+
+
+class LatWhyAggregation(unittest.TestCase):
+    def test_counts_are_added_per_kind_and_class_in_the_contracts_order(self):
+        got = nodehealth.summarize_lat_why([why_of("tap", partial=3, debt=1), None, why_of("tap", partial=2, piggyback=1) + why_of("swipe", page=4)])
+        self.assertEqual(got, [{"kind": "tap", "total": 7, "partial": 5, "debt": 1, "piggyback": 1, "page": 0},
+                               {"kind": "swipe", "total": 4, "partial": 0, "debt": 0, "piggyback": 0, "page": 4}])
+
+    def test_nothing_reported_is_none(self):
+        self.assertIsNone(nodehealth.summarize_lat_why([None, []]))
+        self.assertIsNone(nodehealth.summarize_lat_why([]))
+
+    def test_entries_the_contract_does_not_know_or_that_are_broken_are_skipped(self):
+        junk = [{"kind": "wave", "why": "partial", "count": 1}, {"kind": "tap", "why": "mystery", "count": 1}, {"kind": "tap", "why": "partial", "count": -1},
+                {"kind": "tap", "why": "partial", "count": "x"}, {"kind": "tap"}, 5]
+        good = why_of("key", debt=2)
+        self.assertEqual(nodehealth.summarize_lat_why([junk + good, "nope"]), [{"kind": "key", "total": 2, "partial": 0, "debt": 2, "piggyback": 0, "page": 0}])
 
 
 class LatencyAggregation(unittest.TestCase):
@@ -293,6 +317,38 @@ class HealthLatency(unittest.TestCase):
         for hms, lat in records:
             ev += wake(at(hms), 5, power=power(lat))
         self.fx.trace("08:59:00", ev)
+
+    def trace_why(self, *records):
+        """(time, lat_why or None) per check-in of the same boot."""
+        ev = []
+        for hms, why in records:
+            ev += wake(at(hms), 5, power=power(None, why))
+        self.fx.trace("08:59:00", ev)
+
+    def test_what_kind_of_refresh_each_interaction_caused_is_added_over_the_window(self):
+        self.trace_why(("09:00:00", why_of("tap", partial=50)),                                  # before the window
+                       ("10:05:00", why_of("tap", partial=4, debt=1)),
+                       ("11:05:00", why_of("tap", partial=2) + why_of("key", piggyback=1)),
+                       ("12:05:00", None))
+        r = self.run_health()
+        by = {row["kind"]: row for row in r["lat_why"]}
+        self.assertEqual((by["tap"]["partial"], by["tap"]["debt"], by["tap"]["total"]), (6, 1, 7))
+        self.assertEqual(by["key"]["piggyback"], 1)
+        self.assertEqual(health.as_json(r)["lat_why"], r["lat_why"])
+
+    def test_the_table_names_the_flash_in_the_middle_of_use(self):
+        self.trace_why(("10:05:00", why_of("tap", partial=9, debt=1)))
+        text = health.render(self.run_health())
+        i = next(n for n, line in enumerate(text) if line.startswith("互動造成的刷新"))
+        self.assertIn("使用中多出來的整頁", text[i + 1])
+        self.assertTrue(text[i + 2].strip().startswith("輕點"), text[i + 2])
+        self.assertIn("10", text[i + 2])
+
+    def test_firmware_without_lat_why_has_no_such_section(self):
+        self.trace_why(("10:05:00", None))
+        r = self.run_health()
+        self.assertIsNone(r["lat_why"])
+        self.assertNotIn("互動造成的刷新", "\n".join(health.render(r)))
 
     def test_the_records_in_the_window_are_added_and_the_one_before_it_is_not(self):
         self.trace(("09:00:00", lat_of("tap", [10] * 100, [10], [650])),                         # 視窗之前

@@ -162,6 +162,12 @@ def lat_summary(rows, since):
     return nodehealth.summarize_lat(r["power"].get("lat") for r in rows if r["at"] >= since and isinstance(r.get("power"), dict))
 
 
+def lat_why_summary(rows, since):
+    """What kind of refresh each interaction of the window caused (woke.power.lat_why, a count since the last report, added up): partial, flash in the middle of use, riding a big update, page's own.
+    None when no check-in of the window brought it (older firmware, or no interaction)."""
+    return nodehealth.summarize_lat_why(r["power"].get("lat_why") for r in rows if r["at"] >= since and isinstance(r.get("power"), dict))
+
+
 def build(state_dir, node, since, now=None):
     """state_dir：Hub 的狀態目錄（trace 在底下的 logs/）；since：視窗開始的 epoch。"""
     from pathlib import Path
@@ -179,7 +185,7 @@ def build(state_dir, node, since, now=None):
     boot_reported = any(r["boot"] is not None for r in inwin)
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
-           "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since)}
+           "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since), "lat_why": lat_why_summary(rows, since)}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -256,6 +262,23 @@ def render_lat(lat):
     return out
 
 
+WHY_ZH = {"partial": "局部", "debt": "使用中多出來的整頁", "piggyback": "搭大更新清殘影", "page": "頁面自己要整頁"}
+
+
+def render_lat_why(rows):
+    """Which refreshes an interaction caused: one row per kind, a cell per class. The "debt" column is the flash in the middle of use."""
+    if not rows:
+        return []
+    whys = list(WHY_ZH)
+    cells = [[KIND_ZH.get(row["kind"], row["kind"]), str(row["total"])] + [str(row[w]) for w in whys] for row in rows]
+    head = ["種類", "刷新"] + [WHY_ZH[w] for w in whys]
+    w = [max(_width(line[i]) for line in cells + [head]) for i in range(len(head))]
+    out = ["互動造成的刷新（次數）："]
+    for line in [head] + cells:
+        out.append("  " + "  ".join(_pad(c, w[i], right=i >= 1) for i, c in enumerate(line)).rstrip())
+    return out
+
+
 def render(r):
     out = []
     head = "%s：%s 到 %s" % (r["node"], timeline.fmt_time(r["since"]), timeline.fmt_time(r["until"]))
@@ -264,6 +287,7 @@ def render(r):
     out.append(head + "，共 %d 次 check-in" % r["checkins"])
     out += render_power(r.get("power"))
     out += render_lat(r.get("lat"))
+    out += render_lat_why(r.get("lat_why"))
     if not r["boot_reported"]:
         out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
         return out
@@ -318,7 +342,7 @@ def as_json(r):
             "checkins": r["checkins"], "reboots": r["reboots"], "abnormal": r["abnormal"],
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
-            "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat")}
+            "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat"), "lat_why": r.get("lat_why")}
 
 
 def add_arguments(q):

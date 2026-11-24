@@ -213,7 +213,7 @@ class OtherBoardsKeepTheirBehaviour(unittest.TestCase):
                         await tool.rpc(nid, "sleep", "hold", {"seconds": 5})
                         tail = await tool.rpc(nid, "log", "tail", {"after": -1, "epoch": 0, "lines": 40})
                         await cyc
-                said = [l["text"] for l in tail["lines"] if "no scratch space" in l["text"]]
+                said = [l["text"] for l in tail["lines"] if "no room for the baseline" in l["text"]]
                 self.assertEqual(len(said), 1, said)
             finally:
                 await tool.close()
