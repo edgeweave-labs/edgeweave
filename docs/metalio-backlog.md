@@ -81,9 +81,10 @@
 
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
-| APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 可撿（依賴完成後） |
+| APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 進行中（feat/metalio-sd-apps，為 APP-STORE 鋪路） |
 | APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 待合併（feat/metalio-app-api，API-1 一起做完：sys 分區、每個 App 16 KB、一輪寫一次、`ew_system_app_removed` 清除）；SD 上的存放等 APP-1 |
-| APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 可撿（依賴完成後） |
+| APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 進行中（feat/metalio-app-install，接在 APP-1 之後） |
+| APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3＋畫布 `Store` |
 
 | ICON-1 | App 圖示的正式美術：設計畫布的 `AppIcons` 畫板在畫；畫好之後換掉 `firmware/sysapps/*/icon.png`（現在是照同一套規則畫的暫用圖示：48×48、1 bit，`tools/appicon.py placeholder`） | — | 不開分支，由主控換檔 | 等設計畫布（owner 設計，只讀） |
 
@@ -115,8 +116,15 @@
 | APP-NOTIFY | 通知來源（SPEC §11-6） | API-1 | `feat/metalio-notify-sources` | 可撿（依賴完成後） |
 | APP-READ | 閱讀（SPEC §11-3），優先度低 | APP-2 | `feat/metalio-reader` | 可撿（依賴完成後） |
 | APP-TODAY | 「今天」App（畫布 Today）：首頁最上面整排小工具顯示日期＋天氣（天氣來自主機的 HA 預報），點進去看今天和接下來幾天；首頁本身不再自己畫日期（同一個變更拿掉） | API-1 | `feat/metalio-today-app` | 可撿（依賴完成後） |
-| APP-ASSIST | 個人助理 App（id `assistant`，側上鍵打開） | — | — | 需要 owner 定義，先問主控 |
+| APP-ASSIST | 個人助理 App（id `assistant`，側上鍵打開）；owner 2026-11-24 預期：可以透過個人助理 vibe 出 App（vibe 完經商店安裝，見 APP-STORE） | APP-STORE | — | 等 owner（owner：先做商店，這項晚點） |
 
+- **APP-STORE 細節**（決策在 SPEC §11-12）
+  - 商店是系統 app（`firmware/sysapps/store`，id `store`），出現在 App 面板；只是主機目錄的介面，**目錄與安裝都歸主機**，裝置不自己判斷版本。
+  - 列表來源＝主機的 App 來源（範例、工作區、外掛的 App 來源），由主機依這台的板子與能力篩掉裝不了的；每項：圖示、名稱、`app.toml` 的一句說明、狀態（未安裝／已安裝／有更新）。
+  - 詳情頁：說明、版本時間、要的權限（連網路、發通知、控制其他裝置）、`安裝`／`更新`／`移除`／`退回上一版`；安裝時照「自動／先問我」在裝置上問。
+  - 安裝、更新、退回一律走 APP-3 的推送安裝，不另開一條路；裝置經新的契約方法向主機要目錄、送安裝請求（方法定義在 `contract/capabilities.toml`）。
+  - 系統 app 不列、不能移除；主機離線時只顯示一句短的空狀態，已裝的 App 不受影響。
+  - 給 APP-ASSIST 預留（這次不做）：個人助理 vibe 出來的 App 進工作區就自動出現在商店（新版本＝有更新），助理之後呼叫同一組安裝方法，不另開通道。
 - **APP-DEV 細節**
   - 列出能力池的所有節點（在線、在睡）。
   - 依節點宣告的能力自動產生操作，不為每種裝置另寫。
