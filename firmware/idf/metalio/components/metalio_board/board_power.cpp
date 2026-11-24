@@ -289,6 +289,11 @@ bool usb_present() {
   return result;
 }
 
+namespace {
+int g_cpu_mhz = 240;            // the frequency last asked for (the factory default until the power loop sets one)
+bool g_auto_sleep = false;      // automatic light sleep is on (modem_sleep); cpu_freq_set is the factory call and turns it off, the next modem_sleep(true) turns it on again
+}  // namespace
+
 int cpu_freq_set(int mhz) {
 #if CONFIG_PM_ENABLE
   if (mhz < 10) {
@@ -299,11 +304,56 @@ int cpu_freq_set(int mhz) {
   cfg.min_freq_mhz = mhz;
   cfg.light_sleep_enable = false;
   const esp_err_t err = esp_pm_configure(&cfg);
+  if (err == ESP_OK) {
+    g_cpu_mhz = mhz;
+    g_auto_sleep = false;   // the factory call above is "no auto light sleep"; modem_sleep(true) asks for it again
+  }
   ESP_LOGI(kTag, "cpu %d MHz (fixed, no auto light sleep): %s", mhz, esp_err_to_name(err));
   return err == ESP_OK ? 0 : -1;
 #else
   (void)mhz;
   return -1;
+#endif
+}
+
+int modem_sleep(bool on) {
+#if CONFIG_PM_ENABLE
+  if (on == g_auto_sleep) {
+    return 0;
+  }
+  const gpio_num_t pwr = static_cast<gpio_num_t>(ML_PIN_POWER);
+  if (on) {
+    if (levels_low(ML_WAKE_POWER) != 0) {
+      return -1;   // the power key is held: that is an input not handled yet, a level wake source would wake at once
+    }
+    // The power key is polled by the key task (no interrupt handler on its pin), so a level wake source costs nothing while the CPU is awake. The touch INT is not armed: its pin has an
+    // interrupt handler, and the level type of a wake source would fire it without end while the finger is down; the touch is seen at the next wake of the radio (a beacon), see SOURCE.md 59.
+    if (gpio_wakeup_enable(pwr, GPIO_INTR_LOW_LEVEL) != ESP_OK) {
+      return -1;
+    }
+    esp_sleep_enable_gpio_wakeup();
+  }
+  esp_pm_config_t cfg = {};
+  cfg.max_freq_mhz = g_cpu_mhz;
+  cfg.min_freq_mhz = g_cpu_mhz;
+  cfg.light_sleep_enable = on;
+  const esp_err_t err = esp_pm_configure(&cfg);
+  if (err != ESP_OK) {
+    ESP_LOGW(kTag, "automatic light sleep %s: %s", on ? "on failed" : "off failed", esp_err_to_name(err));
+    if (on) {
+      gpio_wakeup_disable(pwr);
+    }
+    return -1;
+  }
+  g_auto_sleep = on;
+  if (!on) {
+    gpio_wakeup_disable(pwr);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  }
+  ESP_LOGI(kTag, "automatic light sleep %s (Wi-Fi modem sleep keeps the link)", on ? "on" : "off");
+  return 0;
+#else
+  return on ? -1 : 0;
 #endif
 }
 

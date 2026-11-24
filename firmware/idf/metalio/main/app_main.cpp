@@ -603,6 +603,7 @@ extern "C" void app_main(void) {
   plat.poll_touch = board::touch_present() ? p_touch_remote : nullptr;
 #endif
   core_lock_attach(&plat);  // 網路 task（node_run_cycle）與系統層的 ui／input task（node_local_*）共用 node 的互斥鎖
+  ew_compat_set_ota_gate(power_main_ota_gate);  // 推來的 OTA 要不要現在收（電量 > 30% 或插電）：規則在電源政策，經兼容層接上 node；Hub 收到 ota_deferred 晚點再來
   ew_compat_attach(&plat);  // OTA、遠端重開機、遠端 log：全在兼容層（接 Molt），板子層不碰
 
   if (node_init(g_node, &cfg, &plat, g_fb, node_fb_needed(&g_board)) != 0) {

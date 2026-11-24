@@ -44,6 +44,8 @@ local rows = {
     for _, it in ipairs(set:system().items or {}) do keys[#keys + 1] = it.key end
     weave.log("system keys " .. table.concat(keys, ","))
   end,
+  function() res("set sync", set:set("sync", "每小時")) end,                         -- 同步頻率：即時／每 15 分鐘／每小時
+  function() res("set sync live", set:set("sync", "即時")) end,
 }
 if touch then
   touch:on("event", function(t)

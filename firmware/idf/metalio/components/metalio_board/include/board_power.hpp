@@ -24,6 +24,12 @@ bool battery_current_ma(int16_t *ma);
 // 偏差見 SOURCE.md 46。
 int cpu_freq_set(int mhz);
 
+// 自動 light sleep（偏差 58，sync 模式「即時」鎖著的時候）：Wi-Fi 連線保持（modem sleep，WIFI_PS_MIN_MODEM），CPU 沒事時由 esp_pm 自己 light sleep、Wi-Fi 的 beacon 叫醒它，連線不斷、不重連。
+// 這是 ESP-IDF 文件唯一說可以在 light sleep 中維持 Wi-Fi 連線的做法；明確的 light_sleep（上面那個）一定要先停 Wi-Fi。on＝開、off＝關（cpu_freq_set 是原廠那一個呼叫、會把它關掉；電源迴圈下一輪的 modem_sleep(true) 再開）。
+// 喚醒源：電源鍵（GPIO3，電平；它由按鍵 task 輪詢、沒有中斷處理函式，所以電平喚醒源醒著時沒有成本）。觸控 INT 不當喚醒源（它有中斷處理函式，電平型喚醒源會讓它在手指壓著時不停觸發），
+// 手指的接觸在下一次 beacon 叫醒時被看到。回 0＝已是要的狀態；-1＝做不到（電源鍵被按著、CONFIG_PM_ENABLE 沒開、esp_pm 拒絕），狀態不變。
+int modem_sleep(bool on);
+
 // 有沒有外部供電（USB 或充電器）：唯一的判斷（偏差 51）。證據有三種，任一種成立就算：充電晶片 VBUS_STAT≠0（REG 0x1E bits[2:0]）、
 // 充電狀態 CHG_STAT≠0（正在充）、USB-Serial/JTAG 收得到主機的 SOF（usb_serial_jtag_is_connected）；證據消失後撐 300 秒（metalio_logic.h 的 ml_usb_step）。
 // 原廠關了 DPDM 自動偵測，VBUS_STAT 常為 0；充飽終止後 CHG_STAT 也是 0；所以單看 VBUS_STAT 會在接著電腦時回「沒有」。

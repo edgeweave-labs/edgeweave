@@ -189,17 +189,21 @@ local function keys_blocks()
   }
 end
 
-local function simple_choice_blocks(key)
-  local it = sys_items()[key]
+-- 一頁上的系統設定選項：每一項一個積木，鍵的清單就是那一頁的內容（搬一項到別頁＝把它的鍵搬到別頁的清單）。
+local function choice_blocks(keys)
+  local items = sys_items()
   local blocks = {}
-  if it then
-    blocks[#blocks + 1] = b_choice(it.label, it.options, index_of(it), function(i) set_system(key, it.options[i]) go(page) end)
+  for _, key in ipairs(keys) do
+    local it = items[key]
+    if it then
+      blocks[#blocks + 1] = b_choice(it.label, it.options, index_of(it), function(i) set_system(key, it.options[i]) go(page) end)
+    end
   end
   return blocks
 end
 
 local function display_blocks()
-  local blocks = simple_choice_blocks("afterimage")
+  local blocks = choice_blocks({ "afterimage" })
   blocks[#blocks + 1] = b_action("清除殘影", function()
     local res = set:clear_afterimage()           -- 這一輪處理完系統就整頁刷新一次（FULL），這一頁不用重畫
     if not res.ok then weave.log("清不了殘影：" .. tostring(res.error)) end
@@ -209,7 +213,7 @@ end
 
 local function power_blocks()
   local s = status and status:get() or {}
-  local blocks = simple_choice_blocks("standby")
+  local blocks = choice_blocks({ "standby", "sync" })      -- 同步頻率（sync）：SET-1 之後搬到「主機」那一組時，只搬這個鍵
   if s.ok and s.battery and s.battery >= 0 then
     blocks[#blocks + 1] = b_section("電量")
     blocks[#blocks + 1] = b_kv("目前", s.battery .. "%", true)
@@ -218,7 +222,7 @@ local function power_blocks()
 end
 
 local function notify_blocks()
-  return simple_choice_blocks("notify")
+  return choice_blocks({ "notify" })
 end
 
 local app_blocks_title = nil
