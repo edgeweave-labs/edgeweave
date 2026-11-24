@@ -8,7 +8,7 @@ app, working on device firmware, bringing up a board). Humans should read [CONTR
 - **One thing, one owner.**
   - The wire format (frames, sessions, profile bytes) is changed only in the upstream repository of `deps/borrowlink`; this repository never carries a second definition.
     The Python implementation is tested with the golden vectors of BorrowLink's `docs/PROTOCOL.md`.
-  - The firmware layering and the rules for the two external libraries (Molt and BorrowLink) are in [docs/design/firmware-layers.md](docs/design/firmware-layers.md) (read "firmware layering" before touching
+  - The firmware layering and the rules for the two external libraries (Molt and BorrowLink) are in [docs/design/firmware-layers.md](deps/edgeweave-sdk/docs/design/firmware-layers.md) (read "firmware layering" before touching
     anything below `firmware/`). Generic parts go into the matching library (changed in its own repository, with its tests); EdgeWeave-specific semantics stay here; board layers never touch OTA.
   - Capability kinds, methods, data points and topics are defined only in `contract/capabilities.toml`. Everywhere else reads the generated files; do not copy numbers.
   - Board data lives only in `boards/*.toml`, and every entry names its source (file and revision). Before changing a pin or bringing up a board, read

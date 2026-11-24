@@ -1,7 +1,7 @@
 # App API reference
 
 Everything an app can use on a device: the `weave` module, every app-facing capability, the `app.toml` fields and the UI kit. The tour is in
-[../guides/write-an-app.md](../guides/write-an-app.md). The single definition of capabilities is [`contract/capabilities.toml`](../../contract/capabilities.toml);
+[../guides/write-an-app.md](../guides/write-an-app.md). The single definition of capabilities is [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml);
 `build/gen/api.md` is the same thing generated. This page adds what the contract cannot say: the rules, the events in order and the limits.
 
 Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `code`.
@@ -95,7 +95,7 @@ Keys 2 (middle) and 3 (right) are the previous and next page keys; with the defa
 with `where.label = "PREV"` give them. `key:on("event", fn)` receives a bare string: `down`, `up`, `click` or `long`. With the volume keys set to `調音量` the capabilities `VOL+` and `VOL-` exist too.
 
 Keys 1, 4 and 7 always belong to the system: 1 is home (a long press opens the `通知` panel), 4 is the personal assistant, 7 is power. An app never sees them. The table of keys is in
-[../design/metalio-ui.md](../design/metalio-ui.md#keys).
+[../design/metalio-ui.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-ui.md#keys).
 
 ### `sys.softkeys`
 
@@ -175,7 +175,7 @@ app ran since boot, `lua_peak_kb` (the highest Lua memory it reached; reset by a
 | `drain_x10?` | Percent points lost per hour times 10 (`15` is 1.5 %/h): the mean of the drops between two neighbouring hours that were both on battery. Left out with fewer than two such pairs. |
 | `remain_h?` | `battery / drain` in whole hours. Left out on external power and when `drain_x10` is missing or zero. |
 | `asleep_pct?` | Share of the recorded time spent asleep, 0 to 100. |
-| `awake_s` | Four integers, seconds awake in the 24 hours by tier: T0 lock-screen clock, T1 sync, T2 in use, T3 update and maintenance ([the tiers](../design/metalio-power.md)). |
+| `awake_s` | Four integers, seconds awake in the 24 hours by tier: T0 lock-screen clock, T1 sync, T2 in use, T3 update and maintenance ([the tiers](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md)). |
 | `asleep_s`, `wakes`, `refreshes`, `wifi_s` | In the 24 hours: seconds asleep, wake-ups from sleep (timer, power key, touch), panel refreshes (partial and full), seconds with the Wi-Fi radio on. |
 
 Each hour is the difference of two readings of the power record (so `awake_s`, `wakes` and `wifi_s` are what the Hub also sees in `woke.power`), taken at most every 5 minutes while the clock is set; without a trusted clock
@@ -196,7 +196,7 @@ moves the clock one hour.
 `net:on("synced", fn)`: `{ at, requests, failed }` when a sync window ends; a good moment to read data again.
 
 **There is no method that turns the radio on or off.** Apps do not control the radio. They ask for data with `net.http`; the system opens the radio, sends everything that is queued in one sync window,
-and closes it, as described in [../design/metalio-power.md](../design/metalio-power.md) (tier T1). A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
+and closes it, as described in [../design/metalio-power.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md) (tier T1). A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
 
 ### `net.http`
 
@@ -253,7 +253,7 @@ A normal app reads and writes only its own settings through the system settings 
 ## Capabilities from the Hub
 
 An app on the device may need capabilities the device does not have: another node's sensor, a screen on the desk, and the Hub's own `hub.apps` (the catalogue and the installer; the store app uses it).
-The app declares them like any other need (`kind = "sense.temperature"`, `kind = "hub.apps"`) and uses them the same way. The Hub does the binding ([the design](../design/metalio-remote.md)): the
+The app declares them like any other need (`kind = "sense.temperature"`, `kind = "hub.apps"`) and uses them the same way. The Hub does the binding ([the design](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)): the
 device's own providers come first, `count = "all"` means every match in the pool, the same words as for an app that runs on the Hub.
 
 ```lua
@@ -327,7 +327,7 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 
 | Key | Meaning |
 |---|---|
-| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](../design/metalio-apps.md). |
+| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). |
 | `icon` | `icon = "icon.png"`: a 48 x 48 black and white picture, see [App icons](#app-icons). |
 | `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |
 | `[refresh] min_seconds, max_seconds` | How often the data needs refreshing at the fastest and at the slowest. Accepted and stored now (`app:get()` reads it back); the automatic power scheduler (PWR-4) will use it, the app only declares. |

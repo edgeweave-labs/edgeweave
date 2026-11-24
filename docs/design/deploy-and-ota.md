@@ -13,7 +13,7 @@ so the platform keeps two separate paths.
 | | Firmware update (OTA) | App install / update |
 | --- | --- | --- |
 | What changes | The device firmware: connection, drivers, capability providers, scene renderer | An app folder: `app.toml` and `main.lua` (by default it runs on the Hub) |
-| Who writes | Only the preserve-and-rescue mechanism ([Molt](../../deps/molt/README.md) and the factory partition), always through `weave device`. Never `esptool` or `idf.py flash` by hand, never guessed flash addresses | The Live Hub installs and starts the new version. Takes effect in seconds, no reboot, no write to the board's flash |
+| Who writes | Only the preserve-and-rescue mechanism ([Molt](../../deps/edgeweave-sdk/deps/molt/README.md) and the factory partition), always through `weave device`. Never `esptool` or `idf.py flash` by hand, never guessed flash addresses | The Live Hub installs and starts the new version. Takes effect in seconds, no reboot, no write to the board's flash |
 | A bad write | Can leave a device that does not boot, so a rescue path exists first. A failure must end on the old firmware or on the factory/rescue image, never half-written | An app is not firmware: it cannot break the board. The app is stopped or rolled back; other apps and devices continue |
 | Evidence | Live device id, **new boot id**, capability announcement and expected behaviour (for example the picture read back from the device). "Upload succeeded" or "reconnected" is not evidence | A read-back from the target device (or simulated device): picture, events, trace, plus the version and its commit. "Sent" or "the agent says it is done" is not evidence |
 | Frequency | Rare: the first time on a board and when the platform is upgraded | Whenever the app changes |
@@ -130,7 +130,7 @@ from the Linux build of the device program are marked as not physical.
   wrong format; there is no such check yet.
 - **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class
   appears.
-- **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](metalio-apps.md): the package (`app.cbor` and the app's files),
+- **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md): the package (`app.cbor` and the app's files),
   the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`). They are a third kind of install, next to
   the Hub-run install above and the firmware OTA: the Hub keeps the one record of which version is on which device, from what the device reports. Other boards have no
   such runtime yet.

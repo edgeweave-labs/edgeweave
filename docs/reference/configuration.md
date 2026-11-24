@@ -17,7 +17,7 @@ file > default. `weave config set` edits the file only; an environment variable 
 | --- | --- | --- | --- |
 | `plugins` | list of plugin folders (each has a `plugin.toml`, see [plugins.md](../guides/write-a-plugin.md)) | `EDGEWEAVE_PLUGINS` (paths separated by `:`; replaces the list; empty means no plugin) | none |
 | `workspace` | the workspace: a plain folder with your own apps, each a git repository of its own | `EDGEWEAVE_WORKSPACE` | `~/.local/share/edgeweave/apps` |
-| `boards_dir` | my models: a plain folder with your own board profiles, one `.toml` per model (see [reference/board-profile.md](board-profile.md)) | `EDGEWEAVE_BOARDS_DIR` | `~/.local/share/edgeweave/boards` |
+| `boards_dir` | my models: a plain folder with your own board profiles, one `.toml` per model (see [reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md)) | `EDGEWEAVE_BOARDS_DIR` | `~/.local/share/edgeweave/boards` |
 | `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |

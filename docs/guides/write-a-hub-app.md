@@ -80,7 +80,7 @@ Each `[needs.<name>]` section is a **need**. `<name>` is the name you use in `ma
 
 | Key | Meaning |
 | --- | --- |
-| `kind` | The kind of capability, for example `display.scene`, `sense.temperature`, `input.button`, `raster.text`. All kinds are in [../capability-contract.md](../capability-contract.md). |
+| `kind` | The kind of capability, for example `display.scene`, `sense.temperature`, `input.button`, `raster.text`. All kinds are in [../capability-contract.md](../../deps/edgeweave-sdk/docs/capability-contract.md). |
 | `count` | `"one"` (default): one capability, you get a single object. `"all"`: every matching one, you get an array. |
 | `optional` | `true`: when nothing matches, the app still starts and `weave.need` returns `nil`. Without it, a missing capability keeps the app from starting (the reason is in the trace). |
 | `where` | Narrow the choice by the capability's `spec`: `where = { label = "BOOT" }`, or for numbers `{ min = 200 }`. |
@@ -138,7 +138,7 @@ helper keeps you inside the limits. Others in `weave.layout`:
 | `bar_list(spec, opts)` / `bar_list_capacity(spec)` | one row per item with a bar (quotas, progress); `capacity` says how many rows that screen shows legibly |
 | `notice(spec, opts)` | a whole-screen message, for example "no data" |
 | `theme(spec)` | `{ dark, bg, fg, dim, accent }`: colors to use when you lay out yourself, so you do not test for the kind of screen |
-| `card_grid`, `hero_list`, `bar_panel`, `today`, `photo_full`, `photo_sidebar`, ... | whole-page layouts for larger screens; see [`examples/layout-demo`](../../examples/layout-demo/main.lua) and the header of [`runtime/lua/layout_panels.lua`](../../runtime/lua/layout_panels.lua) |
+| `card_grid`, `hero_list`, `bar_panel`, `today`, `photo_full`, `photo_sidebar`, ... | whole-page layouts for larger screens; see [`examples/layout-demo`](../../examples/layout-demo/main.lua) and the header of [`runtime/lua/layout_panels.lua`](../../deps/edgeweave-sdk/runtime/lua/layout_panels.lua) |
 
 The rest of what `main.lua` can use: `weave.sleep(seconds)` waits without blocking other callbacks, `weave.every(seconds, fn)` runs `fn` periodically,
 `weave.log(...)` writes to the trace (`print` does the same), `weave.now()` is a monotonic clock (how long ago, not what day it is),
@@ -147,7 +147,7 @@ The sandbox has no `io` and no `os`; only `weave`, `string`, `table`, `math` and
 timer simply finishes, which is fine for an app that draws once. To split a long `main.lua`, `require "ui.keys"` loads `ui/keys.lua` from the app's own folder.
 
 The complete list of capabilities, their data points, methods and the exact scene rules is generated from the contract. Run `make gen` and read
-`build/gen/api.md` instead of guessing; the narrative is in [../capability-contract.md](../capability-contract.md).
+`build/gen/api.md` instead of guessing; the narrative is in [../capability-contract.md](../../deps/edgeweave-sdk/docs/capability-contract.md).
 
 ## 4. Run it on simulated devices
 
@@ -455,6 +455,6 @@ confined by tools to the app's folder and to a few `weave` commands. The rules i
 ## Where to go next
 
 - [../architecture.md](../architecture.md): how the Hub, the capability pool, the apps and the devices fit together.
-- [../capability-contract.md](../capability-contract.md): every capability, its data points, methods and permissions.
+- [../capability-contract.md](../../deps/edgeweave-sdk/docs/capability-contract.md): every capability, its data points, methods and permissions.
 - [../reference/cli.md](../reference/cli.md): every `weave` command.
 - [workbench.md](workbench.md), [vibe-mode.md](vibe-mode.md), [deploy-an-app.md](deploy-an-app.md), [write-a-plugin.md](write-a-plugin.md), [add-a-device.md](add-a-device.md).

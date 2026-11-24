@@ -5,7 +5,7 @@ in one wake-up, what an app has to do about it, and how to look at the screen of
 
 | | |
 | --- | --- |
-| Capability | `node.sleep` in [`contract/capabilities.toml`](../../contract/capabilities.toml): data point `woke`, methods `hint`, `status`, `hold`; the optional `next_wake_seconds` argument of `display.scene.show` |
+| Capability | `node.sleep` in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml): data point `woke`, methods `hint`, `status`, `hold`; the optional `next_wake_seconds` argument of `display.scene.show` |
 | Device side | `firmware/node_core/node_core.c` (`node_run_cycle`) |
 | Simulated side | `sim/node.py` (`SimNode.cycle`): the same rules, in Python |
 | Tests | `tests/test_wake.py` (simulated device), `tests/test_node_fw.py` (the C core, same scenarios) |

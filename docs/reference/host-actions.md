@@ -6,7 +6,7 @@ machine** and show a **live status** on the key (the length of a queue, "muted",
 
 The capability is provided by the **host services** device (`boards/host-services.toml`, capability id `actions`). An app gets it with
 `weave.need()` like any other capability. The kind, methods and types are defined only in `contract/capabilities.toml`
-(see [../capability-contract.md](../capability-contract.md)).
+(see [../capability-contract.md](../../deps/edgeweave-sdk/docs/capability-contract.md)).
 
 ## Safety model
 

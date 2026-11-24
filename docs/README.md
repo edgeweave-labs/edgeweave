@@ -7,7 +7,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | Document | About |
 |---|---|
 | [architecture.md](architecture.md) | The ideas, the layers and the names (platform, SDK, BorrowLink, Molt, plugins, workspace) |
-| [capability-contract.md](capability-contract.md) | The single definition of what a device can do, and how to read and extend it |
+| [capability-contract.md](../deps/edgeweave-sdk/docs/capability-contract.md) | The single definition of what a device can do, and how to read and extend it |
 
 ## Guides: how to do something
 
@@ -28,7 +28,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [app-api.md](reference/app-api.md) | Every app-facing capability, event, error and `app.toml` field of the device, and the UI kit |
 | [cli.md](reference/cli.md) | The `weave` command |
 | [configuration.md](reference/configuration.md) | `edgeweave.toml`, the workspace, secrets |
-| [board-profile.md](reference/board-profile.md) | The format of `boards/*.toml` |
+| [board-profile.md](../deps/edgeweave-sdk/docs/reference/board-profile.md) | The format of `boards/*.toml` |
 | [glossary.md](reference/glossary.md) | The words of the UI and the CLI, in English and Traditional Chinese |
 | [production-hub.md](reference/production-hub.md) | The always-on Live Hub, its state folder and its RPC |
 | [host-actions.md](reference/host-actions.md) | The `host.actions` capability and its provider configuration |
@@ -44,14 +44,14 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 
 | Note | About |
 |---|---|
-| [firmware-layers.md](design/firmware-layers.md) | The firmware layers and the rules for BorrowLink and Molt |
+| [firmware-layers.md](../deps/edgeweave-sdk/docs/design/firmware-layers.md) | The firmware layers and the rules for BorrowLink and Molt |
 | [deploy-and-ota.md](design/deploy-and-ota.md) | The two update paths and the install rules |
 | [agent-workflow.md](design/agent-workflow.md) | The working principles for AI-assisted development |
-| [metalio-design-direction.md](design/metalio-design-direction.md) | The overall direction of the Metalio PDA interface (visual language, copy rule, structure, icons, keys) and which design-canvas screens exist on the device |
-| [metalio-ui.md](design/metalio-ui.md) | The Metalio PDA interface: pages, keys, the unlock slider, refresh strategy, reference pictures |
-| [metalio-apps.md](design/metalio-apps.md) | Apps on the device: the SD card and internal storage, the manifest, which copy wins, how the Hub installs, updates, rolls back and removes them |
-| [metalio-power.md](design/metalio-power.md) | The Metalio power architecture: wake tiers (minute clock without radio, short sync windows), sleep states, telemetry |
-| [metalio-backlog.md](metalio-backlog.md) | Metalio work queue: features not built yet, with claim rules for agents (Chinese) |
+| [metalio-design-direction.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-design-direction.md) | The overall direction of the Metalio PDA interface (visual language, copy rule, structure, icons, keys) and which design-canvas screens exist on the device |
+| [metalio-ui.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-ui.md) | The Metalio PDA interface: pages, keys, the unlock slider, refresh strategy, reference pictures |
+| [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md) | Apps on the device: the SD card and internal storage, the manifest, which copy wins, how the Hub installs, updates, rolls back and removes them |
+| [metalio-power.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md) | The Metalio power architecture: wake tiers (minute clock without radio, short sync windows), sleep states, telemetry |
+| [metalio-backlog.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/metalio-backlog.md) | Metalio work queue: features not built yet, with claim rules for agents (Chinese) |
 
 ## Device-specific notes
 

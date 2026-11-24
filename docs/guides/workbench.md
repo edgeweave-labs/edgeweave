@@ -83,7 +83,7 @@ The app page shows its log, what it needs and which device each need is bound to
 
 All models (board profiles): built-in ones, the plugins' and **my models**, each as draft or verified with the number of fields still to confirm. You can import a
 `.toml` model file, or **generate with AI** a draft from a board's documents. A model page shows the chip, memory, screen, what the board can do, its
-pins and where every field came from. Details: [../reference/board-profile.md](../reference/board-profile.md).
+pins and where every field came from. Details: [../reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md).
 
 ### Debug
 

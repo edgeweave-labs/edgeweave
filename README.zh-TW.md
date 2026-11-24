@@ -5,7 +5,7 @@
 EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己會的事登記成「能力」，全部匯進同一個能力池，App 只對能力池寫、不對某一塊板子寫。
 所以同一份 App 能在不同板子、多台裝置和模擬器上跑。裝置透過 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 和 Hub 連線。
 
-- **對能力寫，不對板子寫。** 螢幕、按鈕、感測器和主機服務都只在[一份契約](docs/capability-contract.md)裡描述一次。
+- **對能力寫，不對板子寫。** 螢幕、按鈕、感測器和主機服務都只在[一份契約](deps/edgeweave-sdk/docs/capability-contract.md)裡描述一次。
 - **模擬器就是一台裝置。** 渲染器在板子和模擬器裡是同一份 C 程式，電腦上看到的畫面就是面板上的畫面。
 - **說一句話就看到結果。** [工作台](docs/guides/workbench.md)即時顯示每台裝置；[vibe 模式](docs/guides/vibe-mode.md)讓 agent 依一句話寫出 App 並自己驗證。
 - **更新不會把裝置弄壞。** App 幾秒內安裝完成、不動韌體；韌體更新走 [Molt](https://github.com/edgeweave-labs/molt)，有救援路徑。

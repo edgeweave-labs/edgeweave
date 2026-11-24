@@ -6,7 +6,7 @@ description: Use when connecting a physical board to EdgeWeave - a new board, a 
 # Board bring-up: establish the facts first, then write code
 
 This skill is a method; it holds no pin numbers. Pins are recorded only in `boards/<id>.toml`, every entry with its source. The measured, operational facts of each board (how it is powered, what its buttons do, known traps) are in this folder under `boards/<id>.md`.
-Flashing and backup follow [`weave-device`](../weave-device/SKILL.md). Where firmware code belongs: [`docs/design/firmware-layers.md`](../../../docs/design/firmware-layers.md). Profile format: [`docs/reference/board-profile.md`](../../../docs/reference/board-profile.md).
+Flashing and backup follow [`weave-device`](../weave-device/SKILL.md). Where firmware code belongs: [`docs/design/firmware-layers.md`](../../../deps/edgeweave-sdk/docs/design/firmware-layers.md). Profile format: [`docs/reference/board-profile.md`](../../../deps/edgeweave-sdk/docs/reference/board-profile.md).
 
 ## Why this skill exists
 
@@ -92,4 +92,4 @@ Report the layers you did not verify as such; do not jump upward.
 | --- | --- |
 | Waveshare ESP32-S3-Touch-LCD-3.49 V2 | [`boards/waveshare-esp32-s3-touch-lcd-3.49.md`](boards/waveshare-esp32-s3-touch-lcd-3.49.md) |
 | Seeed reTerminal E1002 V1.2 | [`boards/seeed-reterminal-e1002.md`](boards/seeed-reterminal-e1002.md) |
-| Metalio E-Ink 4 | [`boards/metalio-e-ink4.md`](boards/metalio-e-ink4.md) |
+| Metalio E-Ink 4 | [`boards/metalio-e-ink4.md`](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/.agents/skills/board-bringup/boards/metalio-e-ink4.md) |

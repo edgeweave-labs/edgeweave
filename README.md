@@ -4,7 +4,7 @@ EdgeWeave turns different ESP32 boards into one platform. Every device registers
 go into one pool, and an app is written against the pool instead of a board. The same app runs on different boards, on several devices
 at once, and in the simulator. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-labs/borrowlink).
 
-- **Capabilities, not boards.** Screens, buttons, sensors and host services are described once, in [one contract](docs/capability-contract.md).
+- **Capabilities, not boards.** Screens, buttons, sensors and host services are described once, in [one contract](deps/edgeweave-sdk/docs/capability-contract.md).
 - **A simulator that is a device.** The renderer is the same C code on the board and in the simulator, so a picture you check on your computer is the picture on the panel.
 - **Say it, see it.** A [workbench](docs/guides/workbench.md) shows every device live, and [vibe mode](docs/guides/vibe-mode.md) lets an agent write and verify an app from one sentence.
 - **Updates that cannot brick a device.** Apps install in seconds without touching firmware; firmware updates go through [Molt](https://github.com/edgeweave-labs/molt) with a rescue path.
@@ -80,11 +80,11 @@ flowchart TB
 Start with [docs/README.md](docs/README.md). The short list:
 
 - [Architecture](docs/architecture.md): the ideas and the layers
-- [Capability contract](docs/capability-contract.md): the single definition of what a device can do
+- [Capability contract](deps/edgeweave-sdk/docs/capability-contract.md): the single definition of what a device can do
 - Guides: [write an app](docs/guides/write-an-app.md) (device) and [for the Hub](docs/guides/write-a-hub-app.md), [deploy an app](docs/guides/deploy-an-app.md), [the workbench](docs/guides/workbench.md),
   [vibe mode](docs/guides/vibe-mode.md), [add a device](docs/guides/add-a-device.md), [write a plugin](docs/guides/write-a-plugin.md)
-- Reference: [CLI](docs/reference/cli.md), [configuration](docs/reference/configuration.md), [glossary](docs/reference/glossary.md), [board profiles](docs/reference/board-profile.md)
-- Design notes: [firmware layering](docs/design/firmware-layers.md), [deploy and OTA](docs/design/deploy-and-ota.md), [agent workflow](docs/design/agent-workflow.md)
+- Reference: [CLI](docs/reference/cli.md), [configuration](docs/reference/configuration.md), [glossary](docs/reference/glossary.md), [board profiles](deps/edgeweave-sdk/docs/reference/board-profile.md)
+- Design notes: [firmware layering](deps/edgeweave-sdk/docs/design/firmware-layers.md), [deploy and OTA](docs/design/deploy-and-ota.md), [agent workflow](docs/design/agent-workflow.md)
 - [Examples](examples/README.md): maintained example apps
 
 ## Contributing

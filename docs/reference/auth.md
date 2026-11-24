@@ -44,7 +44,7 @@ In code: `Hub(token, keys={device_name: key_bytes}, lan_listen=(address, port))`
 
 It runs right after the BorrowLink session is established (HELLO / ACCEPT) and before the device announces its capabilities. Messages
 use the reserved topic `auth` (`0x0005`) of the Message profile; the payload types `AuthHello`, `AuthChallenge` and `AuthResponse` are
-defined in [`contract/capabilities.toml`](../../contract/capabilities.toml).
+defined in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml).
 
 `Nn` and `Nh` are 16 random bytes made fresh by the device and by the Hub for every session. `K` is the key of this device.
 `id_n` and `id_h` are the `node_id` values of the device and of the Hub from HELLO / ACCEPT (8 bytes, big-endian).

@@ -7,7 +7,7 @@ description: Use when writing, changing or verifying an EdgeWeave app (an app.to
 
 An app is written against **capabilities**, never against one board. The same app has to run, unchanged, on an e-paper board, on a colour
 LCD board, on any future board and in the simulator. Background: [`docs/architecture.md`](../../../docs/architecture.md),
-[`docs/capability-contract.md`](../../../docs/capability-contract.md), words in [`docs/reference/glossary.md`](../../../docs/reference/glossary.md).
+[`docs/capability-contract.md`](../../../deps/edgeweave-sdk/docs/capability-contract.md), words in [`docs/reference/glossary.md`](../../../docs/reference/glossary.md).
 
 - Every operation goes through `bin/weave`, the single entry point. Its output is a short summary; the full output is in `out/logs/`; add `--json` for machine-readable output.
 - Never read a long log whole. Search it by keyword (for example `grep app_error out/trace.jsonl`).

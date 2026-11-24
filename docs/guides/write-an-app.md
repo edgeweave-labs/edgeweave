@@ -4,8 +4,8 @@ An app for the Metalio E-Ink 4 is a small Lua program that runs on the device it
 OS API: status bar, soft keys, network, storage, settings, notifications, widgets. It never touches the board: it asks for **capabilities** with `weave.need`, the same way
 every EdgeWeave app does, and the system connects them.
 
-This guide is a tour of that API with one complete example, [`examples/metalio-brief`](../../examples/metalio-brief/main.lua). Every call and every limit is in
-[../reference/app-api.md](../reference/app-api.md). The interface rules (what a page may show, the keys, refresh) are in [../design/metalio-ui.md](../design/metalio-ui.md).
+This guide is a tour of that API with one complete example, [`examples/metalio-brief`](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/examples/metalio-brief/main.lua). Every call and every limit is in
+[../reference/app-api.md](../reference/app-api.md). The interface rules (what a page may show, the keys, refresh) are in [../design/metalio-ui.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-ui.md).
 Apps for the Hub, which use any device of the pool, are in [write-a-hub-app.md](write-a-hub-app.md); the Lua language and `weave.need` are the same.
 
 ## What an app is
@@ -151,7 +151,7 @@ The status bar redraws by itself every minute, so a page whose own content does 
 
 ## 9. The complete example
 
-[`examples/metalio-brief`](../../examples/metalio-brief/main.lua) is a short list fetched over HTTP: a `full` chrome app with two soft keys (`更新`, `全部已讀`), rows built with `weave.ui`, a vertical swipe
+[`examples/metalio-brief`](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/examples/metalio-brief/main.lua) is a short list fetched over HTTP: a `full` chrome app with two soft keys (`更新`, `全部已讀`), rows built with `weave.ui`, a vertical swipe
 for paging, `net.http`, a `weave.store` document, three declared settings, one notification when something new arrived, the minute event for the age text, a home widget with the unread count, `[refresh]`
 and an icon. Read `main.lua` from the top: the state and the widget first, then `draw`, `refresh` and the key and touch wiring. It is a normal `system = false` app, so its first request asks for permission.
 

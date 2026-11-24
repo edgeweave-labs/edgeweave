@@ -10,6 +10,6 @@ The skills do not depend on each other. Every command in them is a command that 
 | [`weave-device`](weave-device/SKILL.md) | build, flash or verify device firmware (`firmware/`, `bin/weave device`) |
 | [`board-bringup`](board-bringup/SKILL.md) | connect a new board or a new board revision, or a driver reports success and the hardware does nothing (black screen, only a backlight, I2C NACK). Read it before you touch any pin |
 
-Where the rules come from: [`docs/architecture.md`](../../docs/architecture.md), [`docs/capability-contract.md`](../../docs/capability-contract.md),
-[`docs/design/firmware-layers.md`](../../docs/design/firmware-layers.md), [`docs/design/agent-workflow.md`](../../docs/design/agent-workflow.md)
+Where the rules come from: [`docs/architecture.md`](../../docs/architecture.md), [`docs/capability-contract.md`](../../deps/edgeweave-sdk/docs/capability-contract.md),
+[`docs/design/firmware-layers.md`](../../deps/edgeweave-sdk/docs/design/firmware-layers.md), [`docs/design/agent-workflow.md`](../../docs/design/agent-workflow.md)
 and the guides in [`docs/guides/`](../../docs/guides/).

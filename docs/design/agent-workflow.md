@@ -83,9 +83,9 @@ C compiler, a Chinese font, the built runtime, generated files); `weave device d
 ## 9. Reserved firmware: apps never write firmware
 
 An app is a Lua program that runs on the Hub through the capability contract. It cannot write flash. Firmware updates
-have a single writer, the preserve-and-rescue mechanism ([Molt](../../deps/molt/README.md) with a factory partition), and only through
+have a single writer, the preserve-and-rescue mechanism ([Molt](../../deps/edgeweave-sdk/deps/molt/README.md) with a factory partition), and only through
 `weave device`. A failed update ends on the old firmware or on the rescue image. So a wrong app is stopped or rolled back and the board is never
-at risk. See [deploy-and-ota.md](deploy-and-ota.md) and [firmware-layers.md](firmware-layers.md).
+at risk. See [deploy-and-ota.md](deploy-and-ota.md) and [firmware-layers.md](../../deps/edgeweave-sdk/docs/design/firmware-layers.md).
 
 *Why:* an agent can write a thousand wrong apps and still not brick a device.
 

@@ -8,7 +8,7 @@ line. Words follow [glossary](../reference/glossary.md).
 
 The model tells the platform what the device has: screen, buttons, sensors. Pick it from the model library (built-in models and
 your own). Your board is not in the list? Generate it with AI from the maker's documentation (`weave board generate <link>`,
-see [../reference/board-profile.md](../reference/board-profile.md)) or import a model file (`weave board import`). A **draft** model works at once on
+see [../reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md)) or import a model file (`weave board import`). A **draft** model works at once on
 simulated devices; it is marked yellow while fields are still to confirm. A device that the Hub already sees has declared its board, so its model is fixed.
 
 ## 2. Connect

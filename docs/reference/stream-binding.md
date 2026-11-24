@@ -2,13 +2,13 @@
 
 BorrowLink's native transport is BLE GATT. Devices on Wi-Fi, simulated devices and host services do not need BLE, so the platform
 carries the same BorrowLink session and the same Message profile over a TCP byte stream. This page describes exactly what the platform
-does on top of [BorrowLink's PROTOCOL.md](../../deps/borrowlink/docs/PROTOCOL.md): the record format that wraps frames on a stream, the
+does on top of [BorrowLink's PROTOCOL.md](../../deps/edgeweave-sdk/deps/borrowlink/docs/PROTOCOL.md): the record format that wraps frames on a stream, the
 session rules that differ from GATT, and the Hub's broker behavior where the protocol text is silent.
 
 Everything not mentioned here (frame header, HELLO, ACCEPT, the five Message commands) follows PROTOCOL.md unchanged.
 
 **Status.** This binding is the platform's implementation and a proposal for the upstream BorrowLink specification, which has a
-draft that describes it from the protocol side ([draft-3-proposal.md](../../deps/borrowlink/docs/draft-3-proposal.md)). The wording
+draft that describes it from the protocol side ([draft-3-proposal.md](../../deps/edgeweave-sdk/deps/borrowlink/docs/draft-3-proposal.md)). The wording
 "node" below follows the protocol: a node is any BorrowLink endpoint (a physical device, a simulated device, a host service or an app).
 
 Implementation: `link/session.py` (records and session), `link/message.py` (commands), `link/wire.py` (frames), `hub/broker.py` and
@@ -80,7 +80,7 @@ another `node_id` is refused (`RESET: REJECTED`). A device that reconnects repla
 
 ## 4. Reserved topics and the Hub's behavior
 
-The topics the platform uses on top of the Message profile are defined in [`contract/capabilities.toml`](../../contract/capabilities.toml):
+The topics the platform uses on top of the Message profile are defined in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml):
 
 | Topic | Name | Use |
 |---:|---|---|
@@ -95,7 +95,7 @@ The topics the platform uses on top of the Message profile are defined in [`cont
   Any other PUBLISH below `0x0100` is answered `REJECTED`. A PUBLISH on a data topic must be declared in the node's manifest and its
   payload must match the contract type, otherwise `REJECTED`.
 - An `RpcRequest` may carry `app` (`AppIdentity`: `id`, `version`, `contract_version`): a device's system layer sends it for the calls of the app that runs on it (after `hub.bind`). The Hub then checks the
-  permission for that app first ([apps that use the Hub](../design/metalio-remote.md)) and then for the node as for every node. Requests without it (tools, Hub apps) are unchanged.
+  permission for that app first ([apps that use the Hub](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)) and then for the node as for every node. Requests without it (tools, Hub apps) are unchanged.
 - To deliver an RPC request, the Hub sends a DELIVER to the target node with `source_node_id` set to the verified id of the caller; the
   reply goes back the same way. There is **no matching SUBSCRIBE**: the target could not have subscribed in advance because it does not
   know who will call. This is the one place where the platform steps outside the text of PROTOCOL.md.
@@ -140,7 +140,7 @@ A LATEST or FIFO message stays in the mailbox until the subscriber ACKs the DELI
 ## 6. Open questions for the BorrowLink specification
 
 Places where PROTOCOL.md does not say what the platform implements. The upstream draft collects the same list with the reference
-implementation's behavior ([draft-3-proposal.md](../../deps/borrowlink/docs/draft-3-proposal.md)).
+implementation's behavior ([draft-3-proposal.md](../../deps/edgeweave-sdk/deps/borrowlink/docs/draft-3-proposal.md)).
 
 1. **HELLO has no flags.** `KEEP_CONNECTED` exists only in the beacon, so a transport without beacons (the stream binding, sessions
    started by the host) cannot say whether the link should stay up after the session.

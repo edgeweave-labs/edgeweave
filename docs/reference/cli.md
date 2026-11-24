@@ -180,7 +180,7 @@ bin/weave app test photo-frame -k web -v
 
 ### `weave app pack APP --to ROOT [--rev REV]`
 
-Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [apps on the device](../design/metalio-apps.md)).
+Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md)).
 `ROOT` is the SD card's folder (or any storage root); the device loads what it finds there at boot. `--rev` is the version id recorded in the manifest (default: the app repository's HEAD commit).
 An app id longer than 27 characters, more than 16 files or more than 1 MB is refused.
 
@@ -191,7 +191,7 @@ bin/weave app pack examples/metalio-brief --to /run/media/me/SDCARD
 ### `weave app install|remove|rollback APP --device DEVICE`, `weave app on --device DEVICE`
 
 For a device that keeps apps itself (the Metalio PDA): the live Hub packs the app, pushes it to the device's SD card (or internal storage), and reads the list back
-([apps on the device](../design/metalio-apps.md); the Hub side is `hub.apps`). `install` is also the update; `--version` picks a commit, `--target sd|internal` the storage
+([apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the Hub side is `hub.apps`). `install` is also the update; `--version` picks a commit, `--target sd|internal` the storage
 (default `sd`; without the card the internal storage is used and the answer says so), `--perm net=auto` (also `notify`, `control`; `auto`, `ask` or `deny`) chooses a permission now,
 `--confirm net` leaves one at the default (the device asks on first use). An app that uses a permission class nobody has answered is not installed until it is chosen or confirmed.
 `rollback` goes back to the version the device kept (`.prev`); `remove` takes the app and its data off; `on` lists what the device reports. They need `weave hub --production`
@@ -297,7 +297,7 @@ LAN listener; `--write-mode request|command` chooses write-with-response (defaul
 
 ### `weave board`
 
-The model library: built-in models, plugin models and your own (in `boards_dir`). See [board profile](board-profile.md).
+The model library: built-in models, plugin models and your own (in `boards_dir`). See [board profile](../../deps/edgeweave-sdk/docs/reference/board-profile.md).
 
 | Verb | What it does |
 | --- | --- |
@@ -371,4 +371,4 @@ missing.
 ## See also
 
 [Configuration](configuration.md), [deploy an app](../guides/deploy-an-app.md), [the workbench](../guides/workbench.md),
-[the capability contract](../capability-contract.md), [glossary](glossary.md).
+[the capability contract](../../deps/edgeweave-sdk/docs/capability-contract.md), [glossary](glossary.md).

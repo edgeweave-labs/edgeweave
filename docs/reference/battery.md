@@ -5,7 +5,7 @@ see [sleep cycle](sleep-cycle.md).
 
 ## What a device reports
 
-The capability `sense.battery` (in [`contract/capabilities.toml`](../../contract/capabilities.toml)) has two data points:
+The capability `sense.battery` (in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml)) has two data points:
 
 | data point | unit | meaning |
 | --- | --- | --- |
