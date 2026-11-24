@@ -10,7 +10,7 @@ from PIL import Image
 
 from cli import imaging
 from tests.support import ROOT
-from tests.support_sys import SysHost, check_ref
+from tests.support_sys import REFS_CURRENT, SysHost, check_ref
 from tests.test_ew_settings import tap
 
 def Host(*opts, **kw):
@@ -26,6 +26,8 @@ REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"    # 拿掉畫�
 V0210 = {"settings", "settings-net", "settings-keys", "settings-display", "settings-power", "settings-notify", "settings-apps", "settings-sys", "settings-app", "settings-app-about"}
 REFS_V0212 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.12"    # 首頁改版：通知與全部 App 併進首頁（選單的 App 數變了、App 清單少了一列）、按鍵頁照實機重畫
 V0212 = {"settings", "settings-keys", "settings-apps", "settings-app-about"}
+REFS_V0217 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.17"    # 按鍵頁的示意圖照實機相片重畫（比例 0.59、1 2 3 在機身下面、側鍵的位置與大小）
+V0217 = {"settings-keys"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -37,6 +39,9 @@ def shot(h):
 
 
 def same_as_ref(case, im, name):
+    if name in V0217:
+        check_ref(case, im, name, REFS_CURRENT, REFS_V0217)       # 前一版是 v0.2.13 資料夾裡的那張
+        return
     refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     check_ref(case, im, name, refs)
 
