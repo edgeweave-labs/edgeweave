@@ -156,6 +156,8 @@ class Hub:
         self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
+        self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
+        self.node_down_hooks = []          # 節點下線時的 callback（ep）；devbind 忘掉它綁著的 app
         self.T = self.c["topics"]
 
     # ================================================================ 網路
@@ -418,6 +420,11 @@ class Hub:
         rec.ep = None
         ep.online = False
         self.broker.link_down(ep.node_id)
+        for cb in list(self.node_down_hooks):
+            try:
+                cb(ep)
+            except Exception as e:  # noqa: BLE001 hook 壞掉不能拖垮下線處理
+                self.trace.emit("node_down_hook_error", node_id=ep.node_id, error=str(e)[:200])
         if self.directory.remove_node(ep.node_id):
             self.trace.emit("node_down", node_id=ep.node_id, name=ep.name)
             self._after_directory_change()
@@ -476,7 +483,9 @@ class Hub:
             else:
                 decl, dn = info
                 cat = self.c["capabilities"][decl["kind"]]["permission"]
-                if not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
+                if self.devbind is not None and ep.node_id in self.devbind.bound and self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn) is not None:
+                    status, why = M.ACK_NOT_AUTHORIZED, "app 的權限"        # 裝置上綁著的 app 沒有這一類的權限（hub/devbind.py）
+                elif not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
                     status, why = M.ACK_NOT_AUTHORIZED, "權限"
         first = []
         if status == M.ACK_ACCEPTED:
@@ -573,7 +582,14 @@ class Hub:
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
-        if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control）
+        if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control、hub.apps、hub.bind…）
+            if req.get("app") is not None and self.devbind is not None:
+                kind = self.devbind.kind_of(req["to"], req["cap"])
+                bad = self.devbind.check(ep, req["app"], self.c["capabilities"][kind]["permission"], kind, req["method"]) if kind else None
+                if bad is not None:
+                    self.trace.emit("rpc_request", status="failed", error=bad, node_id=ep.node_id, name=ep.name, caller=ep.name, target="hub", cap=req["cap"], method=req["method"], rpc=req["id"])
+                    self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=bad)
+                    return M.ACK_ACCEPTED
             return self.control.handle_rpc(ep, req)
         base = dict(node_id=ep.node_id, name=ep.name, caller=ep.name, target=self._name_of(req["to"]),
                     cap=req["cap"], method=req["method"], rpc=req["id"])
@@ -597,6 +613,10 @@ class Hub:
         except ValueError as e:
             return fail("bad_args: %s" % e)
         cat = self.c["capabilities"][decl["kind"]]["permission"]
+        if req.get("app") is not None and self.devbind is not None:     # 裝置上的 app 發的：先過這個 app 自己的權限（hub/devbind.py），再過節點的
+            bad = self.devbind.check(ep, req["app"], cat, decl["kind"], req["method"])
+            if bad is not None:
+                return fail(bad)
         if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
             return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)

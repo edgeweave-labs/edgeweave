@@ -41,6 +41,9 @@ def _reply(ok, code=None, message="", reasons=None, **extra):
 
 
 class AppInstaller:
+    kind = "hub.apps"
+    bindable = True                               # the Hub lends it to apps (the store app needs it): hub/devbind.py binds it like any capability
+
     def __init__(self, deployer):
         self.d = deployer                         # the Deployer: its `data` is the state, `save()` writes it, `caller` talks to devices
         self.c = deployer.c
@@ -126,9 +129,11 @@ class AppInstaller:
         return {k for k, cap in self.c["capabilities"].items() if cap.get("local")}
 
     def fit(self, spec, name):
-        """Reasons this device cannot take the app (empty = it fits): every needed capability has to come from the device itself, from its system layer, or from something the Hub can lend."""
+        """Reasons this device cannot take the app (empty = it fits): every needed capability has to come from the device itself, from its system layer, from another node of the pool or from what the Hub itself lends (hub/devbind.py)."""
         own, local = self._node_kinds(name), self._local_kinds()
         pool = {c.kind for c in self.d._known() if c.node_name != name}
+        binder = getattr(self.hub, "devbind", None)
+        pool |= {p.kind for p in binder.provided()} if binder is not None else set()          # what the Hub itself lends to apps (hub.apps: the store app needs it)
         reasons = []
         for nname, n in spec["needs"].items():
             if n["optional"] or n["kind"] in own or n["kind"] in local or n["kind"] in pool:
