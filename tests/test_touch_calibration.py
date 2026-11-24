@@ -58,7 +58,8 @@ class Contract(unittest.TestCase):
         self.assertEqual((m["calibration_set"]["args"], m["calibration_set"]["result"]),
                          ({"swap": "bool", "flip_x": "bool", "flip_y": "bool"}, {"ok": "bool", "error": "text?"}))
         self.assertEqual((m["calibration_reset"]["args"], m["calibration_reset"]["result"]), ({}, {"ok": "bool", "error": "text?"}))
-        self.assertEqual(cap["data"], {"event": {"type": "TouchEvent", "unit": ""}})       # 觸控事件本身沒變：座標只是轉換過
+        self.assertEqual(cap["data"]["event"], {"type": "TouchEvent", "unit": ""})          # 觸控事件本身沒變：座標只是轉換過
+        self.assertEqual(set(cap["data"]), {"event", "swipe"})                              # 多了 swipe（首頁面板的滑動，系統層判斷）
 
     def test_the_old_contract_version_still_holds_and_other_capabilities_are_untouched(self):
         import tomllib

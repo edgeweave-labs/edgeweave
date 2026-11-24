@@ -63,7 +63,9 @@ static esp_err_t wait_busy(ssd1677_t *d, uint32_t timeout_ms, const char *what)
             ESP_LOGE(TAG, "BUSY still high after %u ms (%s)", (unsigned)timeout_ms, what);
             return ESP_ERR_TIMEOUT;
         }
-        vTaskDelay(pdMS_TO_TICKS(1));
+        // 偏差 50：前 100 ms 每 1 ms 看一次（短的命令、重置很快就回來），之後每 4 ms 看一次：一次刷新 560 到 1020 ms，
+        // 不需要每毫秒喚醒一次（HZ 維持 1000，所以 vTaskDelay(1) 就是 1 ms）；最多多等 4 ms（不到刷新時間的 1％），喚醒次數少約七成
+        vTaskDelay(pdMS_TO_TICKS((esp_timer_get_time() - t0) < 100000 ? 1u : 4u));
     }
     esp_rom_delay_us(100);   // 原廠 panel_epaper_wait_busy：BUSY 變低之後再等 100 us
     d->last_busy_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);

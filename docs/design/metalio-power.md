@@ -170,3 +170,12 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
   `syncs`, cumulative since boot. The Hub trace stores it with the `woke` event; `weave device health` differences
   consecutive records inside one boot for drain per hour (battery-only pairs) and the tier shares. The device also logs
   a `stats(...)` line every 10 minutes awake and before every sleep.
+
+## Interaction refreshes and energy (2026-11-24)
+
+The ghost-cleaning wash (`epd plan mode=full why=cap` or `why=budget`, a fast full refresh of about 1.1 s with a black flash) used to land in the middle of use, on every fifth refresh. It is now deferred until the user has been idle for 2 seconds (see `docs/design/metalio-ui.md`, "Refresh strategy" and "Interaction latency").
+
+- **Panel time per interaction.** A tap or key that used to be refresh number five cost one full refresh (about 1.02 s of BUSY) instead of one partial (about 0.56 s). Now every interactive refresh is a partial. The owed wash runs once after the user stops (2 s), as a separate fast full refresh.
+- **Energy.** In a fast burst (inputs less than 2 s apart) the wash is postponed to the end of the burst, so a burst of 24 refreshes drives the panel for 24 partials plus one full (about 14.5 s of BUSY) instead of 18 partials plus 6 fulls (about 16.2 s). When the user pauses longer than 2 s after every input, each fifth interaction costs one extra refresh (five partials plus one full, 3.8 s of BUSY, against four partials plus one full, 3.3 s): about 17 percent more panel time, which is a small part of the active-use budget (the CPU at 240 MHz and the radio dominate). If the owner would rather save that, the wash can be left to the standby page (a full refresh by nature) at the price of ghosting staying longer; that is one constant (`EW_QUIET_CLEAN_MS`, 0 turns the deferral off) and a policy decision, not made here.
+- **BUSY wait.** The wait for the panel's BUSY line polls every 1 ms for the first 100 ms and every 4 ms after that (`SOURCE.md` deviation 50): about 70 percent fewer wake-ups during a refresh. Not measured on the device (no current measurement is in the trace yet); the saving is an estimate from the wake-up count.
+- **No new background work.** The deferral adds no timer: the ui task's wait time includes the moment the owed wash becomes due, and nothing runs while nothing is owed.

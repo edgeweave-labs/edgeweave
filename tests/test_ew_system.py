@@ -8,7 +8,7 @@ from pathlib import Path
 from contract import cbor
 from tests.support_sys import SysHost
 
-TILE0 = (89, 160)               # 全部 App 的第一個方塊（「通知」，order 最小）；首頁按右鍵進全部 App（T8：首頁是小工具，App 清單在下一頁）
+TILE0 = (89, 172)               # App 那一片的第一個方塊（「關於本機」，order 最小；通知併進首頁的第一片了，不在清單裡）；首頁按右鍵進 App 那一片（三片面板：通知｜首頁｜App）
 SCENE = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 20, "w": 200, "h": 80, "color": "black", "filled": True}]}
 
 
@@ -31,7 +31,7 @@ class AppLifecycle(unittest.TestCase):
             h.cmd("start")
             h.key("right")
             h.touch(*TILE0)
-            self.assertEqual(h.info()["fg_id"], "notify")
+            self.assertEqual(h.info()["fg_id"], "about")
 
     def test_home_key_returns_to_home(self):
         with SysHost() as h:
@@ -175,7 +175,7 @@ class Limits(unittest.TestCase):
             self.assertEqual(inf["failures"], 0)
             h.key("right")
             h.touch(*TILE0)                            # 系統之後還活著
-            self.assertEqual(h.info()["fg_id"], "notify")
+            self.assertEqual(h.info()["fg_id"], "about")
 
     def test_instr_limit_stops_app_and_shows_error_line(self):
         with SysHost() as h:
@@ -192,7 +192,7 @@ class Limits(unittest.TestCase):
             self.assertTrue(h.log_has("app t_loop stopped"))
             h.key("right")
             h.touch(*TILE0)
-            self.assertEqual(h.info()["fg_id"], "notify")
+            self.assertEqual(h.info()["fg_id"], "about")
 
     def test_pcall_cannot_swallow_the_instruction_limit(self):
         with SysHost() as h:
@@ -215,7 +215,7 @@ class Limits(unittest.TestCase):
             self.assertIn("記憶體", inf["notice"])
             h.key("right")
             h.touch(*TILE0)
-            self.assertEqual(h.info()["fg_id"], "notify")
+            self.assertEqual(h.info()["fg_id"], "about")
 
     def test_home_key_clears_the_error_line(self):
         with SysHost() as h:
@@ -246,23 +246,24 @@ class Keys(unittest.TestCase):
             for code in ("down", "long", "up"):
                 h.key("left", code)
             self.assertFalse([x for x in h.logs if " key " in x])
-            self.assertEqual(h.info()["fg_id"], "notify")          # 長按是通知中心（T8），不是回首頁；app 看不到這顆鍵
+            self.assertEqual(h.info()["fg_id"], "home")            # 長按是通知那一片（首頁的第一片），不是回首頁那一片；app 看不到這顆鍵
+            self.assertTrue(h.log_has("pivot start panel=notify"), h.logs)
 
-    def test_right_long_auto_repeats_every_second_until_release(self):
+    def test_long_press_on_the_cover_keys_has_no_global_extras(self):
+        """中鍵與右鍵只有全域的上一頁／下一頁：長按不再「跳到第一頁」或「連續翻頁」（細節操作留給 app 自己定義）。"""
         with SysHost() as h:
             h.cmd("start")
             h.cmd("launch t_keys")
             h.key("right", "down")
             h.key("right", "long")
-            for _ in range(3):
-                h.step(1000)
+            h.step(5000)
             seq = [e.split("key ")[1] for e in h.logs if " key " in e]
-            self.assertEqual(seq, ["NEXT down", "NEXT long", "NEXT click", "NEXT click", "NEXT click"])
+            self.assertEqual(seq, ["NEXT down", "NEXT long"])         # 之後沒有自動重複的 click
             h.key("right", "up")
-            h.step(2000)
+            h.step(3000)
             seq = [e.split("key ")[1] for e in h.logs if " key " in e]
-            self.assertEqual(seq[-1], "NEXT up")
-            self.assertEqual(len(seq), 6)
+            self.assertEqual(seq, ["NEXT down", "NEXT long", "NEXT up"])
+            self.assertEqual(h.info()["wait_ms"], -1)                 # 沒有任何計時要等（不再有連續翻頁的計時）
 
     def test_side_key_is_the_personal_assistant_not_a_refresh(self):
         """側上鍵固定打開個人助理：不再整頁刷新，也不再送給 app。"""

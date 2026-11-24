@@ -5,12 +5,14 @@ local weave = require "weave"
 local U = {}
 U.__index = U
 
-function U.new(screen, text)
+-- o.cache：文字遮罩最多留幾筆（預設 80；超過整批清掉重來）。首頁有三片面板，要放得下三片的字，不然每次換片都重新點陣化。
+function U.new(screen, text, o)
   local self = setmetatable({}, U)
   self.screen, self.text = screen, text
   self.W, self.H = screen.spec.width, screen.spec.height
   self.els = {}
   self.cache, self.cache_n = {}, 0
+  self.cache_max = (o and o.cache) or 80
   return self
 end
 
@@ -23,7 +25,7 @@ function U:mask(str, px, maxw)
     local r = self.text:render(str, px, maxw or self.W)
     if r.ok and r.w > 0 and r.h > 0 then m = r else m = false end
     self.cache_n = self.cache_n + 1
-    if self.cache_n > 80 then self.cache, self.cache_n = {}, 0 end
+    if self.cache_n > self.cache_max then self.cache, self.cache_n = {}, 0 end
     self.cache[key] = m
   end
   return m or nil
@@ -114,6 +116,25 @@ local ICONS = {
   wifi = { "..############..", ".##############.", "###..........###", "................", "....########....", "...##########...",
            "..###......###..", "................", ".....######.....", "....########....", "................", "......####......", "......####......" },
 }
+-- 頁點（首頁底下的 ○ ● ○）：d 直徑的圓，ring＝只畫 2 px 的環
+local function circle_art(d, ring)
+  local rows = {}
+  local c, r = d / 2, d / 2
+  local ri = r - 2
+  for y = 0, d - 1 do
+    local row = {}
+    for x = 0, d - 1 do
+      local dx, dy = x + 0.5 - c, y + 0.5 - c
+      local q = dx * dx + dy * dy
+      local on = q <= r * r and (not ring or q > ri * ri)
+      row[#row + 1] = on and "#" or "."
+    end
+    rows[#rows + 1] = table.concat(row)
+  end
+  return rows
+end
+ICONS.dot_on = circle_art(12, false)
+ICONS.dot_off = circle_art(12, true)
 local icon_cache = {}
 
 local function icon_mask(name)
@@ -199,6 +220,64 @@ function U:day_bar(o)
   end
   self:rect(0, 36, self.W, 2, { filled = true })
   return bell
+end
+
+-- 首頁的樞紐標題列（Windows Phone 的 pivot）：三個標題由左到右排，現在這個又粗又大（28 px，疊兩次錯開 1 px 當粗體），其他的小而淡（16 px）。
+-- titles：標題的字；cur：現在是第幾個；x、y：標題列的左緣與頂端。回傳每個標題的點擊範圍 { { x, y, w, h }, ... }（點一下就跳過去）和標題列右緣。
+function U:pivot_header(titles, cur, x, y)
+  local regions = {}
+  local gap = 22
+  for i, t in ipairs(titles) do
+    local big = i == cur
+    local px = big and 28 or 16
+    local m = self:mask(t, px)
+    local w = m and m.w or 0
+    local h = m and m.h or px
+    local ty = y + (28 - h) // 2 + (big and 0 or 4)
+    self:draw_text(x, ty, t, px)
+    if big then self:draw_text(x + 1, ty, t, px) w = w + 1 end
+    regions[i] = { x = x - 8, y = y - 6, w = w + 16, h = 44 }
+    x = x + w + gap
+  end
+  return regions, x - gap
+end
+
+-- 膠囊（兩頭半圓的長條）：外框 1 px；grey＝裡面填 50% 的點（灰色的實體鍵）。給按鍵示意圖用，回傳 mask 元素加進畫面。
+local pill_cache = {}
+function U:pill(x, y, w, h, grey)
+  local key = w .. "x" .. h .. (grey and "g" or "o")
+  local m = pill_cache[key]
+  if not m then
+    local r = h / 2
+    local stride = (w + 7) // 8
+    local out = {}
+    local function inside(px, py, rr)            -- (px, py) 在縮小 rr 的膠囊裡嗎
+      local cx = math.min(math.max(px + 0.5, r), w - r)
+      local dx, dy = px + 0.5 - cx, py + 0.5 - r
+      return dx * dx + dy * dy <= (r - rr) * (r - rr)
+    end
+    for py = 0, h - 1 do
+      for bx = 0, stride - 1 do
+        local b = 0
+        for k = 0, 7 do
+          local px = bx * 8 + k
+          b = b << 1
+          if px < w and inside(px, py, 0) and (not inside(px, py, 1) or (grey and (px + py) % 2 == 0)) then b = b | 1 end
+        end
+        out[#out + 1] = string.char(b)
+      end
+    end
+    m = { w = w, h = h, bits = table.concat(out) }
+    pill_cache[key] = m
+  end
+  self.els[#self.els + 1] = { kind = "mask", x = x, y = y, w = m.w, h = m.h, color = "black", bits = m.bits }
+end
+
+-- 頁點：n 個圓點排成一排、置中在 cx，現在這一個是實心；cy 是圓心的高度
+function U:dots(n, cur, cx, cy)
+  local step = 24
+  local x0 = cx - (n - 1) * step // 2 - 6
+  for i = 1, n do self:icon(i == cur and "dot_on" or "dot_off", x0 + (i - 1) * step, cy - 6, "black") end
 end
 
 -- ---- 小工具格子（快照）

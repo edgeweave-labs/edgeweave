@@ -47,15 +47,6 @@ class PagerTests(RuntimeCase):
           weave.log(e:pages(), a, b)''', 2)
         self.assertEqual(out, ["3 1:1-3 2:4-6 3:7-7", "1 1 0"])
 
-    def test_prev_long_jumps_to_first_page(self):
-        out = self.run_lua('''
-          local p = L.pager{ total = 20, per_page = 3, page = 6 }
-          local changed, edge = p:key("prev", "long")
-          weave.log(tostring(changed), tostring(edge), p.page)
-          changed, edge = p:key("prev", "long")
-          weave.log(tostring(changed), tostring(edge), p.page)''', 2)
-        self.assertEqual(out, ["true nil 1", "false nil 1"])
-
     def test_edges_are_reported_for_going_up_or_on(self):
         out = self.run_lua('''
           local p = L.pager{ total = 4, per_page = 3 }
@@ -66,14 +57,15 @@ class PagerTests(RuntimeCase):
           weave.log(tostring(e1), tostring(c2), tostring(e2), tostring(c3), tostring(e3), tostring(c4), tostring(e4), p.page)''', 1)
         self.assertEqual(out, ["first true nil false last true nil 1"])
 
-    def test_next_long_does_nothing_by_itself_and_page_is_clamped(self):
+    def test_only_a_click_pages_and_the_page_is_clamped(self):
         out = self.run_lua('''
           local p = L.pager{ total = 4, per_page = 3 }
           local c, e = p:key("next", "long")
-          weave.log(tostring(c), tostring(e), p.page)
+          local c2, e2 = p:key("prev", "long")
+          weave.log(tostring(c), tostring(e), tostring(c2), tostring(e2), p.page)
           p:jump(99) weave.log(p.page)
           p:set_total(1) weave.log(p.page, p:pages())''', 3)
-        self.assertEqual(out, ["false nil 1", "2", "1 1"])
+        self.assertEqual(out, ["false nil false nil 1", "2", "1 1"])
 
 
 if __name__ == "__main__":
