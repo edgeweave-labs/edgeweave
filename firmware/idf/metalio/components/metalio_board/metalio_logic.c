@@ -449,6 +449,11 @@ int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuc
     return 0;
 }
 
+int ml_wake_is_key(uint32_t by)
+{
+    return (by & (ML_WAKE_POWER | ML_WAKE_EXP | ML_WAKE_SIDE)) != 0;
+}
+
 /* ---- USB 有沒有接 */
 
 const uint32_t ml_usb_hold_ms = ML_USB_HOLD_MS;

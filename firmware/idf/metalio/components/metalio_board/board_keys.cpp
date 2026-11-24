@@ -165,7 +165,8 @@ uint32_t input_last_activity_ms() {
   return t != 0 && static_cast<int32_t>(t - k) > 0 ? t : k;
 }
 
-void input_after_wake(bool swallow_touch) {
+void input_after_wake() {
+  touch_after_wake(true);   // 第一件事：觸控 task 現在就讀（叫醒的接觸可能還在、晶片可能還沒回應；追蹤窗口在 board_touch）
   const uint32_t t = now_ms();
   uint32_t mask = 0;
   if (boot_pressed()) {
@@ -184,7 +185,6 @@ void input_after_wake(bool swallow_touch) {
   g_swallow_mask.store(mask, std::memory_order_release);
   g_pwr_wake.store(power_key_down() ? 1 : 0, std::memory_order_release);
   g_last_act_ms.store(t, std::memory_order_relaxed);
-  touch_after_wake(swallow_touch);   // 按鍵叫醒都先假設手指可能還壓著：觸控 task 讀一次，沒有接觸就立刻解除，不會吃掉之後的觸控；只有觸控叫醒時不吃（見 board_keys.hpp）
 }
 
 }  // namespace board

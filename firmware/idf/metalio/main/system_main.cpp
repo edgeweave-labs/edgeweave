@@ -115,8 +115,14 @@ void system_standby(int on) {
   }
 }
 
-int system_in_standby(void) {
-  return g_sys != nullptr ? ew_system_in_standby(g_sys) : 0;
+int system_lock_state(uint32_t *since_ms) {
+  if (g_sys == nullptr) {
+    if (since_ms != nullptr) {
+      *since_ms = 0;
+    }
+    return EW_LOCK_OFF;
+  }
+  return ew_system_lock_state(g_sys, since_ms);
 }
 
 void system_timer_wake(void) {

@@ -512,7 +512,7 @@ class HomeBehavior(unittest.TestCase):
             self.standby_in(h)
             before = h.info()
             self.slide(h, x1=32 + 416 * 60 // 100 + 0)                         # 只拖到 60%
-            self.slide(h, x0=240, x1=440)                                      # 從 50% 起
+            self.slide(h, x0=360, x1=440)                                      # 從 79% 起：超過 70%，而且只往右 80 px
             self.slide(h, x0=440, x1=64)                                       # 右到左
             self.slide(h, y=400, x1=440)                                       # 帶子外
             h.touch(KNOB, MID, "down")
@@ -555,21 +555,19 @@ class HomeBehavior(unittest.TestCase):
             self.slide(h, down=False)
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
 
-    def test_touch_wake_in_standby_counts_as_the_start_of_the_slide(self):
-        """light sleep 被觸控叫醒（woke touch）：那一下接觸不是被吃掉、而是滑動的起點，不必滑兩次。"""
+    def test_a_slide_whose_first_points_were_not_seen_still_unlocks(self):
+        """light sleep 被觸控叫醒：從手指碰到到晶片第一次讀得到座標之間已經滑了一段，系統看到的第一個點在軌道中段，一次拖動就解鎖，不必滑兩次。"""
         with self.host() as h:
             self.standby_in(h)
-            h.cmd("woke touch")
-            self.slide(h, down=False)
+            self.slide(h, x0=200, x1=440, down=False)                          # 沒有 down，第一個 move 在軌道的 50% 附近
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             self.assertFalse(h.log_has("touch"))
             h.touch(100, 100)                                                  # 之後一切照常，沒有殘留的吃掉狀態
             self.assertTrue(h.log_has("touch tap 100 100"))
 
-    def test_touch_wake_with_only_a_tap_stays_in_standby_and_leaves_no_swallow_behind(self):
+    def test_a_wake_contact_that_is_only_a_tap_stays_in_standby_and_leaves_nothing_behind(self):
         with self.host() as h:
             self.standby_in(h)
-            h.cmd("woke touch")
             h.touch(100, 100, "down")
             h.touch(100, 100, "up")
             h.touch(100, 100, "tap")
@@ -577,7 +575,37 @@ class HomeBehavior(unittest.TestCase):
             h.key("right")                                                     # 實體鍵照舊解鎖
             self.assertEqual((h.info()["fg_id"], h.info()["standby"]), ("t_hello", 0))
             h.touch(100, 100)
-            self.assertTrue(h.log_has("touch tap 100 100"))                    # 叫醒時留下的吃掉旗標已清掉，第一下觸控不會被吃
+            self.assertTrue(h.log_has("touch tap 100 100"))                    # 沒有吃掉旗標留下：第一下觸控不會被吃
+
+    def test_the_system_layer_is_the_only_owner_of_the_lock(self):
+        """電源迴圈問、不自己記：請求中（待機頁還沒畫好）、鎖著、沒鎖三種答案；重複請求不重複投遞；鎖定開始的時間在請求的那一刻。"""
+        with self.host() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            self.assertEqual(h.lock()["state"], 0)
+            h.cmd("step 1500")
+            n0 = h.info()["launches"]
+            h.cmd("post_standby on")                                           # 只投遞、還沒處理（電源迴圈的呼叫就是這樣）
+            lk = h.lock()
+            self.assertEqual(lk["state"], 1)                                   # 請求一投遞就不是「沒鎖」：電源迴圈不能在待機頁畫好之前睡
+            h.cmd("post_standby on")                                           # 重複請求：不重複投遞
+            h.cmd("step 0")
+            lk2 = h.lock()
+            self.assertEqual((lk2["state"], lk2["since"]), (2, lk["since"]))                       # 開始時間是請求的那一刻
+            self.assertEqual(h.info()["launches"] - n0, 1)                     # 只開了一次待機頁
+            h.cmd("step 5000")
+            h.cmd("standby on")
+            self.assertEqual(h.lock()["since"], lk["since"])                   # 已經鎖著再請求：開始時間不變
+            h.key("right")
+            lk3 = h.lock()
+            self.assertEqual(lk3["state"], 0)
+
+    def test_the_slider_unlock_clears_the_lock(self):
+        with self.host() as h:
+            self.standby_in(h)
+            self.assertEqual(h.lock()["state"], 2)
+            self.slide(h)
+            self.assertEqual(h.lock()["state"], 0)
 
     def test_standby_slider_restores_remote_foreground(self):
         with self.host() as h:
@@ -681,16 +709,6 @@ class HomeBehavior(unittest.TestCase):
             for i in range(20):
                 h.cmd("notify info n%d" % i)
             self.assertEqual(h.info()["notify_unread"], 16)  # 最多留 16 則
-
-    def test_wake_touch_after_light_sleep_swallows_up_then_tap(self):
-        with self.host() as h:
-            h.cmd("start")
-            h.cmd("launch t_hello")
-            h.cmd("woke touch")
-            h.touch(100, 100, "down")
-            h.touch(100, 100, "up")
-            h.touch(100, 100, "tap")
-            self.assertFalse(h.log_has("touch tap"))
 
 
 class Screens(unittest.TestCase):

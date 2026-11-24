@@ -1,7 +1,8 @@
 """待機頁的滑桿解鎖（firmware/ew_system/ew_swipe.c，可攜純函式）：編成 .so 用 ctypes 驗；接進系統層的行為在 tests/test_sys_home.py。
 
 事件種類同契約 TouchKind：1 tap、2 down、3 move、4 up。滑桿的軌道是 ew_swipe.h 的 EW_SLIDER_*（待機 app 照同一組數字畫）：
-x 32–448、y 668–732（480x800 螢幕）；起點要在最左 40%（x ≤ 198）、垂直 ±24 px，拖到軌道寬度的 80%（x ≥ 364）才解鎖。
+x 32–448、y 668–732（480x800 螢幕）；第一個看到的點要在最左 70%（x ≤ 323）、垂直 ±24 px，拖到軌道寬度的 80%（x ≥ 364），
+而且從第一個看到的點起往右至少 100 px、水平壓過垂直才解鎖（light sleep 被觸控叫醒時，前面一段可能沒被看到）。
 """
 import ctypes
 import re
@@ -68,7 +69,7 @@ class SwipeLogic(unittest.TestCase):
         L = lib()
         self.assertEqual(ctypes.c_int.in_dll(L, "ew_swipe_dominance").value, 2)
         self.assertEqual([header_value(n) for n in ("EW_SLIDER_X", "EW_SLIDER_Y", "EW_SLIDER_W", "EW_SLIDER_H")], [SX, SY, SW, SH])
-        self.assertEqual([header_value(n) for n in ("EW_SLIDER_MARGIN", "EW_SLIDER_START_PCT", "EW_SLIDER_REACH_PCT")], [24, 40, 80])
+        self.assertEqual([header_value(n) for n in ("EW_SLIDER_MARGIN", "EW_SLIDER_START_PCT", "EW_SLIDER_REACH_PCT", "EW_SLIDER_MIN_TRAVEL_PX")], [24, 70, 80, 100])
 
     def test_standby_app_draws_the_slider_where_the_gesture_expects_it(self):
         lua = (ROOT / "firmware" / "sysapps" / "standby" / "main.lua").read_text(encoding="utf-8")
@@ -98,12 +99,36 @@ class SwipeLogic(unittest.TestCase):
         self.assertEqual(res[-1], 0)                              # 到底之後的 move、up 都不再觸發
         self.assertLess(res.index(1), len(res) - 2)               # 在 move 跨過門檻時就解鎖，不等放開
 
-    def test_start_must_be_in_the_left_40_percent_of_the_track(self):
-        edge = SX + SW * 40 // 100
-        self.assertIn(1, Gesture().run(drag(edge, MID, SX + SW, MID)))
-        self.assertNotIn(1, Gesture().run(drag(edge + 1, MID, SX + SW, MID)))
-        self.assertNotIn(1, Gesture().run(drag(SX + SW // 2, MID, SX + SW, MID)))        # 從 50% 起
-        self.assertNotIn(1, Gesture().run(drag(SX - 10, MID, SX + SW, MID)))             # 軌道左邊之外
+    def test_first_seen_point_must_be_in_the_left_70_percent_of_the_track(self):
+        edge = SX + SW * 70 // 100                                # 323
+        self.assertIn(1, Gesture().run(drag(edge - 100, MID, SX + SW, MID)))           # 70% 以內、往右 ≥ 100 px
+        self.assertNotIn(1, Gesture().run(drag(edge + 1, MID, SX + SW, MID)))          # 超過 70%：整段不算
+        self.assertNotIn(1, Gesture().run(drag(SX + SW - 20, MID, SX + SW, MID)))      # 起點已經在最右邊
+        self.assertNotIn(1, Gesture().run(drag(SX - 10, MID, SX + SW, MID)))           # 軌道左邊之外
+
+    def test_a_drag_whose_start_was_lost_still_counts_from_the_middle_of_the_track(self):
+        """light sleep 被觸控叫醒：手指碰到到觸控晶片第一次讀得到座標之間已經滑了一段，第一個看到的點在軌道中段。"""
+        for first in (SX + SW * 30 // 100, SX + SW // 2, SX + SW * 55 // 100):
+            with self.subTest(first=first):
+                self.assertIn(1, Gesture().run(drag(first, MID, SX + SW, MID, with_down=False)), "first move")
+                self.assertIn(1, Gesture().run(drag(first, MID, SX + SW, MID)), "first down")
+
+    def test_it_needs_at_least_100_px_of_rightward_travel(self):
+        reach = SX + SW * 80 // 100                               # 364
+        self.assertIn(1, Gesture().run([(DOWN, reach - 100, MID), (UP, reach, MID)]))
+        self.assertNotIn(1, Gesture().run([(DOWN, reach - 99, MID), (UP, reach, MID)]))
+        self.assertNotIn(1, Gesture().run([(DOWN, reach - 40, MID), (MOVE, reach + 20, MID), (UP, SX + SW, MID)]))   # 從 324 起：已經超過 70%（323），整段不算
+        self.assertIn(1, Gesture().run([(DOWN, SX + 200, MID), (MOVE, SX + SW, MID)]))                              # 從 232 到 448＝216 px
+
+    def test_the_travel_is_measured_from_the_first_seen_point_not_from_the_knob(self):
+        # 從 260 起（軌道的 55%）到 364（80%）：104 px，夠；從 280 起到 364：84 px，不夠
+        self.assertIn(1, Gesture().run([(MOVE, 260, MID), (MOVE, 364, MID)]))
+        self.assertNotIn(1, Gesture().run([(MOVE, 280, MID), (MOVE, 364, MID), (UP, 364, MID)]))
+
+    def test_a_tap_or_a_jitter_anywhere_on_the_track_never_unlocks(self):
+        for x in (KNOB_X, SX + SW // 2, SX + SW * 70 // 100, SX + SW - 10):
+            self.assertNotIn(1, Gesture().run([(DOWN, x, MID), (UP, x, MID), (TAP, x, MID)]), x)
+            self.assertNotIn(1, Gesture().run([(DOWN, x, MID), (MOVE, x + 6, MID + 3), (UP, x + 6, MID + 3), (TAP, x, MID)]), x)
 
     def test_right_to_left_does_not_unlock(self):
         self.assertNotIn(1, Gesture().run(drag(SX + SW - 20, MID, SX + 20, MID)))
@@ -129,7 +154,7 @@ class SwipeLogic(unittest.TestCase):
     def test_lost_down_the_first_move_near_the_knob_is_the_start(self):
         res = Gesture().run(drag(KNOB_X, MID, AT85, MID, with_down=False))
         self.assertIn(1, res)
-        self.assertEqual(Gesture().run([(MOVE, SX + SW // 2, MID), (MOVE, AT85, MID), (UP, AT85, MID)]), [0, 0, 0])   # 第一個 move 在 50%：不算
+        self.assertEqual(Gesture().run([(MOVE, SX + SW * 85 // 100, MID), (MOVE, SX + SW, MID), (UP, SX + SW, MID)]), [0, 0, 0])   # 第一個 move 已經在 85%：不算
 
     def test_a_big_jump_is_judged_on_up(self):
         self.assertEqual(Gesture().run([(MOVE, KNOB_X, MID), (MOVE, KNOB_X + 50, MID), (UP, SX + SW, MID)]), [0, 0, 1])
@@ -146,7 +171,7 @@ class SwipeLogic(unittest.TestCase):
         g = Gesture()
         g.run([(DOWN, KNOB_X, MID), (MOVE, KNOB_X + 100, MID)])   # up 遺失
         self.assertEqual(g.run([(TAP, 100, 100)]), [0])           # tap 清掉狀態
-        self.assertEqual(g.run([(MOVE, 300, MID), (UP, SX + SW, MID)]), [0, 0])      # 新的接觸從 300（> 40%）起算
+        self.assertEqual(g.run([(MOVE, 400, MID), (UP, SX + SW, MID)]), [0, 0])      # 新的接觸從 400（> 70%）起算
 
     def test_after_unlock_the_rest_of_the_contact_does_not_fire_again(self):
         g = Gesture()
@@ -178,27 +203,39 @@ class FirmwareWiring(unittest.TestCase):
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
         return "\n".join(l.split("//")[0] for l in text.splitlines())
 
-    def test_a_touch_only_wake_does_not_force_the_standby_exit(self):
+    def test_a_touch_wake_leaves_the_lock_to_the_system_layer(self):
+        """觸控（或醒來時已放開的不明來源）叫醒：電源迴圈不解鎖、不補請求；只有按鍵叫醒才（延遲 300 ms）請系統層解鎖。"""
         c = self.code("main/power_main.cpp")
-        i = c.index("if (by == ML_WAKE_TOUCH) {")
-        j = c.index("} else if (by != 0) {", i)
-        self.assertNotIn("system_standby(0)", c[i:j])
-        self.assertNotIn("S.in_standby = false", c[i:j])
-        k = c.index("system_standby(0)", j)                       # 其他叫醒（電源鍵、音量、側鍵）照舊補離開
-        self.assertGreater(k, j)
+        i = c.index("if (ml_wake_is_key(by)) {")
+        j = c.index("}", c.index("system_standby(0)", i))
+        self.assertIn("system_standby(0)", c[i:j])
+        self.assertNotIn("system_standby(0)", c[:i][c[:i].index("void do_light_sleep("):])      # 在這之前（觸控分支、睡前）沒有解鎖請求
 
-    def test_input_only_leaves_standby_when_the_system_layer_did(self):
+    def test_the_power_loop_keeps_no_copy_of_the_lock(self):
+        """鎖定只有系統層擁有：電源迴圈每一輪問 system_lock_state，沒有自己的 in_standby／進待機時間。"""
         c = self.code("main/power_main.cpp")
-        self.assertRegex(c, r"if \(S\.in_standby && static_cast<int32_t>\(last_act - S\.standby_enter_ms\) > 0 && !system_in_standby\(\)\)")
-        self.assertIn("int system_in_standby(void);", self.code("main/system_main.h"))
-        self.assertIn("ew_system_in_standby(g_sys)", self.code("main/system_main.cpp"))
+        self.assertIn("system_lock_state(&lock_since)", c)
+        for gone in ("S.in_standby", "standby_enter_ms", "system_in_standby", "wake_user"):
+            self.assertNotIn(gone, c, gone)
+        self.assertIn("int system_lock_state(uint32_t *since_ms);", self.code("main/system_main.h"))
+        self.assertIn("ew_system_lock_state(g_sys, since_ms)", self.code("main/system_main.cpp"))
+        self.assertNotIn("system_in_standby", self.code("main/system_main.h"))
+
+    def test_wifi_follows_the_lock_not_the_wake(self):
+        """沒解鎖的碰觸不為它開 Wi-Fi：使用者叫醒不呼叫 radio_up；沒鎖了（解鎖）才開；計時器醒來照舊馬上開。"""
+        c = self.code("main/power_main.cpp")
+        d = c[c.index("void do_light_sleep("):c.index("uint32_t standby_ms(")]
+        self.assertEqual(d.count("radio_up()"), 2)                     # 沒睡成、計時器醒來；使用者叫醒（觸控、按鍵）不開
+        t = c[c.index("void power_task("):]
+        self.assertRegex(t, r"if \(!locked\) \{[^}]*radio_up\(\);")
 
     def test_the_touch_that_woke_the_board_is_not_swallowed_by_the_board_layer(self):
-        self.assertIn("input_after_wake(by != ML_WAKE_TOUCH);", self.code("components/metalio_board/board_power.cpp"))
+        self.assertIn("input_after_wake();", self.code("components/metalio_board/board_power.cpp"))
         keys = self.code("components/metalio_board/board_keys.cpp")
-        self.assertIn("void input_after_wake(bool swallow_touch) {", keys)
-        self.assertIn("touch_after_wake(swallow_touch);", keys)
-        self.assertIn("void input_after_wake(bool swallow_touch = true);", self.code("components/metalio_board/include/board_keys.hpp"))
+        i = keys.index("void input_after_wake() {")
+        self.assertIn("touch_after_wake(true);", keys[i:i + 200])                      # 第一件事：觸控 task 立刻追蹤
+        self.assertIn("void input_after_wake();", self.code("components/metalio_board/include/board_keys.hpp"))
+        self.assertIn("void touch_after_wake(bool user_wake);", self.code("components/metalio_board/include/board_touch.hpp"))
 
     def test_the_system_layer_uses_the_slider_in_standby_only(self):
         c = (ROOT / "firmware" / "ew_system" / "ew_system.c").read_text(encoding="utf-8")

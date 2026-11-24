@@ -57,7 +57,11 @@ struct Acct {
   std::atomic<uint32_t> syncs;
 } A;
 
-// ---- Wi-Fi：light sleep 前停、醒來重連（原廠 PauseForLp／ResumeFromLp 同樣做法；只 stop／start，不 deinit、不毀 netif）
+// ---- Wi-Fi：light sleep 前停、醒來重連（原廠 PauseForLp／ResumeFromLp 同樣做法；只 stop／start，不 deinit、不毀 netif）。
+// 電源迴圈是 Wi-Fi 睡眠的唯一擁有者（g_wifi_off）：計時器醒來（同步窗口）馬上開；使用者叫醒（碰螢幕、按鍵）在鎖定畫面等滑桿的時候不開，解鎖了才開——
+// 沒解鎖的碰觸 4 秒後回去睡，不為它付 Wi-Fi 重連的電。
+bool g_wifi_off = false;
+
 void wifi_pause() {
   const esp_err_t e = esp_wifi_stop();
   if (e != ESP_OK && e != ESP_ERR_WIFI_NOT_INIT) {
@@ -71,6 +75,34 @@ void wifi_resume() {
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // 和 app_main 開機時同一個省電模式
   } else if (e != ESP_ERR_WIFI_NOT_INIT) {
     ESP_LOGW(kTag, "wifi start: %s", esp_err_to_name(e));
+  }
+}
+
+// 睡前：到 Hub 的連線先關、等核心結束這一輪、停 Wi-Fi。已經停著（使用者叫醒又沒解鎖）就什麼都不做。
+void radio_down() {
+  if (g_wifi_off) {
+    return;
+  }
+  if (g_drop_link != nullptr) {
+    g_drop_link();
+    vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
+  }
+  wifi_pause();
+  g_wifi_off = true;
+}
+
+// 醒來（計時器）或解鎖之後：開 Wi-Fi，叫核心立刻重連（不要等它睡眠的剩餘時間）；上一條連線留下的「沒有更多了」不算數。
+void radio_up() {
+  if (!g_wifi_off) {
+    return;
+  }
+  wifi_resume();
+  g_wifi_off = false;
+  if (g_node != nullptr) {
+    node_hub_settled_clear(g_node);
+  }
+  if (g_nudge != nullptr) {
+    g_nudge();
   }
 }
 
@@ -172,20 +204,19 @@ void draw_power_off(int reason) { draw_screen(0, reason, battery_percent()); }
   shutdown_now(EW_SHUTDOWN_LOW_BATTERY);
 }
 
+// 電源迴圈自己的狀態只有時間、計數與「上一次醒來是誰叫的」；鎖定（待機）不在這裡：它由系統層擁有，每一輪問 system_lock_state。
 struct State {
   int tier = EW_TIER_T2;          // 現在醒著算在哪一層
   uint32_t acct_at_ms = 0;        // 醒著時間算到哪（每個 tick 與睡前結算）
   uint32_t stats_at_ms = 0;       // 上一行電源統計的時間
   uint32_t stats_awake_ms = 0, stats_asleep_ms = 0;   // 上一行統計當下的累計值（算「這段時間醒著的比例」）
   int cpu_mhz = 0;                // 目前套用的 CPU 頻率；0＝還沒設
-  bool wake_user = false;         // 這次醒來是使用者叫的（觸控、按鍵），不是計時器
-  bool in_standby = false;
-  uint32_t standby_enter_ms = 0;
+  int wake = EW_WAKE_TIMER;       // 最近一次 light sleep 是誰叫醒的；解鎖（沒鎖）就清回計時器
   uint32_t last_wake_ms = 0;
-  bool slept = false;            // 睡過至少一次（since_wake 才有意義）
+  bool slept = false;             // 睡過至少一次（since_wake 才有意義）
   uint32_t sleep_retry_at_ms = 0;
-  bool power_down_in_standby = false;   // 這一次電源鍵按壓是在待機中開始的：它的 click 只是「叫醒」，不再算「進待機」
-  uint32_t slept_in_standby_ms = 0;     // 待機以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）
+  bool power_down_in_standby = false;   // 這一次電源鍵按壓是在鎖著時開始的：它的 click 只是「叫醒」，不再算「進待機」
+  uint32_t slept_in_standby_ms = 0;     // 這一次鎖定以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）；沒鎖就歸零
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
 
@@ -232,11 +263,7 @@ const char *wake_name(uint32_t by) {
 }
 
 void do_light_sleep(uint32_t timer_s) {
-  if (g_drop_link != nullptr) {
-    g_drop_link();
-    vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
-  }
-  wifi_pause();
+  radio_down();
   acct_flush(now_ms());
   log_stats("sleep", now_ms());
   uint32_t by = 0, slept_ms = 0;
@@ -245,62 +272,46 @@ void do_light_sleep(uint32_t timer_s) {
     slept_ms = timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久（esp_timer 沒有算進睡眠時間時的保險，和 slept_in_standby_ms 同一個理由）
   }
   A.asleep_ms.fetch_add(slept_ms, std::memory_order_relaxed);
-  wifi_resume();
-  if (g_node != nullptr) {
-    node_hub_settled_clear(g_node);   // 上一條連線留下的「沒有更多了」不算數
-  }
-  if (g_nudge != nullptr) {
-    g_nudge();                        // 核心可能還在睡眠剩餘的等待裡：叫它現在就重連
-  }
   S.last_wake_ms = now_ms();
   S.acct_at_ms = S.last_wake_ms;
   S.slept = true;
-  S.wake_user = false;
+  S.wake = EW_WAKE_TIMER;
   if (rc != 0) {
+    radio_up();   // 沒睡成（面板忙、I2C 忙）：Wi-Fi 是我們停的，照舊開回來
     S.sleep_retry_at_ms = now_ms() + kSleepRetryMs;
     return;
   }
   ESP_LOGI(kTag, "woke by %s", wake_name(by));
   if (by == 0) {
+    radio_up();            // 計時器醒來：同步窗口，Wi-Fi 馬上開、核心馬上重連
     A.syncs.fetch_add(1, std::memory_order_relaxed);
-    system_timer_wake();   // 計時器醒來：待機頁重畫時鐘（每 10 分鐘一次）
+    system_timer_wake();   // 待機頁重畫時鐘（每 10 分鐘一次）
     S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
-  } else {
-    S.wake_user = true;
+    return;
   }
-  if (by == ML_WAKE_TOUCH) {
-    // 只有觸控叫醒：待機頁（鎖定畫面）要拖滑桿才解鎖，這一下接觸是滑動的起點（板子層沒有吃掉它），所以這裡不離開待機、也不補「離開」。
-    // 沒有滑成（輕點、短拖）就還在待機：電源迴圈在最後一次輸入之後閒置 EW_POWER_USER_GRACE_MS 才再睡；滑成了由系統層離開待機，下面的「有新的輸入」那一步接手。
-    ESP_LOGI(kTag, "woke by touch: standby stays until the slider is dragged");
-  } else if (by != 0) {
-    S.in_standby = false;   // 按鍵叫醒的：離開待機（輸入活動已經由板子層記下）
-    // 待機頁：系統層自己看到那一下按鍵就離開並吃掉它；這裡等 300 ms 才補一次「離開」，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
-    // 先等是為了順序：太早叫會比那一下按鍵先到，按鍵就漏給 app。系統層已經離開時這一次什麼都不做。
+  S.wake = EW_WAKE_USER;
+  if (ml_wake_is_key(by)) {
+    // 按鍵叫醒：系統層自己看到那一下按鍵就解鎖並吃掉它；電源鍵不經系統層的輸入路徑，所以這裡等 300 ms 才補一次「解鎖」請求，是保險
+    // （叫醒的那一下若沒有產生事件，不會卡在待機頁）。先等是為了順序：太早叫會比那一下按鍵先到，按鍵就漏給 app。系統層已經解鎖時這一次什麼都不做。
     vTaskDelay(pdMS_TO_TICKS(300));
     system_standby(0);
-    ESP_LOGI(kTag, "standby exit (woken by %s)", wake_name(by));
   }
+  // 觸控（或醒來時已經放開、不明來源）叫醒：什麼都不做。觸控板子層已經開始追蹤叫醒的接觸，第一批點照常進系統層的滑桿判斷；解鎖與否是系統層的事。
+  // Wi-Fi 也不開：沒解鎖就 EW_POWER_TOUCH_IDLE_MS 之後回去睡（政策），解鎖了由 power_task 的「沒鎖就開 Wi-Fi」那一步開。
 }
 
-// 進待機到現在多久：取 esp_timer 算的與「計時器叫醒睡掉的時間」的較大者（醒來後 esp_timer 有沒有算進睡眠時間要真機確認，SOURCE.md 偏差 41）。
-uint32_t standby_ms(uint32_t now) {
-  if (!S.in_standby) {
-    return 0;
-  }
-  const uint32_t elapsed = ew_power_elapsed_ms(now, S.standby_enter_ms);
+// 鎖定開始到現在多久：取 esp_timer 算的與「計時器叫醒睡掉的時間」的較大者（醒來後 esp_timer 有沒有算進睡眠時間要真機確認，SOURCE.md 偏差 41）。
+uint32_t standby_ms(uint32_t now, uint32_t lock_since_ms) {
+  const uint32_t elapsed = ew_power_elapsed_ms(now, lock_since_ms);
   return elapsed > S.slept_in_standby_ms ? elapsed : S.slept_in_standby_ms;
 }
 
 // 深睡（醒來＝重開機）：和 light sleep 一樣先關掉到 Hub 的連線、停 Wi-Fi，然後板子層做完剩下的。成功不回來；沒睡成（被拒絕）就恢復 Wi-Fi、過一陣子再試。
 void do_deep_sleep() {
   ESP_LOGI(kTag, "deep sleep: standby for %u min on battery; the power key or a touch wakes it (reboot)", static_cast<unsigned>(kDeepSleepMin));
-  if (g_drop_link != nullptr) {
-    g_drop_link();
-    vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
-  }
-  wifi_pause();
+  radio_down();
   board::deep_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH);
-  wifi_resume();
+  radio_up();
   S.last_wake_ms = now_ms();
   S.slept = true;
   S.sleep_retry_at_ms = now_ms() + kSleepRetryMs;
@@ -328,16 +339,26 @@ void power_task(void *) {
     vTaskDelay(pdMS_TO_TICKS(kTickMs));
     const uint32_t now = now_ms();
 
+    // 0. 鎖定（待機）的唯一擁有者是系統層：這一輪問一次，下面全用這個答案
+    uint32_t lock_since = 0;
+    const int lock = system_lock_state(&lock_since);
+    const bool locked = lock != EW_LOCK_OFF;
+    if (!locked) {
+      S.wake = EW_WAKE_TIMER;         // 解鎖了：上一次使用者叫醒用完了
+      S.slept_in_standby_ms = 0;
+      radio_up();                     // 沒鎖了而 Wi-Fi 是我們停的（碰螢幕叫醒、沒開 Wi-Fi 就解鎖）：現在開
+    }
+
     // 1. 電源鍵事件（系統專用）
     bool click = false, long_press = false;
     int key = 0, code = 0;
     while (board::sys_key_poll(&key, &code)) {
       if (code == ML_KEY_EV_DOWN) {
-        S.power_down_in_standby = S.in_standby;
+        S.power_down_in_standby = locked;
       } else if (code == ML_KEY_EV_CLICK) {
         if (S.power_down_in_standby) {
-          S.power_down_in_standby = false;   // 待機中按下的那一次：只是叫醒（下面的「有新輸入就離開待機」處理掉），不算「進待機」
-          system_standby(0);                 // 電源鍵不經系統層的輸入路徑（只給電源政策），待機頁要靠這裡叫它回到原來那一頁
+          S.power_down_in_standby = false;   // 鎖著時按下的那一次：只是叫醒，不算「進待機」
+          system_standby(0);                 // 電源鍵不經系統層的輸入路徑（只給電源政策），待機頁要靠這裡請系統層解鎖、回到原來那一頁
         } else {
           click = true;
         }
@@ -355,18 +376,11 @@ void power_task(void *) {
       }
     }
 
-    // 2. 有新的輸入就離開待機
+    // 2. 政策
+    // 2a. 電源紀錄：醒著的時間結算進現在這一層；層變了就換 CPU 頻率；醒著時每 10 分鐘印一行統計
     const uint32_t last_act = board::input_last_activity_ms();
-    // 觸控沒有解鎖（輕點、短拖）時系統層還在待機頁：那不算離開待機（system_in_standby）；實體鍵、滑動解鎖之後系統層已經離開，這裡跟著離開。
-    if (S.in_standby && static_cast<int32_t>(last_act - S.standby_enter_ms) > 0 && !system_in_standby()) {
-      S.in_standby = false;
-      ESP_LOGI(kTag, "standby exit (input)");
-    }
-
-    // 3. 政策
-    // 3a. 電源紀錄：醒著的時間結算進現在這一層；層變了就換 CPU 頻率；醒著時每 10 分鐘印一行統計
     acct_flush(now);
-    S.tier = ew_power_tier(S.in_standby ? 1 : 0, S.wake_user ? 1 : 0, ota ? 1 : 0);
+    S.tier = ew_power_tier(locked ? 1 : 0, S.wake != EW_WAKE_TIMER ? 1 : 0, ota ? 1 : 0);
     const int want_mhz = ew_power_cpu_mhz(S.tier, EW_CPU_MHZ_IDLE_DEFAULT);
     if (want_mhz != S.cpu_mhz && board::cpu_freq_set(want_mhz) == 0) {
       S.cpu_mhz = want_mhz;
@@ -382,19 +396,16 @@ void power_task(void *) {
     in.on_usb = board::usb_present() ? 1 : 0;
     in.ota_active = ota ? 1 : 0;
     in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
-    in.in_standby = S.in_standby ? 1 : 0;
-    in.wake_user = S.wake_user ? 1 : 0;
+    in.in_standby = locked ? 1 : 0;
+    in.lock_ready = lock == EW_LOCK_ON ? 1 : 0;   // 鎖定畫面還沒畫好（請求中）不能睡
+    in.wake = S.wake;
     in.hub_settled = (S.slept && g_node != nullptr && node_hub_settled(g_node)) ? 1 : 0;
     in.power_click = click ? 1 : 0;
-    in.standby_ms = standby_ms(now);
+    in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
     in.deep_sleep_min = kDeepSleepMin;
     const ew_power_decision d = ew_power_next(&in);
     if (d.action == EW_POWER_ENTER_STANDBY) {
-      S.in_standby = true;
-      S.wake_user = false;   // 上一次待機留下的「使用者叫醒」不算數
-      S.standby_enter_ms = now;
-      system_standby(1);   // 畫面換成待機頁（時鐘、日期、小工具快照）
-      S.slept_in_standby_ms = 0;
+      system_standby(1);   // 請求鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
       ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
 #if CONFIG_METALIO_LIGHT_SLEEP
