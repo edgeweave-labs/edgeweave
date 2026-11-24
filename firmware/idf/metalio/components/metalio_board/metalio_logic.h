@@ -196,11 +196,9 @@ int ml_i2c_should_retry(int is_timeout, unsigned attempts_done);
  * bit：POWER（GPIO3）、TOUCH（GPIO1，CST816S INT）、EXP（GPIO2，TCA9555 INT：音量鍵）、SIDE（GPIO0）。全部低電位叫醒。
  * want＝想開的來源，low_now＝現在已經是低電位的腳。回 1＝這一次不睡（電源鍵或側鍵正被按著：那是一個還沒處理完的輸入，睡下去會立刻被它叫醒）。
  * 回 0＝可以睡：*enable＝實際要開的來源（現在已經低的不開，不然一睡就醒）；*stuck＝想開、但現在就是低電位而被擋掉的（觸控 INT 或 TCA9555 INT 卡住，要記 log）。 */
-enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8, ML_WAKE_UNKNOWN = 16 /* GPIO 叫醒、但醒來讀的時候已經放開，不知道是哪一腳（S3 沒有狀態暫存器） */ };
+enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8, ML_WAKE_UNKNOWN = 16 /* GPIO 叫醒、但醒來讀的時候已經放開，不知道是哪一腳（S3 沒有狀態暫存器） */,
+       ML_WAKE_BUSY = 32 /* the panel's BUSY line (GPIO9) went low: the refresh is done; only the wait for the panel uses it (board::busy_sleep), never the standby sleep */ };
 int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck);
-/* 醒來的來源（ML_WAKE_* 的位元，0＝計時器）是不是按鍵（電源、音量、側鍵）：1＝是，系統層會自己解鎖；0＝觸控或不明（觸控 INT 的脈衝很短，醒來讀的時候常已放開＝UNKNOWN，
- * 按鍵至少按幾十毫秒）：鎖定畫面留著，等滑桿。 */
-int ml_wake_is_key(uint32_t by);
 
 /* ---- USB 有沒有接（SOURCE.md 偏差 51）：一個判斷，三種證據，任一種成立就算接著。
  * 原廠初始化關了充電晶片的 DPDM 自動偵測（避免被判 SDP 限流），所以 VBUS_STAT（REG 0x1E bits[2:0]）常為 0，原廠自己的文件也寫「VBUS 顯示無輸入不可信」

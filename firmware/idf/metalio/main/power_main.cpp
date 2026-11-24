@@ -31,6 +31,7 @@ namespace {
 
 constexpr const char *kTag = "power";
 constexpr int kTickMs = 250;
+constexpr int kBusyPollMs = 20;                  // while the system layer draws a tick or a redraw: look often, so the CPU goes back to sleep as soon as it is done
 constexpr int kStackBytes = 8192;   // 關機時在這個 task 裡跑場景渲染器
 constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核心結束這一輪的時間（有上限）
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
@@ -51,7 +52,7 @@ constexpr uint32_t kStatsPeriodMs = 600000;   // 醒著時每 10 分鐘一行電
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
 // ---- 電源紀錄（docs/design/metalio-power.md「Measurement first」）：自開機起累計；power task 寫、net task（發 woke 時）讀。
-// 醒著的時間依層（ew_power_tier）分：T0 時鐘每分鐘（第 2 階段）、T1 同步、T2 使用者、T3 維護（OTA）。睡著的時間用板子層量到的 light sleep 毫秒。
+// Awake time is counted by tier (ew_power_tier): T0 the minute tick, T1 sync, T2 the user, T3 maintenance (OTA). Asleep time is the light sleep milliseconds the board layer measured.
 struct Acct {
   std::atomic<uint32_t> awake_ms[4];
   std::atomic<uint32_t> asleep_ms;
@@ -80,6 +81,8 @@ void wifi_resume() {
 }
 
 // 睡前：到 Hub 的連線先關、等核心結束這一輪、停 Wi-Fi。已經停著（使用者叫醒又沒解鎖）就什麼都不做。
+// The radio owns one more thing: the CPU may sleep through a panel refresh (display_busy_sleep) exactly while the radio is off. A light sleep with Wi-Fi running is not allowed, so radio_up forbids it
+// before Wi-Fi starts (it waits for a refresh in flight, which holds the panel lock), and radio_down allows it only after Wi-Fi is stopped.
 void radio_down() {
   if (g_wifi_off) {
     return;
@@ -90,6 +93,9 @@ void radio_down() {
   }
   g_wifi_off = true;   // 先設：esp_wifi_stop 之後的 DISCONNECTED 事件在 app_main 的處理函式裡看到它，就不再叫 esp_wifi_connect()
   wifi_pause();
+#if CONFIG_METALIO_LIGHT_SLEEP
+  board::display_busy_sleep(true);
+#endif
 }
 
 // 醒來（計時器）或解鎖之後：開 Wi-Fi，叫核心立刻重連（不要等它睡眠的剩餘時間）；上一條連線留下的「沒有更多了」不算數。
@@ -97,6 +103,9 @@ void radio_up() {
   if (!g_wifi_off) {
     return;
   }
+#if CONFIG_METALIO_LIGHT_SLEEP
+  board::display_busy_sleep(false);   // before Wi-Fi starts (see radio_down)
+#endif
   g_wifi_off = false;    // 先清再開：開了之後任何斷線事件（連不上 AP）都要由處理函式重連；STA_START 事件由它接手第一次 esp_wifi_connect()
   wifi_resume();
   if (g_node != nullptr) {
@@ -216,6 +225,12 @@ struct State {
   uint32_t standby_retry_at_ms = 0;   // 這個時間以後才可以再請求鎖定（kStandbyRetryMs）
   bool power_down_in_standby = false;   // 這一次電源鍵按壓是在鎖著時開始的：它的 click 只是「叫醒」，不再算「進待機」
   uint32_t slept_in_standby_ms = 0;     // 這一次鎖定以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）；沒鎖就歸零
+  bool was_locked = false;              // last iteration was locked (to see the moment the lock begins)
+  bool sync_window = false;             // the wake that is going on opened a sync window (the radio is on); a tick-only wake leaves it false
+  bool redraw_asked = false;            // this sync window's redraw of the lock screen was asked for
+  uint32_t sync_ref_ms = 0;             // when the last sync window began (or the lock began)
+  uint32_t slept_since_sync_ms = 0;     // minute-timer sleeps since then: a lower bound of the time since the last sync window, for when esp_timer does not count light sleep (see standby_ms)
+  bool busy_prev = false;               // the system layer was busy at the last look: the next look comes sooner
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
 
@@ -243,12 +258,12 @@ void log_stats(const char *why, uint32_t now) {
   const uint32_t span = d_aw + d_as;
   uint8_t reg1e = 0;
   const bool have1e = board::charger_status_raw(&reg1e);   // REG 0x1E 原值：找 VBUS_STAT 之外可靠的輸入位元用（SOURCE.md 偏差 51）
-  ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d reg1e=0x%02x%s tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s syncs=%u; since last line awake %u%% of %u s",
+  ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d reg1e=0x%02x%s tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s ticks=%u syncs=%u; since last line awake %u%% of %u s",
            why, static_cast<unsigned>(mv), ml_battery_pct(mv), board::usb_present() ? 1 : 0,
            static_cast<unsigned>(reg1e), have1e ? "" : "(unread)", S.tier,
            static_cast<unsigned>(A.awake_ms[0].load() / 1000), static_cast<unsigned>(A.awake_ms[1].load() / 1000),
            static_cast<unsigned>(A.awake_ms[2].load() / 1000), static_cast<unsigned>(A.awake_ms[3].load() / 1000), static_cast<unsigned>(as / 1000),
-           static_cast<unsigned>(A.syncs.load()), span != 0 ? static_cast<unsigned>((static_cast<uint64_t>(d_aw) * 100) / span) : 100u,
+           system_lock_ticks(), static_cast<unsigned>(A.syncs.load()), span != 0 ? static_cast<unsigned>((static_cast<uint64_t>(d_aw) * 100) / span) : 100u,
            static_cast<unsigned>(span / 1000));
   S.stats_at_ms = now;
   S.stats_awake_ms = aw;
@@ -259,25 +274,39 @@ const char *wake_name(uint32_t by) {
   if (by == 0) return "timer";
   if (by & ML_WAKE_POWER) return "power";
   if (by & ML_WAKE_TOUCH) return "touch";
-  if (by & ML_WAKE_EXP) return "volume";
-  if (by & ML_WAKE_SIDE) return "side";
   return "gpio";
 }
 
-void do_light_sleep(uint32_t timer_s) {
+// The time since the last sync window: esp_timer, or the minute sleeps since then when that is more (SOURCE.md 41: whether esp_timer counts light sleep is not measured on the device).
+uint32_t since_sync_ms(uint32_t now) {
+  const uint32_t elapsed = ew_power_elapsed_ms(now, S.sync_ref_ms);
+  return elapsed > S.slept_since_sync_ms ? elapsed : S.slept_since_sync_ms;
+}
+
+void sync_window_begins(uint32_t now) {
+  S.sync_window = true;
+  S.redraw_asked = false;
+  S.sync_ref_ms = now;
+  S.slept_since_sync_ms = 0;
+  A.syncs.fetch_add(1, std::memory_order_relaxed);
+}
+
+void do_light_sleep(uint32_t timer_ms) {
   radio_down();
   acct_flush(now_ms());
   log_stats("sleep", now_ms());
   uint32_t by = 0, slept_ms = 0;
-  const int rc = board::light_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE, timer_s, &by, &slept_ms);
-  if (rc == 0 && by == 0 && slept_ms < timer_s * 500u) {
-    slept_ms = timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久（esp_timer 沒有算進睡眠時間時的保險，和 slept_in_standby_ms 同一個理由）
+  // The wake sources while locked are the slider (touch) and the power key; the volume keys and the side key are not wake sources because nothing they do is accepted (ew_system_post_key).
+  const int rc = board::light_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH, timer_ms, &by, &slept_ms);
+  if (rc == 0 && by == 0 && slept_ms < timer_ms / 2u) {
+    slept_ms = timer_ms;   // 計時器叫醒：至少睡了這麼久（esp_timer 沒有算進睡眠時間時的保險，和 slept_in_standby_ms 同一個理由）
   }
   A.asleep_ms.fetch_add(slept_ms, std::memory_order_relaxed);
   S.last_wake_ms = now_ms();
   S.acct_at_ms = S.last_wake_ms;
   S.slept = true;
   S.wake = EW_WAKE_TIMER;
+  S.sync_window = false;
   if (rc != 0) {
     radio_up();   // 沒睡成（面板忙、I2C 忙）：Wi-Fi 是我們停的，照舊開回來
     S.sleep_retry_at_ms = now_ms() + kSleepRetryMs;
@@ -285,16 +314,19 @@ void do_light_sleep(uint32_t timer_s) {
   }
   ESP_LOGI(kTag, "woke by %s", wake_name(by));
   if (by == 0) {
-    radio_up();            // 計時器醒來：同步窗口，Wi-Fi 馬上開、核心馬上重連
-    A.syncs.fetch_add(1, std::memory_order_relaxed);
-    system_timer_wake();   // 待機頁重畫時鐘（每 10 分鐘一次）
-    S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
+    S.slept_in_standby_ms += timer_ms;          // 計時器叫醒：至少睡了這麼久
+    S.slept_since_sync_ms += timer_ms;
+    if (ew_power_sync_due(since_sync_ms(S.last_wake_ms))) {
+      radio_up();                                // the sync window: Wi-Fi comes up now and the core reconnects at once
+      sync_window_begins(S.last_wake_ms);
+    }                                            // else a tick wake: the radio stays off, nothing starts it (docs/design/metalio-power.md: a minute tick that brings up the radio is a bug)
+    system_timer_wake();                         // the system layer draws the minute of the lock screen (C only)
     return;
   }
   S.wake = EW_WAKE_USER;
-  if (ml_wake_is_key(by)) {
-    // 按鍵叫醒：系統層自己看到那一下按鍵就解鎖並吃掉它；電源鍵不經系統層的輸入路徑，所以這裡等 300 ms 才補一次「解鎖」請求，是保險
-    // （叫醒的那一下若沒有產生事件，不會卡在待機頁）。先等是為了順序：太早叫會比那一下按鍵先到，按鍵就漏給 app。系統層已經解鎖時這一次什麼都不做。
+  if ((by & ML_WAKE_POWER) != 0) {
+    // 電源鍵叫醒：電源鍵不經系統層的輸入路徑，所以這裡等 300 ms 才補一次「解鎖」請求，是保險（叫醒的那一下若沒有產生事件，不會卡在待機頁）。
+    // 先等是為了順序：太早叫會比那一下按鍵先到。系統層已經解鎖時這一次什麼都不做。別的鍵不叫醒，也不解鎖。
     vTaskDelay(pdMS_TO_TICKS(300));
     system_standby(0);
   }
@@ -338,7 +370,7 @@ void check_low_battery(uint32_t now, bool ota) {
 
 void power_task(void *) {
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(kTickMs));
+    vTaskDelay(pdMS_TO_TICKS(S.busy_prev ? kBusyPollMs : kTickMs));
     const uint32_t now = now_ms();
 
     // 0. 鎖定（待機）的唯一擁有者是系統層：這一輪問一次，下面全用這個答案
@@ -348,8 +380,13 @@ void power_task(void *) {
     if (!locked) {
       S.wake = EW_WAKE_TIMER;         // 解鎖了：上一次使用者叫醒用完了
       S.slept_in_standby_ms = 0;
+      S.sync_window = false;
       radio_up();                     // 沒鎖了而 Wi-Fi 是我們停的（碰螢幕叫醒、沒開 Wi-Fi 就解鎖）：現在開
+    } else if (!S.was_locked) {
+      S.sync_ref_ms = now;            // the lock begins: the device was online until now, so this counts as the last sync
+      S.slept_since_sync_ms = 0;
     }
+    S.was_locked = locked;
 
     // 1. 電源鍵事件（系統專用）
     bool click = false, long_press = false;
@@ -383,7 +420,7 @@ void power_task(void *) {
     const uint32_t last_act = board::input_last_activity_ms();
     const bool boot_wake = g_boot_from_deep_sleep && !S.slept;   // 深睡醒來之後、第一次 light sleep 之前：開機落在鎖定畫面，使用者要看得到滑桿
     acct_flush(now);
-    S.tier = ew_power_tier(locked ? 1 : 0, (S.wake != EW_WAKE_TIMER || boot_wake) ? 1 : 0, ota ? 1 : 0);
+    S.tier = ew_power_tier(locked ? 1 : 0, (S.wake != EW_WAKE_TIMER || boot_wake) ? 1 : 0, ota ? 1 : 0, S.sync_window ? 1 : 0);
     const int want_mhz = ew_power_cpu_mhz(S.tier, EW_CPU_MHZ_IDLE_DEFAULT);
     if (want_mhz != S.cpu_mhz && board::cpu_freq_set(want_mhz) == 0) {
       S.cpu_mhz = want_mhz;
@@ -404,17 +441,26 @@ void power_task(void *) {
     in.wake = boot_wake ? EW_WAKE_BOOT : S.wake;
     in.hub_settled = (S.slept && g_node != nullptr && node_hub_settled(g_node)) ? 1 : 0;
     in.power_click = click ? 1 : 0;
+    in.screen_busy = system_busy();   // the minute is not drawn yet, or the redraw after a sync window, or input: not yet
+    in.sync_window = S.sync_window ? 1 : 0;
+    in.lock_redrawn = S.redraw_asked ? 1 : 0;
+    int64_t epoch_ms = 0;
+    in.ms_to_minute = clock_main_epoch_ms(&epoch_ms) == 0 ? ew_power_ms_to_minute(epoch_ms) : EW_POWER_NO_CLOCK;
     in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
     in.deep_sleep_min = kDeepSleepMin;
     const ew_power_decision d = ew_power_next(&in);
+    S.busy_prev = in.screen_busy != 0 && locked;
     if (d.action == EW_POWER_ENTER_STANDBY && static_cast<int32_t>(now - S.standby_retry_at_ms) >= 0) {
       S.standby_retry_at_ms = now + kStandbyRetryMs;
       system_standby(1);   // 請求鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
       ESP_LOGI(kTag, "standby enter (idle %u s, power click %d, usb %d)", static_cast<unsigned>(in.idle_ms / 1000), click ? 1 : 0, in.on_usb);
+    } else if (d.action == EW_POWER_END_SYNC) {
+      S.redraw_asked = true;
+      system_lock_redraw();   // the sync window is over: the lock screen is drawn again from what it brought (nothing is drawn when nothing changed); the next look finds the system busy, then it sleeps
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
 #if CONFIG_METALIO_LIGHT_SLEEP
       if (static_cast<int32_t>(now - S.sleep_retry_at_ms) >= 0) {
-        do_light_sleep(d.timer_s);
+        do_light_sleep(d.timer_ms);
       }
 #endif
     } else if (d.action == EW_POWER_DEEP_SLEEP) {
@@ -440,7 +486,7 @@ void power_main_record(node_power_record *out) {
     out->awake_ms[i] = A.awake_ms[i].load(std::memory_order_relaxed);
   }
   out->asleep_ms = A.asleep_ms.load(std::memory_order_relaxed);
-  out->ticks = 0;   // T0（時鐘每分鐘）是第 2 階段
+  out->ticks = system_lock_ticks();   // the minute ticks of the lock screen (T0)
   out->syncs = A.syncs.load(std::memory_order_relaxed);
 }
 

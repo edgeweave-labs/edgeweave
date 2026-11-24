@@ -19,6 +19,49 @@ BIG = (0, 0, W, 330)                     # 41.25% 的整頁：剛好超過 40%
 BIG_EDGE = (0, 0, W, 320)                # 剛好 40%
 
 
+class AmbientDecide(unittest.TestCase):
+    """refresh = "ambient": a screen nobody operates (the lock screen and the updates that enter and leave it). Nothing rides along; only the debt of the touched tiles forces a full refresh.
+    node_refresh_decide is the one place where the hint becomes a mode, and it knows nothing about apps."""
+
+    def d(self, changed=SMALL, mx=0, touched=0, req="ambient", **kw):
+        return R.decide(req, True, changed, W, H, kw.pop("hard", HARD), kw.pop("low", LOW), mx, touched, **kw)
+
+    def test_a_large_update_with_debt_does_not_ride_a_wash_along(self):
+        auto = self.d(changed=BIG, mx=LOW * 2, touched=0, req="auto", clean_fast=True)
+        amb = self.d(changed=BIG, mx=LOW * 2, touched=0, clean_fast=True)
+        self.assertEqual(auto["why"], "piggyback")                                       # the same update, asked normally
+        self.assertEqual((amb["mode"], amb["rect"], amb["why"], amb["fast"]), ("partial", BIG, "partial", False))
+
+    def test_the_whole_screen_changing_is_still_partial_when_the_board_allows_it(self):
+        p = self.d(changed=FULL, mx=LOW, partial_area_pct=100)
+        self.assertEqual((p["mode"], p["rect"]), ("partial", FULL))
+
+    def test_only_the_touched_tiles_reaching_the_hard_limit_make_it_a_fast_full_refresh(self):
+        p = self.d(changed=SMALL, mx=HARD, touched=HARD, clean_fast=True)
+        self.assertEqual((p["mode"], p["rect"], p["why"], p["fast"]), ("full", FULL, "debt", True))
+        self.assertEqual(self.d(changed=SMALL, mx=HARD, touched=HARD - 1)["mode"], "partial")
+        p = self.d(changed=BIG, mx=HARD * 2, touched=HARD, clean_fast=True)              # a large one is the same: the touched tiles decide
+        self.assertEqual((p["mode"], p["why"]), ("full", "debt"))
+        self.assertEqual(self.d(changed=BIG, mx=HARD * 2, touched=HARD - 1)["mode"], "partial")      # a high debt elsewhere does not matter
+
+    def test_the_rules_before_it_still_hold(self):
+        self.assertEqual(self.d(changed=NONE, mx=HARD)["mode"], "skip")                   # nothing changed: nothing is driven
+        self.assertEqual(R.decide("ambient", False, SMALL, W, H, HARD, LOW, 0, 0)["why"], "no_baseline")
+        self.assertEqual(self.d(hard=0)["why"], "no_partial")                             # a board without partial refresh
+        self.assertEqual(self.d(changed=(0, 0, W, H // 2 + 1), partial_area_pct=50)["why"], "over_half")   # a limit of the board is not ambient's to lift
+
+    def test_a_stronger_request_of_the_app_wins(self):
+        self.assertEqual(self.d(req="full")["why"], "forced_full")
+        self.assertEqual(self.d(req="partial", changed=FULL, mx=9999, touched=9999)["why"], "forced_partial")
+
+    def test_ambient_is_in_the_contract_and_the_node_accepts_it(self):
+        from contract import load
+        self.assertIn("ambient", load()["enums"]["RefreshMode"])
+
+    def test_in_one_round_the_strongest_refresh_wins(self):
+        self.assertEqual(sorted(R.STRENGTH, key=R.STRENGTH.get), ["auto", "ambient", "partial", "full"])
+
+
 class Decide(unittest.TestCase):
     def d(self, req="auto", base=True, changed=SMALL, hard=HARD, low=LOW, mx=0, touched=0, **kw):
         return R.decide(req, base, changed, W, H, hard, low, mx, touched, **kw)

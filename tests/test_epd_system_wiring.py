@@ -80,20 +80,20 @@ class RegionPartialThroughTheSystemLayer(unittest.TestCase):
             self.assertEqual(h.info()["ghost_max"], 0)
             self.assertEqual(h.info()["lat_full_in_use"], 0)                                     # 搭便車的整頁不算「使用中多出來的」
 
-    def test_entering_standby_draws_the_lock_screen_which_carries_the_wash_only_when_there_is_debt(self):
-        title = (36, 60)
-        with SysHost(shots=True) as h:                                                           # 沒有債（開機整頁之後）：鎖定畫面是局部
+    def test_entering_standby_is_a_partial_refresh_with_or_without_debt(self):
+        """The lock screen is ambient (nobody operates it): it does not ride a wash along. Only the debt of the tiles it touches can make it a full refresh (tests/test_lock_screen.py)."""
+        with SysHost(shots=True) as h:                                                           # no debt: partial
             h.cmd("start")
             h.step(5000)
             self.assertEqual([p["partial"] for p in presents(h.cmd("standby on"))], [1])
-        with SysHost(shots=True) as h:                                                           # 有債：鎖定畫面是一次快速整頁，沒有另外的整頁
+        with SysHost(shots=True) as h:                                                           # with debt at the low threshold: still partial, the debt stays
             h.cmd("start")
             h.step(5000)
-            for name in ("notify", "home", "apps"):                                              # 大更新、局部，留下債（到低門檻 512）
+            for name in ("notify", "home", "apps"):
                 h.touch(*{"notify": (36, 60), "home": (100, 60), "apps": (165, 60)}[name])
             got = presents(h.cmd("standby on"))
-            self.assertEqual([(p["partial"], p["fast"], p["rect"]) for p in got], [(0, 1, WHOLE)], got)
-            self.assertEqual(h.info()["ghost_max"], 0)
+            self.assertEqual([(p["partial"], p["fast"]) for p in got], [(1, 0)], got)
+            self.assertGreaterEqual(h.info()["ghost_max"], 512)
             self.assertEqual([p for p in presents(h.step(600000)) if not p["partial"]], [])
 
     def test_the_side_key_no_longer_refreshes_the_panel(self):

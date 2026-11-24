@@ -692,8 +692,8 @@ class Ssd1677(unittest.TestCase):
 
     def test_busy_waits_have_an_upper_bound_and_log_instead_of_hanging(self):
         c = code(BOARD / "ssd1677.c")
-        w = c[c.index("static esp_err_t wait_busy"):c.index("static esp_err_t tx(")]
-        self.assertRegex(w, r"while \(gpio_get_level\(d->busy\)\) \{\s*if \(\(uint32_t\)\(\(esp_timer_get_time\(\) - t0\) / 1000\) >= timeout_ms\) \{[^}]*ESP_LOGE[^}]*return ESP_ERR_TIMEOUT;")   # 迴圈裡每一圈都檢查上限
+        w = c[c.index("static esp_err_t wait_busy_ex"):c.index("static esp_err_t tx(")]
+        self.assertRegex(w, r"while \(gpio_get_level\(d->busy\)\) \{\s*const uint32_t elapsed = \(uint32_t\)\(\(esp_timer_get_time\(\) - t0\) / 1000\);\s*if \(elapsed >= timeout_ms\) \{[^}]*ESP_LOGE[^}]*return ESP_ERR_TIMEOUT;")   # the limit is checked on every turn of the loop, also when it sleeps
         self.assertIn("ESP_ERR_TIMEOUT", w)
         self.assertIn("ESP_LOGE", w)
         self.assertIn("esp_timer_get_time", w)

@@ -41,6 +41,10 @@ bool display_present_ready();   // 目前面板是不是可用（初始化成功
 // 拿到才回 true，之後一定要 display_release。
 bool display_acquire(uint32_t timeout_ms);
 void display_release();
+// Allow (on) or forbid the CPU to sleep through the wait that ends a refresh (SOURCE.md 53: light sleep with the BUSY line as a wake source). The power loop allows it for the minute tick, where the radio is off,
+// and forbids it before the radio comes up: a light sleep with Wi-Fi running is not allowed. The flag is set with the panel lock held, so it never changes in the middle of a refresh; it waits for one that is running.
+// Returns false when the panel lock could not be taken (the flag is unchanged).
+bool display_busy_sleep(bool on);
 // 關機畫面刷完之後呼叫：之後所有 display_present 一律回 -1、不碰面板（原廠 ShowPoweredOffScreen 的 freeze_updates，免得 Hub 推的新畫面蓋掉關機畫面）。不可逆（要重開機）。
 void display_freeze();
 

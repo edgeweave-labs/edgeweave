@@ -204,9 +204,9 @@ class FirmwareWiring(unittest.TestCase):
         return "\n".join(l.split("//")[0] for l in text.splitlines())
 
     def test_a_touch_wake_leaves_the_lock_to_the_system_layer(self):
-        """觸控（或醒來時已放開的不明來源）叫醒：電源迴圈不解鎖、不補請求；只有按鍵叫醒才（延遲 300 ms）請系統層解鎖。"""
+        """A touch (or an unknown source that was already gone when it was read) wakes the device: the power loop does not unlock and asks for nothing; only the power key (after 300 ms) asks the system layer to unlock."""
         c = self.code("main/power_main.cpp")
-        i = c.index("if (ml_wake_is_key(by)) {")
+        i = c.index("if ((by & ML_WAKE_POWER) != 0) {")
         j = c.index("}", c.index("system_standby(0)", i))
         self.assertIn("system_standby(0)", c[i:j])
         self.assertNotIn("system_standby(0)", c[:i][c[:i].index("void do_light_sleep("):])      # 在這之前（觸控分支、睡前）沒有解鎖請求
@@ -222,10 +222,13 @@ class FirmwareWiring(unittest.TestCase):
         self.assertNotIn("system_in_standby", self.code("main/system_main.h"))
 
     def test_wifi_follows_the_lock_not_the_wake(self):
-        """沒解鎖的碰觸不為它開 Wi-Fi：使用者叫醒不呼叫 radio_up；沒鎖了（解鎖）才開；計時器醒來照舊馬上開。"""
+        """A touch that does not unlock brings up no Wi-Fi: a user wake does not call radio_up; unlocking does; of the timer wakes only the sync window does (a minute tick never starts the radio)."""
         c = self.code("main/power_main.cpp")
         d = c[c.index("void do_light_sleep("):c.index("uint32_t standby_ms(")]
-        self.assertEqual(d.count("radio_up()"), 2)                     # 沒睡成、計時器醒來；使用者叫醒（觸控、按鍵）不開
+        self.assertEqual(d.count("radio_up()"), 2)                     # not slept; the sync window of a timer wake. A user wake (touch, power key) opens nothing
+        i = d.index("if (ew_power_sync_due(")
+        self.assertIn("radio_up();", d[i:i + 200])                     # the only radio_up of a timer wake is under the sync-due test
+        self.assertLess(d.index("if (by == 0) {"), i)
         t = c[c.index("void power_task("):]
         self.assertRegex(t, r"if \(!locked\) \{[^}]*radio_up\(\);")
 

@@ -19,7 +19,9 @@
  *   sensor battery <百分比>
  *   standby on|off              電源政策進／出待機（ew_system_standby）
  *   post_standby on|off         同 standby，但只投遞、不處理（測「請求中」的鎖定狀態）
- *   timer_wake                  light sleep 的計時器醒來（待機頁重畫時鐘）
+ *   timer_wake                  the power loop woke the CPU at a minute boundary (the lock screen draws its minute; the clock does not move)
+ *   post_timer_wake            like timer_wake, but only posts it (no step): `busy` in info is 1 until the next step (the power loop must not sleep before)
+ *   lock_redraw                 a sync window ended: the lock screen app is started again (ew_system_lock_redraw)
  *   notify <kind> <標題>        系統發一則通知（ew_system_notify_post）
  *   ext <方法> <args 的十六進位 CBOR>   Hub 上的 app 經節點呼叫 ui.widget（直接呼叫 ew_system_ext_call）
  *   nodecall <能力 id> <方法> <args 的十六進位 CBOR>   經 node_core 的 dispatch（node_local_call）呼叫板子宣告的能力，印回覆的 result
@@ -692,6 +694,11 @@ int main(int argc, char **argv)
         } else if (!strcmp(line, "timer_wake")) {
             ew_system_timer_wake(SYS);
             run_steps();
+        } else if (!strcmp(line, "post_timer_wake")) {
+            ew_system_timer_wake(SYS);
+        } else if (!strcmp(line, "lock_redraw")) {
+            ew_system_lock_redraw(SYS);
+            run_steps();
         } else if (!strncmp(line, "notify ", 7)) {
             char kind[32], title[96];
             if (sscanf(line + 7, "%31s %95[^\n]", kind, title) == 2) { ew_system_notify_post(SYS, kind, title, ""); }
@@ -753,13 +760,13 @@ int main(int argc, char **argv)
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"mem_used\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
                    "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
-                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"title\":",
+                   "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"lat_avg_ms\":%u,\"lat_max_ms\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"busy\":%d,\"lock_ticks\":%u,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, st.mem_used, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_ghost_scale_pct(SYS), glow, ghard, gmax, kv_sets,
                    ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
-                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, ew_system_keep_awake(SYS));
+                   inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, inf.lat_avg_ms, inf.lat_max_ms, g_now, ew_system_keep_awake(SYS), ew_system_busy(SYS), ew_system_lock_ticks(SYS));
             jstr(ew_system_device_title(SYS));
             printf("}\n");
         } else if (sscanf(line, "fb %63s", a) == 1) {

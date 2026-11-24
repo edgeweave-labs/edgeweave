@@ -19,6 +19,9 @@ typedef struct {
     spi_host_device_t host;
     int mosi, sclk, cs, dc, rst, busy;
     uint32_t clk_hz;
+    // Optional: sleep (not poll) while the panel refreshes. Called with the time still left; returns 0 when it slept and woke (the wait looks at BUSY again), anything else when it did not sleep
+    // (the wait then polls as usual). NULL = always poll. Only the wait that ends a refresh (the 0x20 ACTIVATE, about 0.5 to 1 s) uses it; short waits poll (SOURCE.md 53).
+    int (*busy_sleep)(uint32_t max_ms);
 } ssd1677_cfg_t;
 
 typedef struct ssd1677 ssd1677_t;

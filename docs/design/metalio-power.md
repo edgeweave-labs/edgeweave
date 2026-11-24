@@ -24,10 +24,10 @@ expensive ones.
 
 | Tier | Reason | Radio | Target awake time | Default period |
 |------|--------|-------|-------------------|----------------|
-| T0 | clock tick: redraw only the time region | off | under 1 s, mostly EPD busy | every minute, on the minute |
-| T1 | sync: connect, announce, drain the Hub queue, disconnect | on | 2 to 5 s, plus queued work | every 15 min (setting) |
+| T0 | clock tick: redraw only the time region | off | under 1 s, mostly EPD busy (the CPU sleeps through it) | every minute, on the minute |
+| T1 | sync: connect, announce, drain the Hub queue, disconnect | on | 2 to 5 s, plus queued work | every 10 min for now (PWR-3: a setting, default 15 min) |
 | T2 | user: a key, the unlock slider, an app in the foreground | on demand | as long as used | n/a |
-| T3 | maintenance: full clean refresh, OTA, battery bookkeeping | as needed | bounded | hourly clean; OTA only on sync |
+| T3 | maintenance: OTA, battery bookkeeping | as needed | bounded | OTA only on sync (ghost cleaning is not a tier: it is the debt rule of the refresh, see Phase 2 as built) |
 
 Wi-Fi is **not** part of the clock path. A minute tick that brings up the radio is a bug.
 
@@ -43,31 +43,21 @@ Wi-Fi is **not** part of the clock path. A minute tick that brings up the radio 
 
 - **Active.** CPU frequency scaling through `esp_pm_configure`, with the same per-state frequencies as the factory
   firmware. Wi-Fi stays connected with `WIFI_PS_MIN_MODEM` while the user is interacting, so Hub apps are live.
-- **Standby.** Explicit light sleep. The wake timer is set to the next minute boundary or to the next sync,
-  whichever is first. GPIO wake covers keys and touch as today.
+- **Standby.** Explicit light sleep. The wake timer is set to the next minute boundary (every tenth is also a sync window). The GPIO wake sources are the touch interrupt (the slider) and the power key.
 - **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern. "On USB" is one function (`board::usb_present`) with three pieces of evidence, any one of which is enough: the charger's input status, the charger's charging status, and the USB-Serial/JTAG seeing the host's frames; it holds for 300 s after the last evidence. The charger status alone is not reliable: the factory firmware turns the charger's input detection off, so the input status reads 0 even when plugged in, and it reads 0 again once a full battery stops charging (deviation 51).
 - **Deep sleep.** Only when it pays off: below 15 % battery, or after `long_idle`. The default is 8 h, so a night on
   the desk still ends in deep sleep. The clock cannot tick in deep sleep, so before sleeping the screen says so.
 
 ## T0: the minute tick
 
-Budget per tick: wake from light sleep (about 1 ms), lay out the time string, one partial refresh of the time
-rectangle only, then sleep again.
+Budget per tick: wake from light sleep (about 1 ms), draw the time in C, one partial refresh of the glyphs that changed, then sleep again. As built (phase 2, see "Phase 2 as built"):
 
-- **Region.** Only the clock glyph box is refreshed (`epd plan mode=partial rect=<clock box>`). The date line is
-  redrawn only when the date changes. Widget snapshots on the lock screen are redrawn only when a T1 sync brought new
-  ones.
-- **Waiting on the EPD.** The CPU does not spin on the panel's BUSY line. It light-sleeps with BUSY as a GPIO wake
-  source (or with a timer for the known busy time, about 560 ms) and then powers the panel down, matching the
-  factory sequence.
+- **Region.** Only the clock glyphs are refreshed. The date line is redrawn only when the date changes. Widget snapshots on the lock screen are redrawn only after a sync window (T1) brought new data.
+- **Waiting on the EPD.** The CPU does not spin on the panel's BUSY line and does not poll it either: while the radio is off, the wait that ends a refresh is a light sleep with BUSY (low = done) as a wake source and the refresh time as the longest wait; the panel powers itself down at the end of the factory sequence, as in the factory firmware.
 - **CPU.** The lowest factory frequency that renders comfortably; layout plus render measured 58 ms at 240 MHz.
-- **No Lua on the tick.** The time region is drawn by the system layer in C, the same way the shutdown screen is
-  drawn, so a tick does not run the standby app. The standby app draws the full page once on entry and after a T1
-  sync.
-- **Ghosting.** Sixty partial refreshes an hour on one spot will ghost. A T3 clean (a fast full refresh of the lock
-  screen) runs on the hour, which keeps it out of the way. Its cost is one full refresh an hour.
-- **Time source.** The RTC (PCF8563) and the system clock are kept in sync at boot and after each SNTP sync during
-  T1. A tick needs no network.
+- **No Lua on the tick.** The time region is drawn by the system layer in C, the same way the shutdown screen is drawn, so a tick does not run the lock screen app. The lock screen app draws the page once on entry and after a sync window.
+- **Ghosting.** Sixty partial refreshes an hour on one spot ghost. There is no scheduled cleaning: the lock screen is an `ambient` update, so it never rides a wash along, and it becomes a fast full refresh only when the ghost debt of the tiles it touches reaches `ghost_hard` (the existing policy). The hourly clean of the earlier design is gone.
+- **Time source.** The RTC (PCF8563) and the system clock are kept in sync at boot and after each SNTP sync during T1. A tick needs no network. The wake timer ends at the next minute boundary of the system clock (plus 30 ms); without a trusted clock there is no tick and the device wakes only for the sync window.
 
 ## T1: the sync window
 
@@ -83,7 +73,7 @@ A sync is a short transaction, not a grace period.
 
 Rules:
 
-- **Period.** A setting under `省電`: `即時`, `每 15 分鐘` (default), `每小時`.
+- **Period.** Today a constant, 10 minutes (`EW_POWER_SYNC_PERIOD_MS`): every tenth minute wake of the standby loop is also a sync window. PWR-3 makes it a setting under `省電`: `即時`, `每 15 分鐘` (default), `每小時`.
   - `即時` keeps Wi-Fi associated in modem/light sleep. It is the most expensive option and is labelled that way.
 - **Waking early.** A user wake (T2) starts a sync at once if the last one is older than 5 minutes.
 - **OTA.** Applied only during a sync with battery above 30 % or on USB. It never runs during a T0 tick.
@@ -95,13 +85,12 @@ Rules:
 - CPU frequency scaling stays on all the time. EPD transfers and other timing-sensitive drivers hold a PM lock for
   their duration, in whatever way the factory firmware does.
 - The radio connects on the first interaction that needs the Hub, not on every key.
-- Periodic Lua timers in system apps must not run while the screen is in standby. Today home relaunches every 60 s
-  and standby has a 600 s timer. The system layer owns timekeeping for the clock; apps get "the minute changed"
-  and "sync finished" events instead of polling.
+- Periodic Lua timers in system apps must not run while the screen is in standby. The system layer owns timekeeping for the clock; apps get "the minute changed"
+  and "sync finished" events instead of polling. (The lock screen app's 600 s timer is gone since phase 2.)
 
 ## T3: maintenance
 
-- An hourly clean refresh, as above.
+- No scheduled clean refresh: ghost cleaning is the debt rule of the refresh layer (see T0).
 - Battery bookkeeping on each sync: voltage, percent, VBUS, and the awake/asleep milliseconds per tier since the
   last sync.
 - Charger task: kick recharge only with VBUS present, with backoff (deviation 45), already done.
@@ -126,11 +115,11 @@ Rough budget to aim for in standby on battery:
    - Factory PM: `CONFIG_PM_ENABLE`, tickless idle, per-state CPU frequency, and PM locks around the EPD.
    - Power record per sync.
    - Remove the 45 s wake grace and replace it with the T1 end-of-queue rule.
-2. **Minute clock.**
+2. **Minute clock.** Done, see "Phase 2 as built".
    - T0 in C with the clock region only.
    - Wake timer aligned to the minute.
    - BUSY-wait in light sleep.
-   - Hourly clean.
+   - Ghost cleaning by debt only (no hourly clean).
    - The standby app stops drawing the time itself.
 3. **Sync policy.**
    - The sync period setting.
@@ -173,13 +162,25 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
 
 ## Interaction refreshes and energy (2026-11-24)
 
-Ghost cleaning no longer has a refresh of its own. It used to be a fast full refresh (`why=cap` or `why=budget`, about 1.1 s with a black flash) on every fifth interaction, then (the first fix) a standalone fast full refresh 2 seconds after the last input. Both are gone. A cleaning now happens only inside an update the user is already watching: a large update (a panel switch, a page turn, opening an app, the lock screen) becomes the fast full refresh when the screen carries debt (`why=piggyback`), and a small update becomes one only when the tiles it touches carry too much (`why=debt`). See `docs/design/metalio-ui.md`, "Refresh strategy" and "Interaction latency".
+Ghost cleaning no longer has a refresh of its own. It used to be a fast full refresh (`why=cap` or `why=budget`, about 1.1 s with a black flash) on every fifth interaction, then (the first fix) a standalone fast full refresh 2 seconds after the last input. Both are gone. A cleaning now happens only inside an update the user is already watching: a large update (a panel switch, a page turn, opening an app) becomes the fast full refresh when the screen carries debt (`why=piggyback`), and a small update becomes one only when the tiles it touches carry too much (`why=debt`). See `docs/design/metalio-ui.md`, "Refresh strategy" and "Interaction latency".
 
 - **Nothing runs while nothing changes.** There is no timer, no owed-wash state and no idle callback: the ui task's wait time no longer includes a cleaning deadline, and the panel is not driven when the user does nothing, however much debt has built up. The cleaning waits for the next real update.
 - **Panel time per interaction.** A small interaction is always one partial (about 0.56 s of BUSY), except the rare one that touches a tile whose debt reached the hard threshold. A large interaction is one partial, or one fast full (about 1.02 s) in place of that partial when the screen has debt; it never costs an extra refresh on top. So the panel time is the sum of the refreshes the user's own updates need, with no additional refresh for cleaning. Compared with "one full per five interactions", content that changes a little each time (a clock, a counter) now cleans far less often, while repeated large page swaps clean after the same area has been swapped two to three times (about every fourth swap of the home panels).
-- **Standby.** The lock screen is a large update, so entering standby cleans in the same refresh when there is debt, and does not when the screen is clean. No separate refresh runs before sleeping.
+- **Standby.** The lock screen is an `ambient` update (phase 2): entering standby is a partial refresh whatever the debt, and so are the minute tick and the unlock; only the debt of the touched tiles can make them a fast full refresh. No separate refresh runs before sleeping.
 - **BUSY wait.** The wait for the panel's BUSY line polls every 1 ms for the first 100 ms and every 4 ms after that (`SOURCE.md` deviation 50): about 70 percent fewer wake-ups during a refresh. Not measured on the device (no current measurement is in the trace yet); the saving is an estimate from the wake-up count.
 - **RAM and flash.** The debt ledger is 3000 bytes of RAM (30 x 50 tiles of 16 bit) and rides in the same fbstore record as the picture (3000 more bytes in a 98,304-byte slot, no extra flash write; not in NVS); counting the changed pixels of a partial refresh is one pass over the changed rectangle only.
+
+## Phase 2 as built (PWR-2, 2026-11-24)
+
+The factory deviations are in `SOURCE.md` entry 57 (BUSY sleep) and the changed entries 22 and 52 (wake sources). The lock screen behaviour for the user is in `metalio-ui.md` ("Standby (lock screen)", "Lock screen input", "Refresh strategy").
+
+- **Who owns what.** The system layer owns the clock block and the minute (`firmware/ew_system/lockscreen.c`; the ui task's own minute timer is the same one that redraws the status bar of other apps); the power loop owns when the CPU sleeps and when the radio runs (`power_main.cpp`, with the pure rules in `power_policy.c`); the refresh layer owns how a refresh is done (`node_refresh_decide`); the board layer owns how the CPU waits for the panel (`board::busy_sleep`). The lock screen app owns the widgets, the slider and the battery.
+- **The wake.** In standby the policy sleeps until the next minute boundary (`ew_power_ms_to_minute`). At every wake the power loop asks `ew_power_sync_due`: 30 s less than the sync period after the last window, the wake is a sync window (radio up, tier T1); otherwise it is a tick (radio off, tier T0) and nothing in that path can start Wi-Fi. The wake calls `system_timer_wake`; the policy keeps the device awake while `system_busy` says the minute is not drawn yet and sleeps again at once afterwards (the power loop looks every 20 ms while busy, every 250 ms otherwise). A sync window ends as before (the Hub says nothing more is queued, or the 20 s cap) and then asks for one redraw of the lock screen (`END_SYNC`), after which the device sleeps. The 4 s floor after a timer wake that waited for the old 10-minute redraw is gone (`EW_POWER_REDRAW_MS`).
+- **Time since the last window.** `esp_timer` and the minute sleeps since then, whichever is more, because whether `esp_timer` counts light sleep is not measured on the device (the same insurance as `standby_ms`).
+- **BUSY sleep.** The driver's wait that ends a refresh (the `0x20` ACTIVATE) calls a hook that light-sleeps with BUSY, the power key and the touch interrupt as wake sources (`board::busy_sleep`, the same sequence as the standby light sleep, silent). It is allowed exactly while the radio is off: `radio_down` allows it after Wi-Fi stopped, `radio_up` forbids it before Wi-Fi starts, both under the panel lock, so a refresh in flight is never cut and Wi-Fi never runs inside a light sleep. With the USB cable attached the device never light-sleeps (as before) and the wait polls.
+- **Wake sources while locked.** The touch interrupt (the slider) and the power key. The volume keys and the side key are no longer wake sources: nothing they do is accepted.
+- **Power record.** `ticks` is the number of minute ticks of the lock screen drawn since boot (`ew_system_lock_ticks`); awake time of a tick-only wake is counted in T0, of a sync window in T1; the `stats(...)` line shows `ticks=`.
+- **Numbers to expect (not measured).** Per tick: layout and scene render about 60 ms, the SPI transfer of the changed window a few tens of ms, then about 0.56 s of panel time spent in light sleep. Awake time is therefore about 0.1 to 0.2 s a tick, plus the 20 ms polling of the power loop while the system is busy; the budget above (under 1 s) holds even if the BUSY sleep falls back to polling. Verify on the device with the `stats` line and `weave device health`.
 
 ## Panic evidence
 

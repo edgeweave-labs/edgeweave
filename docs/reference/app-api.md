@@ -71,7 +71,7 @@ there is no private API (the old system library `sysui` is gone; its parts are i
 (`ok = false`, `error` names the element). `screen.spec` has `width`, `height`, `palette`, `max_elements`, `max_mask_bytes`.
 
 On the device the system adds the chrome (up to about 20 elements) after yours, so keep about 100 for your own. Elements: `text`, `rect` (`filled`, `radius` 0 to 8), `polyline` (`points`, `stroke`),
-`mask` (1 bit bitmap, `bits` rows padded to bytes, 1 = ink, most significant bit first) and `image`. `refresh` is a hint (`auto`, `full`, `partial`); the system decides, the default is right.
+`mask` (1 bit bitmap, `bits` rows padded to bytes, 1 = ink, most significant bit first) and `image`. `refresh` is a hint (`auto`, `full`, `partial`, `ambient`); the system decides, the default is right. `ambient` is for a screen nobody operates (a wall clock, a lock screen): it never rides a cleaning along with a big change and is a partial refresh unless the afterimage debt of the touched area reached the hard limit. The system itself adds it for the lock screen and for the update that leaves it; an app that is a wall clock may ask for it.
 
 The panel refreshes only what changed, and not at all when nothing changed, so redrawing the same page is free.
 
@@ -139,7 +139,7 @@ When a background-capable app model arrives, `background` will stop meaning "abo
 `clock:now()` returns `{ epoch, tz_offset_min, y, mo, d, h, mi, s, wday, source }`. `source` is `rtc`, `sntp`, `host` or `none`; with `none` the numbers are 0 and must not be shown. The device zone is fixed UTC+8.
 
 `clock:on("minute", fn)`: sent at every :00 second with the same table as `now`. Not sent at launch and not sent while the clock is `none`. It replaces `weave.every(60, ...)`: it is aligned,
-all apps share one timer, and the system sleeps until it. The status bar redraws by itself at the same moment, so a screen with no data of its own needs no minute handler.
+all apps share one timer, and the system sleeps until it. The status bar redraws by itself at the same moment, so a screen with no data of its own needs no minute handler. The lock screen's clock is the system's too: the lock screen app has no minute handler and no timer.
 
 ### `sys.status`
 

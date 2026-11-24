@@ -22,9 +22,15 @@ int system_poll_remote_key(int *board_key, int *code);
 int system_poll_remote_touch(int *kind, int *x, int *y);
 
 // 電源迴圈（T4 的 power_main）與系統層：鎖定（待機頁）的唯一擁有者是系統層，電源迴圈只請求、只問，不自己記。
-// system_standby(1)＝請求鎖定（畫面換成待機頁；重複請求不重複投遞）、(0)＝請求解鎖（電源鍵；實體鍵與滑桿由系統層自己解鎖）；system_timer_wake＝light sleep 的計時器醒來（待機頁重畫時鐘）。
+// system_standby(1)＝請求鎖定（畫面換成待機頁；重複請求不重複投遞）、(0)＝請求解鎖（只有電源鍵走這裡；滑桿由系統層自己判斷，其他鍵在鎖定時被丟掉）。
+// system_timer_wake: the CPU woke at a minute boundary; the system layer draws the minute of the lock screen (C only: no app runs, no radio is needed).
+// system_lock_redraw: a sync window ended; the lock screen app is started again so its widgets and battery show what the window brought.
+// system_busy: the system layer still has a tick, a redraw or input to handle: the power loop does not sleep yet. system_lock_ticks: the minute ticks drawn since boot (the T0 count of the power record).
 void system_standby(int on);
 void system_timer_wake(void);
+void system_lock_redraw(void);
+int system_busy(void);
+unsigned system_lock_ticks(void);
 // 鎖定狀態：EW_LOCK_OFF／EW_LOCK_PENDING（已請求、待機頁還沒畫好：不能睡）／EW_LOCK_ON；*since_ms（可為 NULL）＝這一次鎖定的開始時間（esp_timer 毫秒，和電源迴圈同一條時間軸）。
 // 系統層還沒起來回 EW_LOCK_OFF。任何 task 都可以呼叫。
 int system_lock_state(uint32_t *since_ms);

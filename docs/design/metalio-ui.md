@@ -41,12 +41,12 @@ The device has seven keys. The bottom bezel has three touch keys below the panel
 | 4 | Side top | Personal assistant (fixed): opens the app whose id is `assistant`; if none is installed it does nothing except write one log line, and never redraws | none |
 | 5 | Volume + | Next page by default; `調音量` in the settings hands it to the foreground app as `VOL+` | none |
 | 6 | Volume - | Previous page by default; handed to the app as `VOL-` with the same setting | none |
-| 7 | Power | Standby; long press (3 s) shuts down. Only the power policy sees it | Shutdown |
+| 7 | Power | Standby; long press (3 s) shuts down. Only the power policy sees it. While locked, a short press unlocks | Shutdown (also while locked) |
 
 - Keys 1, 4 and 7 belong to the system, so the user can always get home, always reach the assistant, and always shut down. Only keys 2, 3, 5 and 6 can be given to an app.
 - The only global functions of keys 2 and 3 are previous page and next page. The old system-level long-press extras (`jump to the first page`, `keep paging, one page per second`) are gone: detailed operations belong to the apps.
 - The side top key used to force a full refresh. That is now a settings action, see [Refresh strategy](#refresh-strategy).
-- A key that wakes the device from standby is swallowed (it does not reach the app that comes back); a touch that wakes it is the first points of the unlock slide instead (one drag unlocks, no second touch), see [Unlock by the slider](#unlock-by-the-slider).
+- While the device is locked only the unlock slider and the power key work; keys 1 to 6 are ignored (see [Lock screen input](#lock-screen-input)). A touch that wakes the device is the first points of the unlock slide (one drag unlocks, no second touch), see [Unlock by the slider](#unlock-by-the-slider).
 
 ### Soft keys
 
@@ -109,10 +109,12 @@ Widgets on the `首頁` panel: today's information, one card per widget, from `y
 
 Shown when the device goes idle (3 minutes by default) or the power key is pressed. See [standby.png](metalio-ui/v0.2.10/standby.png).
 
-- Date (16 px), a 96 px clock, a rule, then the same widget snapshot as the home page (the widgets that have data; nothing is invented).
+- Date (16 px, `x` 32, `y` 36), a 96 px clock (`x` 28, `y` 62), a rule, then the same widget snapshot as the home page (the widgets that have data; nothing is invented).
 - Near the bottom, the unlock slider: a rounded track 64 px high (`x` 32 to 448, `y` 668 to 732), a filled knob with a white chevron at its left end, and the text `滑動解鎖 ›` centred in the track. Below it, at the bottom right, the battery. The widgets stop above the slider.
-- The page draws once. While the device sleeps (light sleep) the system reopens it every 10 minutes so the clock changes; only the part that changed is refreshed. While the USB cable is attached the page redraws itself every 10 minutes.
-- It does not take touch itself: the system decides the gesture, see below.
+- **The clock block is the system's.** The date and the time are not drawn by the lock screen app: the system layer adds them, in C, to every scene of the lock screen (`firmware/ew_system/lockscreen.c`, composed in `scene_compose.c`). The lock screen app draws the widgets, the rule, the slider and the battery; it has no timer.
+- **The minute.** Every minute the system redraws the clock block and nothing else: no Lua runs and no radio is needed. The node compares the new picture with the one on the panel, so the refresh covers only the glyphs that changed (the time; the date line only when the date changes). While the device sleeps, the power loop wakes the CPU at the minute boundary for it (see [metalio-power.md](metalio-power.md), T0); with the USB cable attached the system's own minute timer does it. Every tick writes one log line with the redrawn area and the refresh mode (`lock tick 14:06 redraw=233,102,50,73 area=0% mode=partial why=partial debt=256 ms=70`).
+- **The widgets and the battery** are drawn when the lock begins and once after each sync window (the system starts the lock screen app again; nothing is refreshed when nothing changed). A tick never touches them.
+- The lock screen app takes no touch itself: the system decides the gesture, see below.
 
 ### Edit home
 
@@ -125,7 +127,7 @@ See [settings.png](metalio-ui/v0.2.12/settings.png).
 
 - Keys page: a diagram drawn like the real device (a portrait rounded body, the screen inset, the bottom bezel with the orange round key 1 at the left and the two grey pills 2 and 3, and on the right edge, top to bottom, the side key 4, the volume rocker 5 and 6, the power key 7, in their real order and relative sizes; the panel is 1 bit, so the orange key is a solid disc and the grey pills are half-tone). Beside it only the global functions: `1 主畫面`, `2 上一頁`, `3 下一頁`, `4 個人助理`, `5/6 音量`, `7 電源 待機；長按關機`; below it the one choice, the volume keys (`翻頁` or `調音量`). [settings-keys.png](metalio-ui/v0.2.12/settings-keys.png).
 - Display page: the automatic afterimage clearing (`少`, `平衡`, `多`), and the action button `清除殘影` which does one full refresh now. [settings-display.png](metalio-ui/v0.2.10/settings-display.png).
-- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Nothing else is written on the page; how to wake up from standby is in [Unlock by the slider](#unlock-by-the-slider). [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
+- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Nothing else is written on the page; how to wake up from standby is in [Unlock by the slider](#unlock-by-the-slider) and [Lock screen input](#lock-screen-input). [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
 - Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.10/settings-notify.png), [settings-net.png](metalio-ui/v0.2.10/settings-net.png), [settings-apps.png](metalio-ui/v0.2.12/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.10/settings-sys.png).
 - App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.10/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.12/settings-app-about.png).
 
@@ -150,7 +152,7 @@ Below 3.2 V and not charging, the device shows a full-screen notice (a battery w
 
 The owner's rule (2026-11-24): do not write a pile of caveats and explanations on the device; write only where it is necessary. The device UI keeps titles, data, action labels and at most one short line for an empty state. What was removed, and what it said, so the reasons are not lost:
 
-- Standby: `時間每 10 分鐘更新一次（墨水屏省電）`. The lock-screen clock is refreshed every 10 minutes to save e-ink power and battery.
+- Standby: `時間每 10 分鐘更新一次（墨水屏省電）`. The lock-screen clock was refreshed every 10 minutes to save e-ink power and battery; it is refreshed every minute since PWR-2 (the sentence is gone for good).
 - `首頁` panel, empty state: only `還沒有小工具` stays; the sentence that apps publish widgets is gone (widgets are the last snapshot an app publishes, see Home).
 - `App` panel: `長按一個 App 看它的設定`, and the one line `沒有設定頁` that used to appear next to the title when the long-pressed app had none. A long press opens the app's settings; if the app has no settings page nothing happens.
 - Notifications: the empty-state sentence about reminders, host news and decisions; and on a decision row `還不能在這裡選，請到手機或主機上決定`. Decisions cannot be answered on the device yet; they are answered on the phone or the host.
@@ -159,7 +161,7 @@ The owner's rule (2026-11-24): do not write a pile of caveats and explanations o
 - Settings, network: the order Wi-Fi, 4G, borrowed network (tried in that order, switched automatically); that a new network's password is typed in the phone assistant or on the host; that borrowing a network goes over Bluetooth to the host or the phone, is slow and only enough for text data.
 - Settings, keys: `只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的…`. Only keys 2, 3, 5 and 6 can be given to an app; the left, side top and power keys always belong to the system (the left key always gets home, the side top key opens the assistant and does nothing if none is installed). The legend entry for key 4 also lost `（預留）`. The legend no longer lists the long-press extras (`左 長按＝通知`, `中 長按＝跳到第一頁`, `右 長按＝連續翻頁`); keys 2 and 3 are global previous and next page only, and an app that defines them prints the function above the key.
 - Settings, display: `電子紙畫面用久了會留下淡淡的殘影。`, `清除得越多，畫面越乾淨，但更常整頁閃一下、也比較耗電。「平衡」是建議值。` and the section `現在就清 · 整頁刷新一次`. Afterimages build up on e-paper; clearing more often keeps the panel cleaner but flashes more and costs power; `平衡` is the recommended value. The `清除殘影` button does one full refresh.
-- Settings, power: the sentences that the device goes to standby after the idle time, keeps the last page, and wakes by sliding the slider or pressing any key with the previous screen intact.
+- Settings, power: the sentences that the device goes to standby after the idle time, keeps the last page, and wakes by sliding the slider or pressing any key with the previous screen intact (any key no longer unlocks; see [Lock screen input](#lock-screen-input)).
 - Settings, notifications: that only decisions vibrate and the rest only list in the notification centre, `其他通知 只列出`, and that the notification sources are not connected yet.
 - Settings, apps: the legend `內建 = 系統帶的 · 遠端 = 在主機上跑。點一個 App 看它的設定。` (built in means shipped with the system, remote means running on the host).
 - Settings, app page: the sub-labels `App 宣告的` (options) and `系統管，App 改不了` (permissions are managed by the system), the hint `在主機或手機上改` under a read-only text value (the device has no keyboard), and the long sentences for an app with no settings page or no options (now `沒有設定頁`, `沒有可以調的選項`).
@@ -185,11 +187,24 @@ The gesture is judged in C, so the slider rectangle is a set of fixed constants 
 - It unlocks on the `move` that crosses the threshold (the finger does not have to lift); a single big jump is judged on `up`. One contact unlocks once. There is no knob animation and no intermediate refresh: an e-paper refresh is expensive, so the screen changes once, when the device unlocks.
 - Taps, short drags, drags elsewhere, drags whose first point is right of 70 percent, drags shorter than 100 px, right-to-left drags and vertical or diagonal drags are swallowed: nothing happens and nothing is redrawn.
 - The rest of the contact that unlocked is swallowed too, so it never reaches the app that comes back.
-- Physical keys still unlock with any key, as before. The power key unlocks too.
+- Physical keys do not unlock any more: see [Lock screen input](#lock-screen-input). The power key does.
 - Whatever was in the foreground before standby comes back, including a remote app (`~remote`).
-- Firmware wiring (one drag from light sleep must be enough). The system layer is the only owner of the lock (`ew_system_lock_state`: off, pending, on; `since`); the power loop asks every tick and keeps no copy. A touch (or a wake source that has already gone away again, which is almost always the short touch interrupt) does not unlock and does not bring up Wi-Fi; the board layer starts reading the touch chip at once, at the factory rate (every 10 ms, 5 bytes from register `0x02`), and keeps reading for 150 ms after the last interrupt or contact even when the chip does not answer yet (it needs a few tens of ms to wake). Every point goes to the slider rule above. Nothing is swallowed on wake. A contact that is not a slider drag lets the device go back to sleep 4 seconds after the last touch (`EW_POWER_TOUCH_IDLE_MS`, it was 15 s) without Wi-Fi ever coming up; unlocking brings Wi-Fi up. A key wake unlocks.
+- Firmware wiring (one drag from light sleep must be enough). The system layer is the only owner of the lock (`ew_system_lock_state`: off, pending, on; `since`); the power loop asks every tick and keeps no copy. A touch (or a wake source that has already gone away again, which is almost always the short touch interrupt) does not unlock and does not bring up Wi-Fi; the board layer starts reading the touch chip at once, at the factory rate (every 10 ms, 5 bytes from register `0x02`), and keeps reading for 150 ms after the last interrupt or contact even when the chip does not answer yet (it needs a few tens of ms to wake). Every point goes to the slider rule above. Nothing is swallowed on wake. A contact that is not a slider drag lets the device go back to sleep 4 seconds after the last touch (`EW_POWER_TOUCH_IDLE_MS`, it was 15 s) without Wi-Fi ever coming up; unlocking brings Wi-Fi up. The power key also wakes the device and unlocks it; the side key and the volume keys are not wake sources while locked.
 - Boot is locked: see [Locked at boot](#locked-at-boot).
 - The track corners use the contract's largest rectangle radius (8), so the track is a rounded rectangle rather than a pill.
+
+## Lock screen input
+
+While the device is locked it accepts exactly two things: the unlock slider and the power key. Everything else is ignored and causes no redraw:
+
+- the bottom bezel touch keys 1, 2 and 3, the side key 4 and the volume keys 5 and 6 (every press: down, up, click and long);
+- a touch that is not a drag of the slider (a tap anywhere, a short drag, a drag elsewhere).
+
+The power key keeps its behaviour: a short press unlocks back to the previous page, a long press shuts down. The rule lives once, in the system layer next to the lock state (`locked()` in `firmware/ew_system/ew_system.c`): keys are dropped in `ew_system_post_key` before they are queued, so the HOME key cannot even abort the running app, and the touch branch of the input handler feeds only the slider gesture while locked. It replaces the old rule "any physical key unlocks" and the machinery that swallowed the key that had unlocked (`swallow_key`). The key is dropped from the moment the power loop *requests* the lock, so a key pressed while the lock screen is still being drawn is dropped too.
+
+A key press also no longer wakes the device from light sleep: the wake sources while locked are the touch interrupt (the slider) and the power key; the volume keys and the side key are not enabled (`power_main.cpp`, `do_light_sleep`).
+
+Tests: `tests/test_sys_home.py` (every key as down, up, click and long; a tap outside the slider; the slider and the power key unlock; keys work again after the unlock), `tests/test_lock_screen.py`.
 
 ## Locked at boot
 
@@ -208,13 +223,16 @@ The panel is an SSD1677 e-paper, 800 x 480. A partial refresh takes about 0.56 s
   2. The update is **large** (the changed rectangle is at least 40 percent of the screen: a panel switch, a page turn, opening an app, the lock screen) and the highest debt anywhere on the screen is at least `ghost_low`: **fast full refresh, `why=piggyback`**. The user is watching the content change anyway, so the cleaning costs no extra flash.
   3. The update is **small** but the highest debt among the tiles it touches is at least `ghost_hard`: fast full refresh, `why=debt`. This is the only full refresh that interrupts a small change. The factory driver has no full-refresh waveform for a single window (a full refresh always drives the whole panel), so there is no region full refresh to use.
   4. Otherwise: partial refresh, `why=partial`, even if the debt elsewhere is high.
-- Entering standby draws the lock screen, which is a large update, so it takes rule 2 by itself when there is debt. There is no idle timer and no wash "after the user stops": if the user does nothing the panel does not move.
+
+  An update that carries the hint `refresh="ambient"` (below) skips rule 2: it never rides a wash along and only rule 3 can make it a full refresh.
+- **The lock screen is ambient.** Entering standby, the minute tick and the update that draws the previous page back at unlock all use partial refresh; the debt is washed only when the touched tiles reach `ghost_hard` (rule 3, a fast full refresh, `why=debt`). They carry the refresh hint `ambient` (`RefreshMode` in the contract) from the system layer: `ew_scene_compose` writes it into the show request when the foreground app is the lock screen, and for the first show after an unlock (the unlock itself, not what the user does next); `lockscreen.c` decides, `node_refresh_decide` is the only place that turns the hint into a mode, and no code in the refresh path knows an app. A stronger request of the app (`full`, `partial`) is kept. Why: nobody is watching a lock screen change, so a black flash that "rides along with a change the user is watching" has no user to hide behind. There is no idle timer and no wash "after the user stops": if the user does nothing the panel does not move.
+- **An hour of ticks.** Sixty ticks touch the same glyph tiles; the debt of those tiles grows by a few hundred pixels a minute, so the hard limit (1024) is reached several times an hour (`tests/test_lock_screen.py` counts 8 fast full refreshes in one simulated hour, 52 partial). There is no hourly clean timer: the cleaning is exactly this debt rule, and the tuning knob is `ghost_hard` (the setting `殘影清除`, and the bench in `docs/metalio-epd-bench.md`).
 - Thresholds (Metalio, in debt units = pixels): `ghost_hard = 1024` (the same tile flipped completely four times, which is also the worst case of the old "4 partial refreshes in a row") and `ghost_low = 512` (the same tile flipped completely twice, half of the hard threshold). They are starting values; they are tuned from the device log, where every refresh writes `epd plan mode=… why=… rect=… area=<changed area as percent of the screen>% debt=<highest debt when the decision was made>` (`fast` appended for a fast full refresh) and every interaction `lat … why=… area=…% debt=…`.
 - The setting `殘影清除` (Afterimage clearing) scales both thresholds: `少` (less) 200 percent (hard 2048, low 1024), `平衡` (balanced, default) 100 percent (hard 1024, low 512), `多` (more) 50 percent (hard 512, low 256). So the setting says how much ghost is tolerated before a full refresh, not how many refreshes in a row. The mapping is `k_ghost_scale_pct` in `firmware/ew_system/prov_settings.c`; the scaling is `node_ghost_limit`.
 - With `ghost_low = 512` a panel switch carries the fast full refresh only after the same area has been swapped about two to three times (a switch changes a tile by up to 256, usually less). In the host test of the home panels (notify, home, apps) the pattern is three partial switches, then one fast full, then three partial again. A quick flash on every second switch would be the black flash the owner did not want, which is why the default is not lower. Raise or lower `ghost_low` from the device log (`area` and `debt` on every refresh).
 - The debt survives light sleep and power loss: it is appended to the stored picture (the same `fb` record, 3000 bytes after the 48,000-byte picture, written before every refresh) and restored with it. A picture without a ledger (stored by an older firmware) is treated as very dirty once, so the first update after the upgrade is a full refresh and the ledger starts from zero.
 - Manual clearing is an action, not a key: the `清除殘影` button on the display page asks the system for one normal full refresh (`FULL`) of the page on screen. It does not change the automatic setting.
-- Standby and shutdown pages are full refreshes by nature when the panel has debt or the picture is untrusted. The standby clock changes by a partial refresh of its own area every 10 minutes.
+- The shutdown pages are full refreshes by nature. The lock screen is not: it is ambient (above), and its clock changes by a partial refresh of its own glyphs every minute.
 - The home refreshes only what changed: a panel switch is one refresh of the page that differs, and the cards whose snapshot changed. Apps are not kept running in the background to update widgets; the system reads the last snapshot and, for a short moment before the home page opens, lets the local card app run quietly to publish its numbers.
 - The decision and the debt arithmetic are tested without a device: `tests/test_ghost_debt.py` (the pure functions), `tests/test_epd_refresh.py` (the simulator and the Linux C node make identical decisions), `tests/test_epd_system_wiring.py` and `tests/test_interaction_latency.py` (through the system layer).
 
