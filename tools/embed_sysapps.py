@@ -8,7 +8,9 @@ Usage: embed_sysapps.py OUT.c APPS_DIR [APPS_DIR...]
   app.toml has the same fields as an app on the Hub and is checked with the same rules (hub/apphost.py load_app), plus a few optional
   fields for the system layer: name (display name), mark (one character on the icon), order (home list order, small first), heap_kb
   (Lua heap limit of this app, KB), hidden (true = not listed in sys.apps.list, e.g. the home app itself), system (default true; false =
-  an ordinary app that may only change its own settings), [widget] (sizes, pass; read like load_widget in hub/apphost.py).
+  an ordinary app that may only change its own settings), [widget] (sizes, pass; read like load_widget in hub/apphost.py), [ui] chrome,
+  [refresh] min_seconds / max_seconds (recorded only) and icon (a 48 x 48 black and white PNG next to app.toml; tools/appicon.py converts it
+  to 288 bytes, the format of a mask element; none = the system draws a default icon).
   Declarative settings ([settings.<key>], rules in hub/settingsdecl.py) are embedded too.
 
 This is the platform half: it reads and validates app.toml. The embedding format (the C text) is runtime/embed_apps.py, which does
@@ -22,6 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(1, str(ROOT / "runtime"))
 
+sys.path.insert(2, str(ROOT / "tools"))
+import appicon  # noqa: E402
 import contract  # noqa: E402
 import plugins  # noqa: E402,F401  (the catalogue includes the plugins' capability kinds)
 from hub.apphost import AppError, load_app  # noqa: E402
@@ -55,6 +59,12 @@ def load_apps(dirs):
                 raise EmbedError("%s：app.toml 的 id（%s）要和目錄名稱一樣" % (sub, spec["id"]))
             if spec["id"] in apps:
                 raise EmbedError("app id %s 重複" % spec["id"])
+            icon = None
+            if spec.get("icon"):
+                try:
+                    icon = appicon.load(sub / spec["icon"])
+                except appicon.IconError as e:
+                    raise EmbedError("%s：%s" % (sub, e)) from None
             files = dict(lib)
             for p in sorted(sub.rglob("*.lua")):
                 files[p.relative_to(sub).as_posix()] = p.read_bytes()
@@ -68,7 +78,7 @@ def load_apps(dirs):
                 raise EmbedError("%s：order、heap_kb 要是整數" % sub)
             apps[spec["id"]] = {"spec": spec, "name": name, "mark": mark, "order": order, "heap_kb": heap_kb, "files": files,
                                 "system": raw.get("system", True) is True, "hidden": raw.get("hidden", False) is True,
-                                "widget": spec.get("widget")}
+                                "widget": spec.get("widget"), "icon": icon}
     return apps
 
 
