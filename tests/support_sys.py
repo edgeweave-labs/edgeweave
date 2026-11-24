@@ -31,22 +31,23 @@ def font_dir():
 REFS_CURRENT = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.13"     # 系統外框（狀態列、標題列）、UI 零件庫、App 圖示：每一頁都換了
 
 
-def check_ref(case, im, name, old_dir):
+def check_ref(case, im, name, old_dir, new_dir=None):
     """和參考圖逐像素比。參考圖在 v0.2.13/（這一版有變的）或 old_dir（沒變的、留在它最後一次改的那一版資料夾）。
     EW_UPDATE_REFS=1：畫面和 old_dir 的一樣就不另存（刪掉 v0.2.13 裡的同名檔），不一樣就存進 v0.2.13/；存完要人工檢視。"""
     import os
 
     from PIL import Image
-    new, old = REFS_CURRENT / (name + ".png"), Path(old_dir) / (name + ".png")
+    cur = Path(new_dir) if new_dir else REFS_CURRENT          # new_dir：這張圖在更新的版本資料夾裡重產（其他圖照舊留在 REFS_CURRENT）
+    new, old = cur / (name + ".png"), Path(old_dir) / (name + ".png")
     same_as_old = old.exists() and Image.open(old).convert("RGB").tobytes() == im.convert("RGB").tobytes()
     if os.environ.get("EW_UPDATE_REFS") == "1":
         if same_as_old:
             new.unlink(missing_ok=True)
         else:
-            REFS_CURRENT.mkdir(parents=True, exist_ok=True)
+            cur.mkdir(parents=True, exist_ok=True)
             im.save(new)
     elif not new.exists() and not old.exists():
-        REFS_CURRENT.mkdir(parents=True, exist_ok=True)
+        cur.mkdir(parents=True, exist_ok=True)
         im.save(new)
         case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % new)
     ref = new if new.exists() else old

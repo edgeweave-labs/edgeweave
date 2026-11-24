@@ -125,42 +125,57 @@ local function net_blocks()
   }
 end
 
--- 按鍵頁的示意圖：照實機畫（直立的圓角機身、螢幕內縮、下緣有三顆觸控鍵：左邊橘色圓鍵＝1、右邊兩顆灰色膠囊＝2、3；右側邊緣由上到下是側鍵 4、音量鍵 5＋ 6－、電源鍵 7）。
--- 尺寸比例取自板子檔與關機畫面的實測座標（boards/metalio-e-ink4.toml 的 [pins.vkeys]：觸控鍵在 x＝80、240、400、面板下緣之外；右側鍵在螢幕高度的 146–216、296–372、418–494、560–640 / 800）。
--- 1 位元的面板沒有顏色：橘色圓鍵畫成實心黑圓，灰色膠囊畫成半色調（一半的點）。
-local DEV = { w = 142, sw = 126, sh = 210, top = 10, bezel = 62 }          -- 機身 142 x 282（螢幕 126 x 210，比例 480:800）
-local SIDE_KEYS = {                                                     -- 右側鍵：編號、頂端（螢幕高度 800 裡的 y）、高度
-  { "4", 146, 70 }, { "5", 296, 76 }, { "6", 418, 76 }, { "7", 560, 80 },
+-- 按鍵頁的示意圖：照實機畫（機身是直立的圓角長方形，寬高比約 0.59；螢幕內縮、上左右的邊一樣細，佔機身高度的上面 82%；
+-- 螢幕下面的邊框裡只有三顆觸控鍵：左邊圓鍵＝1，右邊約 55% 的寬度是兩顆一樣大的橫向膠囊，中間那顆＝2、最右邊那顆＝3；
+-- 機身右緣凸出一點點的側鍵由上到下：短鍵 4（18–23%）、長的音量搖桿 5＋6（33–50%，中間一條分隔線）、小鍵 7（60–63%））。
+-- 編號：1、2、3 在機身下面、各自對齊那顆鍵的中心；4 到 7 在側鍵右邊、機身外面；機身裡面不放任何字。
+-- 位置照實體順序（左、中、右）排，不是觸控晶片的座標（那是固定值、不等於幾何位置，見 boards/metalio-e-ink4.toml 的 [pins.vkeys]）。
+-- 1 位元的面板沒有顏色：橘色圓鍵畫成實心黑圓，灰色膠囊畫成外框加半色調（一半的點）。
+local DEV = { w = 150, h = 254, edge = 7, screen_pct = 82 }                -- 機身 150 x 254（0.59）；螢幕上、左、右各內縮 7 px，高度到機身的 82%
+local SIDE_KEYS = {                                                     -- 右側鍵：頂端與底端佔機身高度的 %、標籤（搖桿有兩個）
+  { top = 18, bot = 23, labels = { "4" } },
+  { top = 33, bot = 50, labels = { "5", "6" }, divider = true },
+  { top = 60, bot = 63, labels = { "7" } },
 }
+local KEY_ROW_H = 22                                                    -- 機身下面那排 1 2 3 的高度（含和機身之間的空隙）
 
 local function keys_diagram(x0, y0)
-  local sx, sy = x0 + (DEV.w - DEV.sw) // 2, y0 + DEV.top
-  local dh = DEV.top + DEV.sh + DEV.bezel
-  ui:box(x0, y0, DEV.w, dh)                                                  -- 機身
-  ui:rect(sx, sy, DEV.sw, DEV.sh, { radius = 3 })                         -- 螢幕（內縮）
-  local ky = sy + DEV.sh + 24                                             -- 下緣觸控鍵的中心高度
-  local function kx(px) return sx + px * DEV.sw // 480 end                -- 觸控鍵的 x（原生座標 80、240、400）
-  ui:rect(kx(80) - 8, ky - 8, 16, 16, { filled = true, radius = 8 })      -- 1：橘色圓鍵
-  ui:pill(kx(240) - 14, ky - 6, 28, 12, true)                             -- 2：灰色膠囊
-  ui:pill(kx(400) - 14, ky - 6, 28, 12, true)                             -- 3：灰色膠囊
-  for i, p in ipairs({ { "1", 80 }, { "2", 240 }, { "3", 400 } }) do
-    ui:text(kx(p[2]), ky + 12, p[1], 16, { center = true })
+  local w, h = DEV.w, DEV.h
+  local sw, sh = w - 2 * DEV.edge, h * DEV.screen_pct // 100 - DEV.edge
+  local sx, sy = x0 + DEV.edge, y0 + DEV.edge
+  ui:box(x0, y0, w, h)                                                    -- 機身（只有外框）
+  ui:rect(sx, sy, sw, sh, { radius = 3 })                                 -- 螢幕（內縮，細框）
+  local bezel_top = sy + sh
+  local ky = bezel_top + (y0 + h - bezel_top) // 2                        -- 下緣觸控鍵的中心高度
+  local zone_x = x0 + w * 45 // 100                                       -- 右邊 55% 放兩顆膠囊
+  local gap = 6
+  local pw, ph = (x0 + w - DEV.edge - zone_x - gap) // 2, 14
+  local kx = { x0 + w * 20 // 100, zone_x + pw // 2, zone_x + pw + gap + pw // 2 }   -- 1、2、3 的中心 x
+  ui:rect(kx[1] - 8, ky - 8, 16, 16, { filled = true, radius = 8 })      -- 1：橘色圓鍵（實心黑）
+  ui:pill(kx[2] - pw // 2, ky - ph // 2, pw, ph, true)                    -- 2：灰色膠囊
+  ui:pill(kx[3] - pw // 2, ky - ph // 2, pw, ph, true)                    -- 3：灰色膠囊
+  for i = 1, 3 do                                                         -- 編號在機身下面、對著各自的鍵
+    ui:text(kx[i], y0 + h + 4, tostring(i), 16, { center = true })
   end
-  for _, k in ipairs(SIDE_KEYS) do                                        -- 右側邊緣的四顆（凸出機身一點點）
-    local by = sy + k[2] * DEV.sh // 800
-    local bh = k[3] * DEV.sh // 800
-    ui:rect(x0 + DEV.w - 2, by, 7, bh, { filled = true, radius = 2 })
-    ui:text(x0 + DEV.w + 10, by + (bh - 16) // 2, k[1], 16)
+  for _, k in ipairs(SIDE_KEYS) do                                        -- 右側邊緣（凸出機身一點點），標籤在機身外面
+    local by, bh = y0 + h * k.top // 100, h * (k.bot - k.top) // 100
+    ui:rect(x0 + w - 2, by, 7, bh, { filled = true, radius = 1 })
+    if k.divider then ui:rect(x0 + w, by + bh // 2, 5, 2, { filled = true, color = "white" }) end
+    local n = #k.labels
+    for i, label in ipairs(k.labels) do
+      local cy = by + bh * (2 * i - 1) // (2 * n)
+      ui:text(x0 + w + 12, cy - 9, label, 16)
+    end
   end
-  return dh
+  return h + KEY_ROW_H
 end
 
 local function keys_blocks()
   local it = sys_items()
   -- 只列全域的功能：細節操作由各個 App 自己定義（有定義的 App 會在螢幕最下方、對著那顆鍵的位置印出功能）
   local legend = { "1 主畫面", "2 上一頁", "3 下一頁", "4 個人助理", "5/6 音量", "7 電源 待機；長按關機" }
-  local lx = M + DEV.w + 40
-  local top_h = DEV.top + DEV.sh + DEV.bezel + 16
+  local lx = M + DEV.w + 50
+  local top_h = DEV.h + KEY_ROW_H + 22
   return {
     { h = top_h, draw = function(y)
       keys_diagram(M, y + 6)
