@@ -53,6 +53,8 @@ int ml_key_index_of(int cls);
 #define ML_BATT_EMPTY_MV 3300
 #define ML_BATT_FULL_MV 4330
 int ml_bq27220_soc(uint16_t mv);
+/* 電量計讀到的電壓（mV；board::battery_millivolts，讀不到是 0）→ 百分比，讀不到回 -1（呼叫端統一用這一個，不各寫一份「0 就是 -1」）。 */
+int ml_battery_pct(uint32_t mv);
 
 /* ---- SSD1677 [CZ esp_lcd_panel_ssd1677.c、esp_lcd_ssd1677_commands.h（SSD1677_EPD_OPT_PATH＝0）] */
 #define ML_EPD_CMD_SWRST 0x12

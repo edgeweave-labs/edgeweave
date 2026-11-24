@@ -352,7 +352,7 @@ int p_sensor(void *, int which, double *v) {
   if (mv == 0) {
     return -1;
   }
-  *v = which == NODE_SENSOR_BATTERY_MV ? static_cast<double>(mv) : static_cast<double>(ml_bq27220_soc(static_cast<uint16_t>(mv)));
+  *v = which == NODE_SENSOR_BATTERY_MV ? static_cast<double>(mv) : static_cast<double>(ml_battery_pct(mv));
   return 0;
 }
 

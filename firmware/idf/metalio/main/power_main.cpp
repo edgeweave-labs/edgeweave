@@ -179,10 +179,7 @@ void draw_screen(int kind, int reason, int battery_pct) {
   heap_caps_free(work);
 }
 
-int battery_percent() {
-  const uint32_t mv = board::battery_millivolts();
-  return mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1;
-}
+int battery_percent() { return ml_battery_pct(board::battery_millivolts()); }
 
 void draw_power_off(int reason) { draw_screen(0, reason, battery_percent()); }
 
@@ -247,7 +244,7 @@ void log_stats(const char *why, uint32_t now) {
   uint8_t reg1e = 0;
   const bool have1e = board::charger_status_raw(&reg1e);   // REG 0x1E 原值：找 VBUS_STAT 之外可靠的輸入位元用（SOURCE.md 偏差 51）
   ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d reg1e=0x%02x%s tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s syncs=%u; since last line awake %u%% of %u s",
-           why, static_cast<unsigned>(mv), mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1, board::usb_present() ? 1 : 0,
+           why, static_cast<unsigned>(mv), ml_battery_pct(mv), board::usb_present() ? 1 : 0,
            static_cast<unsigned>(reg1e), have1e ? "" : "(unread)", S.tier,
            static_cast<unsigned>(A.awake_ms[0].load() / 1000), static_cast<unsigned>(A.awake_ms[1].load() / 1000),
            static_cast<unsigned>(A.awake_ms[2].load() / 1000), static_cast<unsigned>(A.awake_ms[3].load() / 1000), static_cast<unsigned>(as / 1000),
@@ -437,7 +434,7 @@ bool power_main_radio_off(void) { return g_wifi_off.load(); }
 void power_main_record(node_power_record *out) {
   const uint32_t mv = board::battery_millivolts();
   out->mv = mv;
-  out->pct = mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1;
+  out->pct = ml_battery_pct(mv);
   out->vbus = mv != 0 ? (board::usb_present() ? 1 : 0) : -1;
   for (int i = 0; i < 4; ++i) {
     out->awake_ms[i] = A.awake_ms[i].load(std::memory_order_relaxed);

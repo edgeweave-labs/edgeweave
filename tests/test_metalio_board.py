@@ -212,6 +212,8 @@ def lib():
     L.ml_key_index_of.argtypes = [ctypes.c_int]
     L.ml_bq27220_soc.restype = ctypes.c_int
     L.ml_bq27220_soc.argtypes = [ctypes.c_uint16]
+    L.ml_battery_pct.restype = ctypes.c_int
+    L.ml_battery_pct.argtypes = [ctypes.c_uint32]
     L.ml_epd_init_step.restype = ctypes.c_int
     L.ml_epd_init_step.argtypes = [ctypes.c_uint, ctypes.POINTER(EpdStep)]
     L.ml_epd_ram_area.restype = None
@@ -406,6 +408,9 @@ class TouchClassify(unittest.TestCase):
 class Battery(unittest.TestCase):
     def test_soc_table(self):
         L = lib()
+        self.assertEqual(L.ml_battery_pct(0), -1)                  # 電量計讀不到（0 mV）：未知，不是 0%
+        self.assertEqual(L.ml_battery_pct(4330), 100)
+        self.assertEqual(L.ml_battery_pct(3300), 0)
         self.assertGreaterEqual(L.ml_bq27220_soc(4362), 95)        # [DEV] 實測滿電 4362 mV，原廠顯示 99%
         self.assertEqual(L.ml_bq27220_soc(3300), 0)
         self.assertEqual(L.ml_bq27220_soc(3000), 0)

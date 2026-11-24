@@ -49,8 +49,7 @@ void status_cb(void *, ew_status *st) {
   esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
   esp_netif_ip_info_t ip;
   st->wifi = sta != nullptr && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;
-  const uint32_t mv = board::battery_millivolts();
-  st->battery = mv == 0 ? -1 : ml_bq27220_soc(static_cast<uint16_t>(mv));
+  st->battery = ml_battery_pct(board::battery_millivolts());
   st->boots = 0;
   st->reset = nullptr;
   if (g_plat != nullptr && g_plat->boot_info != nullptr) {

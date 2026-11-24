@@ -102,6 +102,11 @@ int ml_bq27220_soc(uint16_t mv)
     return (int)(((uint32_t)(mv - ML_BATT_EMPTY_MV) * 100u + (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV) / 2u) / (ML_BATT_FULL_MV - ML_BATT_EMPTY_MV));
 }
 
+int ml_battery_pct(uint32_t mv)
+{
+    return mv == 0u ? -1 : ml_bq27220_soc((uint16_t)(mv > 65535u ? 65535u : mv));
+}
+
 /* ---- SSD1677 */
 
 static const ml_epd_step kInit[] = {
