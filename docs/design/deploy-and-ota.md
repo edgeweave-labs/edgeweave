@@ -110,6 +110,7 @@ from the Linux build of the device program are marked as not physical.
   the version is just the release tag). When a device of that model connects, the Hub compares versions and pushes only if the announced one is
   clearly newer. The comparison is the same dotted-number rule Molt uses on the device (leading `v` tolerated, only the first three parts count, a
   missing part is 0, a version that cannot be parsed is never "newer"), so a device running a development build is never overwritten and nothing is flashed in a loop.
+  Because of that, `weave device ota publish` refuses a `--version` that differs from the version baked into the image (rebuild with `weave device build <board> --fw-version <X>`) and refuses a non-release version such as `git-<hash>`: a device that runs one could never be updated over the network again.
 - **A new announcement also reaches devices that are already connected.** The CLI only writes files, so the Hub watches the announcement files (every few
   seconds) and, when one changes, runs the same check for each connected device of that model: same busy rule, same version rule, same checksum check.
   A device that stays awake for hours (someone is using it) would otherwise never see the update. An announcement that has not changed is not offered again,

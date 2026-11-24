@@ -177,6 +177,70 @@ class DrillPublish(Tmp):
             self.assertIn("救援", str(cm.exception))
 
 
+class PublishVersionMatchesImage(Tmp):
+    """公告的版號必須等於映像自己燒進去的版號（build-info.json 的 fw_version）；否則裝置重開機後回報的是別的版號，Hub 之後不會再推（2026-11-24）。"""
+
+    def built(self, fw_version, **extra):
+        """假造一次真值建置：build/fw/idf-metalio/ 底下的映像＋build-info.json（device.build_dir 指到暫存目錄）。"""
+        bdir = self.dir / "repo" / "build" / "fw" / "idf-metalio"
+        bdir.mkdir(parents=True)
+        data = good_image()
+        img = bdir / "edgeweave_metalio.bin"
+        img.write_bytes(data)
+        info = {"values": "real", "fw_version": fw_version, "app_sha256": hashlib.sha256(data).hexdigest()}
+        info.update(extra)
+        (bdir / "build-info.json").write_text(json.dumps(info))
+        orig = device.build_dir
+        device.build_dir = lambda key, rescue=False: bdir
+        self.addCleanup(setattr, device, "build_dir", orig)
+        return img
+
+    def publish(self, img, version, **kw):
+        return device.ota_publish(str(img) if img else None, version, str(self.dir / "state"), "metalio", **kw)
+
+    def test_mismatched_version_is_refused_and_says_how_to_rebuild(self):
+        img = self.built("v0.2.7")
+        for image in (None, img):
+            with self.assertRaises(device.DeviceError) as cm:
+                self.publish(image, "v0.2.8")
+            msg = str(cm.exception)
+            self.assertIn("v0.2.7", msg)
+            self.assertIn("bin/weave device build metalio --fw-version", msg)
+        self.assertFalse(list((self.dir / "state").glob("firmware/latest-*.json")))
+
+    def test_matching_version_passes(self):
+        img = self.built("v0.2.8")
+        self.assertEqual(self.publish(None, "v0.2.8")["version"], "v0.2.8")
+        self.assertEqual(self.publish(img, "v0.2.8")["version"], "v0.2.8")
+
+    def test_omitting_version_uses_the_builds_version(self):
+        img = self.built("v0.2.8")
+        self.assertEqual(self.publish(None, None)["version"], "v0.2.8")
+        self.assertEqual(self.publish(img, None)["version"], "v0.2.8")
+
+    def test_git_or_unknown_version_is_refused_for_a_normal_publish(self):
+        img = self.built("git-d227721")
+        for ver in (None, "git-d227721"):
+            with self.assertRaises(device.DeviceError) as cm:
+                self.publish(None, ver)
+            self.assertIn("無法再用 OTA", str(cm.exception))
+            self.assertIn("--fw-version", str(cm.exception))
+        with self.assertRaises(device.DeviceError) as cm:
+            self.publish(img, "unknown")                      # 明確版號也不准是非正式版號
+        self.assertIn("--fw-version", str(cm.exception))
+
+    def test_an_image_by_path_with_no_build_info_still_publishes_with_an_explicit_release_version(self):
+        loose = self.dir / "loose.bin"
+        loose.write_bytes(good_image())
+        self.assertEqual(self.publish(loose, "v1.2.3")["version"], "v1.2.3")
+        with self.assertRaises(device.DeviceError):
+            self.publish(loose, "git-abc1234")
+
+    def test_drill_versions_keep_their_own_rules(self):
+        self.built("drill-panic-1", sdk_opts=[])
+        self.assertEqual(self.publish(None, None, drill=True)["version"], "drill-panic-1")
+
+
 class DrillHubPush(Tmp):
     """Hub 的版本規則只推「明確比較新」的版號；演練版號（drill-…）解析不出來，所以公告檔標了 drill 才推：版號不同就推，同一節點同一版號只推一次。"""
 
