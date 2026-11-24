@@ -154,7 +154,7 @@ def checkins(events):
         ev = e.get("ev")
         if ev == "manifest":
             cur = {"at": at, "boot_id": e.get("boot_id"), "reason": None, "reset": None, "boot": None, "mv": None,
-                   "failures": 0, "missed": 0, "offline": False, "online_s": None}
+                   "failures": 0, "missed": 0, "offline": False, "online_s": None, "power": None}
             out.append(cur)
         elif cur is None:
             continue
@@ -162,7 +162,7 @@ def checkins(events):
             v = e.get("value")
             if e.get("data") == "woke" and isinstance(v, dict) and cur["reason"] is None:
                 cur.update(reason=v.get("reason"), reset=v.get("reset"), boot=v.get("boot"), failures=v.get("failures", 0),
-                           missed=v.get("missed", 0), offline=bool(v.get("offline")))
+                           missed=v.get("missed", 0), offline=bool(v.get("offline")), power=v.get("power"))
             elif e.get("data") == "voltage" and cur["mv"] is None and isinstance(v, (int, float)):
                 cur["mv"] = v
         elif ev == "node_down" and cur["online_s"] is None:

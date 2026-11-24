@@ -105,6 +105,45 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
     return out
 
 
+TIER_NAMES = ("時鐘每分鐘", "同步", "使用者", "維護")
+
+
+def power_summary(rows, since):
+    """從 check-in 的電源紀錄（woke.power，自開機起累計）算：電池上每小時掉幾 %、各層醒著的時間佔比。
+    只用視窗內、同一次開機、相鄰兩筆都有紀錄的組；掉電百分比只算兩筆都「沒有外部供電」的組（充電中的電量上升不能當用量）。
+    沒有任何一組可用就回 None（韌體沒回報、或視窗內只有一筆）。"""
+    pairs = awake = asleep = 0
+    tier = [0, 0, 0, 0]
+    drain_pct = drain_s = 0.0
+    last = None
+    for prev, cur in zip(rows, rows[1:]):
+        a, b = prev.get("power"), cur.get("power")
+        if cur["at"] < since or not isinstance(a, dict) or not isinstance(b, dict) or prev["boot"] != cur["boot"]:
+            continue
+        try:
+            d_awake = [y - x for x, y in zip(a["awake_ms"], b["awake_ms"])]
+            d_sleep = b["asleep_ms"] - a["asleep_ms"]
+        except (KeyError, TypeError):
+            continue
+        if len(d_awake) != 4 or min(d_awake) < 0 or d_sleep < 0:
+            continue                                   # 計數歸零（沒換 boot 序號的異常）：這一組不算
+        pairs += 1
+        tier = [x + y for x, y in zip(tier, d_awake)]
+        asleep += d_sleep
+        if a.get("vbus") is False and b.get("vbus") is False and "pct" in a and "pct" in b and cur["at"] > prev["at"]:
+            drain_pct += a["pct"] - b["pct"]
+            drain_s += cur["at"] - prev["at"]
+    for r in rows:
+        if r.get("power"):
+            last = r["power"]
+    if pairs == 0 and last is None:
+        return None
+    total = sum(tier) + asleep
+    return {"pairs": pairs, "tier_share": [x / total for x in tier] if total else None, "asleep_share": asleep / total if total else None,
+            "awake_ms": tier, "asleep_ms": asleep,
+            "drain_pct_per_h": drain_pct / (drain_s / 3600.0) if drain_s >= 600 else None, "battery_hours": drain_s / 3600.0, "last": last}
+
+
 def build(state_dir, node, since, now=None):
     """state_dir：Hub 的狀態目錄（trace 在底下的 logs/）；since：視窗開始的 epoch。"""
     from pathlib import Path
@@ -122,7 +161,7 @@ def build(state_dir, node, since, now=None):
     boot_reported = any(r["boot"] is not None for r in inwin)
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
-           "last_seen": rows[-1]["at"]}
+           "last_seen": rows[-1]["at"], "power": power_summary(rows, since)}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -153,12 +192,35 @@ def build(state_dir, node, since, now=None):
     return res
 
 
+def render_power(p):
+    if p is None:
+        return []
+    out = []
+    last = p["last"]
+    if last:
+        bits = ["%d mV" % last["mv"]]
+        if "pct" in last:
+            bits.append("%d%%" % last["pct"])
+        if "vbus" in last:
+            bits.append("有外部供電" if last["vbus"] else "電池供電")
+        out.append("電源：最近一次 " + "、".join(bits))
+    if p["drain_pct_per_h"] is not None:
+        out.append("  電池上每小時掉 %.1f%%（只算沒有外部供電的 %.1f 小時）" % (p["drain_pct_per_h"], p["battery_hours"]))
+    elif p["pairs"]:
+        out.append("  電池上的資料不到 10 分鐘，算不出每小時掉多少")
+    if p["tier_share"] is not None:
+        parts = ["%s %.1f%%" % (n, s * 100) for n, s in zip(TIER_NAMES, p["tier_share"])]
+        out.append("  時間分配：睡著 %.1f%%；醒著 %s" % (p["asleep_share"] * 100, "、".join(parts)))
+    return out
+
+
 def render(r):
     out = []
     head = "%s：%s 到 %s" % (r["node"], timeline.fmt_time(r["since"]), timeline.fmt_time(r["until"]))
     if r["checkins"] == 0:
         return [head + "，這段時間沒有 check-in（最後一次在 %s）" % timeline.fmt_time(r["last_seen"])]
     out.append(head + "，共 %d 次 check-in" % r["checkins"])
+    out += render_power(r.get("power"))
     if not r["boot_reported"]:
         out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
         return out
@@ -207,7 +269,7 @@ def as_json(r):
             "checkins": r["checkins"], "reboots": r["reboots"], "abnormal": r["abnormal"],
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
-            "uptime_since": iso(r["uptime_since"])}
+            "uptime_since": iso(r["uptime_since"]), "power": r.get("power")}
 
 
 def add_arguments(q):

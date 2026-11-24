@@ -2,6 +2,7 @@
 // 每一個等待都有上限；light sleep 前後的硬體順序在板子層 board::light_sleep、關機序列在 board::power_off_*（逐項對照原廠，偏差見 SOURCE.md）。
 #include "power_main.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -40,9 +41,20 @@ constexpr uint32_t kDeepSleepMin = EW_POWER_DEEP_NEVER;
 #endif
 
 const node_board *g_board = nullptr;
+node *g_node = nullptr;                    // 核心：問「Hub 說沒有更多了嗎」（node_hub_settled）
 void (*g_drop_link)(void) = nullptr;
+void (*g_nudge)(void) = nullptr;           // 醒來、Wi-Fi 重新啟動之後，叫核心立刻重連（不要等它睡眠的剩餘時間）
+constexpr uint32_t kStatsPeriodMs = 600000;   // 醒著時每 10 分鐘一行電源統計；睡前也會印一行
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+
+// ---- 電源紀錄（docs/design/metalio-power.md「Measurement first」）：自開機起累計；power task 寫、net task（發 woke 時）讀。
+// 醒著的時間依層（ew_power_tier）分：T0 時鐘每分鐘（第 2 階段）、T1 同步、T2 使用者、T3 維護（OTA）。睡著的時間用板子層量到的 light sleep 毫秒。
+struct Acct {
+  std::atomic<uint32_t> awake_ms[4];
+  std::atomic<uint32_t> asleep_ms;
+  std::atomic<uint32_t> syncs;
+} A;
 
 // ---- Wi-Fi：light sleep 前停、醒來重連（原廠 PauseForLp／ResumeFromLp 同樣做法；只 stop／start，不 deinit、不毀 netif）
 void wifi_pause() {
@@ -160,6 +172,12 @@ void draw_power_off(int reason) { draw_screen(0, reason, battery_percent()); }
 }
 
 struct State {
+  int tier = EW_TIER_T2;          // 現在醒著算在哪一層
+  uint32_t acct_at_ms = 0;        // 醒著時間算到哪（每個 tick 與睡前結算）
+  uint32_t stats_at_ms = 0;       // 上一行電源統計的時間
+  uint32_t stats_awake_ms = 0, stats_asleep_ms = 0;   // 上一行統計當下的累計值（算「這段時間醒著的比例」）
+  int cpu_mhz = 0;                // 目前套用的 CPU 頻率；0＝還沒設
+  bool wake_user = false;         // 這次醒來是使用者叫的（觸控、按鍵），不是計時器
   bool in_standby = false;
   uint32_t standby_enter_ms = 0;
   uint32_t last_wake_ms = 0;
@@ -169,6 +187,36 @@ struct State {
   uint32_t slept_in_standby_ms = 0;     // 待機以來 light sleep 計時器睡掉的時間下限（esp_timer 在睡眠中不前進時的保險，見 standby_ms）
   uint32_t next_batt_check_ms = 0;      // 下一次低電量檢查
 } S;
+
+// 把醒著的時間結算進現在這一層。
+void acct_flush(uint32_t now) {
+  const uint32_t dt = ew_power_elapsed_ms(now, S.acct_at_ms);
+  A.awake_ms[S.tier].fetch_add(dt, std::memory_order_relaxed);
+  S.acct_at_ms = now;
+}
+
+uint32_t awake_total() {
+  uint32_t s = 0;
+  for (auto &a : A.awake_ms) s += a.load(std::memory_order_relaxed);
+  return s;
+}
+
+// 一行電源統計：電壓、百分比、VBUS、現在這層、各層醒著與睡著的累計，以及「從上一行到現在醒著的比例」。
+void log_stats(const char *why, uint32_t now) {
+  const uint32_t mv = board::battery_millivolts();
+  const uint32_t aw = awake_total(), as = A.asleep_ms.load(std::memory_order_relaxed);
+  const uint32_t d_aw = aw - S.stats_awake_ms, d_as = as - S.stats_asleep_ms;
+  const uint32_t span = d_aw + d_as;
+  ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s syncs=%u; since last line awake %u%% of %u s",
+           why, static_cast<unsigned>(mv), mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1, board::usb_present() ? 1 : 0, S.tier,
+           static_cast<unsigned>(A.awake_ms[0].load() / 1000), static_cast<unsigned>(A.awake_ms[1].load() / 1000),
+           static_cast<unsigned>(A.awake_ms[2].load() / 1000), static_cast<unsigned>(A.awake_ms[3].load() / 1000), static_cast<unsigned>(as / 1000),
+           static_cast<unsigned>(A.syncs.load()), span != 0 ? static_cast<unsigned>((static_cast<uint64_t>(d_aw) * 100) / span) : 100u,
+           static_cast<unsigned>(span / 1000));
+  S.stats_at_ms = now;
+  S.stats_awake_ms = aw;
+  S.stats_asleep_ms = as;
+}
 
 const char *wake_name(uint32_t by) {
   if (by == 0) return "timer";
@@ -185,23 +233,40 @@ void do_light_sleep(uint32_t timer_s) {
     vTaskDelay(pdMS_TO_TICKS(kLinkDropMs));
   }
   wifi_pause();
-  uint32_t by = 0;
-  const int rc = board::light_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE, timer_s, &by);
+  acct_flush(now_ms());
+  log_stats("sleep", now_ms());
+  uint32_t by = 0, slept_ms = 0;
+  const int rc = board::light_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH | ML_WAKE_EXP | ML_WAKE_SIDE, timer_s, &by, &slept_ms);
+  if (rc == 0 && by == 0 && slept_ms < timer_s * 500u) {
+    slept_ms = timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久（esp_timer 沒有算進睡眠時間時的保險，和 slept_in_standby_ms 同一個理由）
+  }
+  A.asleep_ms.fetch_add(slept_ms, std::memory_order_relaxed);
   wifi_resume();
+  if (g_node != nullptr) {
+    node_hub_settled_clear(g_node);   // 上一條連線留下的「沒有更多了」不算數
+  }
+  if (g_nudge != nullptr) {
+    g_nudge();                        // 核心可能還在睡眠剩餘的等待裡：叫它現在就重連
+  }
   S.last_wake_ms = now_ms();
+  S.acct_at_ms = S.last_wake_ms;
   S.slept = true;
+  S.wake_user = false;
   if (rc != 0) {
     S.sleep_retry_at_ms = now_ms() + kSleepRetryMs;
     return;
   }
   ESP_LOGI(kTag, "woke by %s", wake_name(by));
   if (by == 0) {
+    A.syncs.fetch_add(1, std::memory_order_relaxed);
     system_timer_wake();   // 計時器醒來：待機頁重畫時鐘（每 10 分鐘一次）
     S.slept_in_standby_ms += timer_s * 1000u;   // 計時器叫醒：至少睡了這麼久
+  } else {
+    S.wake_user = true;
   }
   if (by == ML_WAKE_TOUCH) {
     // 只有觸控叫醒：待機頁（鎖定畫面）要拖滑桿才解鎖，這一下接觸是滑動的起點（板子層沒有吃掉它），所以這裡不離開待機、也不補「離開」。
-    // 沒有滑成（輕點、短拖）就還在待機：電源迴圈照舊在醒來的保護時間（EW_POWER_WAKE_GRACE_MS）過後再睡；滑成了由系統層離開待機，下面的「有新的輸入」那一步接手。
+    // 沒有滑成（輕點、短拖）就還在待機：電源迴圈在最後一次輸入之後閒置 EW_POWER_USER_GRACE_MS 才再睡；滑成了由系統層離開待機，下面的「有新的輸入」那一步接手。
     ESP_LOGI(kTag, "woke by touch: standby stays until the slider is dragged");
   } else if (by != 0) {
     S.in_standby = false;   // 按鍵叫醒的：離開待機（輸入活動已經由板子層記下）
@@ -295,6 +360,16 @@ void power_task(void *) {
     }
 
     // 3. 政策
+    // 3a. 電源紀錄：醒著的時間結算進現在這一層；層變了就換 CPU 頻率；醒著時每 10 分鐘印一行統計
+    acct_flush(now);
+    S.tier = ew_power_tier(S.in_standby ? 1 : 0, S.wake_user ? 1 : 0, ota ? 1 : 0);
+    const int want_mhz = ew_power_cpu_mhz(S.tier, EW_CPU_MHZ_IDLE_DEFAULT);
+    if (want_mhz != S.cpu_mhz && board::cpu_freq_set(want_mhz) == 0) {
+      S.cpu_mhz = want_mhz;
+    }
+    if (ew_power_elapsed_ms(now, S.stats_at_ms) >= kStatsPeriodMs) {
+      log_stats("awake", now);
+    }
     ew_power_input in;
     memset(&in, 0, sizeof(in));
     in.idle_ms = ew_power_elapsed_ms(now, last_act);   // 輸入 task 可能在 now 之後才更新時間戳：不能讓差值繞成 4294967 秒（v0.2.6 真機被踢進待機）
@@ -304,12 +379,15 @@ void power_task(void *) {
     in.ota_active = ota ? 1 : 0;
     in.keep_awake = 0;   // 前景 app 要求保持清醒：T7 的系統層接上
     in.in_standby = S.in_standby ? 1 : 0;
+    in.wake_user = S.wake_user ? 1 : 0;
+    in.hub_settled = (S.slept && g_node != nullptr && node_hub_settled(g_node)) ? 1 : 0;
     in.power_click = click ? 1 : 0;
     in.standby_ms = standby_ms(now);
     in.deep_sleep_min = kDeepSleepMin;
     const ew_power_decision d = ew_power_next(&in);
     if (d.action == EW_POWER_ENTER_STANDBY) {
       S.in_standby = true;
+      S.wake_user = false;   // 上一次待機留下的「使用者叫醒」不算數
       S.standby_enter_ms = now;
       system_standby(1);   // 畫面換成待機頁（時鐘、日期、小工具快照）
       S.slept_in_standby_ms = 0;
@@ -332,16 +410,33 @@ void power_task(void *) {
 
 }  // namespace
 
-void power_main_start(const node_board *board, void (*drop_link)(void)) {
+void power_main_record(node_power_record *out) {
+  const uint32_t mv = board::battery_millivolts();
+  out->mv = mv;
+  out->pct = mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1;
+  out->vbus = mv != 0 ? (board::usb_present() ? 1 : 0) : -1;
+  for (int i = 0; i < 4; ++i) {
+    out->awake_ms[i] = A.awake_ms[i].load(std::memory_order_relaxed);
+  }
+  out->asleep_ms = A.asleep_ms.load(std::memory_order_relaxed);
+  out->ticks = 0;   // T0（時鐘每分鐘）是第 2 階段
+  out->syncs = A.syncs.load(std::memory_order_relaxed);
+}
+
+void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void)) {
   g_board = board;
+  g_node = n;
   g_drop_link = drop_link;
+  g_nudge = nudge_reconnect;
   S.sleep_retry_at_ms = 0;
+  S.acct_at_ms = now_ms();
+  S.stats_at_ms = S.acct_at_ms;
   if (xTaskCreate(power_task, "power", kStackBytes, nullptr, 4, nullptr) != pdPASS) {
     ESP_LOGW(kTag, "power task not started: no standby, no light sleep, no power-key shutdown");
     return;
   }
-  ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), light sleep %s, deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
-           static_cast<unsigned>(system_standby_min()), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
+  ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), light sleep %s (sync window ends when the Hub says nothing more is queued, cap %u ms), deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
+           static_cast<unsigned>(system_standby_min()), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(EW_POWER_SYNC_CAP_MS), static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
            static_cast<unsigned>(EW_BATT_SHUTDOWN_MV), static_cast<unsigned>(ML_PWR_LONG_MS),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));   // 全部任務合併後不得低於 60 KB（計畫的「大東西放 PSRAM」）
 }

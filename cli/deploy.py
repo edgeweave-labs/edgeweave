@@ -144,7 +144,9 @@ async def _serve(a):
         deployer = Deployer(hub, state, sources=srcs)    # 工作區（每個 app 自己的 repo）、範例（平台 repo）
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
-        FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
+        fwmgr = FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
+        from hub.settle import HubSettle
+        HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
         from hub.nodehealth import NodeHealth
         NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
         await deployer.start()

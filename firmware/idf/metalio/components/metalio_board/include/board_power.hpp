@@ -20,6 +20,11 @@ uint32_t battery_millivolts();
 // 電池電流（mA，正＝充電）；讀不到回 false。
 bool battery_current_ma(int16_t *ma);
 
+// CPU 頻率（MHz）：原廠 power_hw_cpu_freq_set 一字不差——`esp_pm_configure({max_freq_mhz=mhz, min_freq_mhz=mhz, light_sleep_enable=false})`（固定頻率、不自動 light sleep、
+// 不做動態調頻），mhz 下限 10。CONFIG_PM_ENABLE 沒開回 ESP_ERR_NOT_SUPPORTED。電源迴圈依電源政策（ew_power_cpu_mhz）的層呼叫。
+// 偏差見 SOURCE.md 46。
+int cpu_freq_set(int mhz);
+
 // 有沒有外部供電（USB 或充電器）：CX25601N REG 0x1E bits[2:0]（VBUS_STAT）≠ 0（原廠 cx25601n.cc:724-741）。
 // 結果快取 1 秒；讀不到時沿用上一次的值，從沒讀到過（晶片沒掛上）當作「有」——寧可不睡，也不要在不確定時把 USB 序列埠睡斷。
 bool usb_present();
@@ -30,8 +35,8 @@ bool usb_present();
 // 充電維護任務暫停、EPD_RST 鎖在高電位（gpio_hold_en）、等序列輸出送完。醒來後（反順序）：放開鎖定、恢復充電任務、讀 TCA9555 清 INT、
 // 把「叫醒的那一下」吃掉（board::input_after_wake）、觸控中斷恢復下降沿。MAIN_PWR 不關、TCA9555 輸出一個都不動（USB_MUX_SEL 保持高）。
 // 回傳：0＝睡過（或因為電源鍵／側鍵正被按著而沒睡：那種情況 *woke_by 是被按著的那幾顆）；-1＝進不了 light sleep（鎖拿不到、被拒絕），沒睡。
-// *woke_by＝ML_WAKE_* 的位元（哪個來源叫醒的）；0＝計時器。
-int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by);
+// *woke_by＝ML_WAKE_* 的位元（哪個來源叫醒的）；0＝計時器。*slept_ms（可為 nullptr）＝真的睡著的毫秒（用 esp_timer 量 esp_light_sleep_start 前後；沒睡成是 0），電源紀錄的 asleep_ms 用它。
+int light_sleep(uint32_t wake_mask, uint32_t timer_s, uint32_t *woke_by, uint32_t *slept_ms = nullptr);
 
 // 深睡（SPEC-METALIO §4.2、計畫 T10；偏差見 SOURCE.md 41）：醒來＝重開機（回首頁，app 自己用 weave.store 存狀態）。wake_mask 是 ML_WAKE_* 的組合，只認電源鍵（GPIO3）與觸控 INT（GPIO1），
 // ext1 任一為低就叫醒；已經是低電位的腳這一次不當喚醒源（不然一睡就醒、重開機迴圈）、電源鍵正按著或沒有電源鍵可當喚醒源就不睡。

@@ -13,12 +13,16 @@ extern "C" {
 #include "node_core.h"
 
 #if !CONFIG_EW_RESCUE_IMAGE
-// 啟動電源 task。board 是節點的板子描述（關機畫面用它的場景規格）；drop_link 在 light sleep 前呼叫，讓平台層關掉到 Hub 的連線
-// （核心因此在睡前就結束這一輪，醒來後第一個等待就重連，不用等一個還活著的假連線逾時）；可為 NULL。
-void power_main_start(const node_board *board, void (*drop_link)(void));
+// 啟動電源 task。board 是節點的板子描述（關機畫面用它的場景規格）；n 是節點核心（問「Hub 說沒有更多了嗎」，node_hub_settled；可為 NULL＝只用時間上限）；
+// drop_link 在 light sleep 前呼叫，讓平台層關掉到 Hub 的連線（核心因此在睡前就結束這一輪，醒來後第一個等待就重連，不用等一個還活著的假連線逾時）；可為 NULL。
+// nudge_reconnect 在醒來、Wi-Fi 重新啟動之後呼叫，叫核心立刻重連（不要等它睡眠剩下的時間；light sleep 時 FreeRTOS 的 tick 不前進）；可為 NULL。
+void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void));
+// 電源紀錄（自開機起累計；契約 PowerRecord）：app_main 掛在 node 平台函式表的 power_record，每次發 woke 時讀。任何 task 都可以呼叫。
+void power_main_record(node_power_record *out);
 #else
 // 救援映像沒有電源政策（要一直醒著等 OTA）：空函式，app_main 不用 #if。
-static inline void power_main_start(const node_board *board, void (*drop_link)(void)) { (void)board; (void)drop_link; }
+static inline void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void)) { (void)board; (void)n; (void)drop_link; (void)nudge_reconnect; }
+static inline void power_main_record(node_power_record *out) { (void)out; }
 #endif
 
 #ifdef __cplusplus

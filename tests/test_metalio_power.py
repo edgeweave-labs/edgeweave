@@ -193,7 +193,7 @@ class LightSleepWakePlan(unittest.TestCase):
 class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
-                ("in_standby", ctypes.c_int), ("power_click", ctypes.c_int),
+                ("in_standby", ctypes.c_int), ("wake_user", ctypes.c_int), ("hub_settled", ctypes.c_int), ("power_click", ctypes.c_int),
                 ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
 
 
@@ -209,7 +209,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, power_click=0, standby_ms=0, deep_sleep_min=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake_user=0, hub_settled=0, power_click=0, standby_ms=0, deep_sleep_min=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_s
@@ -295,10 +295,65 @@ class PowerPolicy(unittest.TestCase):
     def test_standby_timer_is_ten_minutes(self):
         self.assertEqual(policy(in_standby=1)[1], 600)
 
-    def test_just_woken_stays_awake_for_the_grace_then_sleeps_again(self):
+    def test_timer_wake_sleeps_when_the_hub_says_nothing_more_is_queued(self):
+        """T1 的收尾規則：不再有固定 45 秒保護時間。Hub 送了 settled、而且醒著夠重畫時鐘（EW_POWER_REDRAW_MS）就睡。"""
         self.assertEqual(policy(in_standby=1, since_wake_ms=0)[0], STAY)
-        self.assertEqual(policy(in_standby=1, since_wake_ms=44999)[0], STAY)
-        self.assertEqual(policy(in_standby=1, since_wake_ms=45000)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=1, since_wake_ms=3999, hub_settled=1, idle_ms=99 * MIN)[0], STAY)     # 還在重畫時鐘
+        self.assertEqual(policy(in_standby=1, since_wake_ms=4000, hub_settled=1, idle_ms=99 * MIN), (LIGHT_SLEEP, 600))
+        self.assertEqual(policy(in_standby=1, since_wake_ms=19000, hub_settled=0, idle_ms=99 * MIN)[0], STAY)   # 沒有標記：等
+        self.assertEqual(policy(in_standby=1, since_wake_ms=60000, hub_settled=1, idle_ms=99 * MIN)[0], LIGHT_SLEEP)
+
+    def test_old_hub_without_the_marker_falls_back_to_the_cap(self):
+        self.assertEqual(policy(in_standby=1, since_wake_ms=19999, idle_ms=99 * MIN)[0], STAY)
+        self.assertEqual(policy(in_standby=1, since_wake_ms=20000, idle_ms=99 * MIN)[0], LIGHT_SLEEP)
+        self.assertLess(20000, 45000)                                                                           # 比舊的 45 秒短
+
+    def test_ota_download_is_never_cut_by_the_marker_or_the_cap(self):
+        for since in (0, 4000, 20000, 600000):
+            self.assertEqual(policy(in_standby=1, since_wake_ms=since, hub_settled=1, ota_active=1, idle_ms=99 * MIN)[0], STAY, since)
+
+    def test_user_wake_ignores_the_marker_and_waits_for_the_user_to_stop(self):
+        # 觸控叫醒、沒滑成：使用者可能還在滑，Hub 的標記不能讓它睡
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=5000, idle_ms=5000, hub_settled=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=14999, idle_ms=14999, hub_settled=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=15000, idle_ms=15000)[0], LIGHT_SLEEP)
+        # 醒來之後又碰了一下：從最後一次輸入重算
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=30000, idle_ms=2000)[0], STAY)
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=30000, idle_ms=15000)[0], LIGHT_SLEEP)
+        # 輸入的時間戳沒更新（idle 很大）也不能一醒來就睡：醒來本身要滿
+        self.assertEqual(policy(in_standby=1, wake_user=1, since_wake_ms=1000, idle_ms=99 * MIN)[0], STAY)
+
+    def test_a_touch_during_a_timer_wake_turns_it_into_a_user_wake(self):
+        self.assertEqual(policy(in_standby=1, since_wake_ms=10000, idle_ms=3000, hub_settled=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, since_wake_ms=10000, idle_ms=10000, hub_settled=1)[0], LIGHT_SLEEP)  # 輸入發生在醒來之前＝計時器醒來
+
+    def test_the_sync_window_is_short_enough_to_matter(self):
+        """目標（docs/design/metalio-power.md）：同步窗口 2–5 秒加排隊的工作；上限 20 秒。舊的 45 秒＝約 7% 的醒著比例。"""
+        awake_s = 4.0                                            # 標記到了就睡的最短醒著時間
+        self.assertLess(awake_s / (600 + awake_s), 0.01)
+        self.assertLess(20.0 / (600 + 20.0), 0.033)              # 最壞情況（舊 Hub）也不到舊的一半
+
+    def test_tiers(self):
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_tier.restype = ctypes.c_int
+        L.ew_power_tier.argtypes = [ctypes.c_int] * 3
+        self.assertEqual(L.ew_power_tier(0, 0, 0), 2)            # 使用者在用 → T2
+        self.assertEqual(L.ew_power_tier(1, 0, 0), 1)            # 待機計時器醒來 → T1
+        self.assertEqual(L.ew_power_tier(1, 1, 0), 2)            # 待機中使用者叫醒 → T2
+        self.assertEqual(L.ew_power_tier(1, 0, 1), 3)            # OTA → T3
+        self.assertEqual(L.ew_power_tier(0, 0, 1), 3)
+
+    def test_cpu_frequency_per_tier_is_the_factorys(self):
+        """原廠 power_policy.cc ApplyLocked：除了 AppIdle（設定 80／160／240，預設 240）一律 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ＝240。"""
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_cpu_mhz.restype = ctypes.c_int
+        L.ew_power_cpu_mhz.argtypes = [ctypes.c_int, ctypes.c_int]
+        for tier in (1, 2, 3):
+            for idle in (80, 160, 240, 0, 999):
+                self.assertEqual(L.ew_power_cpu_mhz(tier, idle), 240, (tier, idle))
+        for idle in (80, 160, 240):
+            self.assertEqual(L.ew_power_cpu_mhz(0, idle), idle)
+        self.assertEqual(L.ew_power_cpu_mhz(0, 123), 240)        # 原廠 NormalizeIdleMhz：不認得的值歸一成預設 240
 
     def test_the_policy_source_is_portable_and_pure(self):
         for name in ("power_policy.c", "power_policy.h"):
@@ -314,7 +369,7 @@ class DeepSleepPolicy(unittest.TestCase):
     def test_deep_sleep_after_30_min_on_battery_only(self):
         self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1)[0], LIGHT_SLEEP)       # 還沒滿 30 分鐘：照舊 light sleep
         self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN)[0], DEEP_SLEEP)
-        self.assertEqual(policy(in_standby=1, standby_ms=31 * MIN, since_wake_ms=0)[0], DEEP_SLEEP)   # 剛醒來的 45 秒保護不擋深睡
+        self.assertEqual(policy(in_standby=1, standby_ms=31 * MIN, since_wake_ms=0)[0], DEEP_SLEEP)   # 剛醒來的同步窗口不擋深睡
         self.assertEqual(policy(in_standby=1, standby_ms=10 * MIN, deep_sleep_min=10)[0], DEEP_SLEEP)  # 設定值
         self.assertEqual(policy(in_standby=1, standby_ms=999 * MIN, deep_sleep_min=NEVER)[0], LIGHT_SLEEP)  # 設定成不深睡
         self.assertEqual(policy(in_standby=1, standby_ms=2000 * MIN, deep_sleep_min=100000)[0], DEEP_SLEEP)  # 離譜的設定值被夾住
@@ -338,14 +393,14 @@ class DeepSleepPolicy(unittest.TestCase):
         self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN, deep_sleep_min=NEVER), (LIGHT_SLEEP, 600))
 
     def test_the_boundary_is_reached_even_if_every_wake_is_a_timer_wake(self):
-        """從進待機起算：第一次睡 600 秒、之後每次醒來至少醒 45 秒再睡，最後一次被截短；累計不會超過 30 分鐘太多。"""
+        """從進待機起算：第一次睡 600 秒、之後每次醒來最多醒 20 秒（同步窗口上限）再睡，最後一次被截短；累計不會超過 30 分鐘太多。"""
         standby_ms, wakes = 0, 0
         for _ in range(20):
-            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 45000)
+            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 20000, idle_ms=99 * MIN)
             if act == DEEP_SLEEP:
                 break
             self.assertEqual(act, LIGHT_SLEEP)
-            standby_ms += timer * 1000 + 45000
+            standby_ms += timer * 1000 + 20000
             wakes += 1
         self.assertEqual(act, DEEP_SLEEP)
         self.assertLess(standby_ms, 30 * MIN + 10 * MIN)
@@ -954,7 +1009,7 @@ class ClockMain(unittest.TestCase):
         a = read(MAIN / "app_main.cpp")
         self.assertIn("clock_main_init();", a)
         self.assertIn("plat.clock_now = clock_main_now;", a)
-        self.assertIn("power_main_start(&g_board, drop_hub_link);", a)
+        self.assertIn("power_main_start(&g_board, g_node, drop_hub_link, nudge_reconnect);", a)
         i = a.index("void drop_hub_link()")
         self.assertIn("shutdown(fd, SHUT_RDWR)", a[i:i + 200])
 

@@ -27,8 +27,8 @@ class ContractTests(unittest.TestCase):
         c = contract.load()
         self.assertEqual(c["capabilities"]["node.sleep"]["data"]["woke"]["type"], "Wake")
         self.assertEqual(c["enums"]["WakeReason"], ["first_boot", "timer", "button", "other"])
-        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline", "reset", "boot"])
-        self.assertEqual(sorted(c["capabilities"]["node.sleep"]["methods"]), ["hint", "hold", "status"])
+        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline", "reset", "boot", "power"])
+        self.assertEqual(sorted(c["capabilities"]["node.sleep"]["methods"]), ["hint", "hold", "settled", "status"])
 
     def test_woke_value_is_checked_by_the_contract(self):
         ck = contract.checker()

@@ -142,3 +142,31 @@ Rough budget to aim for in standby on battery:
 
 Each phase ships on its own and is verified on the device against the power records before the next one starts.
 Deviations from the factory firmware are recorded in `firmware/idf/metalio/components/metalio_board/SOURCE.md`.
+
+## Phase 1 as built
+
+What shipped in phase 1, and the choices behind it. Factory deviations are in `SOURCE.md` entries 46 to 49.
+
+- **Factory PM.** `CONFIG_PM_ENABLE`, tickless idle and `esp_pm_configure` with min equal to max and no automatic light
+  sleep, exactly as the factory does. The per-tier frequencies are the factory's: 240 MHz everywhere except the
+  radio-off idle tier (T0, phase 2), which takes the factory's idle setting (default 240). The display holds an
+  `ESP_PM_APB_FREQ_MAX` lock for a whole refresh, like the factory's `display_update` lock. Honest consequence: the
+  factory defaults are all 240 MHz, so PM on its own saves little; the saving comes from the T0 tier and from the short
+  sync window below.
+- **No fixed wake grace.** `EW_POWER_WAKE_GRACE_MS` (45 s) is gone. A timer wake is a sync window that ends when the Hub
+  says it has nothing more queued, after at least 4 s (the lock screen redraw), and never later than 20 s. A user wake
+  (touch without a swipe) ends 15 s after the last input; the marker does not count there.
+- **End-of-queue marker.** A new method `node.sleep.settled` (no arguments, replies `ok`). It is the least invasive
+  place: `node.sleep` already owns "when does this node sleep", the method is additive, and a node only receives it if
+  its manifest declares it, so old firmware is never sent a method it lacks. Old Hubs never send it and the node falls
+  back to the 20 s cap. The Hub side is `hub/settle.py`: it sends the marker when no RPC to the node is in flight, none
+  was forwarded or answered in the last 2 s, and no OTA push is running (an OTA push is never cut off, and the cap does
+  not apply while it runs). If the Hub is still busy after 15 s it sends nothing, so the node never sleeps on a false
+  "nothing more".
+- **Reconnect at wake.** FreeRTOS ticks do not advance during an explicit light sleep, so the core's leftover
+  `vTaskDelay` would be waited out again after waking (up to 30 s). The power loop now wakes the core with a semaphore
+  right after Wi-Fi restarts.
+- **Power record.** `woke.power` (`PowerRecord`): `mv`, `pct`, `vbus`, `awake_ms[T0..T3]`, `asleep_ms`, `ticks`,
+  `syncs`, cumulative since boot. The Hub trace stores it with the `woke` event; `weave device health` differences
+  consecutive records inside one boot for drain per hour (battery-only pairs) and the tier shares. The device also logs
+  a `stats(...)` line every 10 minutes awake and before every sleep.

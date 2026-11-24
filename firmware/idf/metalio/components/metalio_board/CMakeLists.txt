@@ -24,5 +24,6 @@ idf_component_register(
         esp_timer
         esp_rom
         esp_hw_support
+        esp_pm
         heap
 )
