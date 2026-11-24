@@ -71,6 +71,35 @@ class AppLifecycle(unittest.TestCase):
             h.key("right")
             self.assertEqual(sum(1 for line in h.logs if "read ok=true" in line), 2)
 
+    def test_status_changed_is_sent_to_the_foreground_app_only_when_a_flag_flips(self):
+        """Wi-Fi 或主機連線翻轉才發 sys.status 的 changed（{wifi, hub}）；同一個狀態再通知一次、沒訂閱的前景都不會有事。"""
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_status")
+            self.assertTrue(h.log_has("status ready"))
+            h.cmd("hub up")
+            self.assertTrue(h.log_has("status changed wifi=true hub=true"), h.logs)
+            h.cmd("hub up")                                       # 沒有翻轉：什麼都不發
+            h.cmd("wifi up")
+            self.assertEqual(sum(1 for line in h.logs if "status changed" in line), 1)
+            h.cmd("wifi down")
+            self.assertTrue(h.log_has("status changed wifi=false hub=true"))
+            h.cmd("hub down")
+            h.cmd("wifi up")
+            self.assertTrue(h.log_has("status changed wifi=true hub=false"))
+            self.assertEqual(sum(1 for line in h.logs if "status changed" in line), 4)
+            self.assertEqual(h.info()["failures"], 0)
+
+    def test_status_changed_without_a_subscriber_does_not_disturb_the_foreground(self):
+        with SysHost() as h:
+            h.cmd("start")
+            h.cmd("launch t_hello")
+            before = h.info()
+            h.cmd("hub up")
+            h.cmd("wifi down")
+            after = h.info()
+            self.assertEqual((after["fg_id"], after["failures"], after["presents"]), (before["fg_id"], 0, before["presents"]))
+
     def test_app_launched_while_hub_is_down_starts_offline(self):
         with SysHost() as h:
             h.cmd("start")

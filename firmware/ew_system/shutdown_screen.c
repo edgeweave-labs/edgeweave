@@ -521,8 +521,8 @@ int ew_shutdown_render(const ew_shutdown_canvas *cv, const ew_shutdown_info *in,
         y += h + 18;
     }
 
-    /* 開機說明 */
-    (void)text(c, f16, low ? "請先充電，再按住電源鍵開機" : "按住電源鍵開機", x, y, AL_LEFT, w, BLACK, NULL);
+    /* 開機的動作（只有這一句；低電量與一般關機相同） */
+    (void)text(c, f16, "按住電源鍵開機", x, y, AL_LEFT, w, BLACK, NULL);
 
     /* 右側四顆、底部三顆標籤 */
     for (i = 0; i < 4; ++i) {
@@ -552,8 +552,7 @@ int ew_lowbatt_render(const ew_shutdown_canvas *cv, int battery_pct, ew_shutdown
     (void)rect(c, 324, 214, 14, 32, BLACK, 0);
     (void)rect(c, 174, 204, 26, 52, BLACK, 0);
     y = 330;
-    y += text(c, cv->f28, "電量過低", 240, y, AL_CENTER, 440, BLACK, NULL) + 14;
-    y += text(c, cv->f28, "即將關機，請充電", 240, y, AL_CENTER, 440, BLACK, NULL) + 20;
+    y += text(c, cv->f28, "電量過低", 240, y, AL_CENTER, 440, BLACK, NULL) + 20;
     if (battery_pct >= 0) {
         snprintf(buf, sizeof(buf), "目前電量 %d%%", battery_pct > 100 ? 100 : battery_pct);
         (void)text(c, cv->f16, buf, 240, y, AL_CENTER, 440, BLACK, NULL);

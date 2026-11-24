@@ -1,0 +1,13 @@
+id = "t_status"
+name = "測試連線狀態"
+mark = "連"
+order = 507
+summary = "測試用：訂閱 sys.status 的 changed，每收到一次就在 log 留一行（Wi-Fi 與主機連線翻轉才會有）。"
+
+[needs.screen]
+kind  = "display.scene"
+count = "one"
+
+[needs.status]
+kind  = "sys.status"
+count = "one"

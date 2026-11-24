@@ -59,10 +59,9 @@ local function draw_once()
 
   local page = pages[pager.page]
   if page == nil then
-    -- 沒有任何小工具：說明格
-    ui:rect(LEFT, TOP, ui.W - 2 * LEFT, 120, { radius = 8 })
-    ui:draw_text(LEFT + 16, TOP + 16, "還沒有小工具", 28)
-    ui:draw_text(LEFT + 16, TOP + 60, "App 發布小工具之後會出現在這裡。", 16, { max_width = ui.W - 2 * LEFT - 32 })
+    -- 沒有任何小工具：一行說明（只有這一行）
+    ui:rect(LEFT, TOP, ui.W - 2 * LEFT, 72, { radius = 8 })
+    ui:draw_text(LEFT + 16, TOP + 20, "還沒有小工具", 28)
   else
     for _, cell in ipairs(page.cells) do
       local e = cell.entry
@@ -89,11 +88,15 @@ local function go_next()
 end
 
 draw()
--- 快照每分鐘重讀一次（時間、電量、各 App 的新快照）。在第一頁時順便重開首頁，讓系統先把「本機」之類只在這裡更新的快照更新一輪
+-- 快照每分鐘重讀一次（時間、電量、各 App 的新快照），連線狀態一變就立刻重讀。在第一頁時順便重開首頁，讓系統先把「本機」之類只在這裡更新的快照更新一輪
 -- （換頁看到一半時不打斷）；系統隔 20 秒內不會重跑第二輪，畫面沒變時節點不會刷新面板。
-weave.every(60, function()
+local function refresh()
   if pager.page == 1 and #pages <= 1 then launch("home") else draw() end
-end)
+end
+weave.every(60, refresh)
+-- Wi-Fi 或主機連線一翻轉，系統就發 changed：馬上更新，不等上面的每分鐘計時器（開機、醒來後幾秒內連上，「本機」小格和狀態列才不會停在「主機離線／沒有 Wi-Fi」一分鐘）。
+-- 只有旗標真的變了才會有這個事件；畫面沒變時節點照樣不刷新面板，所以不會多刷墨水屏。
+if status then status:on("changed", function() refresh() end) end
 
 if nextk then nextk:on("event", function(e)
   if e == "click" then go_next() elseif e == "long" then pager:key("next", "long") end

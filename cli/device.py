@@ -796,10 +796,10 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False):
     drill：演練公告（docs/metalio-ota-drill.md）——只有它能公告 tools/ota_drill.py 做的壞映像和帶 sdk_opts 的建置；版號必須是 drill-…，
     公告檔標 drill:true（Hub 看這個欄位才推演練版號，每個節點同一版號只推一次）；專案名不符也放行（情境 2 就是要讓節點拒絕它）。
     救援映像永遠不能公告。正式公告（沒有 drill）的規則不變。"""
-    from hub.molt_release import MoltReleaseError, app_image_info, write_latest
+    from hub.molt_release import MoltReleaseError, app_image_info, is_release_version, write_latest
     key, info = board_info(key)
     sd = state_dir_for(state_dir)
-    bi = {}
+    bi = {}                          # 映像自己的建置資訊（build-info.json 對得上這個映像才算）；版號的唯一依據
     if image is None or version is None:
         bi_path = build_dir(key) / "build-info.json"
         if not bi_path.exists():
@@ -808,12 +808,33 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False):
         if bi.get("values") != "real":
             raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
         _guard_build_of("最近一次建置", bi, drill)
-        version = version or bi.get("fw_version")
         if image is None:
             apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
             if not apps:
                 raise DeviceError("建置目錄裡找不到 app 映像")
             image = str(apps[0])
+    src = Path(image)
+    if not src.exists():
+        raise DeviceError("映像不存在：%s" % src)
+    data = src.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    if bi and bi.get("app_sha256") not in (None, sha):
+        bi = {}                      # 明確給的映像不是最近一次建置的
+        if version is None:
+            raise DeviceError("%s 不是最近一次建置的映像，不知道它的版本：用 --version 指定" % src)
+    if not bi:                       # 明確給了映像路徑：看映像旁邊的建置資訊（對得上 sha256 才算它的）
+        side = src.parent / "build-info.json"
+        if side.exists():
+            try:
+                cand = json.loads(side.read_text())
+            except ValueError:
+                cand = {}
+            if cand.get("app_sha256") == sha:
+                _guard_build_of(src, cand, drill)
+                bi = cand
+    own = bi.get("fw_version")       # 這個映像燒進去的版號（EW_FW_VERSION）：裝置開機後回報的就是它
+    if version is None:
+        version = own
     if not version:
         raise DeviceError("不知道版本：用 --version 或先建置")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version):
@@ -822,19 +843,14 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False):
         raise DeviceError("--drill 的版號必須以 drill- 開頭（例如 drill-bad-1）：演練映像不能占用正式版號")
     if not drill and version.startswith("drill-"):
         raise DeviceError("版號 drill-… 是演練專用，要加 --drill 才能公告")
-    src = Path(image)
-    if not src.exists():
-        raise DeviceError("映像不存在：%s" % src)
-    data = src.read_bytes()
-    if not bi:                       # 明確給了映像路徑：看映像旁邊的建置資訊（對得上 sha256 才算它的）
-        side = src.parent / "build-info.json"
-        if side.exists():
-            try:
-                cand = json.loads(side.read_text())
-            except ValueError:
-                cand = {}
-            if cand.get("app_sha256") == hashlib.sha256(data).hexdigest():
-                _guard_build_of(src, cand, drill)
+    if not drill:
+        rebuild = "bin/weave device build %s --fw-version <X>" % key
+        if own and own != version:
+            raise DeviceError("--version %s 和映像自己的版號 %s 不一樣：公告的版號必須等於燒進映像的版號，否則裝置重開機後回報的是 %s，Hub 之後不會再推更新給它。"
+                              "請用 `%s` 重新建置，再公告" % (version, own, own, rebuild))
+        if not is_release_version(version):
+            raise DeviceError("版號 %s 不是正式版號（要像 v0.2.8 的數字版號）：跑這個版號的裝置之後無法再用 OTA 更新（Hub 比不出新舊、不會推）。"
+                              "請用 `%s` 重新建置，再公告" % (version, rebuild))
     if Path(str(src) + ".drill.json").exists() and not drill:
         raise DeviceError("%s 是 tools/ota_drill.py 做的演練映像：要加 --drill（版號 drill-…）才能公告，不能當正式版推出去" % src)
     try:

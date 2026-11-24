@@ -178,7 +178,7 @@ build/libew_power.so: firmware/ew_system/power_policy.c firmware/ew_system/power
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@
 
-# The swipe-up unlock gesture of the standby page (firmware/ew_system/ew_swipe.c, a portable pure function): compiled into a .so for tests/test_ew_swipe.py; the system layer (ew_system.c) builds the same source
+# The slide-to-unlock gesture of the standby page (firmware/ew_system/ew_swipe.c, a portable pure function): compiled into a .so for tests/test_ew_swipe.py; the system layer (ew_system.c) builds the same source
 build/libew_swipe.so: firmware/ew_system/ew_swipe.c firmware/ew_system/ew_swipe.h
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fPIC -shared -Ifirmware/ew_system $< -o $@

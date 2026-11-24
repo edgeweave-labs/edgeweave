@@ -126,7 +126,7 @@ class SameAppOnTheHub(unittest.TestCase):
         decls = [screen,
                  {"id": "text", "kind": "raster.text", "data": {}, "methods": ["render"], "spec": {}},
                  {"id": "apps", "kind": "sys.apps", "data": {}, "methods": ["list", "launch", "stop"], "spec": {}},
-                 {"id": "status", "kind": "sys.status", "data": {}, "methods": ["get"], "spec": {}},
+                 {"id": "status", "kind": "sys.status", "data": {"changed": 0x121}, "methods": ["get"], "spec": {}},
                  {"id": "clock", "kind": "sys.clock", "data": {}, "methods": ["now"], "spec": {}},
                  {"id": "widget", "kind": "ui.widget", "data": {}, "methods": ["publish", "clear", "list", "get", "place", "reset"], "spec": {}},
                  {"id": "notify", "kind": "sys.notify", "data": {}, "methods": ["list", "count", "mark_read", "post"], "spec": {}},
@@ -198,6 +198,20 @@ class SameAppOnTheHub(unittest.TestCase):
             await host.stop()
         self.assertIn(("widget", "list"), calls)
         self.assertEqual(env.trace.find("app_error"), [])
+
+    def test_no_explanations_or_caveats_are_drawn_on_the_device(self):
+        """擁有者的規則（2026-11-24）：畫面只有標題、資料、動作名稱和（空狀態的）一行；說明與但書搬到 docs/design/metalio-ui.md。"""
+        removed = ("時間每 10 分鐘更新一次", "App 發布小工具之後", "長按一個 App 看它的設定", "提醒、主機的消息", "還不能在這裡選",
+                   "點「完成」離開", "長按首頁空白處進來", "中鍵、右鍵翻頁", "只有 2、3、5、6", "電子紙畫面用久了", "建議值", "現在就清",
+                   "把待機畫面下方的滑桿", "閒置這麼久", "每一項只有幾個大選項", "更新由主機推送", "依序試", "新網路的密碼", "借網路走藍牙",
+                   "內建 = 系統帶的", "在主機或手機上改", "（含這一次）", "App 宣告的", "系統管，App 改不了", "通知的來源還沒接上", "（預留）")
+        for p in sorted(SYSAPPS.rglob("*.lua")):
+            text = "\n".join(l.split("--")[0] for l in p.read_text(encoding="utf-8").splitlines())    # 註解不算畫面
+            for phrase in removed:
+                self.assertNotIn(phrase, text, "%s 又把說明畫回畫面：%s" % (p.name, phrase))
+        c = (ROOT / "firmware" / "ew_system" / "shutdown_screen.c").read_text(encoding="utf-8")
+        for phrase in ("即將關機，請充電", "請先充電"):
+            self.assertNotIn(phrase, c)
 
     def test_sysapps_only_require_weave_and_their_own_modules(self):
         for p in sorted(SYSAPPS.rglob("*.lua")):

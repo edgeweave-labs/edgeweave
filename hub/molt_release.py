@@ -60,6 +60,12 @@ def is_newer(candidate, running):
     return pa > pb
 
 
+def is_release_version(version):
+    """版號是不是 Hub 比得出新舊的正式版號（dotted numeric，例如 v0.2.8）。git-<hash>、unknown 這類開發版號回 False：
+    跑這種版號的裝置之後不會再收到任何 OTA（is_newer 一律 False）。"""
+    return _components(version) is not None
+
+
 def _run_gh(args, runner=None):
     if runner is not None:
         return runner(args)

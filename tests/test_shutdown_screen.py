@@ -39,10 +39,15 @@ def render(h, kind="user", **kw):
     return ev, im
 
 
+REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"       # 低電量兩張拿掉「即將關機，請充電」「請先充電」之後重產
+V0210 = {"lowbatt", "shutdown-lowbatt"}
+
+
 def same_as_ref(case, im, name):
-    ref = REFS / (name + ".png")
+    refs = REFS_V0210 if name in V0210 else REFS
+    ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
-        REFS.mkdir(parents=True, exist_ok=True)
+        refs.mkdir(parents=True, exist_ok=True)
         im.save(ref)
         if os.environ.get("EW_UPDATE_REFS") != "1":
             case.fail("參考圖 %s 不存在，已用現在的畫面產生；請人工檢視之後再提交" % ref)
@@ -164,16 +169,18 @@ class ShutdownScreen(unittest.TestCase):
         with SysHost() as h:
             ev, _ = render(h, "low", **FULL)
         text = "\n".join(ev["texts"])
-        self.assertIn("電量過低", text)
-        self.assertIn("充電", text)
+        self.assertIn("電量過低", text)                      # 原因只用標題說；不寫「請先充電」之類的指示
+        self.assertNotIn("請先充電", text)
+        self.assertIn("按住電源鍵開機", text)
 
-    def test_the_notice_says_to_charge(self):
+    def test_the_notice_is_a_title_and_the_percentage_only(self):
         with SysHost() as h:
             ev, _ = render(h, "low_notice", battery=3)
         text = "\n".join(ev["texts"])
         self.assertIn("電量過低", text)
-        self.assertIn("即將關機", text)
-        self.assertIn("充電", text)
+        self.assertIn("3%", text)
+        self.assertNotIn("即將關機", text)                   # 說明文字不上畫面（理由寫在 docs/design/metalio-ui.md）
+        self.assertNotIn("請充電", text)
 
     def test_everything_stays_inside_the_screen_and_the_renderer_accepts_it(self):
         with SysHost() as h:

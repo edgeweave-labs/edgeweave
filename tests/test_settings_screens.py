@@ -21,7 +21,9 @@ def Host(*opts, **kw):
 
 REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.7"
 REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"      # 側上鍵固定是個人助理、顯示頁多了「清除殘影」按鈕之後重產的三頁
-V029 = {"settings", "settings-keys", "settings-display", "settings-power"}
+V029 = set()
+REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"    # 拿掉畫面上的說明與但書之後重產（設定的每一頁）
+V0210 = {"settings", "settings-net", "settings-keys", "settings-display", "settings-power", "settings-notify", "settings-apps", "settings-sys", "settings-app", "settings-app-about"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -33,7 +35,7 @@ def shot(h):
 
 
 def same_as_ref(case, im, name):
-    refs = REFS_V029 if name in V029 else REFS
+    refs = REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
     ref = refs / (name + ".png")
     if os.environ.get("EW_UPDATE_REFS") == "1" or not ref.exists():
         refs.mkdir(parents=True, exist_ok=True)
@@ -69,7 +71,7 @@ class SettingsPages(unittest.TestCase):
         with Host(shots=True) as h:
             open_menu(h)
             h.touch(200, 108 + 5 * 80 + 40)
-            h.touch(200, 108 + 64 + 30)                      # 第一個 App（關於本機）
+            h.touch(200, 108 + 30)                           # 第一個 App（關於本機）
             self.assertEqual(h.info()["fg_id"], "settings")
             same_as_ref(self, shot(h), "settings-app-about")
 
@@ -108,7 +110,7 @@ class SettingsPages(unittest.TestCase):
         with Host(shots=True) as h:
             open_sub(h, "display")
             before = h.info()
-            h.touch(120, 380)
+            h.touch(120, 242)                                # 「清除殘影」按鈕：選項（96 高）下面第一個積木
             after = h.info()
             self.assertEqual((after["full"], after["full_refreshes"]), (before["full"] + 1, before["full_refreshes"] + 1))
             self.assertEqual(after["fg_id"], "settings")

@@ -24,13 +24,15 @@ int system_poll_remote_touch(int *kind, int *x, int *y);
 // 電源迴圈（T4 的 power_main）通知系統層：進／出待機（待機頁）、light sleep 的計時器醒來（待機頁重畫時鐘）。
 void system_standby(int on);
 void system_timer_wake(void);
-// 系統層現在是不是還在待機頁：待機中碰一下沒有解鎖（只有往上滑才解鎖）就還在，電源迴圈不能因為「有輸入」就當成離開待機。系統層還沒起來回 0。
+// 系統層現在是不是還在待機頁：待機中碰一下沒有解鎖（只有拖滑桿才解鎖）就還在，電源迴圈不能因為「有輸入」就當成離開待機。系統層還沒起來回 0。
 int system_in_standby(void);
 // 目前的按鍵對照表（實體鍵 → 語意）：電源迴圈畫關機畫面時讀它，標籤跟著用途變。系統層還沒起來就給預設。任何 task 都可以呼叫。
 void system_keymap(ew_keymap *out);
 
 // 主迴圈（net task）通知 Hub 連線狀態：向 Hub 借來的能力會收到 lost／found。
 void system_hub_changed(int connected);
+// Wi-Fi 狀態變了（拿到 IP／斷線；Wi-Fi 事件的 task 呼叫）：首頁的狀態列與「本機」小格馬上更新，不等每分鐘的計時器。
+void system_wifi_changed(int up);
 
 // 系統設定「待機時間」（分鐘：1、3、10）：電源迴圈每一輪問一次，交給電源政策。系統層還沒起來時回預設值（3）。
 unsigned system_standby_min(void);

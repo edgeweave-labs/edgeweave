@@ -85,4 +85,5 @@ else
   ui.els = {}
   draw()
   weave.every(30, function() publish_widget() draw() end)   -- 數字會變（電量、連線、開了多久）：每 30 秒重畫；內容沒變時節點不會刷新面板
+  status:on("changed", function() publish_widget() draw() end)   -- Wi-Fi 或主機連線一翻轉就馬上更新快照和這一頁，不等 30 秒
 end

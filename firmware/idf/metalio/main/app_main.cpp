@@ -154,9 +154,15 @@ void wifi_event(void *, esp_event_base_t base, int32_t id, void *) {
     esp_wifi_connect();
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     xEventGroupClearBits(S.events, kGotIp);
+#if !CONFIG_EW_RESCUE_IMAGE
+    system_wifi_changed(0);  // 狀態列與首頁「本機」小格馬上改成「沒有 Wi-Fi」
+#endif
     esp_wifi_connect();
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     xEventGroupSetBits(S.events, kGotIp);
+#if !CONFIG_EW_RESCUE_IMAGE
+    system_wifi_changed(1);  // 開機或醒來後 Wi-Fi 一拿到 IP，首頁不用等每分鐘的計時器
+#endif
   }
 }
 
