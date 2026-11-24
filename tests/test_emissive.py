@@ -65,7 +65,7 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("emissive", screen_spec("sim-mono-128x64"))
 
     def test_the_contract_version_is_unchanged_by_an_optional_field(self):
-        self.assertEqual(contract.load()["version"], 0)
+        self.assertEqual(contract.load()["version"], 1)           # an optional field of the contract kinds itself does not bump; the version is 1 since PowerRecord.lat_why (2026-11-25)
 
 
 class ThemeTests(RuntimeCase):

@@ -72,13 +72,15 @@ The C core subtracts the time it was awake: it sleeps `next_wake_seconds` minus 
 
 - **Counters** in non-volatile storage (the `state` record, 12 bytes): `failures`, `missed`, the last interval, the offline flag, the number of
   partial refreshes in a row and a "panel content is uncertain" flag.
-- **The panel content.** A frame buffer does not survive deep sleep, so after every `show` the picture is packed to the palette's bit depth and
-  stored (ESP-IDF: the `fbstore` partition, five slots written in turn; Linux build: a file). It is restored at wake-up, so `snapshot`
-  always reads back what the panel really shows.
-- **Scratch space for packing.** A picture whose packed size fits `NODE_RPC_MAX` (16 KB) uses the receive buffer. A larger one (an 800x480
-  panel with 4 bits per pixel is 192,000 bytes) needs extra bytes behind the frame buffer: the platform must allocate
-  `node_fb_needed(board)` bytes (in PSRAM). If it does not, saving is skipped (the core logs `fb: no scratch space ...`) and the next wake-up
-  restores a blank picture.
+- **The panel content.** A frame buffer does not survive deep sleep, so the picture is packed to the palette's bit depth and stored (ESP-IDF: the
+  `fbstore` partition, five slots written in turn; Linux build: a file), and restored at wake-up, so `snapshot` always reads back what the panel
+  really shows. While the device is awake the picture of the panel is also kept packed in RAM: it is what the next refresh is compared with, so a
+  refresh never reads flash. The flash copy is written later (`node_persist_flush`: when the device has paused, and always before a deep sleep, an
+  OTA or rescue reboot), and a one-byte marker is written to flash before the first refresh after a flush: if the power fails in between, the next
+  boot finds the marker, does not trust the stored picture and refreshes the whole page.
+- **Room for the picture in RAM.** The platform must allocate `node_fb_needed(board)` bytes (in PSRAM): the frame buffer, the packed frame
+  (the baseline) and the staging copy a flush writes. Without the extra bytes there is no baseline: every refresh is a full one, the picture
+  is not stored (the core logs `fb: no room for the baseline ...`) and the next wake-up restores a blank picture.
 
 ## Reading the screen of a sleeping device
 
