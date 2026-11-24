@@ -959,8 +959,13 @@ class Vbus(unittest.TestCase):
         self.assertIn("get_vbus_stat(&v)", func_body(c, "bool charger_vbus_stat("))
         p = read(BOARD / "board_power.cpp")
         u = func_body(p, "bool usb_present()")
-        self.assertIn("last = stat != 0", u)                                  # ≠ 0 就是有輸入
-        self.assertIn("last = true", u)                                       # 從沒讀到過 → 當作有（不睡）
+        self.assertIn("charger_vbus_stat(&vbus)", u)                          # 充電晶片的輸入狀態
+        self.assertIn("charger_chg_stat(&chg)", u)                            # 正在充電
+        self.assertIn("usb_serial_jtag_is_connected()", u)                    # 主機的 SOF（接著電腦、枚舉成序列埠）
+        self.assertIn("ml_usb_step(", u)                                      # 判斷在純函式裡，主機上測（tests/test_metalio_board.py UsbPresent）
+        self.assertNotIn("stat != 0", u)                                      # 不能再只看 VBUS_STAT
+        self.assertIn("esp_driver_usb_serial_jtag", read(BOARD / "CMakeLists.txt"))
+        self.assertEqual(len(re.findall(r"\busb_present\(\)", read(MAIN / "power_main.cpp"))), 3)   # 呼叫端都經它：政策輸入、統計 log、電源紀錄
 
     def test_every_runtime_i2c_transfer_goes_through_the_gate(self):
         raw = re.compile(r"i2c_master_(?:transmit|transmit_receive|receive)\(")
@@ -999,6 +1004,9 @@ class ClockMain(unittest.TestCase):
         cb = func_body(c, "void on_sync(")
         self.assertNotIn("rtc_", cb)
 
+
+    def test_usb_present_is_one_function_with_three_pieces_of_evidence(self):
+        """偏差 51：VBUS_STAT 單獨不可靠（原廠關了 DPDM）；唯一的判斷 board::usb_present 把三種證據交給純函式 ml_usb_step。"""
     def test_no_time_is_source_none_and_zero_numbers(self):
         c = read(MAIN / "clock_main.cpp")
         body = func_body(c, "int clock_main_now(")

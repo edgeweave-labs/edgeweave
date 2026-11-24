@@ -203,6 +203,20 @@ int ml_i2c_should_retry(int is_timeout, unsigned attempts_done);
 enum { ML_WAKE_POWER = 1, ML_WAKE_TOUCH = 2, ML_WAKE_EXP = 4, ML_WAKE_SIDE = 8, ML_WAKE_UNKNOWN = 16 /* GPIO 叫醒、但醒來讀的時候已經放開，不知道是哪一腳（S3 沒有狀態暫存器） */ };
 int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuck);
 
+/* ---- USB 有沒有接（SOURCE.md 偏差 51）：一個判斷，三種證據，任一種成立就算接著。
+ * 原廠初始化關了充電晶片的 DPDM 自動偵測（避免被判 SDP 限流），所以 VBUS_STAT（REG 0x1E bits[2:0]）常為 0，原廠自己的文件也寫「VBUS 顯示無輸入不可信」
+ * （docs/battery-soc-and-charge.md §4.1、§5）；充飽終止之後 CHG_STAT 也是 0。真機 2026-11-24：接著電腦、枚舉成序列埠，`vbus=0`。
+ * 證據：vbus_stat≠0（晶片看到輸入）；chg_stat≠0（正在充電）；host＝USB-Serial/JTAG 收得到主機的 SOF（ESP-IDF usb_serial_jtag_is_connected；只接行動電源或壁式充電器不會有）。
+ * 讀不到的暫存器給 -1（不算證據）。證據消失之後再撐 ML_USB_HOLD_MS：主機把閒置的序列埠 suspend 時 SOF 會暫時沒有，和 node_core 的「有線待命」同一個 300 秒寬限。 */
+#define ML_USB_HOLD_MS 300000u
+extern const uint32_t ml_usb_hold_ms;
+typedef struct {
+    int seen;               /* 看過證據 */
+    uint32_t last_ms;       /* 最後一次看到證據 */
+} ml_usb;
+void ml_usb_init(ml_usb *s);
+int ml_usb_step(ml_usb *s, uint32_t now_ms, int vbus_stat, int chg_stat, int host_connected);
+
 /* ---- PCF8563 時間暫存器（7 個位元組，從 0x02 起）[CZ main/boards/common/sensor/pcf8563.cc GetTime／SetTime]
  * 秒（bit7＝VL，1＝晶片曾斷電、時間不可信）、分、時、日、星期（0＝日）、月（bit7＝世紀）、年（2000＋yy，BCD）。存的是本地時間。 */
 typedef struct {

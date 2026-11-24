@@ -45,7 +45,7 @@ Wi-Fi is **not** part of the clock path. A minute tick that brings up the radio 
   firmware. Wi-Fi stays connected with `WIFI_PS_MIN_MODEM` while the user is interacting, so Hub apps are live.
 - **Standby.** Explicit light sleep. The wake timer is set to the next minute boundary or to the next sync,
   whichever is first. GPIO wake covers keys and touch as today.
-- **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern.
+- **On USB.** No sleep, as today: USB-Serial/JTAG drops in light sleep, and power is not a concern. "On USB" is one function (`board::usb_present`) with three pieces of evidence, any one of which is enough: the charger's input status, the charger's charging status, and the USB-Serial/JTAG seeing the host's frames; it holds for 300 s after the last evidence. The charger status alone is not reliable: the factory firmware turns the charger's input detection off, so the input status reads 0 even when plugged in, and it reads 0 again once a full battery stops charging (deviation 51).
 - **Deep sleep.** Only when it pays off: below 15 % battery, or after `long_idle`. The default is 8 h, so a night on
   the desk still ends in deep sleep. The clock cannot tick in deep sleep, so before sleeping the screen says so.
 
@@ -155,7 +155,7 @@ What shipped in phase 1, and the choices behind it. Factory deviations are in `S
   sync window below.
 - **No fixed wake grace.** `EW_POWER_WAKE_GRACE_MS` (45 s) is gone. A timer wake is a sync window that ends when the Hub
   says it has nothing more queued, after at least 4 s (the lock screen redraw), and never later than 20 s. A user wake
-  (touch without a swipe) ends 15 s after the last input; the marker does not count there.
+  (touch without a swipe) ends 4 s after the last input (`EW_POWER_TOUCH_IDLE_MS`), without Wi-Fi coming up; the marker does not count there.
 - **End-of-queue marker.** A new method `node.sleep.settled` (no arguments, replies `ok`). It is the least invasive
   place: `node.sleep` already owns "when does this node sleep", the method is additive, and a node only receives it if
   its manifest declares it, so old firmware is never sent a method it lacks. Old Hubs never send it and the node falls

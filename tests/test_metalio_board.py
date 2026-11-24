@@ -196,6 +196,10 @@ class Recharge(ctypes.Structure):
     _fields_ = [("fails", ctypes.c_uint), ("backoff", ctypes.c_int), ("resume_ms", ctypes.c_uint32)]
 
 
+class Usb(ctypes.Structure):
+    _fields_ = [("seen", ctypes.c_int), ("last_ms", ctypes.c_uint32)]
+
+
 def lib():
     L = ctypes.CDLL(str(build("build/libmetalio_logic.so")))
     L.ml_rot_portrait_to_panel.restype = None
@@ -254,6 +258,10 @@ def lib():
     L.ml_recharge_step.argtypes = [ctypes.POINTER(Recharge), ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
     L.ml_recharge_next_ms.restype = ctypes.c_uint32
     L.ml_recharge_next_ms.argtypes = [ctypes.POINTER(Recharge), ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_uint32]
+    L.ml_usb_init.restype = None
+    L.ml_usb_init.argtypes = [ctypes.POINTER(Usb)]
+    L.ml_usb_step.restype = ctypes.c_int
+    L.ml_usb_step.argtypes = [ctypes.POINTER(Usb), ctypes.c_uint32, ctypes.c_int, ctypes.c_int, ctypes.c_int]
     return L
 
 
@@ -403,6 +411,56 @@ class Battery(unittest.TestCase):
             self.assertGreaterEqual(s, last)
             self.assertTrue(0 <= s <= 100)
             last = s
+
+
+class UsbPresent(unittest.TestCase):
+    """USB 有沒有接（偏差 51）：一個判斷、三種證據（充電晶片的輸入狀態、充電狀態、USB-Serial/JTAG 看到主機的 SOF），任一種成立就算接著；
+    證據消失之後再撐 ML_USB_HOLD_MS（主機把閒置的序列埠 suspend、電池充飽終止時三種證據都會暫時沒有）。
+    真機 2026-11-24：接著電腦、枚舉成序列埠，`vbus=0`：原廠初始化關了 DPDM 自動偵測，VBUS_STAT 常為 0。"""
+
+    def setUp(self):
+        self.L = lib()
+        self.s = Usb()
+        self.L.ml_usb_init(ctypes.byref(self.s))
+
+    def step(self, now, vbus=0, chg=0, host=0):
+        return self.L.ml_usb_step(ctypes.byref(self.s), now, vbus, chg, host)
+
+    def test_starts_absent_with_no_evidence(self):
+        self.assertEqual(self.step(0), 0)
+        self.assertEqual(self.step(10 * 60000), 0)
+
+    def test_the_host_alone_is_enough_even_when_the_charger_says_no_input_and_not_charging(self):
+        self.assertEqual(self.step(1000, vbus=0, chg=0, host=1), 1)      # 真機：充飽終止（chg＝0）、VBUS_STAT＝0、但主機在
+
+    def test_each_charger_signal_alone_is_enough(self):
+        self.assertEqual(self.step(1000, vbus=1), 1)
+        self.setUp()
+        self.assertEqual(self.step(1000, chg=2), 1)                      # 恆壓充電：一定有輸入
+
+    def test_unreadable_charger_registers_are_not_evidence(self):
+        self.assertEqual(self.step(1000, vbus=-1, chg=-1, host=0), 0)
+        self.assertEqual(self.step(2000, vbus=-1, chg=-1, host=1), 1)    # 讀不到暫存器，主機還在：照樣算接著
+
+    def test_it_holds_for_the_hold_time_after_the_last_evidence(self):
+        self.assertEqual(self.step(1000, host=1), 1)
+        hold = ctypes.c_uint32.in_dll(self.L, "ml_usb_hold_ms").value
+        self.assertEqual(hold, 300000)
+        self.assertEqual(self.step(1000 + hold - 1), 1)                  # SOF 暫時沒有（主機 suspend）：還算接著
+        self.assertEqual(self.step(1000 + hold), 0)                      # 滿了才放手
+        self.assertEqual(self.step(1000 + hold + 5000, host=1), 1)       # 回來就重算
+
+    def test_fresh_evidence_extends_the_hold(self):
+        self.step(0, host=1)
+        self.step(200000, vbus=1)
+        self.assertEqual(self.step(200000 + 299999), 1)
+        self.assertEqual(self.step(200000 + 300000), 0)
+
+    def test_the_clock_wraps_around_without_a_false_absent_or_present(self):
+        t = 0xFFFFFFFF - 1000
+        self.assertEqual(self.step(t, host=1), 1)
+        self.assertEqual(self.step(t + 5000), 1)                         # 繞過 2^32
+        self.assertEqual(self.step(t + 300000), 0)
 
 
 class RechargeKick(unittest.TestCase):

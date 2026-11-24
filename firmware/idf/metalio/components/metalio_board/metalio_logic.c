@@ -449,6 +449,22 @@ int ml_ls_plan(uint32_t want, uint32_t low_now, uint32_t *enable, uint32_t *stuc
     return 0;
 }
 
+/* ---- USB 有沒有接 */
+
+const uint32_t ml_usb_hold_ms = ML_USB_HOLD_MS;
+
+void ml_usb_init(ml_usb *s) { memset(s, 0, sizeof(*s)); }
+
+int ml_usb_step(ml_usb *s, uint32_t now_ms, int vbus_stat, int chg_stat, int host_connected)
+{
+    if (vbus_stat > 0 || chg_stat > 0 || host_connected) {
+        s->seen = 1;
+        s->last_ms = now_ms;
+        return 1;
+    }
+    return s->seen && (uint32_t)(now_ms - s->last_ms) < ML_USB_HOLD_MS;
+}
+
 /* ---- 觸控事件流 */
 
 void ml_ts_init(ml_ts *s) { memset(s, 0, sizeof(*s)); }

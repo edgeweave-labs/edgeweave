@@ -9,6 +9,7 @@
 #include "board_display.hpp"
 #include "board_keys.hpp"
 #include "board_power.hpp"
+#include "charger.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -207,8 +208,11 @@ void log_stats(const char *why, uint32_t now) {
   const uint32_t aw = awake_total(), as = A.asleep_ms.load(std::memory_order_relaxed);
   const uint32_t d_aw = aw - S.stats_awake_ms, d_as = as - S.stats_asleep_ms;
   const uint32_t span = d_aw + d_as;
-  ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s syncs=%u; since last line awake %u%% of %u s",
-           why, static_cast<unsigned>(mv), mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1, board::usb_present() ? 1 : 0, S.tier,
+  uint8_t reg1e = 0;
+  const bool have1e = board::charger_status_raw(&reg1e);   // REG 0x1E 原值：找 VBUS_STAT 之外可靠的輸入位元用（SOURCE.md 偏差 51）
+  ESP_LOGI(kTag, "stats(%s): %u mV %d%% vbus=%d reg1e=0x%02x%s tier=T%d awake T0/T1/T2/T3=%u/%u/%u/%u s asleep=%u s syncs=%u; since last line awake %u%% of %u s",
+           why, static_cast<unsigned>(mv), mv != 0 ? ml_bq27220_soc(static_cast<uint16_t>(mv)) : -1, board::usb_present() ? 1 : 0,
+           static_cast<unsigned>(reg1e), have1e ? "" : "(unread)", S.tier,
            static_cast<unsigned>(A.awake_ms[0].load() / 1000), static_cast<unsigned>(A.awake_ms[1].load() / 1000),
            static_cast<unsigned>(A.awake_ms[2].load() / 1000), static_cast<unsigned>(A.awake_ms[3].load() / 1000), static_cast<unsigned>(as / 1000),
            static_cast<unsigned>(A.syncs.load()), span != 0 ? static_cast<unsigned>((static_cast<uint64_t>(d_aw) * 100) / span) : 100u,
