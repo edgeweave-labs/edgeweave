@@ -192,6 +192,10 @@ class Ts(ctypes.Structure):
                 ("sent_y", ctypes.c_int), ("sent_ms", ctypes.c_uint32), ("tap_pending", ctypes.c_int), ("tap_x", ctypes.c_int), ("tap_y", ctypes.c_int)]
 
 
+class Recharge(ctypes.Structure):
+    _fields_ = [("fails", ctypes.c_uint), ("backoff", ctypes.c_int), ("resume_ms", ctypes.c_uint32)]
+
+
 def lib():
     L = ctypes.CDLL(str(build("build/libmetalio_logic.so")))
     L.ml_rot_portrait_to_panel.restype = None
@@ -244,6 +248,12 @@ def lib():
     L.ml_ts_init.argtypes = [ctypes.POINTER(Ts)]
     L.ml_ts_step.restype = ctypes.c_int
     L.ml_ts_step.argtypes = [ctypes.POINTER(Ts), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint32, ctypes.POINTER(TsEvent)]
+    L.ml_recharge_init.restype = None
+    L.ml_recharge_init.argtypes = [ctypes.POINTER(Recharge)]
+    L.ml_recharge_step.restype = ctypes.c_int
+    L.ml_recharge_step.argtypes = [ctypes.POINTER(Recharge), ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
+    L.ml_recharge_next_ms.restype = ctypes.c_uint32
+    L.ml_recharge_next_ms.argtypes = [ctypes.POINTER(Recharge), ctypes.c_int, ctypes.c_uint, ctypes.c_int, ctypes.c_uint32]
     return L
 
 
@@ -393,6 +403,84 @@ class Battery(unittest.TestCase):
             self.assertGreaterEqual(s, last)
             self.assertTrue(0 <= s <= 100)
             last = s
+
+
+class RechargeKick(unittest.TestCase):
+    """偏差 45：再充 kick 只在有 VBUS 時做，kick 不起作用就退避（原廠每 2.7 秒無條件 kick）。"""
+
+    def setUp(self):
+        self.L = lib()
+        self.s = Recharge()
+        self.L.ml_recharge_init(ctypes.byref(self.s))
+
+    def step(self, now, vbus=1, stat=0, ma=0, below=1):
+        return self.L.ml_recharge_step(ctypes.byref(self.s), vbus, stat, ma, below, now)
+
+    def next_ms(self, now, vbus=1, stat=0, below=1):
+        return self.L.ml_recharge_next_ms(ctypes.byref(self.s), vbus, stat, below, now)
+
+    def test_no_kick_without_vbus(self):
+        for i in range(20):
+            self.assertEqual(self.step(i * 2700, vbus=0), 0)
+        self.assertEqual(self.next_ms(0, vbus=0), 10000)
+
+    def test_no_kick_when_charging_busy_or_full(self):
+        self.assertEqual(self.step(0, stat=1), 0)
+        self.assertEqual(self.step(0, ma=5), 0)          # 電流 ≥ 5 mA
+        self.assertEqual(self.step(0, ma=4), 1)          # < 5 mA 才算
+        self.assertEqual(self.step(0, below=0), 0)       # 電壓不在截止以下
+
+    def test_three_failed_kicks_then_ten_minute_backoff(self):
+        t = 0
+        kicks = []
+        for _ in range(3):
+            kicks.append(self.step(t))
+            self.assertEqual(self.next_ms(t + 1), 2000 if len(kicks) < 3 else 10000)
+            t += 2700
+        self.assertEqual(kicks, [1, 1, 1])
+        t0 = t - 2700                                    # 第三次 kick 的時間
+        for dt in range(0, 600000, 2700):                # 退避期間不 kick，週期是閒置的 10 秒
+            self.assertEqual(self.step(t0 + 1 + dt), 0)
+            self.assertEqual(self.next_ms(t0 + 1 + dt), 10000)
+        self.assertEqual(self.step(t0 + 600000), 1)      # 10 分鐘後再試，又是 3 次
+        self.assertEqual(self.step(t0 + 602700), 1)
+        self.assertEqual(self.step(t0 + 605400), 1)
+        self.assertEqual(self.step(t0 + 608100), 0)
+
+    def test_charging_or_unplug_resets_the_count(self):
+        self.assertEqual((self.step(0), self.step(1)), (1, 1))
+        self.assertEqual(self.step(2, stat=1), 0)        # 開始充電
+        self.assertEqual((self.step(3), self.step(4), self.step(5), self.step(6)), (1, 1, 1, 0))
+        self.L.ml_recharge_init(ctypes.byref(self.s))
+        self.assertEqual((self.step(0), self.step(1)), (1, 1))
+        self.assertEqual(self.step(2, vbus=0), 0)        # 拔掉
+        self.assertEqual(self.step(3), 1)
+        self.assertEqual(self.step(4, vbus=0), 0)        # 退避中拔掉也重算
+        self.assertEqual((self.step(5), self.step(6), self.step(7), self.step(8)), (1, 1, 1, 0))
+        self.assertEqual(self.step(9, vbus=0), 0)
+        self.assertEqual(self.step(10), 1)
+
+    def test_fast_cadence_only_when_a_kick_may_be_due(self):
+        self.assertEqual(self.next_ms(0), 2000)
+        self.assertEqual(self.next_ms(0, stat=1), 10000)
+        self.assertEqual(self.next_ms(0, below=0), 10000)
+
+    def test_backoff_survives_the_ms_counter_wrapping(self):
+        t = 0xFFFFFFFF - 1000
+        for i in range(3):
+            self.assertEqual(self.step(t + i), 1)
+        self.assertEqual(self.step((t + 300000) & 0xFFFFFFFF), 0)
+        self.assertEqual(self.step((t + 600003) & 0xFFFFFFFF), 1)
+
+    def test_the_charger_task_uses_it_and_keeps_the_uv_protection(self):
+        ch = code(BOARD / "charger.cpp")
+        body = ch[ch.index("void vreg_task("):]
+        self.assertIn("ml_recharge_step(", body)
+        self.assertIn("ml_recharge_next_ms(", body)
+        self.assertNotIn("idle && ima < 5", body)
+        self.assertIn("kUvBatfetShutdownMv", body)
+        self.assertIn("write_byte(REG_CHG_CTRL3, 0x01)", body)   # 欠壓 BATFET 保護照原廠
+        self.assertEqual(ch.count("ml_recharge_step("), 1)
 
 
 class Ssd1677(unittest.TestCase):

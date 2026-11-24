@@ -506,3 +506,44 @@ int ml_ts_step(ml_ts *s, int contact, int x, int y, uint32_t now_ms, ml_ts_event
     }
     return 0;
 }
+
+/* ---- 再充 kick 的判斷（偏差 45）---- */
+void ml_recharge_init(ml_recharge *s) {
+    s->fails = 0;
+    s->backoff = 0;
+    s->resume_ms = 0;
+}
+
+static int recharge_waiting(const ml_recharge *s, uint32_t now_ms) {
+    return s->backoff && (int32_t)(now_ms - s->resume_ms) < 0;
+}
+
+int ml_recharge_step(ml_recharge *s, int vbus_present, unsigned stat, int ma, int vbat_below, uint32_t now_ms) {
+    if (!vbus_present || stat != 0) {
+        ml_recharge_init(s);          /* 沒有輸入，或已經在充：重新計數 */
+        return 0;
+    }
+    if (s->backoff) {
+        if (recharge_waiting(s, now_ms)) {
+            return 0;
+        }
+        s->backoff = 0;              /* 等夠了：再給 ML_RECHARGE_MAX_TRIES 次機會 */
+        s->fails = 0;
+    }
+    if (ma >= ML_RECHARGE_CURRENT_MAX_MA || !vbat_below) {
+        return 0;
+    }
+    s->fails++;
+    if (s->fails >= ML_RECHARGE_MAX_TRIES) {
+        s->backoff = 1;
+        s->resume_ms = now_ms + ML_RECHARGE_BACKOFF_MS;
+    }
+    return 1;
+}
+
+uint32_t ml_recharge_next_ms(const ml_recharge *s, int vbus_present, unsigned stat, int vbat_below, uint32_t now_ms) {
+    if (vbus_present && stat == 0 && vbat_below && !recharge_waiting(s, now_ms)) {
+        return ML_RECHARGE_FAST_MS;
+    }
+    return ML_RECHARGE_IDLE_MS;
+}
