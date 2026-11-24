@@ -1,0 +1,150 @@
+# Metalio E-Ink 4：還沒做的功能（可以撿的工作清單）
+
+最後更新：2026-11-24。這份是 Metalio PDA 的待辦總表，給各個 agent 撿工作用。規格與設計的出處：
+
+- 決策：`SPEC-METALIO.md`（§5 分塊、§9 未定、§11 owner 追加）
+- 介面：`docs/design/metalio-ui.md`
+- 電源：`docs/design/metalio-power.md`
+- 硬體：`firmware/idf/metalio/components/metalio_board/SOURCE.md`（和原廠的每一處差異都要記在這裡）
+
+## 怎麼撿
+
+1. 挑一項「可撿」的，把它的「狀態」改成 `進行中（分支名）`，先 commit 這一行，再開工。
+   標了「進行中」或「主控」的不要撿。
+2. 從 main 開 worktree 和分支，分支名用表格裡建議的名字。
+3. 做完要過這四項：
+   - `make` 之後 `make test`
+   - `make check-clean`（不准寫私人主機名、IP、email，一律寫「主機」）
+   - `make check-docs`
+   - `python3 -m unittest tests.test_docs`
+
+   動到韌體的話，還要 `bin/weave device build metalio --test-values --fw-version v0.0.0-test` 建得起來。
+4. 用 noreply 身分 commit：`git -c user.name=edgeweave-labs -c user.email=319481507+edgeweave-labs@users.noreply.github.com commit`。
+   訊息寫繁體中文，不要加 Claude 署名。
+5. 做完把狀態改成 `待合併（分支名）`，**不要自己合併、不要 push、不要燒錄、不要發 OTA、不要重啟服務**。
+   合併、上機和真機驗證由 Metalio 主控（maintainer 的 Metalio session）負責。
+
+## 共同規矩（owner 定的，違反就退件）
+
+- **架構要乾淨，不准打補丁。**
+  - 根因修在擁有那件事的那一層，一個狀態只有一個主人。
+  - 取代舊機制時，同一個變更就刪掉舊的。
+  - 回報附「架構」一段：誰擁有新東西、刪了什麼。
+- **畫面上不寫說明和但書。**
+  - 只留標題、資料、操作標籤；空狀態最多一句短的。
+  - 理由和原理寫進 `docs/design/`。
+- **規格與文件的語言：**
+  - `docs/` 底下的正文寫英文，畫面字串放在行內 code。這份清單和 `docs/metalio-*` 是例外。
+- **板子層照抄原廠**，每處差異記進 `SOURCE.md` 的編號清單和「未驗證」清單。
+- **介面先上設計畫布給 owner 看**，再實作。系統 app 一律是 Lua app，放在 `firmware/sysapps/`。
+- **App 只能用 OS API**（見 API-1），不准碰 `sysui` 以外的系統內部。
+- **SDK 拆分**：之後 `contract/`、`runtime/`、`scene/`、`firmware/`、`boards/` 會搬到 `~/Projects/edgeweave-sdk`。
+  切換日由 maintainer 事先公告，切換後韌體的分支改在那個 repo 開。
+
+## 進行中（不要撿）
+
+| 代號 | 內容 | 狀態 |
+|---|---|---|
+| LOCK-1 | 睡眠中一次拖滑桿就解鎖；當機原因存下來、下次上線回報；插 USB 卻判斷沒電（VBUS）；深睡醒來和當機重開都要先回鎖定畫面 | 主控（`fix/metalio-lock-wake`） |
+| EPD-1 | 智慧殘影清除：每格累積殘影量，取代固定次數；全刷跟著大範圍的畫面更新一起做，不再單獨全刷 | 主控（`feat/metalio-smart-refresh`） |
+| API-1 | OS API 補齊、寫乾淨：狀態列、按鍵、網路、儲存、通知、計時、生命週期事件，加 app 開發文件與範例 app | 主控（`feat/metalio-app-api`） |
+
+## 可撿
+
+### 電源（照 `docs/design/metalio-power.md` 的分階段做，每一階段都要真機數字驗過才做下一階段）
+
+| 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
+|---|---|---|---|---|
+| PWR-2 | 鎖定畫面時鐘每分鐘更新（T0） | EPD-1、LOCK-1 合併後 | `feat/metalio-minute-clock` | 可撿（依賴完成後） |
+| PWR-3 | 同步政策 | PWR-2 | `feat/metalio-sync-policy` | 可撿（依賴完成後） |
+| PWR-4 | 功耗自動優化（SPEC §11-11） | PWR-3 | `feat/metalio-auto-power` | 可撿（依賴完成後） |
+
+- **PWR-2 細節**
+  - 系統層用 C 只畫時間那一塊，不跑 Lua、不開無線。
+  - 計時器對齊整分。
+  - 等電子紙 BUSY 時 CPU 去睡。
+  - 每小時整點清一次殘影，跟著時間更新一起刷（EPD-1 的機制）。
+  - 待機 app 不再自己畫時間。
+- **PWR-3 細節**
+  - 設定 › 省電 加「同步：即時／每 15 分鐘／每小時」。
+  - 鎖定畫面的連線狀態改成「最後同步 hh:mm」。
+  - OTA 只在電量 > 30% 或插電時做。
+  - 深睡只在電量 < 15% 或閒置 > 8 小時。
+  - 照原廠，最後一次輸入 30 秒後關 Wi-Fi，要用時再連。
+- **PWR-4 細節**
+  - 待機時間、同步間隔依使用紀錄自己調。
+  - 依電量分段。
+  - 耗電帳：誰喚醒、誰刷新、無線電開多久。
+  - App 在 `app.toml` 宣告 `[refresh]`。
+
+### App 與資料（SPEC §5 M3）
+
+| 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
+|---|---|---|---|---|
+| APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 可撿（依賴完成後） |
+| APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 可撿（依賴完成後） |
+| APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 可撿（依賴完成後） |
+
+### 網路（SPEC §5 M5、M6）
+
+| 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
+|---|---|---|---|---|
+| NET-1 | 4G（NT26 模組）：netif、Wi-Fi 不在時才開、被拒註冊時退避；eSIM 唯讀檢查；`net.status` | — | `feat/metalio-4g` | 可撿 |
+| NET-2 | 借網路，上游部分：BorrowLink 的 GATT adapter 和 HTTP profile，在 BorrowLink 自己的 repo 做 | — | BorrowLink repo 自己的分支 | 可撿 |
+| NET-3 | 借網路，平台部分：`net.http` 提供者的順序（Wi-Fi → 4G → 借網路）、Linux Host 互通 | NET-2、API-1 | `feat/metalio-borrow-net` | 可撿（依賴完成後） |
+
+- **NET-1 細節**
+  - 板子事實照原廠和 `boards/metalio-e-ink4.toml`。
+  - 卡槽目前是大陸卡，在台灣連不上，所以要能顯示「已停用」。
+- **NET-2 細節**
+  - 純 C，主機上可以測。
+  - 照 BorrowLink 的 `docs/PROTOCOL.md`。
+
+### 功能 App（介面以設計畫布為準；畫布上沒有的先畫上去給 owner 看）
+
+| 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
+|---|---|---|---|---|
+| PIM-0 | 先寫 SPEC-PIM：行程、待辦、記事的資料來源、同步方式、要不要能在 PDA 上新增 | — | 規格，不開分支 | 需要 owner 決定方向，先問主控 |
+| PIM-1 | 行程 App（畫布 Agenda）、首頁小工具 | PIM-0、API-1 | `feat/metalio-agenda` | 等 PIM-0 |
+| PIM-2 | 待辦 App（畫布 Todo）、首頁小工具 | PIM-0、API-1 | `feat/metalio-todo` | 等 PIM-0 |
+| PIM-3 | 記事 App（畫布 Notes），只讀 | PIM-0、API-1 | `feat/metalio-notes` | 等 PIM-0 |
+| APP-HOST | 主機狀態 App（畫布上的主機狀態那張）、首頁小工具；資料走主機上的遠端 App 或 `host.status` | API-1 | `feat/metalio-host-status-app` | 可撿（依賴完成後） |
+| APP-DEV | 裝置 App（SPEC §11-7、畫布 Devices） | API-1 | `feat/metalio-devices-app` | 可撿（依賴完成後） |
+| APP-NOTIFY | 通知來源（SPEC §11-6） | API-1 | `feat/metalio-notify-sources` | 可撿（依賴完成後） |
+| APP-READ | 閱讀（SPEC §11-3），優先度低 | APP-2 | `feat/metalio-reader` | 可撿（依賴完成後） |
+| APP-ASSIST | 個人助理 App（id `assistant`，側上鍵打開） | — | — | 需要 owner 定義，先問主控 |
+
+- **APP-DEV 細節**
+  - 列出能力池的所有節點（在線、在睡）。
+  - 依節點宣告的能力自動產生操作，不為每種裝置另寫。
+  - 顯示「附近有新裝置想加入」。
+- **APP-NOTIFY 細節**
+  - 通知來源走能力，不寫死。
+  - 只有「需要決定」會震動，要先接上震動（haptic）能力。
+- **APP-READ 細節**
+  - 流程：手機分享網址 → 主機抽出正文、分好頁 → 推到 SD → 閱讀 App。
+  - 分頁排版用系統內建的 C 引擎，是新的能力。
+
+### 系統與底層
+
+| 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
+|---|---|---|---|---|
+| SYS-1 | 中文字型擴充（SPEC §5 M4 剩下的部分）：SD 字型加上 sys 分區備用字型；缺字時有退路 | APP-1 | `feat/metalio-sd-fonts` | 可撿（依賴完成後） |
+| SYS-2 | 選用周邊的守門測試（SPEC §11-1）：拿掉 4G、SD 時照常開機，對應能力不出現；`contract_version` 寫進 app.toml 和節點宣告，不認識的方法回「不支援」 | — | `feat/metalio-optional-periph` | 可撿 |
+| SYS-3 | 「本機」小工具的電量和狀態列不一致（實機 84% 對 86%）：兩邊應該讀同一個來源 | — | `fix/metalio-battery-source` | 可撿 |
+| SYS-4 | `weave device health` 把 panic 記在回滾後的版本上，應該記當機當時跑的版本 | — | `fix/health-panic-version` | 可撿 |
+| SYS-5 | `.agents/skills/weave-device/SKILL.md` 第 21 行過時，跟現在的 reset／flash 流程對不上 | — | `fix/weave-device-skill` | 可撿 |
+| SYS-6 | `tests/test_deploy_wake_evidence.py` 的模擬節點要在收到 `node.sleep.settled` 後去睡，才測得到 settle 會不會搶在證據讀回之前（E1002 重建韌體前必須先做） | — | `fix/sim-settled-sleep` | 可撿 |
+
+### 只有主控能做的（要碰真機或 USB）
+
+- **EPD-BENCH**：照 `docs/metalio-epd-bench.md` 在真機量各刷新模式，結果交給 EPD-1 調門檻。
+- **KEYS-ORDER**：真機確認中鍵、右鍵的實際順序。原廠說明圖和程式碼不一致。
+- **真機驗收**：每次合併後的 OTA、讀記錄、截圖、耗電數字。
+
+## 還沒定、要 owner 決定的（不要先做）
+
+- 4G 時怎麼連回主機（SPEC §9）：ESP32 跑不了 Tailscale，要嘛開對外入口，要嘛只在家用。
+- 背景 App（例如待辦提醒震動）。
+- 這台當 BorrowLink Host、把 4G 借給別的節點。
+- SD 卡當 USB 隨身碟。
