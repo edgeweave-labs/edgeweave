@@ -84,7 +84,8 @@
 | APP-1 | 從 SD 卡載入 App（`/sdcard/apps/<id>/`），和系統 app 同一套載入器；SD 上同名的新版優先；拿掉 SD 照常開機 | API-1 | `feat/metalio-sd-apps` | 進行中（feat/metalio-sd-apps，為 APP-STORE 鋪路） |
 | APP-2 | `weave.store`：每個 App 自己的持久資料（存在 sys 分區或 SD），有大小上限；App 移除時一起清 | API-1 | `feat/metalio-app-store` | 待合併（feat/metalio-app-api，API-1 一起做完：sys 分區、每個 App 16 KB、一輪寫一次、`ew_system_app_removed` 清除）；SD 上的存放等 APP-1 |
 | APP-3 | Hub 推送安裝、更新、退回 App；App 身分登記與權限（連網路、發通知、控制其他裝置，照「自動／先問我」） | APP-1 | `feat/metalio-app-install` | 進行中（feat/metalio-app-install，接在 APP-1 之後） |
-| APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3 真機打通（owner 2026-11-24：先確保安裝、App 架構、系統 API 都打通）；畫布 `Store`／`StoreDetail`／`StoreInstall` 已畫，等 owner 確認 |
+| APP-REMOTE | 裝置上的 App 用得到主機的能力（SPEC §4.1-2 的 Hub 那一半）：`ew_remote_source` 的 bind／call／subscribe 接上 BorrowLink 到 Hub，app 身分（id、version、contract_version）隨綁定送出，權限以 app 為單位；連不到 Hub 時回離線、回來發重新連上事件。商店 App 呼叫 `hub.apps` 靠這一項 | APP-3 | `feat/metalio-remote-caps` | 進行中（feat/metalio-remote-caps，接在 APP-3 之後；owner 2026-11-24 要先打通系統 API） |
+| APP-STORE | 商店 App（owner 2026-11-24，SPEC §11-12）：在裝置上瀏覽主機提供的 App、安裝／更新／移除／退回；介面要先上畫布 | APP-3 | `feat/metalio-store` | 等 APP-3、APP-REMOTE 真機打通（owner 2026-11-24：先確保安裝、App 架構、系統 API 都打通）；畫布 `Store`／`StoreDetail`／`StoreInstall` 已畫，等 owner 確認 |
 
 | ICON-1 | App 圖示的正式美術：設計畫布的 `AppIcons` 畫板在畫；畫好之後換掉 `firmware/sysapps/*/icon.png`（現在是照同一套規則畫的暫用圖示：48×48、1 bit，`tools/appicon.py placeholder`） | — | 不開分支，由主控換檔 | 等設計畫布（owner 設計，只讀） |
 
