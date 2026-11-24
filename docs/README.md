@@ -35,6 +35,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [sleep-cycle.md](reference/sleep-cycle.md) | How a device that sleeps wakes, reports and is read back |
 | [battery.md](reference/battery.md) | Battery reporting and calibration |
 | [auth.md](reference/auth.md) | LAN authentication and its threat model |
+| [rpc-request.md](reference/rpc-request.md) | The RPC envelope and which way its optional `app` field travels |
 | [stream-binding.md](reference/stream-binding.md) | The TCP stream binding of BorrowLink |
 | [ble-bridge.md](reference/ble-bridge.md) | Bluetooth LE devices through the host-side bridge |
 | [weave-hub.service.example](reference/weave-hub.service.example) | A systemd user unit for the Live Hub |
