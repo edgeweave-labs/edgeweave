@@ -14,7 +14,7 @@
 2. 從 main 開 worktree 和分支，分支名用表格裡建議的名字。
 3. 做完要過這四項：
    - `make` 之後 `make test`
-   - `make check-clean`（不准寫私人主機名、IP、email，一律寫「主機」）
+   - `make check-clean`（不准寫私人主機名、IP、email，一律寫「主機」；私人字詞清單在 repo 外面，見 configuration.md 的 clean_deny）
    - `make check-docs`
    - `python3 -m unittest tests.test_docs`
 

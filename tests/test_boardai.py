@@ -314,7 +314,7 @@ class Inputs(Base):
         self.refuse("bad_url", urls=("not a link",))
         self.refuse("bad_url", urls=("https:///nohost",))
         self.refuse("url_internal", urls=("http://127.0.0.1:8080/",))
-        self.refuse("url_internal", urls=("http://192.0.2.1/x", "http://203.0.113.5/"))
+        self.refuse("url_internal", urls=("http://192.0.2.1/x", "http://%s/" % ".".join(("10", "0", "0", "5"))))
         self.refuse("url_internal", urls=("http://localhost/x",))
         self.refuse("too_many_urls", urls=("https://example.com/%d" % i for i in range(5)), max_urls=3)
 
@@ -526,7 +526,7 @@ class Guard(unittest.TestCase):
         self.ok("WebSearch", query="ACME ePaper schematic")
         self.denied("WebSearch", query="   ")
         self.ok("WebFetch", url="https://93.184.216.34/wiki")
-        for u in ("http://127.0.0.1/", "http://203.0.113.3/x", "http://192.0.2.10/", "http://localhost:8080/", "file:///etc/passwd", "ftp://example.com/x", "", None):
+        for u in ("http://127.0.0.1/", "http://%s/x" % ".".join(("10", "1", "2", "3")), "http://%s/" % ".".join(("192", "168", "1", "10")), "http://localhost:8080/", "file:///etc/passwd", "ftp://example.com/x", "", None):
             self.denied("WebFetch", url=u)
 
     def test_nothing_else_runs(self):

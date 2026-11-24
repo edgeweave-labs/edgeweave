@@ -14,9 +14,10 @@ test: all
 	@$(PY) -W ignore::ResourceWarning -m unittest discover -s tests -t . > build/test.log 2>&1; rc=$$?; \
 	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
 
-# Cleanliness check: the platform repository must carry nothing of a personal setup (private words, addresses, personal e-mail, apps in examples/ that are not examples); the rules are in tools/check_clean.py
+# Cleanliness check: the platform repository must carry nothing of a personal setup (private addresses, secrets, words of the deny lists `clean_deny`, non-no-reply authors, non-public submodule urls, apps in examples/ that are not examples); the rules are in tools/check_clean.py
+# A maintainer's machine adds `CHECK_CLEAN_ARGS=--require-private` (fail when no deny list is configured)
 check-clean:
-	@$(PY) tools/check_clean.py
+	@$(PY) tools/check_clean.py $(CHECK_CLEAN_ARGS)
 
 # Documentation check: every relative link in the Markdown documents resolves
 check-docs:

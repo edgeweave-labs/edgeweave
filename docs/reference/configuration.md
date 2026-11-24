@@ -21,8 +21,40 @@ file > default. `weave config set` edits the file only; an environment variable 
 | `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
+| `clean_deny` | list of deny list files for `make check-clean` (see [Deny lists](#deny-lists-for-make-check-clean)) | `EDGEWEAVE_CLEAN_DENY` (files separated by `:`) | none |
 
 The platform's code contains no other location of the workspace or of my models: the defaults above are the only ones. `~` in a value is expanded when it is read.
+
+## Deny lists for `make check-clean`
+
+`make check-clean` (`tools/check_clean.py`) carries generic rules only: private network addresses, common secret formats, author addresses that are
+not no-reply addresses, submodule urls that are not on the public list, and the layout rules of the repository root and `examples/`. Words that
+must never appear in the repository (a maintainer's own names, host names, product names that are not open source) are not written down in the
+repository, because a list of forbidden words inside the repository would itself be the leak. They live in **deny lists**: TOML files outside the
+repository, named by `clean_deny` (or `EDGEWEAVE_CLEAN_DENY`).
+
+```
+bin/weave config set clean_deny ~/private/clean-deny.toml          # one or more files
+EDGEWEAVE_CLEAN_DENY=a.toml:b.toml make check-clean                # for one run
+python3 tools/check_clean.py --deny extra.toml --require-private   # one more list for one run; fail when no list is loaded at all
+```
+
+A deny list is a TOML file with one `[[deny]]` table per rule:
+
+```toml
+[[deny]]
+name = "private project name"            # shown in the finding
+pattern = '(?<![A-Za-z0-9_])secretproj'  # a Python regular expression; case is ignored unless the table has case_sensitive = true
+hint = "describe it generically"         # what to write instead (optional)
+```
+
+A rule is checked against the text of every file, every file name, and (for new commits, or every commit with `--history all`) author names,
+addresses and commit messages. Without a deny list the tool prints a warning, "only generic rules ran", and still exits 0, so that a run on a machine
+that does not have the lists (CI, a contributor's checkout) passes; with a list it reports "checked with N private rules from M lists". A configured file that is missing or
+invalid is an error. `--require-private` fails when no list was loaded; use it on a maintainer's machine.
+
+The public settings of the check itself are in `tools/check_clean.toml`: `allowed_emails` (author and committer addresses accepted besides
+no-reply addresses) and `public_submodule_urls` (the only repositories `.gitmodules` may point at).
 
 ## My models
 

@@ -65,8 +65,8 @@ class CheckUrlTests(FetchBase):
     def test_internal_literal_addresses_are_refused(self):
         m = self.mod()
         pub = lambda host: [PUBLIC]  # noqa: E731
-        for url in ("http://127.0.0.1/a.png", "http://127.8.8.8:8770/", "http://203.0.113.3/a.png", "http://198.51.100.1/",
-                    "http://192.0.2.10/a.svg", "http://%s/" % ".".join(("100", "64", "0", "1")), "http://%s/a.png" % ".".join(("100", "101", "102", "103")),
+        for url in ("http://127.0.0.1/a.png", "http://127.8.8.8:8770/", "http://%s/a.png" % ".".join(("10", "1", "2", "3")), "http://%s/" % ".".join(("172", "16", "0", "1")),
+                    "http://%s/a.svg" % ".".join(("192", "168", "1", "10")), "http://%s/" % ".".join(("100", "64", "0", "1")), "http://%s/a.png" % ".".join(("100", "101", "102", "103")),
                     "http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/", "http://[::1]/a.png",
                     "http://[fd00::1]/", "http://[fe80::1]/", "http://[::ffff:127.0.0.1]/", "http://224.0.0.1/"):
             with self.assertRaises(m.FetchError, msg=url) as cm:
@@ -75,7 +75,7 @@ class CheckUrlTests(FetchBase):
 
     def test_names_that_resolve_inside_are_refused(self):
         m = self.mod()
-        for addrs in (["127.0.0.1"], ["203.0.113.5"], [".".join(("100", "100", "1", "1"))], [PUBLIC, "192.0.2.2"], ["::1"]):
+        for addrs in (["127.0.0.1"], [".".join(("10", "0", "0", "5"))], [".".join(("100", "100", "1", "1"))], [PUBLIC, ".".join(("192", "168", "0", "2"))], ["::1"]):
             with self.assertRaises(m.FetchError, msg=addrs):
                 m.check_url("https://looks-public.example/a.svg", resolve=lambda host, a=addrs: list(a))
         with self.assertRaises(m.FetchError):

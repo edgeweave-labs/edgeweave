@@ -62,6 +62,8 @@ SETTINGS = {
                    "doc": "LAN node keys of the Hub (weave hub --listen-lan)"},
     "ha_secrets": {"kind": "path", "env": "EDGEWEAVE_HA_ENV", "default": "<secrets_dir>/ha.env",
                    "doc": "Home Assistant credentials (HA_URL, HA_TOKEN)"},
+    "clean_deny": {"kind": "list", "env": "EDGEWEAVE_CLEAN_DENY", "default": [],
+                   "doc": "deny lists for `make check-clean` (TOML files outside the repository: words that must never appear in it); the environment variable holds files separated by `:`"},
 }
 
 
@@ -143,7 +145,7 @@ def effective_settings():
     out = []
     for key, meta in SETTINGS.items():
         raw, source = _raw(key)
-        if key == "plugins":
+        if key in ("plugins", "clean_deny"):
             value = [str(Path(p).expanduser()) for p in (raw or [])]
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
