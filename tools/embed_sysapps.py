@@ -3,7 +3,7 @@
 
 Usage: embed_sysapps.py OUT.c APPS_DIR [APPS_DIR...]
   Each APPS_DIR has one sub-folder per app (app.toml + main.lua + other .lua). Sub-folders whose name starts with `_` are not apps:
-  the .lua files in `_lib/` go into every app unchanged (next to the app's own files, so the app's require "sysui" finds them;
+  the .lua files in `_lib/` go into every app unchanged (next to the app's own files, so a `require` in the app finds them; no app uses it today, the UI kit is built into the runtime (weave.ui);
   on a name clash the app's own file wins).
   app.toml has the same fields as an app on the Hub and is checked with the same rules (hub/apphost.py load_app), plus a few optional
   fields for the system layer: name (display name), mark (one character on the icon), order (home list order, small first), heap_kb

@@ -13,6 +13,7 @@ from tests.support import ROOT, build
 
 SYS_HOST = "build/fw/edgeweave-sys-host"               # 帶測試用的 app（tests/sysapps）
 SYS_HOST_SHOTS = "build/fw/edgeweave-sys-host-shots"   # 只有 firmware/sysapps，和韌體正式版同一組 app
+SYS_HOST_EXAMPLES = "build/fw/edgeweave-sys-host-examples"   # firmware/sysapps 加上 examples/metalio 的裝置範例 app（weave app test examples/metalio/<app> 用）
 _FONTS = {}
 
 
@@ -55,8 +56,8 @@ def check_ref(case, im, name, old_dir):
 class SysHost:
     """一個模擬裝置。cmd() 送一行命令，收集到 done 之前的所有事件。"""
 
-    def __init__(self, *opts, fonts=True, shots=False, kv=False):
-        args = [str(build(SYS_HOST_SHOTS if shots else SYS_HOST))]
+    def __init__(self, *opts, fonts=True, shots=False, kv=False, examples=False):
+        args = [str(build(SYS_HOST_EXAMPLES if examples else SYS_HOST_SHOTS if shots else SYS_HOST))]
         if fonts:
             args += ["--fonts", str(font_dir())]
         self.kv_dir = None

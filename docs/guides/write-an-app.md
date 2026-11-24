@@ -160,7 +160,7 @@ and an icon. Read `main.lua` from the top: the state and the widget first, then 
 The simulated device (`build/fw/edgeweave-sys-host`) runs the same system layer, Lua runtime and apps as the firmware, with fake time, a fake network and a fake motor. Tests drive it through
 `tests/support_sys.py` (`SysHost`): `h.cmd("launch brief")`, `h.touch(x, y)`, `h.key("middle")`, `h.step(60000)` to move the clock, `h.cmd("http_set <url prefix> 200 <body>")` to script the network,
 `h.cmd("link none")`, `h.fb(path)` to read the screen back, `h.logs` for `weave.log` lines, `h.info()` for the state. Start the host with `SysHost("--net", "--haptic", kv=True)` to give it a network
-provider, a motor and persistent storage.
+provider, a motor and persistent storage; `examples=True` selects the host that also carries the apps of `examples/metalio`.
 
 ```
 make                                          # builds the host

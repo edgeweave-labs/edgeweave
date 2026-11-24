@@ -91,7 +91,7 @@ class Limits(RuntimeCase):
         # 裝置自我測試用的情境：炸彈在 main 本體（不是回呼），上限很小；之後送進來的訊息還要處理得了
         r = self.rt('''local weave = require "weave"
           local keep = {}
-          for i = 1, 1e9 do keep[#keep + 1] = string.rep("x", 1000) .. i end''', init=False, args=("--mem-limit", "262144"))
+          for i = 1, 1e9 do keep[#keep + 1] = string.rep("x", 1000) .. i end''', init=False, args=("--mem-limit", "393216"))      # 384 KB: the built-in Lua files (weave, layout, ui) take about 300 KB of the state
         r.send({"op": "init", "app": "t", "needs": {}, "metrics": r.metrics})
         self.errors_until(r, "記憶體")
         r.send({"op": "data", "handle": 1, "name": "go", "value": 2})

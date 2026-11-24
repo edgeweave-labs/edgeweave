@@ -29,7 +29,7 @@ def ink(im, box):
 
 def started(body="第一則\\n第二則\\n第三則"):
     """A host with the network scripted, the app launched, the first question answered, the app restarted and its list fetched."""
-    h = SysHost("--net", "--haptic", kv=True)
+    h = SysHost("--net", "--haptic", kv=True, examples=True)
     h.cmd("start")
     h.cmd("http_set %s 200 %s" % (URL, body))
     h.cmd("launch brief")
