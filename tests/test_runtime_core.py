@@ -200,7 +200,7 @@ class BuiltinLibrariesLoadOnFirstUse(unittest.TestCase):
     def test_an_app_that_needs_no_library_does_not_pay_for_them(self):
         hello, with_ui = self.used("t_hello"), self.used("t_ui")
         self.assertLess(hello, 100_000)                       # 只有 weave.lua（舊版：全部函式庫都載，約 322,000）
-        self.assertLess(with_ui, 260_000)                     # 用 weave.ui（連帶 layout）的 app；整頁版面、forecast 都沒載（舊版約 380,000）
+        self.assertLess(with_ui, 200_000)                     # 用 weave.ui 的 app：layout、整頁版面、forecast 都沒載（weave.ui 只要 weave.nav；舊版約 380,000）
         self.assertGreater(with_ui, hello + 50_000)           # 而且 ui 真的有載進來（不是量到同一個東西）
 
     def test_the_libraries_are_binary_chunks_without_debug_info(self):

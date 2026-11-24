@@ -38,7 +38,7 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | `weave.app_id` | The app's id. |
 | `weave.metrics` | Character width and height of the built-in text tiers, for apps that draw without `raster.text`. |
 
-`weave.layout`, `weave.ui` and `weave.forecast` are built into the runtime as compiled Lua (no debug info) and are loaded the first time an app reads them (the whole-page layouts such as `weave.layout.card_grid` the first time one is asked for), so an app that does not use them does not pay for them in its memory limit (`heap_kb`). A Lua error raised inside these libraries therefore carries no file or line.
+`weave.layout`, `weave.ui` and `weave.forecast` (and `weave.nav`, the hit test and pager they share; internal) are built into the runtime as compiled Lua (no debug info) and are loaded the first time an app reads them (the whole-page layouts such as `weave.layout.card_grid` the first time one is asked for), so an app that does not use them does not pay for them in its memory limit (`heap_kb`). A Lua error raised inside these libraries therefore carries no file or line.
 
 ## Capabilities on the device
 
@@ -288,7 +288,7 @@ local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
 | Frame | `ui:flush()` shows the page; `ui:take()` returns the elements without showing (widget snapshots); `ui:redraw(fn)` makes overlapping redraws safe |
 | Lists | `ui:row(x, y, w, title, sub, {fn, tag, chevron})` (80 high), `ui:kv(x, y, w, label, value, last)` (52), `ui:section(x, y, str)` (34) |
 | Input | `ui:button(x, y, w, h, label, {fn, filled, px})`, `ui:segmented(x, y, w, labels, sel, pick)`, `ui:choice(x, y, w, label, labels, sel, pick)`, `ui:toggle(x, y, w, label, on, pick)`, `ui:stepper(x, y, w, label, value, unit, lo, hi, step, pick)`, `ui:field(x, y, w, label, value)` |
-| Paging | `ui.paginate(blocks, avail)` splits blocks `{ h, draw }` into pages; `ui:page_mark(cur, total, right, y)`; `ui:dots(n, cur, cx, cy)`; `weave.layout.pager` for the key paging rule |
+| Paging | `ui.paginate(blocks, avail)` splits blocks `{ h, draw }` into pages; `ui:page_mark(cur, total, right, y)`; `ui:dots(n, cur, cx, cy)`; `ui.pager{ total, per_page, page }` (the same as `weave.layout.pager`) for the key paging rule, `ui.hit_test(regions, x, y)` (the same as `weave.layout.hit`) |
 | Empty state | `ui:empty(rect, str)`: one short line, never an explanation |
 | App icon | `ui:app_icon(app, x, y)`: draws `app.icon` or the default glyph (`app` is a `sys.apps.list` entry) |
 | Touch | `ui:hotspot(x, y, w, h, id, fn, z)`, `ui:clear_hotspots()`, `ui:hit(x, y)`, `ui:tap(x, y)`, `ui:on_touch(touch, { tap, long, swipe })`; the widgets above register their own hotspots |

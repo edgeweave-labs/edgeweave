@@ -206,14 +206,12 @@ local function notify_blocks()
   return simple_choice_blocks("notify")
 end
 
-local app_list_cache = {}
-local app_blocks_title, app_blocks_sub = nil, nil
+local app_blocks_title = nil
 
 local function apps_blocks()
   local r = apps_cap:list()
   local list = {}
   if r.ok then for _, a in ipairs(r.apps) do list[#list + 1] = a end end
-  app_list_cache = list
   local blocks = {}
   for _, a in ipairs(list) do
     local remote = a.id:sub(1, 1) == "~"
@@ -285,7 +283,6 @@ local function app_blocks()
     go("app")
   end)
   app_blocks_title = (r.name or app_id) .. " 的設定"
-  app_blocks_sub = (r.tag ~= "" and r.tag) or ""
   return blocks
 end
 
