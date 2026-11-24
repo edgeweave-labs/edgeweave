@@ -1,59 +1,99 @@
-# Working principles for AI-assisted development
+# Working with AI agents: the principles
 
-EdgeWeave is built to be driven by people and by coding agents. Agents are fast and easily wrong in the same few ways: they guess addresses, trust "success" messages, skip steps and drown in output.
-The repository therefore turns each of those mistakes into a rule or a tool. This page lists the principles and the reason for each; [AGENTS.md](../../AGENTS.md) is the short form that agents read, and the
-skills in [`.agents/skills/`](../../.agents/skills/README.md) carry the task-specific details.
+EdgeWeave is built to be developed with AI coding agents, both by contributors who work on the platform and by users who describe an app in
+the workbench ([vibe mode](../guides/vibe-mode.md)). An agent does not get tired, but it guesses: flash addresses, pin numbers, whether a
+picture "probably" looks right. The rules below do not rely on the agent being careful. Each one removes a place where an agent (or a hurried
+person) goes wrong, by making the safe path the only path the tools offer. Each states why it exists and what the repository does today; anything
+that is intent only is marked **not built yet**.
 
-## One entry point
+## 1. One entry point: `weave`
 
-Everything goes through `weave` ([CLI reference](../reference/cli.md)). On hardware, `esptool` and `idf.py flash` are not used directly and flash addresses are never guessed.
-*Why:* an agent that picks its own flash address or skips a compatibility check can destroy a device; one entry point can refuse, back up first and leave an operation record.
+Everything goes through `bin/weave` ([CLI reference](../reference/cli.md)): simulating, rendering, installing, building and flashing firmware.
+Agents are told not to call `esptool` or `idf.py flash`, and not to guess flash addresses.
 
-## Three feedback loops, in a fixed order
+*Why:* a tool that owns the whole path can check what a loose command cannot: that the device is the one you think, that a verified backup exists,
+that the image is not a test build. `weave device flash` only prints a plan unless you add `--execute`, and refuses without a verified backup.
 
-1. **Confirm the design.** Before an app exists, render the target screen with `weave mock` at the real size and colors and let a person confirm it. Small, explicit changes (a color, a margin) skip this step.
-2. **Verify in simulation.** Run the real app on a simulated device that uses the same renderer as the firmware; read the picture and the trace; fix layout, wrapping, paging and timers.
-3. **Verify on a device.** Only what simulation cannot show (real input, how the panel looks, power use, the connection) goes to hardware, and what was not verified is written down.
+## 2. Three feedback loops, in a fixed order
 
-*Why:* cheap mistakes are caught in cheap places, and people are asked only about what the result looks like.
+1. **Design confirmation.** For a new look, draw the target screen at its real size and colors with `weave mock` and let a person confirm it
+   before any logic is written. Small, clear changes (a color, a text) skip this step.
+2. **Simulation.** Run the real app on simulated devices (`weave app run`, `weave sim`, `weave ui`), read the screens back, read the trace. The simulated
+   device runs the same capability contract and the same scene renderer (one C source, built for the device and for the simulator).
+3. **Device.** Only what the simulation cannot show goes to a physical device: real input, e-paper ghosting and refresh time, power use, the
+   connection.
 
-## Evidence, not claims
+*Why:* cheap mistakes are caught in the cheap place, and a person is only asked about what only a person can judge (what it should look like).
+A design picture is a preview, never evidence that the app works.
 
-Acceptance needs live evidence: the device's node id, a boot id that changes on every boot, and a picture read back from the device (`weave shot --json` returns the identity, the boot id and a pixel hash).
-A cached state, "upload succeeded", "reconnected" or "the agent says it is done" is not acceptance. A simulation result is never reported as a hardware result; a read-back from a simulated device is marked as such.
-*Why:* it removes the most common false report, "it looks like it worked".
+## 3. The evidence rule
 
-## Devices have one owner at a time
+A change is accepted on **live evidence**: the device's node id, the **boot id** of this boot (it changes on every boot), and a **picture read back
+from the device** (`weave shot` prints the node id, boot id and pixel hash; `--json` gives them to a script). "Upload succeeded", "install
+succeeded", "reconnected" and "the agent says it is done" are not acceptance. A result from a simulated device or from the Linux build of the device
+program is never reported as a hardware result: the Hub marks which kind of device a read-back came from.
 
-An output capability (a screen, a buzzer) belongs to one app at a time; installing another app on it says who uses it and asks to replace it. A firmware push that fails or is interrupted is recorded and is not repeated automatically in the same wake-up; the next step is to ask the device who it is. See [deploy-and-ota.md](deploy-and-ota.md) for what the platform does today and what is intent only.
-*Why:* several agents may work at once, and they must not step on the same board.
+*Why:* it stops reports that look like success. In vibe mode the workbench itself re-runs the app and reads the screens back after each round;
+it does not take the agent's word.
 
-## Scaffolding instead of invention
+## 4. Device ownership and operation records
 
-`weave app new` makes the folder, the template, a git repository and a first commit, refuses to overwrite and has `--dry-run`. *Why:* an agent starts from a correct structure instead of inventing one.
+Today: a screen is used by **one app at a time**. `weave deploy check` shows who uses what, and taking a screen over needs `--replace`. The Hub keeps
+a record of every installed app (versions, devices, when, last error) and a trace of events; `weave deploy status` and `weave device timeline`
+read them. An agent in vibe mode works in its own simulated environment per app, so agents never share a device.
 
-## Skills are loaded per task
+**Not built yet:** a claim of a physical device by one working session (others must take it over explicitly), and an operation id on every
+write with "uncertain" recorded, never retried automatically, when the connection drops mid-write.
 
-`.agents/skills/` holds one skill per kind of work (writing an app, working on device firmware, bringing up a board). A skill is read only when the work needs it, and skills do not depend on each other.
-*Why:* rules enter the context when they matter and not before. A skill only lists commands that were run; something that does not exist yet is not written down.
+*Why:* several agents on one board would overwrite each other, and a retried write whose result is unknown can do the same thing twice.
 
-## Low-noise output
+## 5. Scaffolding that refuses to overwrite
 
-Commands print a summary; the full output goes to `out/logs/`; `--json` is for agents. Logs are read by keyword or range, screenshots are taken when needed.
-*Why:* it saves tokens, and an agent that is not buried under thousands of lines notices the one that matters.
+`weave app new <name>` creates the app from a template with the right structure (an `app.toml` that declares needs, a `main.lua` that
+reads sizes from `.spec`), makes it a git repository and a first commit. It stops if the folder exists, and `--dry-run` lists what it would
+create. Each app is its own repository, so a version is a commit and going back never rewrites history.
 
-## Pinned versions and a doctor
+*Why:* the agent starts from the intended structure instead of inventing one, and nothing it generates can destroy existing work.
 
-`weave doctor` checks the environment (Python, Pillow, compiler, font, Lua, built libraries); Lua, BorrowLink and Molt are pinned as vendored sources or submodules; the ESP-IDF version is fixed.
-*Why:* environment problems and program problems must be told apart.
+## 6. Skills loaded per task
 
-## Apps are not firmware
+Rules for agents are in `.agents/skills/` ([index](../../.agents/skills/README.md)): `weave-app` for apps, `weave-device` for firmware and
+`board-bringup` for new boards. Each is read only when that kind of work starts, and they do not depend on each other. `AGENTS.md` at the
+root holds the rules that apply to every task. Every command named in a skill exists in `weave` (check with `bin/weave <command> --help`).
+When an agent keeps making the same mistake, the skill is fixed, not the prompt of one session.
 
-An app never writes the reserved firmware or the factory partition, and installing an app never asks for a partition change. Firmware updates go only through the reserved update and rescue path (Molt).
-*Why:* however badly an app is written, the board can still be recovered; this is what makes it safe to let an agent write apps quickly.
+*Why:* only the rules needed for the task are in the agent's context, and a fix is made once for every later session.
 
-## The agent of vibe mode is fenced in
+## 7. Low-noise output
 
-The agent that the workbench starts for "say a sentence, get an app" may write only inside the one app's folder, may run only `weave` commands and cannot change the platform. When it needs something the platform does not
-have it says so (`weave vibe needs`) instead of editing the platform. The fence is built from tool restrictions and a guard hook, not from the prompt alone ([vibe-mode.md](../guides/vibe-mode.md)).
-*Why:* a prompt is advice; a restriction is a guarantee.
+A `weave` command prints a few lines of summary; the full output goes to a file under `out/logs/` and the last line says which. Add `--json` for
+machine-readable output. Agents read long logs and traces by keyword (`grep '"app_error"' out/trace.jsonl`), not whole. Pictures are made when
+they are needed.
+
+*Why:* thousands of lines of output cost money and bury the one line that matters.
+
+## 8. Pinned versions and `weave doctor`
+
+The toolchain is pinned: Lua 5.4 is vendored in `deps/lua`, BorrowLink and Molt are git submodules at fixed commits, and the firmware builds against a
+fixed ESP-IDF release (the version is a constant in `cli/device.py`). `weave doctor` lists what the machine has and what is missing (Python, Pillow, a
+C compiler, a Chinese font, the built runtime, generated files); `weave device doctor` does the same for the firmware toolchain.
+
+*Why:* an environment problem and a code problem must be told apart before anyone changes code.
+
+## 9. Reserved firmware: apps never write firmware
+
+An app is a Lua program that runs on the Hub through the capability contract. It cannot write flash. Firmware updates
+have a single writer, the preserve-and-rescue mechanism ([Molt](../../deps/molt/README.md) with a factory partition), and only through
+`weave device`. A failed update ends on the old firmware or on the rescue image. So a wrong app is stopped or rolled back and the board is never
+at risk. See [deploy-and-ota.md](deploy-and-ota.md) and [firmware-layers.md](firmware-layers.md).
+
+*Why:* an agent can write a thousand wrong apps and still not brick a device.
+
+## Rules that hold for every contribution
+
+- **One owner for each fact.** Capabilities, methods and data points are defined only in `contract/capabilities.toml`; board data only in
+  `boards/*.toml` with its source; the wire format only in BorrowLink. Everything else reads the generated files and copies no numbers.
+- **A scene that fails validation is rejected whole**, never cropped. Renderer and validator are pure functions.
+- **Fix the class, not the case.** No hard-coded device ids or app names in platform code. What only one person needs becomes a plugin.
+- **A fix includes a test that fails without it**, and a change to a screen comes with a picture you have looked at.
+- **Say what was not verified.** If only the simulation ran, the report says so.
