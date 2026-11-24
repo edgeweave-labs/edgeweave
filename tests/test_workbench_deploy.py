@@ -22,6 +22,7 @@ from tests.support_fw import FwNode
 from tests.test_workbench import Http
 from workbench import server
 from workbench.core import Workbench
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n"
 WOKE_TOML = SHOW_TOML % "napper" + '[needs.z]\nkind = "node.sleep"\ncount = "all"\n'
@@ -58,7 +59,7 @@ class WbProd:
     async def __aenter__(self):
         env = await self.env.__aenter__()
         info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
-        self.wb = Workbench(info, ROOT / "boards", "attached")
+        self.wb = Workbench(info, TEST_BOARDS, "attached")
         await self.wb.start()
         env.extra_clients.append(self.wb.client)
         self.srv = server.build(self.wb)
@@ -389,7 +390,7 @@ class WorkbenchDeployTests(Base):
                 self.assertTrue((await env.deploy("napper", ["e1"], wait=0))["ok"])
                 await t.wb.stop()                                                   # 同名的工作台會互相擠掉，先關第一個
                 info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
-                wb2 = Workbench(info, ROOT / "boards", "attached")                  # 之後才開的工作台：目錄裡沒有它
+                wb2 = Workbench(info, TEST_BOARDS, "attached")                  # 之後才開的工作台：目錄裡沒有它
                 await wb2.start()
                 env.extra_clients.append(wb2.client)
                 try:
@@ -438,7 +439,7 @@ class NotAProductionHubTests(Base):
     def test_everything_is_switched_off_with_a_plain_reason_when_the_hub_is_not_production(self):
         async def go():
             async with HubEnv(self) as henv:
-                wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, ROOT / "boards")
+                wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, TEST_BOARDS)
                 await wb.start()
                 henv.clients.append(wb.client)
                 srv = server.build(wb)

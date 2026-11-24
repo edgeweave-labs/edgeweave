@@ -2,6 +2,7 @@
 import re
 import unittest
 from pathlib import Path
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / ".agents" / "skills"
@@ -37,7 +38,7 @@ class BoardBringup(unittest.TestCase):
         self.assertTrue(notes, "board-bringup 至少要有一塊建檔的板子")
         for n in notes:
             with self.subTest(board=n.stem):
-                self.assertTrue((ROOT / "boards" / f"{n.stem}.toml").is_file(), f"{n.name} 對不到 boards/{n.stem}.toml")
+                self.assertTrue((TEST_BOARDS / f"{n.stem}.toml").is_file(), f"{n.name} 對不到 boards/{n.stem}.toml")
                 self.assertIn(f"boards/{n.name}", skill, f"{n.name} 沒列在 board-bringup 的「已建檔的板子」")
 
     def test_board_note_does_not_become_a_second_pin_table(self):

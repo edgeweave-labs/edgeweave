@@ -11,6 +11,7 @@ from tests.test_workbench import Http
 from tests.test_workbench_deploy import WbProd
 from workbench import server
 from workbench.core import Workbench
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 
 def run(coro):
@@ -105,7 +106,7 @@ class NotLiveTests(Base):
     def test_a_simulated_hub_has_no_device_list_and_says_so(self):
         async def go():
             async with HubEnv(self) as henv:
-                wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, ROOT / "boards")
+                wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, TEST_BOARDS)
                 await wb.start()
                 henv.clients.append(wb.client)
                 srv = server.build(wb)

@@ -10,6 +10,7 @@ from unittest import mock
 from cli import device
 from cli import main as cli_main
 from tests.support import ROOT
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 
 class Tmp(unittest.TestCase):
@@ -225,7 +226,7 @@ class E1002Board(Tmp):
         self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
                          ("seeed-reterminal-e1002", "firmware/idf/e1002", "esp32s3", 0x2000000, "68:9d:d2", "edgeweave-e1002-1.env"))
         self.assertEqual(device.board_info("seeed-reterminal-e1002")[0], "e1002")             # 板子 id 也認得
-        self.assertTrue((ROOT / "boards" / (info["board"] + ".toml")).is_file())
+        self.assertTrue((TEST_BOARDS / (info["board"] + ".toml")).is_file())
         self.assertTrue((ROOT / info["project"] / "CMakeLists.txt").is_file())
         self.assertEqual(device.project_name_for("e1002"), "edgeweave_e1002")                # OTA 公告的專案名要和映像的一致
         self.assertEqual(device.default_env("e1002").name, "edgeweave-e1002-1.env")          # 不和別的板子共用 secrets 檔
@@ -380,7 +381,7 @@ class MetalioBoard(Tmp):
         self.assertEqual((info["board"], info["project"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
                          ("metalio-e-ink4", "firmware/idf/metalio", "esp32s3", 0x1000000, "10:20:ba", "edgeweave-metalio-1.env"))
         self.assertEqual(device.board_info("metalio-e-ink4")[0], "metalio")                   # 板子 id 也認得
-        self.assertTrue((ROOT / "boards" / (info["board"] + ".toml")).is_file())
+        self.assertTrue((TEST_BOARDS / (info["board"] + ".toml")).is_file())
         self.assertNotIn("usb_by_id", info)                                                   # 內建 USB-Serial/JTAG：序號就是 MAC，不需要名字提示
         self.assertEqual(device.default_env("metalio").name, "edgeweave-metalio-1.env")      # 不和別的板子共用 secrets 檔
 

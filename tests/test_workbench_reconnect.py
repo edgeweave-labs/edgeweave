@@ -16,6 +16,7 @@ from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.test_deploy_cli import Prod
 from workbench.core import Workbench
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 HOST = "waveshare-esp32-s3-epaper-1.54g"
 
@@ -51,7 +52,7 @@ class ReconnectTests(unittest.TestCase):
             try:
                 await prod.start()
                 hub_file = self.state / "hub.json"
-                wb = Workbench(prod.info, ROOT / "boards", "attached")
+                wb = Workbench(prod.info, TEST_BOARDS, "attached")
                 wb.reload_info = lambda: hubfile.read(hub_file)          # a restarted Hub has a new token (and maybe port): read the file again
                 wb.RECONNECT_MIN, wb.RECONNECT_MAX = 0.1, 0.4             # short waits for the test; production backs off up to 30 s
                 await wb.start()

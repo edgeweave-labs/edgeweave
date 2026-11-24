@@ -18,6 +18,7 @@ from plugins import library
 from plugins import sources
 from sim.node import board_path, load_board
 from tests.support import ROOT
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 GOOD = '''# my board
 id   = "my-test-board"
@@ -63,7 +64,7 @@ class Folders(Case):
         self.assertEqual([o for _, o in sources.board_sources()], ["builtin"])
         self.mine.mkdir()
         self.assertEqual(sources.board_sources()[-1], (self.mine, "mine"))
-        self.assertEqual(sources.board_dirs()[0], ROOT / "boards")
+        self.assertEqual(sources.board_dirs()[0], TEST_BOARDS)
         self.assertEqual(sources.board_dirs()[-1], self.mine)
 
     def test_a_model_in_my_folder_is_found_by_the_simulator(self):

@@ -23,6 +23,7 @@ from tests.support_async import TOKEN, HubEnv, asynctest
 from workbench import design, narrate, outline, server
 from workbench.core import Workbench
 from workbench.narrate import Ctx
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 EPAPER = "waveshare-esp32-s3-epaper-1.54g"
 C6 = "waveshare-esp32-c6-touch-lcd-1.83"
@@ -168,7 +169,7 @@ class OutlineAndDesignTests(unittest.TestCase):
         self.assertTrue(design.preview(EPAPER, sc)["ok"])
 
     def test_board_list_has_every_board_with_screen_summary(self):
-        ids = {b["id"]: b for b in design.board_list(ROOT / "boards")}
+        ids = {b["id"]: b for b in design.board_list(TEST_BOARDS)}
         self.assertEqual(ids[EPAPER]["screen"]["width"], 200)
         self.assertIsNone(ids["host-services"]["screen"])
 
@@ -253,7 +254,7 @@ class WbCase(unittest.TestCase):
     async def boot(self, env, apps=(), watch=False):
         self.ctl = HubControl(env.hub, self.tmp, watch=watch, poll=0.05, quiet=0.1)
         info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
-        self.wb = Workbench(info, ROOT / "boards")
+        self.wb = Workbench(info, TEST_BOARDS)
         await self.wb.start()
         self.srv = server.build(self.wb)
         await self.srv.start()
@@ -548,7 +549,7 @@ class WorkbenchServerTests(WbCase):
         node = SimNode(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
-        wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, ROOT / "boards", "attached")
+        wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, TEST_BOARDS, "attached")
         await wb.start()
         srv = server.build(wb)
         await srv.start()

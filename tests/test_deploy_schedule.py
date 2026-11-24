@@ -12,6 +12,7 @@ from pathlib import Path
 
 from tests.support import build
 from tests.support_deploy import HOST, TOKEN, FakeWall, ProdEnv  # noqa: F401
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = "seeed-reterminal-e1002"          # key0＝GREEN、key1＝RIGHT、key2＝LEFT；能力 id 是 screen／sleep
@@ -656,7 +657,7 @@ class PageSoundTests(Base):
         async def go():
             async with env_of() as env:
                 self.pages(env, pa="PA", pb="PB", pn="PN")
-                text = (ROOT / "boards" / ("%s.toml" % BOARD)).read_text(encoding="utf-8")
+                text = (TEST_BOARDS / ("%s.toml" % BOARD)).read_text(encoding="utf-8")
                 self.assertIn('[[capability]]\nid   = "buzzer"\nkind = "audio.tone"\n\n', text)
                 quiet = Path(env.tmp) / "e1002-quiet.toml"                         # 同一塊板子，拿掉蜂鳴器
                 quiet.write_text(text.replace('[[capability]]\nid   = "buzzer"\nkind = "audio.tone"\n\n', ""), encoding="utf-8")

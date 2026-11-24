@@ -17,6 +17,7 @@ from PIL import Image
 import contract
 from cli import demo, scaffold
 from tests.support import ROOT, build
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 WEAVE = [sys.executable if False else "/usr/bin/python3", str(ROOT / "bin" / "weave")]
 THIRD = '''id = "sim-mono-128x64"
@@ -155,7 +156,7 @@ class DemoTests(unittest.TestCase):
     def test_app_source_names_no_board_and_no_screen_size(self):
         src = (ROOT / "examples" / "comfort" / "main.lua").read_text(encoding="utf-8") + \
               (ROOT / "examples" / "comfort" / "app.toml").read_text(encoding="utf-8")
-        for b in (ROOT / "boards").glob("*.toml"):
+        for b in (TEST_BOARDS).glob("*.toml"):
             board_id = re.search(r'^id\s*=\s*"([^"]+)"', b.read_text(), re.M).group(1)
             self.assertNotIn(board_id, src)
         for word in ("waveshare", "epaper", "e-paper", "c6", "esp32", "lcd"):

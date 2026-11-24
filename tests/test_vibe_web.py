@@ -10,6 +10,7 @@ from tests.test_workbench import Http
 from vibe import web as vibe_web
 from workbench import server
 from workbench.core import Workbench
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 
 def run(fn):
@@ -17,7 +18,7 @@ def run(fn):
         async def go():
             async with VibeEnv(self) as venv:
                 async with HubEnv(self) as henv:
-                    wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": TOKEN}, ROOT / "boards")
+                    wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": TOKEN}, TEST_BOARDS)
                     await wb.start()
                     henv.clients.append(wb.client)
                     srv = server.build(wb)

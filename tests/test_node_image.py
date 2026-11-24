@@ -17,8 +17,10 @@ from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_fw import FwNode
 from tests.support_photos import landscape
+from sdk_path import SDK_ROOT  # noqa: E402
+from tests.paths import TEST_BOARDS  # noqa: E402
 
-BOARD_SRC = ROOT / "boards" / "sim-spectra6-800x480.toml"
+BOARD_SRC = TEST_BOARDS / "sim-spectra6-800x480.toml"
 W, H = 64, 40
 BL = "deps/borrowlink"
 PAL6 = ["white", "black", "red", "yellow", "green", "blue"]
@@ -43,7 +45,7 @@ class CImageNodeTests(unittest.TestCase):
         cls.board.write_text(text, encoding="utf-8")
         hdr = d / "board_img.h"
         subprocess.run(["/usr/bin/python3", "firmware/tools/gen_board.py", str(cls.board), str(hdr)], cwd=ROOT, check=True)
-        srcs = sorted(str(p) for p in (ROOT / "firmware" / "node_core").glob("*.c"))
+        srcs = sorted(str(p) for p in (SDK_ROOT / "firmware" / "node_core").glob("*.c"))
         srcs += ["deps/molt/src/logring.c", "scene/weave_scene.c", "scene/font_data.c",
                  BL + "/src/wire.c", BL + "/src/session.c", BL + "/src/binding.c", BL + "/profiles/message.c",
                  BL + "/adapters/common/bl_driver.c", "firmware/host/host_node.c"]

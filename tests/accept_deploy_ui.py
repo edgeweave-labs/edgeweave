@@ -22,6 +22,7 @@ import signal
 import sys
 import tempfile
 from pathlib import Path
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -116,7 +117,7 @@ async def main(out):
         await env.wait_for(lambda: env.deployer.data["deployments"]["flaky"]["state"] == "faulted")
 
         info = {"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}
-        wb = Workbench(info, ROOT / "boards", "attached")
+        wb = Workbench(info, TEST_BOARDS, "attached")
         await wb.start()
         stack.append(_Closer(wb.stop))
         srv = server.build(wb)
@@ -152,7 +153,7 @@ async def main(out):
             n = SimNode(board, name, "plain-token")
             await n.connect("127.0.0.1", plain_hub.port)
             stack.append(_Closer(n.close))
-        wb2 = Workbench({"host": "127.0.0.1", "port": plain_hub.port, "token": "plain-token"}, ROOT / "boards", "attached")
+        wb2 = Workbench({"host": "127.0.0.1", "port": plain_hub.port, "token": "plain-token"}, TEST_BOARDS, "attached")
         await wb2.start()
         stack.append(_Closer(wb2.stop))
         srv2 = server.build(wb2)

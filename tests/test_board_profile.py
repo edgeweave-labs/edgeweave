@@ -11,6 +11,8 @@ import i18n
 from contract import boardprofile as bp
 from i18n import boardtext
 from tests.support import ROOT
+from sdk_path import SDK_ROOT  # noqa: E402
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 MIN = {"id": "my-board", "name": "My board", "chip": "none",
        "capability": [{"id": "boot", "kind": "input.button", "spec": {"label": "BOOT"}}]}
@@ -31,14 +33,14 @@ def codes(data):
 
 class ShippedBoards(unittest.TestCase):
     def test_every_shipped_board_is_valid(self):
-        files = sorted(glob.glob(str(ROOT / "boards" / "*.toml")))
+        files = sorted(glob.glob(str(TEST_BOARDS / "*.toml")))
         self.assertGreaterEqual(len(files), 8)
         for f in files:
             data, problems = bp.load_and_validate(f)
             self.assertEqual(problems, [], "%s: %s" % (f, [(p["path"], p["code"]) for p in problems]))
 
     def test_the_schema_is_the_one_interpreted(self):
-        schema = json.loads((ROOT / "contract" / "board-profile.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((SDK_ROOT / "contract" / "board-profile.schema.json").read_text(encoding="utf-8"))
         self.assertIs(bp.load_schema() is not None, True)
         self.assertEqual(schema["required"], ["id", "name", "chip", "capability"])
         # change the schema, the validator follows: it is interpreted, not copied
@@ -153,7 +155,7 @@ class Rules(unittest.TestCase):
 
 class Sentences(unittest.TestCase):
     def test_every_code_has_a_sentence_in_every_language(self):
-        src = (ROOT / "contract" / "boardprofile.py").read_text(encoding="utf-8")
+        src = (SDK_ROOT / "contract" / "boardprofile.py").read_text(encoding="utf-8")
         found = set(re.findall(r'problem\([^,()]+(?:\([^)]*\))?[^,()]*, "(\w+)"', src)) | set(re.findall(r'problem\("", "(\w+)"', src))
         self.assertGreaterEqual(len(found), 14, found)
         for lang in i18n.LANGS:
@@ -196,7 +198,7 @@ class DocumentationExamples(unittest.TestCase):
     """docs/reference/board-profile.md: the examples in it are valid profiles (so the doc and the checker agree)."""
 
     def test_the_examples_validate(self):
-        text = (ROOT / "docs" / "reference" / "board-profile.md").read_text(encoding="utf-8")
+        text = (SDK_ROOT / "docs" / "reference" / "board-profile.md").read_text(encoding="utf-8")
         blocks = re.findall(r"```toml\n(.*?)```", text, re.S)
         full = [b for b in blocks if b.startswith("id ")]
         self.assertEqual(len(full), 2, "the minimal and the draft example")

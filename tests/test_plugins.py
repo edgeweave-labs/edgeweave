@@ -19,6 +19,7 @@ from plugins import sources as plugin_sources
 from sim.node import SimNode, board_path
 from tests.support import ROOT
 from tests.support_env import EPAPER, TOKEN, Env
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 DEMO = ROOT / "tests" / "plugin_demo"
 
@@ -130,7 +131,7 @@ class DemoPluginTests(PluginCase):
 
     def test_board_of_the_plugin_is_found_next_to_the_core_ones(self):
         self.assertEqual(board_path("demo-node"), DEMO / "boards" / "demo-node.toml")
-        self.assertEqual(board_path(EPAPER), ROOT / "boards" / (EPAPER + ".toml"))
+        self.assertEqual(board_path(EPAPER), TEST_BOARDS / (EPAPER + ".toml"))
 
     def test_a_plugin_without_app_sources_adds_none_so_apps_come_from_examples_and_the_workspace(self):
         plugins.configure(plugins=[DEMO], workspace=self.tmp / "ws")

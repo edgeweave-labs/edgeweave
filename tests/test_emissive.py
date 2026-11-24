@@ -19,6 +19,7 @@ from tests.support import ROOT, build
 from tests.support_env import C6, EPAPER, TOKEN, Env, shots_dir
 from tests.support_fw import FwNode
 from tests.test_runtime import SPEC_E, RuntimeCase, cap
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 TOUCH349 = "waveshare-esp32-s3-touch-lcd-3.49"
 HOST349 = "build/fw/edgeweave-node-host-349"
@@ -35,7 +36,7 @@ def screen_spec(board_id):
 
 def legacy_349_board():
     """3.49 的板子描述，但螢幕規格沒有 emissive（等於還沒重燒的舊韌體宣告的樣子）。"""
-    text = (ROOT / "boards" / (TOUCH349 + ".toml")).read_text(encoding="utf-8")
+    text = (TEST_BOARDS / (TOUCH349 + ".toml")).read_text(encoding="utf-8")
     text, n = re.subn(r"^\s*emissive\s*=.*\n", "", text, flags=re.M)
     assert n == 1
     d = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="emissive-"))

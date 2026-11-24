@@ -1,6 +1,7 @@
 """測試共用：需要的 C 產物不存在就呼叫 make 建。"""
 import subprocess
 from pathlib import Path
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +31,7 @@ def e1002_ghost_board(ghost_hard=200, ghost_low=100, partial_clean=False, **extr
         import re
         import shutil
         import tempfile
-        src = (ROOT / "boards" / "seeed-reterminal-e1002.toml").read_text(encoding="utf-8")
+        src = (TEST_BOARDS / "seeed-reterminal-e1002.toml").read_text(encoding="utf-8")
         text = src
         for name, value in (("ghost_hard", ghost_hard), ("ghost_low", ghost_low)):
             text, n = re.subn(r"(?m)^(\s*%s\s*=\s*)\d+" % name, lambda m: m.group(1) + str(value), text)
@@ -63,7 +64,7 @@ def e1002_legacy_board():
         import re
         import shutil
         import tempfile
-        text = (ROOT / "boards" / "seeed-reterminal-e1002.toml").read_text(encoding="utf-8")
+        text = (TEST_BOARDS / "seeed-reterminal-e1002.toml").read_text(encoding="utf-8")
         text, n = re.subn(r"(?m)^(\s*)ghost_hard\s*=\s*\d+[^\n]*", lambda m: m.group(1) + "partial_max = 1", text)
         text, m = re.subn(r"(?m)^\s*ghost_low\s*=\s*\d+[^\n]*\n", "", text)
         if n != 1 or m != 1:

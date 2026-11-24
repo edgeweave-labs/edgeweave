@@ -20,6 +20,7 @@ from tests.test_hub_devices import DevEnv
 from tests.test_workbench import Http
 from workbench import server
 from workbench.core import Workbench
+from tests.paths import TEST_BOARDS  # noqa: E402
 
 FAST = {"online_s": 1.5, "show_s": 20.0, "button_s": 1.5}
 
@@ -40,7 +41,7 @@ class Wb:
         for p in self.patches:
             p.start()
         env = await self.env.__aenter__()
-        self.wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, ROOT / "boards", "attached")
+        self.wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, TEST_BOARDS, "attached")
         await self.wb.start()
         env.extra_clients.append(self.wb.client)
         self.wb.flasher = FakeFlasher()
@@ -230,7 +231,7 @@ class Pairing(Base):
             from tests.support_async import TOKEN as SIM_TOKEN, HubEnv
             from tests.test_workbench import Http as H
             async with HubEnv(self) as env:
-                wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": SIM_TOKEN}, ROOT / "boards", "attached")
+                wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": SIM_TOKEN}, TEST_BOARDS, "attached")
                 await wb.start()
                 srv = server.build(wb)
                 await srv.start()
