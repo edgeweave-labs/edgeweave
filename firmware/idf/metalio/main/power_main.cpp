@@ -218,7 +218,7 @@ uint32_t standby_ms(uint32_t now) {
   if (!S.in_standby) {
     return 0;
   }
-  const uint32_t elapsed = now - S.standby_enter_ms;
+  const uint32_t elapsed = ew_power_elapsed_ms(now, S.standby_enter_ms);
   return elapsed > S.slept_in_standby_ms ? elapsed : S.slept_in_standby_ms;
 }
 
@@ -297,8 +297,8 @@ void power_task(void *) {
     // 3. 政策
     ew_power_input in;
     memset(&in, 0, sizeof(in));
-    in.idle_ms = now - last_act;
-    in.since_wake_ms = S.slept ? now - S.last_wake_ms : EW_POWER_NEVER_SLEPT;
+    in.idle_ms = ew_power_elapsed_ms(now, last_act);   // 輸入 task 可能在 now 之後才更新時間戳：不能讓差值繞成 4294967 秒（v0.2.6 真機被踢進待機）
+    in.since_wake_ms = S.slept ? ew_power_elapsed_ms(now, S.last_wake_ms) : EW_POWER_NEVER_SLEPT;
     in.standby_min = system_standby_min();   // 系統設定「省電 › 待機時間」（T9）
     in.on_usb = board::usb_present() ? 1 : 0;
     in.ota_active = ota ? 1 : 0;
