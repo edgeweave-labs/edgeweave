@@ -1,4 +1,4 @@
--- 全部 App：3 欄的方塊（圖示、名字；SD、遠端的 App 右上角有標記）。點一下開啟，長按一個 App 看它的設定。
+-- 全部 App：3 欄的方塊（圖示、名字；SD、遠端的 App 右上角有標記）。點一下開啟，長按看它的設定（畫面上不寫這句）。
 -- 按鍵：右＝下一頁、中＝上一頁（第一頁再按就回首頁；長按＝第一頁）；左鍵（回首頁）由系統攔截。
 local weave = require "weave"
 local sysui = require "sysui"
@@ -32,7 +32,7 @@ end
 -- 沒有設定 app、或這個項目沒有設定頁（例如遠端畫面）時，在標題列旁說一聲。
 local function open_app_settings(app)
   local r = settings and settings:open(app.id)
-  if not (r and r.ok) then note = "「" .. app.name .. "」沒有設定頁" end
+  if not (r and r.ok) then note = "沒有設定頁" end
 end
 
 local function draw_once()
@@ -51,11 +51,7 @@ local function draw_once()
   local bell = ui:day_bar({ clock = clock, unread = unread, wifi = st.ok and st.wifi or nil, battery = st.ok and st.battery or nil })
   if bell then regions[#regions + 1] = { x = bell.x, y = bell.y, w = bell.w, h = bell.h, id = "bell", z = 5 } end
   ui:draw_text(LEFT, 50, "全部 App", 28)
-  if note then
-    ui:draw_text(0, 58, note, 16, { right = ui.W - LEFT })
-  else
-    ui:draw_text(0, 58, "長按一個 App 看它的設定", 16, { right = ui.W - LEFT })
-  end
+  if note then ui:draw_text(0, 58, note, 16, { right = ui.W - LEFT }) end      -- 長按沒有設定頁的 App 時才出現這一行
   local first, last = pager:range()
   for i = first, last do
     local app = list[i]

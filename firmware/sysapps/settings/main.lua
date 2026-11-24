@@ -107,11 +107,8 @@ local function b_note(str)
   return { h = h, draw = function(y) ui:draw_text(M, y + 4, str, 16, { max_width = W - 2 * M }) end }
 end
 
-local function b_section(str, sub)
-  return { h = 34, draw = function(y)
-    local w = ui:draw_text(M, y + 8, str, 16)
-    if sub then ui:draw_text(M + w + 8, y + 8, "· " .. sub, 16) end
-  end }
+local function b_section(str)
+  return { h = 34, draw = function(y) ui:draw_text(M, y + 8, str, 16) end }
 end
 
 -- 分隔線（粗）
@@ -154,14 +151,13 @@ local function b_number(label, value, unit, lo, hi, step, pick)
   end }
 end
 
--- 文字：只顯示（裝置沒有鍵盤；要改用主機或手機）
+-- 文字：只顯示（裝置沒有鍵盤，不能在這裡改）
 local function b_text(label, value)
   local shown = value ~= "" and value or "（空的）"
-  return { h = 28 + 52 + 40, draw = function(y)
+  return { h = 28 + 52 + 16, draw = function(y)
     ui:draw_text(M, y + 4, label, 16)
     ui:rect(M, y + 28, W - 2 * M, 52, { radius = 6 })
     ui:draw_text(M + 12, y + 28 + (52 - text_h(shown, 16)) // 2, shown, 16, { max_width = W - 2 * M - 24 })
-    ui:draw_text(0, y + 86, "在主機或手機上改", 16, { right = W - M })
   end }
 end
 
@@ -226,14 +222,13 @@ local function menu_blocks()
   local conn = s.ok and (s.wifi and "Wi-Fi 已連線" or "Wi-Fi 沒有連線") or "Wi-Fi"
   local function v(k) return it[k] and it[k].value or "" end
   return {
-    b_row("網路", conn .. " · 4G、借網路 還沒開放", function() go("net") end),
-    b_row("按鍵", "音量鍵：" .. v("vol") .. " · 側上鍵：個人助理", function() go("keys") end),
+    b_row("網路", conn, function() go("net") end),
+    b_row("按鍵", "音量鍵：" .. v("vol"), function() go("keys") end),
     b_row("顯示", "殘影清除：" .. v("afterimage"), function() go("display") end),
     b_row("省電", "待機 " .. v("standby") .. ((s.ok and s.battery and s.battery >= 0) and (" · 電量 " .. s.battery .. "%") or ""), function() go("power") end),
-    b_row("通知", "要我決定的：" .. v("notify") .. " · 其他：只列出", function() go("notify") end),
+    b_row("通知", "要我決定的：" .. v("notify"), function() go("notify") end),
     b_row("App", napps .. " 個", function() go("apps") end),
     b_row("系統與更新", (s.ok and s.version or "") .. (s.ok and (s.hub and " · 已連上主機" or " · 主機離線") or ""), function() go("sys") end),
-    b_note("每一項只有幾個大選項，不放細項。更新由主機推送，新版開不起來會自己退回舊版。"),
   }
 end
 
@@ -241,15 +236,12 @@ local function net_blocks()
   local s = status and status:get() or {}
   local wifi = s.ok and s.wifi
   return {
-    b_note("依序試：Wi-Fi → 4G → 借網路，自動切換"),
     b_section("Wi-Fi"),
     b_kv("目前", wifi and "已連線" or "沒有連線"),
-    b_note("新網路的密碼：在手機助理或主機上輸入，傳過來。"),
     b_section("4G"),
     b_kv("卡槽", "還沒開放"),
     b_section("借網路"),
     b_kv("狀態", "還沒開放", true),
-    b_note("借網路走藍牙，向主機或手機借。速度慢，只夠同步文字資料。"),
   }
 end
 
@@ -278,7 +270,7 @@ local function keys_blocks()
     "1 左　回主畫面；長按＝通知",
     "2 中　上一頁；長按＝跳到第一頁",
     "3 右　下一頁；長按＝連續翻頁",
-    "4 側上　個人助理（預留）",
+    "4 側上　個人助理",
     vol_own and "5 音量＋　給 App 用（調音量）" or "5 音量＋　下一頁",
     vol_own and "6 音量－　給 App 用（調音量）" or "6 音量－　上一頁",
     "7 電源　待機；長按關機",
@@ -297,17 +289,15 @@ local function keys_blocks()
       end
     end },
     b_choice("音量鍵", it.vol and it.vol.options or {}, index_of(it.vol), function(i) set_system("vol", it.vol.options[i]) go("keys") end),
-    b_note("只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的：左鍵一定回得了主畫面，側上鍵打開個人助理（還沒安裝時按了沒有反應）。"),
   }
 end
 
-local function simple_choice_blocks(key, intro, note)
+local function simple_choice_blocks(key)
   local it = sys_items()[key]
-  local blocks = { b_note(intro) }
+  local blocks = {}
   if it then
     blocks[#blocks + 1] = b_choice(it.label, it.options, index_of(it), function(i) set_system(key, it.options[i]) go(page) end)
   end
-  if note then blocks[#blocks + 1] = b_note(note) end
   return blocks
 end
 
@@ -321,9 +311,7 @@ local function b_action(label, fn)
 end
 
 local function display_blocks()
-  local blocks = simple_choice_blocks("afterimage", "電子紙畫面用久了會留下淡淡的殘影。",
-    "清除得越多，畫面越乾淨，但更常整頁閃一下、也比較耗電。「平衡」是建議值。")
-  blocks[#blocks + 1] = b_section("現在就清", "整頁刷新一次")
+  local blocks = simple_choice_blocks("afterimage")
   blocks[#blocks + 1] = b_action("清除殘影", function()
     local res = set:clear_afterimage()           -- 這一輪處理完系統就整頁刷新一次（FULL），這一頁不用重畫
     if not res.ok then weave.log("清不了殘影：" .. tostring(res.error)) end
@@ -333,7 +321,7 @@ end
 
 local function power_blocks()
   local s = status and status:get() or {}
-  local blocks = simple_choice_blocks("standby", "閒置這麼久，畫面停在最後一頁，進入待機。把待機畫面下方的滑桿往右滑，或按任何一顆鍵就解鎖，剛才的畫面還在。")
+  local blocks = simple_choice_blocks("standby")
   if s.ok and s.battery and s.battery >= 0 then
     blocks[#blocks + 1] = b_section("電量")
     blocks[#blocks + 1] = b_kv("目前", s.battery .. "%", true)
@@ -342,10 +330,7 @@ local function power_blocks()
 end
 
 local function notify_blocks()
-  local blocks = simple_choice_blocks("notify", "只有「要我決定的」事會震動；其他通知只列在通知中心。")
-  blocks[#blocks + 1] = b_kv("其他通知", "只列出", true)
-  blocks[#blocks + 1] = b_note("通知的來源還沒接上，之後會出現在通知中心。")
-  return blocks
+  return simple_choice_blocks("notify")
 end
 
 local app_list_cache = {}
@@ -356,7 +341,7 @@ local function apps_blocks()
   local list = {}
   if r.ok then for _, a in ipairs(r.apps) do list[#list + 1] = a end end
   app_list_cache = list
-  local blocks = { b_note("內建 = 系統帶的 · 遠端 = 在主機上跑。點一個 App 看它的設定。") }
+  local blocks = {}
   for _, a in ipairs(list) do
     local remote = a.id:sub(1, 1) == "~"
     local tag = (a.tag ~= "" and a.tag) or "內建"
@@ -374,12 +359,12 @@ end
 local function app_blocks()
   local r = set:app(app_id)
   if not r.ok then
-    return { b_note("這個 App 沒有設定頁：" .. tostring(r.error)) }
+    return { b_note("沒有設定頁") }
   end
   local blocks = {}
   local items = r.items or {}
-  blocks[#blocks + 1] = b_section("選項", "App 宣告的")
-  if #items == 0 then blocks[#blocks + 1] = b_note("這個 App 沒有可以調的選項。") end
+  blocks[#blocks + 1] = b_section("選項")
+  if #items == 0 then blocks[#blocks + 1] = b_note("沒有可以調的選項") end
   for _, it in ipairs(items) do
     local key = it.key
     local function put(v)
@@ -407,7 +392,7 @@ local function app_blocks()
       go("app")
     end)
   end
-  blocks[#blocks + 1] = b_section("權限", "系統管，App 改不了")
+  blocks[#blocks + 1] = b_section("權限")
   for i, p in ipairs(r.perms or {}) do
     blocks[#blocks + 1] = b_kv(p.label, p.value, i == #r.perms)
   end
@@ -442,11 +427,10 @@ local function sys_blocks()
   end
   local info = set:info()
   if info.ok and info.reboots_24h >= 0 then
-    blocks[#blocks + 1] = b_kv("最近 24 小時開機", info.reboots_24h .. " 次（含這一次）", true)
+    blocks[#blocks + 1] = b_kv("最近 24 小時開機", info.reboots_24h .. " 次", true)
   elseif info.ok then
-    blocks[#blocks + 1] = b_kv("最近 24 小時開機", "時鐘還沒校準，算不出來", true)
+    blocks[#blocks + 1] = b_kv("最近 24 小時開機", "時鐘未校準", true)
   end
-  blocks[#blocks + 1] = b_note("更新由主機推送，不用在這裡操作。新版開不起來會自己退回舊版。")
   return blocks
 end
 

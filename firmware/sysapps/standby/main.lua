@@ -1,4 +1,4 @@
--- 待機頁：日期、大數字時鐘（96 px）、「時間每 10 分鐘更新一次」，下面沿用首頁小工具的快照（同一份快照，格子不另外排）；
+-- 待機頁：日期、大數字時鐘（96 px），下面沿用首頁小工具的快照（同一份快照，格子不另外排）；
 -- 沒有資料的（行事曆、待辦、主機狀態）不畫、不放假資料。下方一條「滑動解鎖 ›」滑桿（滑塊在左端），最下面一行右下角電量。
 -- 回到原來那一頁由系統做：觸控要握住滑塊往右拖到底才解鎖（輕點、短拖、別處的拖、往左或上下的拖都不算，不小心碰到不會解鎖），實體鍵按任何一顆照舊回去。
 -- 手勢在系統層（C）判斷（ew_swipe.c），所以滑桿的矩形是和 ew_swipe.h 的 EW_SLIDER_* 一致的固定常數（下面的 SLIDER；tests/test_ew_swipe.py 會比對兩邊）。
@@ -22,10 +22,9 @@ local function draw_once()
   if date then ui:draw_text(32, 36, date, 16) end
   local t = sysui.clock_text(clock)
   if t ~= "" then ui:draw_text(28, 62, t, 96) end
-  local y = 190
-  ui:draw_text(32, y, "時間每 10 分鐘更新一次（墨水屏省電）", 16)
-  ui:rect(32, y + 36, ui.W - 64, 3, { filled = true })
-  local top = y + 56
+  local y = 186
+  ui:rect(32, y, ui.W - 64, 3, { filled = true })
+  local top = y + 20
   local entries = sysui.load_widgets(widget)
   local pages = sysui.pack_cells(entries, LEFT, top, SLIDER.y - 12, ELEM_BUDGET)
   local st = status and status:get() or {}

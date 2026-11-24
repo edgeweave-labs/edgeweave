@@ -11,6 +11,7 @@ The pages are system apps written in Lua (`firmware/sysapps/`), so a new interfa
 - Plain words, no ids, no UTC, no codes on screen. Every setting has only a few big options (segmented buttons), never fine-grained values.
 - One accent: black on white, with a rounded 2 px frame for cards. Colour is not available on this panel.
 - Touch is for tapping targets; the three cover keys and the side keys do the paging, so a page never needs on-screen "previous" and "next" buttons except as a one-line hint that points at the key.
+- On-screen text is limited to titles, data, action labels and, at most, one short line for an empty state. Reasons, caveats, recommended values and how-it-works sentences stay off the screen (owner rule, 2026-11-24); the ones worth keeping are written in [Text left off the screen](#text-left-off-the-screen) below.
 - A page only draws what it has. No data means no card, never a placeholder with invented numbers.
 - The system layer owns the keys that must always work (home, assistant, power) and the lock gesture; an app cannot take them.
 
@@ -57,35 +58,35 @@ Widget home: today's information, one card per widget. See [home.png](metalio-ui
 
 ### All apps
 
-A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host). Tap opens the app, a long press opens that app's settings. Middle and right keys page; the middle key on the first page returns home. See [applist.png](metalio-ui/v0.2.6/applist.png).
+A grid of three columns of tiles (a mark, the name; a small tag for apps that come from the SD card or run on the host). Tap opens the app, a long press opens that app's settings (the page does not say so; if the app has no settings page, the one line `沒有設定頁` appears next to the title). Middle and right keys page; the middle key on the first page returns home. See [applist.png](metalio-ui/v0.2.10/applist.png).
 
 ### Standby (lock screen)
 
 Shown when the device goes idle (3 minutes by default) or the power key is pressed. See [standby.png](metalio-ui/v0.2.10/standby.png).
 
-- Date (16 px), a 96 px clock, the line `時間每 10 分鐘更新一次（墨水屏省電）`, a rule, then the same widget snapshot as the home page (the widgets that have data; nothing is invented).
+- Date (16 px), a 96 px clock, a rule, then the same widget snapshot as the home page (the widgets that have data; nothing is invented).
 - Near the bottom, the unlock slider: a rounded track 64 px high (`x` 32 to 448, `y` 668 to 732), a filled knob with a white chevron at its left end, and the text `滑動解鎖 ›` centred in the track. Below it, at the bottom right, the battery. The widgets stop above the slider.
 - The page draws once. While the device sleeps (light sleep) the system reopens it every 10 minutes so the clock changes; only the part that changed is refreshed. While the USB cable is attached the page redraws itself every 10 minutes.
 - It does not take touch itself: the system decides the gesture, see below.
 
 ### Notifications
 
-Three groups: `需要決定` (a black frame, things that need a decision), reminders, and others, with an unread dot and the button `全部看過了`. Today the system posts one kind of notice (a new system version, in the others group). Left key long press opens it. See [notify.png](metalio-ui/v0.2.6/notify.png) and [notify-empty.png](metalio-ui/v0.2.6/notify-empty.png).
+Three groups: `需要決定` (a black frame, things that need a decision; the row shows the title and, when known, the time), reminders, and others, with an unread dot and the button `全部看過了`. The empty state is the single line `目前沒有通知`. Today the system posts one kind of notice (a new system version, in the others group). Left key long press opens it. See [notify.png](metalio-ui/v0.2.6/notify.png) and [notify-empty.png](metalio-ui/v0.2.10/notify-empty.png).
 
 ### Edit home
 
-Opened by a long press on an empty place of the home page. Each card can move up or down or be removed; a list `還可以加的` shows apps that offer a widget but are not on the home page; `恢復預設` and `完成`. Five cards per page; middle and right keys page. See [homeedit.png](metalio-ui/v0.2.6/homeedit.png).
+Opened by a long press on an empty place of the home page. Each card can move up or down or be removed; a list `還可以加的` shows apps that offer a widget but are not on the home page; `恢復預設` and `完成`. Five cards per page; middle and right keys page. There is no instruction line on the page. See [homeedit.png](metalio-ui/v0.2.10/homeedit.png).
 
 ### Settings
 
-One level of menu plus sub-pages. The menu rows are `網路`, `按鍵`, `顯示`, `省電`, `通知`, `App`, `系統與更新`, each with one line of current state. A sub-page has a title with `‹` (back one level), and blocks that are laid out in order and paged when they do not fit. Every choice is a segmented button of a few big options; a change is stored and applied at once.
-See [settings.png](metalio-ui/v0.2.9/settings.png).
+One level of menu plus sub-pages. The menu rows are `網路`, `按鍵`, `顯示`, `省電`, `通知`, `App`, `系統與更新`, each with one line of current state (data only, no explanations). A sub-page has a title with `‹` (back one level), and blocks that are laid out in order and paged when they do not fit. Every choice is a segmented button of a few big options; a change is stored and applied at once.
+See [settings.png](metalio-ui/v0.2.10/settings.png).
 
-- Keys page: a diagram of the device with the seven keys numbered, a legend that always matches the current state (key 4 reads `4 側上　個人助理（預留）`), and one choice, the volume keys (`翻頁` or `調音量`). There is no choice for the side key. [settings-keys.png](metalio-ui/v0.2.9/settings-keys.png).
-- Display page: the automatic afterimage clearing (`少`, `平衡`, `多`), and the action button `清除殘影` which does one full refresh now. [settings-display.png](metalio-ui/v0.2.9/settings-display.png).
-- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Touching the screen is not enough to wake up from standby: slide the slider at the bottom of the standby page to the right (the page says `把待機畫面下方的滑桿往右滑，或按任何一顆鍵就解鎖`) or press a key. [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
-- Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.7/settings-notify.png), [settings-net.png](metalio-ui/v0.2.7/settings-net.png), [settings-apps.png](metalio-ui/v0.2.7/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.7/settings-sys.png).
-- App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.7/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.7/settings-app-about.png).
+- Keys page: a diagram of the device with the seven keys numbered, a legend that always matches the current state (key 4 reads `4 側上　個人助理`), and one choice, the volume keys (`翻頁` or `調音量`). There is no choice for the side key. [settings-keys.png](metalio-ui/v0.2.10/settings-keys.png).
+- Display page: the automatic afterimage clearing (`少`, `平衡`, `多`), and the action button `清除殘影` which does one full refresh now. [settings-display.png](metalio-ui/v0.2.10/settings-display.png).
+- Power page: the standby time (`1 分鐘`, `3 分鐘`, `10 分鐘`) and the battery. Nothing else is written on the page; how to wake up from standby is in [Unlock by the slider](#unlock-by-the-slider). [settings-power.png](metalio-ui/v0.2.10/settings-power.png).
+- Notifications page, network page, apps list and system page: [settings-notify.png](metalio-ui/v0.2.10/settings-notify.png), [settings-net.png](metalio-ui/v0.2.10/settings-net.png), [settings-apps.png](metalio-ui/v0.2.10/settings-apps.png), [settings-sys.png](metalio-ui/v0.2.10/settings-sys.png).
+- App settings: an app declares its options in `app.toml` (`choice`, `toggle`, `number`, `text`) and the system draws the page, always the same way, with the permissions at the bottom (read only; the system manages them) and `恢復預設`. [settings-app.png](metalio-ui/v0.2.10/settings-app.png) and [settings-app-about.png](metalio-ui/v0.2.10/settings-app-about.png).
 
 ### About this device
 
@@ -102,7 +103,27 @@ After a shutdown the panel keeps one picture, drawn by the system just before it
 
 ### Low battery
 
-Below 3.2 V and not charging, the device shows a full-screen notice (a battery with one cell left, `電量過低`, `即將關機，請充電`, and the percentage), holds it for two seconds, then shuts down with [the low-battery variant of the shutdown picture](metalio-ui/v0.2.9/shutdown-lowbatt.png) (`電量過低，已關機`, `請先充電，再按住電源鍵開機`). The notice itself: [lowbatt.png](metalio-ui/v0.2.9/lowbatt.png).
+Below 3.2 V and not charging, the device shows a full-screen notice (a battery with one cell left, `電量過低`, and the percentage `目前電量 N%`), holds it for two seconds, then shuts down with [the low-battery variant of the shutdown picture](metalio-ui/v0.2.10/shutdown-lowbatt.png) (`電量過低，已關機`, then the same action line as a normal shutdown, `按住電源鍵開機`). The notice itself: [lowbatt.png](metalio-ui/v0.2.10/lowbatt.png).
+
+## Text left off the screen
+
+The owner's rule (2026-11-24): do not write a pile of caveats and explanations on the device; write only where it is necessary. The device UI keeps titles, data, action labels and at most one short line for an empty state. What was removed, and what it said, so the reasons are not lost:
+
+- Standby: `時間每 10 分鐘更新一次（墨水屏省電）`. The lock-screen clock is refreshed every 10 minutes to save e-ink power and battery.
+- Home, empty state: only `還沒有小工具` stays; the sentence that apps publish widgets is gone (widgets are the last snapshot an app publishes, see Home).
+- All apps: `長按一個 App 看它的設定`. A long press opens the app's settings.
+- Notifications: the empty-state sentence about reminders, host news and decisions; and on a decision row `還不能在這裡選，請到手機或主機上決定`. Decisions cannot be answered on the device yet; they are answered on the phone or the host.
+- Edit home: the header line about how to open the page and what the buttons do, `點「完成」離開`, and `（中鍵、右鍵翻頁）`. A long press on an empty place opens the page, the card buttons move or remove a widget, widgets come from apps, and the middle and right keys page.
+- Settings menu footer: that every item has only a few big options, and that updates are pushed by the host and a new version that does not start rolls back by itself. The menu rows also lost `4G、借網路 還沒開放`, `側上鍵：個人助理` and `其他：只列出`.
+- Settings, network: the order Wi-Fi, 4G, borrowed network (tried in that order, switched automatically); that a new network's password is typed in the phone assistant or on the host; that borrowing a network goes over Bluetooth to the host or the phone, is slow and only enough for text data.
+- Settings, keys: `只有 2、3、5、6 能給 App 換頁。左鍵、側上鍵和電源鍵永遠是系統的…`. Only keys 2, 3, 5 and 6 can be given to an app; the left, side top and power keys always belong to the system (the left key always gets home, the side top key opens the assistant and does nothing if none is installed). The legend entry for key 4 also lost `（預留）`.
+- Settings, display: `電子紙畫面用久了會留下淡淡的殘影。`, `清除得越多，畫面越乾淨，但更常整頁閃一下、也比較耗電。「平衡」是建議值。` and the section `現在就清 · 整頁刷新一次`. Afterimages build up on e-paper; clearing more often keeps the panel cleaner but flashes more and costs power; `平衡` is the recommended value. The `清除殘影` button does one full refresh.
+- Settings, power: the sentences that the device goes to standby after the idle time, keeps the last page, and wakes by sliding the slider or pressing any key with the previous screen intact.
+- Settings, notifications: that only decisions vibrate and the rest only list in the notification centre, `其他通知 只列出`, and that the notification sources are not connected yet.
+- Settings, apps: the legend `內建 = 系統帶的 · 遠端 = 在主機上跑。點一個 App 看它的設定。` (built in means shipped with the system, remote means running on the host).
+- Settings, app page: the sub-labels `App 宣告的` (options) and `系統管，App 改不了` (permissions are managed by the system), the hint `在主機或手機上改` under a read-only text value (the device has no keyboard), and the long sentences for an app with no settings page or no options (now `沒有設定頁`, `沒有可以調的選項`).
+- Settings, system: `（含這一次）` after the boot count, `時鐘還沒校準，算不出來` (now `時鐘未校準`), and the footer about updates.
+- Low battery notice: `即將關機，請充電`. Low battery shutdown picture: `請先充電，再按住電源鍵開機` (now the same `按住電源鍵開機` as a normal shutdown).
 
 ## Home pivot (next, not implemented yet)
 
@@ -177,9 +198,9 @@ All pages above, by the folder of the release that last changed them. The tests 
 
 | Folder | Pictures |
 |---|---|
-| `metalio-ui/v0.2.10/` | [standby](metalio-ui/v0.2.10/standby.png) (the unlock slider), [settings-power](metalio-ui/v0.2.10/settings-power.png) |
-| `metalio-ui/v0.2.9/` | [home](metalio-ui/v0.2.9/home.png), [home-default](metalio-ui/v0.2.9/home-default.png), [home-offline](metalio-ui/v0.2.9/home-offline.png), [settings](metalio-ui/v0.2.9/settings.png), [settings-keys](metalio-ui/v0.2.9/settings-keys.png), [settings-display](metalio-ui/v0.2.9/settings-display.png), [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png), [shutdown-lowbatt](metalio-ui/v0.2.9/shutdown-lowbatt.png), [lowbatt](metalio-ui/v0.2.9/lowbatt.png) |
+| `metalio-ui/v0.2.10/` | [standby](metalio-ui/v0.2.10/standby.png) (the unlock slider), [applist](metalio-ui/v0.2.10/applist.png), [homeedit](metalio-ui/v0.2.10/homeedit.png), [notify-empty](metalio-ui/v0.2.10/notify-empty.png), [settings](metalio-ui/v0.2.10/settings.png), [settings-net](metalio-ui/v0.2.10/settings-net.png), [settings-keys](metalio-ui/v0.2.10/settings-keys.png), [settings-display](metalio-ui/v0.2.10/settings-display.png), [settings-power](metalio-ui/v0.2.10/settings-power.png), [settings-notify](metalio-ui/v0.2.10/settings-notify.png), [settings-apps](metalio-ui/v0.2.10/settings-apps.png), [settings-sys](metalio-ui/v0.2.10/settings-sys.png), [settings-app](metalio-ui/v0.2.10/settings-app.png), [settings-app-about](metalio-ui/v0.2.10/settings-app-about.png), [lowbatt](metalio-ui/v0.2.10/lowbatt.png), [shutdown-lowbatt](metalio-ui/v0.2.10/shutdown-lowbatt.png) |
+| `metalio-ui/v0.2.9/` | [home](metalio-ui/v0.2.9/home.png), [home-default](metalio-ui/v0.2.9/home-default.png), [home-offline](metalio-ui/v0.2.9/home-offline.png), [shutdown](metalio-ui/v0.2.9/shutdown.png), [shutdown-volkeys](metalio-ui/v0.2.9/shutdown-volkeys.png), [shutdown-todos](metalio-ui/v0.2.9/shutdown-todos.png) |
 | `metalio-ui/v0.2.8/` | Shutdown and low-battery pictures before the side top key became the assistant |
 | `metalio-ui/v0.2.7/` | Settings pages (network, notifications, apps, system, app settings); the older versions of the settings, keys, display and power pages |
-| `metalio-ui/v0.2.6/` | [applist](metalio-ui/v0.2.6/applist.png), [notify](metalio-ui/v0.2.6/notify.png), [notify-empty](metalio-ui/v0.2.6/notify-empty.png), [homeedit](metalio-ui/v0.2.6/homeedit.png), [about](metalio-ui/v0.2.6/about.png); the older home and standby pictures |
+| `metalio-ui/v0.2.6/` | [notify](metalio-ui/v0.2.6/notify.png), [about](metalio-ui/v0.2.6/about.png); the older home and standby pictures |
 | `metalio-ui/v0.2.5/` | The first home and about pictures |

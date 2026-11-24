@@ -1,5 +1,5 @@
 -- 編輯首頁（骨架）：首頁上每一格小工具可以上移、下移、拿掉；「還可以加的」列出宣告了小工具、但沒放在首頁上的 App；恢復預設、完成。
--- 長按首頁空白處進來。全部靠觸控；超過一頁（5 格）時中鍵／右鍵翻頁。左鍵（回首頁）由系統攔截。
+-- 長按首頁空白處進來。全部靠觸控；超過一頁（5 格）時中鍵／右鍵翻頁（畫面上不寫操作說明）。左鍵（回首頁）由系統攔截。
 local weave = require "weave"
 local sysui = require "sysui"
 local L = weave.layout
@@ -10,7 +10,7 @@ local widget = weave.need("widget")
 local touch = weave.need("touch")
 local nextk, prevk = weave.need("next"), weave.need("prev")
 
-local LEFT, ROW_H, ROW_GAP, TOP = 20, 56, 8, 104
+local LEFT, ROW_H, ROW_GAP, TOP = 20, 56, 8, 56
 local PER_PAGE = 5
 local SIZE_TEXT = { small = "小格", wide = "整排" }
 
@@ -35,8 +35,6 @@ local function draw_once()
   -- 頂端黑條
   ui:rect(0, 0, ui.W, 36, { filled = true })
   ui:draw_text(16, 8, "編輯首頁", 16, { color = "white" })
-  ui:draw_text(0, 8, "點「完成」離開", 16, { right = ui.W - 16, color = "white" })
-  ui:draw_text(LEFT, 46, "長按首頁空白處進來。點一格的按鈕可以換位置或拿掉；小工具由各個 App 提供。", 16, { max_width = ui.W - 2 * LEFT })
 
   local first, last = pager:range()
   local y = TOP
@@ -59,8 +57,8 @@ local function draw_once()
     end
     y = y + ROW_H + ROW_GAP
   end
-  if #shown == 0 then ui:draw_text(LEFT, TOP + 10, "首頁上沒有小工具。", 16) y = y + 40 end
-  if pager:pages() > 1 then ui:draw_text(0, y - 4, pager.page .. " / " .. pager:pages() .. "（中鍵、右鍵翻頁）", 16, { right = ui.W - LEFT }) end
+  if #shown == 0 then ui:draw_text(LEFT, TOP + 10, "首頁上沒有小工具", 16) y = y + 40 end
+  if pager:pages() > 1 then ui:draw_text(0, y - 4, pager.page .. " / " .. pager:pages(), 16, { right = ui.W - LEFT }) end
 
   local sy = y + 24
   ui:draw_text(LEFT, sy, "還可以加的", 16)

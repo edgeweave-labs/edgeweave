@@ -76,7 +76,6 @@ local function draw_once()
   local page = pages[pager.page]
   if page == nil then
     ui:draw_text(LEFT, BODY_TOP + 20, "目前沒有通知", 28)
-    ui:draw_text(LEFT, BODY_TOP + 66, "提醒、主機的消息和需要決定的事會出現在這裡。", 16, { max_width = ui.W - 2 * LEFT })
   else
     for _, pr in ipairs(page.rows) do
       local row, y = pr.row, pr.y
@@ -86,8 +85,13 @@ local function draw_once()
         local it = row.item
         if row.decide then
           ui:rect(LEFT, y, ui.W - 2 * LEFT, ROW_H - 8, { filled = true, radius = 8 })
-          ui:draw_text(LEFT + 14, y + 8, it.title, 16, { color = "white", max_width = ui.W - 2 * LEFT - 28 })
-          ui:draw_text(LEFT + 14, y + 34, (stamp(it.at, tz) ~= "" and (stamp(it.at, tz) .. " · ") or "") .. "還不能在這裡選，請到手機或主機上決定", 16, { color = "white", max_width = ui.W - 2 * LEFT - 28 })
+          local when = stamp(it.at, tz)
+          if when ~= "" then
+            ui:draw_text(LEFT + 14, y + 8, it.title, 16, { color = "white", max_width = ui.W - 2 * LEFT - 28 })
+            ui:draw_text(LEFT + 14, y + 34, when, 16, { color = "white" })
+          else
+            ui:draw_text(LEFT + 14, y + (ROW_H - 8 - 16) // 2, it.title, 16, { color = "white", max_width = ui.W - 2 * LEFT - 28 })    -- 沒有時間：標題置中，不留空行
+          end
         else
           if it.unread then ui:rect(LEFT, y + 14, 10, 10, { filled = true, radius = 5 }) end
           ui:draw_text(LEFT + 20, y + 6, it.title, 16, { max_width = ui.W - 2 * LEFT - 20 })

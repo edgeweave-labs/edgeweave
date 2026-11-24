@@ -19,7 +19,7 @@ REFS = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.6"
 REFS_V029 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.9"        # 首頁（日期行右端的「設定」按鈕）改版後的參考圖；待機頁（滑動解鎖滑桿）在 v0.2.10/
 V029 = {"home-default", "home", "home-offline"}
 REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"      # 待機頁改成「滑動解鎖」滑桿
-V0210 = {"standby"}
+V0210 = {"standby", "applist", "homeedit", "notify-empty"}        # 待機頁的滑桿；其餘是拿掉說明與但書之後重產
 MID = 668 + 32                       # 滑桿軌道（ew_swipe.h：x 32–448、y 668–732）正中的 y
 KNOB = 64                            # 滑塊中心的 x
 PALETTE = ["white", "black"]
@@ -278,7 +278,7 @@ class HomeBehavior(unittest.TestCase):
             home = image(h)
             a, b = crop(home, CELL_A), crop(home, CELL_B)    # 本機、t_wpub
             long_press(h, 240, 500)
-            h.touch(380, 130)                                # 第一列（本機）的「↓」
+            h.touch(380, 84)                                 # 第一列（本機）的「↓」
             h.touch(400, 760)                                # 完成：回首頁（再看一次順序）
             self.assertEqual(h.info()["fg_id"], "home")
             home = image(h)
@@ -293,15 +293,15 @@ class HomeBehavior(unittest.TestCase):
             h.cmd("start")
             before = crop(image(h), CELL_A)
             long_press(h, 240, 500)
-            h.touch(430, 130)                                # 拿掉（×）
+            h.touch(430, 84)                                 # 拿掉（×）
             h.touch(400, 760)
-            self.assertNotEqual(crop(image(h), CELL_A), before)   # 首頁沒有它了（換成「還沒有小工具」的說明格）
+            self.assertNotEqual(crop(image(h), CELL_A), before)   # 首頁沒有它了（換成「還沒有小工具」那一行）
             long_press(h, 240, 500)
-            h.touch(80, 220)                                 # 「還可以加的」裡的「＋ 關於本機」
+            h.touch(80, 174)                                 # 「還可以加的」裡的「＋ 關於本機」
             h.touch(400, 760)
             self.assertEqual(crop(image(h), CELL_A), before)
             long_press(h, 240, 500)
-            h.touch(430, 130)
+            h.touch(430, 84)
             h.touch(120, 760)                                # 恢復預設：全部放回首頁
             h.touch(400, 760)
             self.assertEqual(crop(image(h), CELL_A), before)
