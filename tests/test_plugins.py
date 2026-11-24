@@ -412,9 +412,9 @@ class ConfigTests(PluginCase):
     def setUp(self):
         super().setUp()
         self.cfg = self.tmp / "edgeweave.toml"
-        self.saved = {k: os.environ.get(k) for k in ("EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV")}
+        self.saved = {k: os.environ.get(k) for k in ("EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY")}
         os.environ["EDGEWEAVE_CONFIG"] = str(self.cfg)
-        for k in ("EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV"):
+        for k in ("EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE", "EDGEWEAVE_BOARDS_DIR", "EDGEWEAVE_HA_ENV", "EDGEWEAVE_CLEAN_DENY"):
             os.environ.pop(k, None)
         plugins.configure()
 
@@ -431,7 +431,7 @@ class ConfigTests(PluginCase):
 
     def test_every_key_has_a_value_and_a_source(self):
         keys = [r["key"] for r in plugins.effective_settings()]
-        self.assertEqual(keys, ["plugins", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets"])
+        self.assertEqual(keys, ["plugins", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets", "clean_deny"])
         for r in plugins.effective_settings():
             self.assertEqual(r["source"], "default", r)
         self.assertEqual(self.row("workspace")["value"], str(Path.home() / ".local/share/edgeweave/apps"))

@@ -309,7 +309,7 @@ bin/weave mock seeed-reterminal-e1002 out/frame.json -o out/check.png
 
 Shows every setting, its value in effect and where the value comes from (settings file, environment variable, default).
 `weave config set KEY VALUE...` writes one setting to `edgeweave.toml` and keeps the rest of the file; `weave config unset KEY` removes it. The keys
-(`plugins`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`) are described in [configuration](configuration.md).
+(`plugins`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`, `clean_deny`) are described in [configuration](configuration.md).
 
 ```
 bin/weave config set workspace ~/src/my-apps
