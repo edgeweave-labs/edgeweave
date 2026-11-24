@@ -24,6 +24,7 @@
  *   power_wake                  電源鍵把 CPU 從 light sleep 叫醒（ew_system_power_wake：鎖著就解、沒鎖什麼都不做）
  *   timer_wake                  the power loop woke the CPU at a minute boundary (the lock screen draws its minute; the clock does not move)
  *   post_timer_wake            like timer_wake, but only posts it (no step): `busy` in info is 1 until the next step (the power loop must not sleep before)
+ *   lock_pause 0|1              the power loop pauses (1) or resumes (0) the clock of the lock screen: --:-- instead of the time (ew_system_lock_pause_clock)
  *   lock_redraw                 a sync window ended: the lock screen app is started again (ew_system_lock_redraw)
  *   notify <kind> <標題>        系統發一則通知（ew_system_notify_post）
  *   ext <方法> <args 的十六進位 CBOR>   Hub 上的 app 經節點呼叫 ui.widget（直接呼叫 ew_system_ext_call）
@@ -958,6 +959,9 @@ int main(int argc, char **argv)
             run_steps();
         } else if (!strcmp(line, "post_timer_wake")) {
             ew_system_timer_wake(SYS);
+        } else if (sscanf(line, "lock_pause %d", &x) == 1) {
+            ew_system_lock_pause_clock(SYS, x);
+            run_steps();
         } else if (!strcmp(line, "lock_redraw")) {
             ew_system_lock_redraw(SYS);
             run_steps();
@@ -1045,13 +1049,14 @@ int main(int argc, char **argv)
             printf(",\"launches\":%u,\"failures\":%u,\"limit_hits\":%u,\"stash\":%d,\"full_refreshes\":%u,\"rescues\":%u,\"hub\":%d,"
                    "\"presents\":%d,\"full\":%d,\"partial\":%d,\"restarts\":%d,\"factory_calls\":%d,\"instr_last\":%llu,\"mem_peak\":%zu,\"mem_used\":%zu,\"fb_sha\":\"%s\","
                    "\"wait_ms\":%d,\"standby\":%d,\"notify_unread\":%u,\"passes\":%u,"
-                   "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d],"
+                   "\"standby_min\":%u,\"ghost_scale_pct\":%u,\"ghost_low\":%u,\"ghost_hard\":%u,\"ghost_max\":%u,\"kv_sets\":%d,\"sysset\":[%d,%d,%d,%d,%d],\"sync_mode\":%d,\"last_sync\":%lld,\"clock_paused\":%d,"
                    "\"lat_inputs\":%u,\"lat_partial\":%u,\"lat_full\":%u,\"lat_full_in_use\":%u,\"now_ms\":%u,\"keep_awake\":%d,\"busy\":%d,\"lock_ticks\":%u,\"title\":",
                    inf.launches, inf.failures, inf.rt_limit_hits, inf.stash, inf.full_refreshes, inf.rescues, inf.hub, presents, full_presents,
                    partial_presents, restarts, factory_calls, (unsigned long long)st.instr_last_turn, st.mem_peak, st.mem_used, sha, ew_system_wait_ms(SYS),
                    inf.standby, inf.notify_unread, inf.widget_passes,
                    ew_system_standby_min(SYS), ew_system_ghost_scale_pct(SYS), glow, ghard, gmax, kv_sets,
-                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3),
+                   ew_system_setting(SYS, 0), ew_system_setting(SYS, 1), ew_system_setting(SYS, 2), ew_system_setting(SYS, 3), ew_system_setting(SYS, 4),
+                   ew_system_sync_mode(SYS), (long long)inf.last_sync, inf.lock_clock_paused,
                    inf.lat_inputs, inf.lat_partial, inf.lat_full, inf.lat_full_in_use, g_now, ew_system_keep_awake(SYS), ew_system_busy(SYS), ew_system_lock_ticks(SYS));
             jstr(ew_system_device_title(SYS));
             printf("}\n");

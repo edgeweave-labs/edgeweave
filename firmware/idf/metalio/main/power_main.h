@@ -22,11 +22,15 @@ void power_main_record(node_power_record *out);
 // Wi-Fi 現在是不是電源迴圈停著的（睡前停、解鎖或計時器醒來才開）：Wi-Fi 事件處理函式據此不去重連一個故意停著的 Wi-Fi（停的時候補上來的斷線事件、
 // 開的時候的 STA_START 事件各自只有一個負責重連的人）。任何 task 都可以呼叫。
 bool power_main_radio_off(void);
+// 推來的 OTA 要不要現在收（node 平台的 ota_gate）：電量高於 30% 或插著電才收（ew_power_ota_allowed）；不收就回非 0、why 寫一句理由，node_core 回 `ota_deferred: <理由>`，Hub 晚點再來。任何 task 都可以呼叫。
+int power_main_ota_gate(void *ctx, char *why, size_t cap);
 #else
 // 救援映像沒有電源政策（要一直醒著等 OTA）：空函式，app_main 不用 #if。
 static inline void power_main_start(const node_board *board, node *n, void (*drop_link)(void), void (*nudge_reconnect)(void)) { (void)board; (void)n; (void)drop_link; (void)nudge_reconnect; }
 static inline void power_main_record(node_power_record *out) { (void)out; }
 static inline bool power_main_radio_off(void) { return false; }
+// 救援映像：什麼時候推來都收（它就是用來接 OTA 救回來的）。
+static inline int power_main_ota_gate(void *ctx, char *why, size_t cap) { (void)ctx; (void)why; (void)cap; return 0; }
 #endif
 
 #ifdef __cplusplus

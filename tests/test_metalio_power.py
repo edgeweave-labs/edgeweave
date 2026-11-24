@@ -199,15 +199,17 @@ class PowerInput(ctypes.Structure):
     _fields_ = [("idle_ms", ctypes.c_uint32), ("since_wake_ms", ctypes.c_uint32), ("standby_min", ctypes.c_uint32),
                 ("on_usb", ctypes.c_int), ("ota_active", ctypes.c_int), ("keep_awake", ctypes.c_int),
                 ("in_standby", ctypes.c_int), ("wake", ctypes.c_int), ("lock_ready", ctypes.c_int), ("hub_settled", ctypes.c_int),
-                ("screen_busy", ctypes.c_int), ("sync_window", ctypes.c_int), ("lock_redrawn", ctypes.c_int), ("ms_to_minute", ctypes.c_uint32),
-                ("standby_ms", ctypes.c_uint32), ("deep_sleep_min", ctypes.c_uint32)]
+                ("screen_busy", ctypes.c_int), ("sync_window", ctypes.c_int), ("lock_redrawn", ctypes.c_int), ("sync_mode", ctypes.c_int),
+                ("battery_pct", ctypes.c_int), ("clock_paused", ctypes.c_int), ("ms_to_minute", ctypes.c_uint32), ("standby_ms", ctypes.c_uint32)]
 
 
 class PowerDecision(ctypes.Structure):
     _fields_ = [("action", ctypes.c_int), ("timer_ms", ctypes.c_uint32)]
 
 
-STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP, END_SYNC = 0, 1, 2, 3, 4
+STAY, ENTER_STANDBY, LIGHT_SLEEP, DEEP_SLEEP, END_SYNC, PAUSE_CLOCK, RESUME_CLOCK, MODEM_SLEEP = 0, 1, 2, 3, 4, 5, 6, 7
+SYNC_LIVE, SYNC_15, SYNC_HOURLY = 0, 1, 2
+P15, PHOUR = 15 * 60000, 60 * 60000
 WAKE_TIMER, WAKE_USER, WAKE_BOOT = 0, 1, 2
 NEVER = 0xFFFFFFFF
 
@@ -216,7 +218,7 @@ def policy(**kw):
     L = ctypes.CDLL(str(build("build/libew_power.so")))
     L.ew_power_next.restype = PowerDecision
     L.ew_power_next.argtypes = [ctypes.POINTER(PowerInput)]
-    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, screen_busy=0, sync_window=0, lock_redrawn=0, ms_to_minute=NEVER, standby_ms=0, deep_sleep_min=0)
+    base = dict(idle_ms=0, since_wake_ms=NEVER, standby_min=0, on_usb=0, ota_active=0, keep_awake=0, in_standby=0, wake=0, lock_ready=1, hub_settled=0, screen_busy=0, sync_window=0, lock_redrawn=0, sync_mode=SYNC_15, battery_pct=60, clock_paused=0, ms_to_minute=NEVER, standby_ms=0)
     base.update(kw)
     d = L.ew_power_next(ctypes.byref(PowerInput(**base)))
     return d.action, d.timer_ms
@@ -280,7 +282,7 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual(policy(idle_ms=121 * MIN, standby_min=100000)[0], ENTER_STANDBY)   # 離譜的設定值被夾住，不是永遠不待機
 
     def test_standby_then_light_sleep_on_battery(self):
-        self.assertEqual(policy(in_standby=1, idle_ms=4 * MIN), (LIGHT_SLEEP, 600000))
+        self.assertEqual(policy(in_standby=1, idle_ms=4 * MIN), (LIGHT_SLEEP, P15))
 
     def test_usb_never_light_sleeps(self):
         for idle in (0, 3 * MIN, 600 * MIN):
@@ -303,8 +305,8 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual(policy(idle_ms=3 * MIN)[0], ENTER_STANDBY)                 # 閒置鎖定照舊
         self.assertEqual(policy(idle_ms=3 * MIN, keep_awake=1)[0], STAY)            # 規則 1 只擋政策自己的閒置鎖定，不擋使用者按電源鍵
 
-    def test_standby_timer_is_ten_minutes(self):
-        self.assertEqual(policy(in_standby=1)[1], 600000)
+    def test_standby_timer_is_the_sync_period_when_the_clock_is_not_trusted(self):
+        self.assertEqual(policy(in_standby=1)[1], P15)
 
     def test_sync_window_sleeps_when_the_hub_says_nothing_more_is_queued_after_one_redraw_of_the_lock_screen(self):
         """T1: no fixed grace time. The Hub said settled (or the cap passed): END_SYNC once (the lock screen is redrawn from what the window brought), then sleep."""
@@ -312,7 +314,7 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual(policy(since_wake_ms=0, **w)[0], STAY)
         self.assertEqual(policy(since_wake_ms=1000, hub_settled=1, **w)[0], END_SYNC)                   # settled: no waiting for anything else
         self.assertEqual(policy(since_wake_ms=1000, hub_settled=1, lock_redrawn=1, screen_busy=1, **w)[0], STAY)     # the redraw is being drawn
-        self.assertEqual(policy(since_wake_ms=1000, hub_settled=1, lock_redrawn=1, **w), (LIGHT_SLEEP, 600000))
+        self.assertEqual(policy(since_wake_ms=1000, hub_settled=1, lock_redrawn=1, **w), (LIGHT_SLEEP, P15))
         self.assertEqual(policy(since_wake_ms=19000, hub_settled=0, **w)[0], STAY)                      # no marker: wait
         self.assertEqual(policy(since_wake_ms=60000, hub_settled=1, lock_redrawn=1, **w)[0], LIGHT_SLEEP)
 
@@ -336,58 +338,95 @@ class PowerPolicy(unittest.TestCase):
 
     def test_the_sleep_timer_ends_at_the_next_minute_when_the_clock_is_trusted_else_at_the_sync_period(self):
         self.assertEqual(policy(in_standby=1, ms_to_minute=41030), (LIGHT_SLEEP, 41030))
-        self.assertEqual(policy(in_standby=1, ms_to_minute=NEVER), (LIGHT_SLEEP, 600000))     # no clock: no tick, the sync period
+        self.assertEqual(policy(in_standby=1, ms_to_minute=NEVER), (LIGHT_SLEEP, P15))     # no clock: no tick, the sync period
 
     def test_the_system_layer_busy_blocks_every_sleep_not_the_standby_entry(self):
         self.assertEqual(policy(in_standby=1, screen_busy=1)[0], STAY)
         self.assertEqual(policy(in_standby=1, screen_busy=1, standby_ms=99 * MIN)[0], STAY)
         self.assertEqual(policy(in_standby=0, idle_ms=3 * MIN, screen_busy=1)[0], ENTER_STANDBY)
 
-    def test_minute_boundary_and_sync_due_are_pure_functions(self):
+    def test_minute_boundary_is_a_pure_function(self):
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_ms_to_minute.restype = ctypes.c_uint32
         L.ew_power_ms_to_minute.argtypes = [ctypes.c_int64]
-        L.ew_power_sync_due.restype = ctypes.c_int
-        L.ew_power_sync_due.argtypes = [ctypes.c_uint32]
         base = 1795500300 * 1000                                  # 14:05:00.000 local, a boundary
         self.assertEqual(L.ew_power_ms_to_minute(base), 30)       # exactly on it: the tick is due now (the margin only)
         self.assertEqual(L.ew_power_ms_to_minute(base + 1), 60000 - 1 + 30)
         self.assertEqual(L.ew_power_ms_to_minute(base + 59999), 1 + 30)
         self.assertEqual(L.ew_power_ms_to_minute(base + 600), 59400 + 30)
         self.assertEqual(L.ew_power_ms_to_minute(-1), 1 + 30)     # before the epoch: still a boundary in the future, never a wrap
-        self.assertEqual([L.ew_power_sync_due(t) for t in (0, 9 * MIN, 9 * MIN + 29999, 9 * MIN + 30000, 10 * MIN, 99 * MIN)], [0, 0, 0, 1, 1, 1])
 
-    def test_an_hour_in_standby_is_sixty_minute_wakes_and_six_sync_windows_and_the_other_fifty_four_never_start_the_radio(self):
+    def test_the_sync_period_and_when_a_sync_is_due_come_from_the_mode_and_only_from_there(self):
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_sync_period_ms.restype = ctypes.c_uint32
+        L.ew_power_sync_period_ms.argtypes = [ctypes.c_int]
+        L.ew_power_sync_due.restype = ctypes.c_int
+        L.ew_power_sync_due.argtypes = [ctypes.c_int, ctypes.c_uint32]
+        self.assertEqual([L.ew_power_sync_period_ms(m) for m in (SYNC_LIVE, SYNC_15, SYNC_HOURLY)], [0, P15, PHOUR])
+        for unknown in (3, 7, -1, 1000):
+            self.assertEqual(L.ew_power_sync_period_ms(unknown), P15, unknown)            # an unknown value is the default, not "never" and not "always"
+        slack = 30000
+        for mode, period in ((SYNC_15, P15), (SYNC_HOURLY, PHOUR)):
+            self.assertEqual([L.ew_power_sync_due(mode, t) for t in (0, period - slack - 1, period - slack, period, 99 * period)], [0, 0, 1, 1, 1], mode)
+        self.assertEqual([L.ew_power_sync_due(SYNC_LIVE, t) for t in (0, P15, PHOUR, 0xFFFFFFFF)], [0, 0, 0, 0])   # LIVE keeps the link: there are no windows to be due
+        self.assertEqual(L.ew_power_sync_due(SYNC_15, 0xFFFFFFFF), 1)                     # no wrap at the top of the range
+
+    def sixty_minute_loop(self, mode, minutes=60):
         """The power loop as a model, with the real policy functions: wake at each minute boundary; the window is the sync one only when ew_power_sync_due says so."""
         L = ctypes.CDLL(str(build("build/libew_power.so")))
         L.ew_power_ms_to_minute.restype = ctypes.c_uint32
         L.ew_power_ms_to_minute.argtypes = [ctypes.c_int64]
         L.ew_power_sync_due.restype = ctypes.c_int
-        L.ew_power_sync_due.argtypes = [ctypes.c_uint32]
+        L.ew_power_sync_due.argtypes = [ctypes.c_int, ctypes.c_uint32]
         epoch_ms = 1795500300 * 1000 + 20000                       # the lock begins 14:05:20
-        since_sync, radio_on, ticks, syncs, awake_ms = 0, 0, 0, 0, 0
-        for _ in range(60):
-            d = policy(in_standby=1, ms_to_minute=L.ew_power_ms_to_minute(epoch_ms), standby_ms=0)
+        since_sync, ticks, syncs = 0, 0, 0
+        for _ in range(minutes):
+            d = policy(in_standby=1, sync_mode=mode, ms_to_minute=L.ew_power_ms_to_minute(epoch_ms), standby_ms=0)
             self.assertEqual(d[0], LIGHT_SLEEP)
             epoch_ms += d[1]
             since_sync += d[1]
-            if L.ew_power_sync_due(since_sync):
+            if L.ew_power_sync_due(mode, since_sync):
                 syncs += 1
                 since_sync = 0
-                radio_on += 1
             ticks += 1
             self.assertEqual(epoch_ms % 60000, 30)                  # every wake is on a boundary (plus the margin)
             epoch_ms += 700                                          # the tick takes a moment, then the next sleep ends at the next boundary
             since_sync += 700
-            awake_ms += 700
-        self.assertEqual((ticks, syncs, radio_on), (60, 6, 6))
-        self.assertEqual(ticks - radio_on, 54)
+        return ticks, syncs
+
+    def test_an_hour_in_standby_is_sixty_minute_wakes_and_four_sync_windows_by_default_and_the_other_fifty_six_never_start_the_radio(self):
+        ticks, syncs = self.sixty_minute_loop(SYNC_15)
+        self.assertEqual((ticks, syncs), (60, 4))
+        self.assertEqual(ticks - syncs, 56)
+
+    def test_the_hourly_mode_syncs_once_an_hour_and_the_period_is_not_a_fixed_every_tenth_tick(self):
+        self.assertEqual(self.sixty_minute_loop(SYNC_HOURLY, 61), (61, 1))
+        self.assertEqual(self.sixty_minute_loop(SYNC_HOURLY, 59), (59, 0))                # the sync is the 60th minute wake, not the 10th
+        self.assertEqual(self.sixty_minute_loop(SYNC_15, 14), (14, 0))                    # 15 minutes: not before the 15th wake (the old fixed 10 would have synced at 10)
+
+    def test_live_never_opens_a_window_and_never_light_sleeps_it_keeps_the_link(self):
+        """LIVE: MODEM_SLEEP (the Wi-Fi link stays, the CPU sleeps by itself), whatever the clock says: no explicit light sleep, no timer."""
+        for ms in (NEVER, 41030):
+            self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, ms_to_minute=ms), (MODEM_SLEEP, 0))
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, screen_busy=1)[0], STAY)            # a tick or a redraw is still being drawn
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, lock_ready=0)[0], STAY)
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, on_usb=1)[0], STAY)                 # on USB nothing sleeps, as in every mode
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, ota_active=1)[0], STAY)
+        self.assertEqual(policy(in_standby=0, sync_mode=SYNC_LIVE, idle_ms=3 * MIN)[0], ENTER_STANDBY)  # in use: the same idle lock
+        self.assertEqual(policy(in_standby=0, sync_mode=SYNC_LIVE, idle_ms=0)[0], STAY)
+        # the user touched it (a boot from deep sleep is still kept awake the same way): the user rule comes first
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, wake=WAKE_BOOT, since_wake_ms=5000, idle_ms=5000)[0], STAY)
+        self.assertEqual(policy(in_standby=1, sync_mode=SYNC_LIVE, wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000)[0], MODEM_SLEEP)
+
+    def test_an_unknown_sync_mode_is_the_default_not_live(self):
+        self.assertEqual(policy(in_standby=1, sync_mode=9), (LIGHT_SLEEP, P15))
+        self.assertEqual(policy(in_standby=1, sync_mode=-1), (LIGHT_SLEEP, P15))
 
     def test_touch_wake_ignores_the_marker_and_goes_back_to_sleep_four_seconds_after_the_last_input(self):
         """觸控叫醒、沒解鎖（沒拖成滑桿）：不等 Hub 的標記；最後一次輸入之後閒置 4 秒就回去睡（舊版 15 秒）。一次拖動解鎖不需要更久。"""
         self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=1500, idle_ms=1500, hub_settled=1)[0], STAY)
         self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=3999, idle_ms=3999, hub_settled=1)[0], STAY)
-        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=4000, idle_ms=4000), (LIGHT_SLEEP, 600000))
+        self.assertEqual(policy(in_standby=1, wake=WAKE_USER, since_wake_ms=4000, idle_ms=4000), (LIGHT_SLEEP, P15))
         self.assertLess(4000, 5000)                                                     # 3 到 5 秒（要求）
         self.assertLess(4000, 15000)
         # 醒來之後又碰了一下：從最後一次輸入重算
@@ -399,7 +438,7 @@ class PowerPolicy(unittest.TestCase):
     def test_boot_from_deep_sleep_stays_awake_long_enough_for_the_user_to_see_the_slider(self):
         self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=5000, idle_ms=5000)[0], STAY)             # 開機、畫待機頁要幾秒
         self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=14999, idle_ms=14999)[0], STAY)
-        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000), (LIGHT_SLEEP, 600000))
+        self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000), (LIGHT_SLEEP, P15))
         self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=3000)[0], STAY)            # 15 秒之後有人碰：照 4 秒的規則
         self.assertEqual(policy(in_standby=1, wake=WAKE_BOOT, since_wake_ms=20000, idle_ms=4000)[0], LIGHT_SLEEP)
 
@@ -451,49 +490,122 @@ class PowerPolicy(unittest.TestCase):
             self.assertIsNone(re.search(r"(?m)^static\s+(?!const)[^(]*;", c), name)   # 沒有可變的檔案層級狀態：輸入全由呼叫端給
 
 
+HOUR = 60 * MIN
+
+
 class DeepSleepPolicy(unittest.TestCase):
-    """T10：電池、待機之後再閒置 30 分鐘 → 深睡（SPEC §4.2）。原廠沒有深睡（待機 30 分鐘直接關機，[CZ] power_policy_priv.h:28-33）。"""
+    """Deep sleep only when it pays off (PWR-3): the battery is below 15 percent (not charging), or the lock has lasted 8 hours. Otherwise the device stays in the minute-clock loop. The clock cannot tick in
+    deep sleep, so the lock screen shows --:-- first (PAUSE_CLOCK, a partial refresh) and only then the sleep. 原廠沒有深睡（待機 30 分鐘直接關機，[CZ] power_policy_priv.h:28-33）。"""
 
-    def test_deep_sleep_after_30_min_on_battery_only(self):
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1)[0], LIGHT_SLEEP)       # 還沒滿 30 分鐘：照舊 light sleep
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN)[0], DEEP_SLEEP)
-        self.assertEqual(policy(in_standby=1, standby_ms=31 * MIN, since_wake_ms=0)[0], DEEP_SLEEP)   # 剛醒來的同步窗口不擋深睡
-        self.assertEqual(policy(in_standby=1, standby_ms=10 * MIN, deep_sleep_min=10)[0], DEEP_SLEEP)  # 設定值
-        self.assertEqual(policy(in_standby=1, standby_ms=999 * MIN, deep_sleep_min=NEVER)[0], LIGHT_SLEEP)  # 設定成不深睡
-        self.assertEqual(policy(in_standby=1, standby_ms=2000 * MIN, deep_sleep_min=100000)[0], DEEP_SLEEP)  # 離譜的設定值被夾住
+    def test_the_old_thirty_minute_rule_is_gone_the_device_stays_in_the_minute_clock_loop(self):
+        for standby in (0, 30 * MIN, 31 * MIN, 2 * HOUR, 7 * HOUR + 59 * MIN):
+            self.assertEqual(policy(in_standby=1, standby_ms=standby)[0], LIGHT_SLEEP, standby)
+        for mode in (SYNC_LIVE, SYNC_15, SYNC_HOURLY):
+            self.assertIn(policy(in_standby=1, standby_ms=2 * HOUR, sync_mode=mode)[0], (LIGHT_SLEEP, MODEM_SLEEP))
 
-    def test_usb_never_deep_sleeps(self):
-        for standby in (0, 30 * MIN, 600 * MIN):
-            self.assertEqual(policy(in_standby=1, on_usb=1, standby_ms=standby)[0], STAY, standby)
+    def test_after_eight_hours_locked_the_clock_is_paused_then_deep_sleep(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 1)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR)[0], PAUSE_CLOCK)                     # first the screen says the clock is stopped
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR, clock_paused=1)[0], DEEP_SLEEP)
+        self.assertEqual(policy(in_standby=1, standby_ms=30 * HOUR, clock_paused=1)[0], DEEP_SLEEP)
+        for mode in (SYNC_LIVE, SYNC_15, SYNC_HOURLY):                                                   # the same in every sync mode
+            self.assertEqual(policy(in_standby=1, standby_ms=9 * HOUR, sync_mode=mode)[0], PAUSE_CLOCK, mode)
+            self.assertEqual(policy(in_standby=1, standby_ms=9 * HOUR, sync_mode=mode, clock_paused=1)[0], DEEP_SLEEP, mode)
+
+    def test_below_fifteen_percent_on_battery_the_clock_is_paused_then_deep_sleep(self):
+        self.assertEqual(policy(in_standby=1, battery_pct=15)[0], LIGHT_SLEEP)                          # not below 15
+        self.assertEqual(policy(in_standby=1, battery_pct=14)[0], PAUSE_CLOCK)
+        self.assertEqual(policy(in_standby=1, battery_pct=14, clock_paused=1)[0], DEEP_SLEEP)
+        self.assertEqual(policy(in_standby=1, battery_pct=0, clock_paused=1)[0], DEEP_SLEEP)
+        self.assertEqual(policy(in_standby=1, battery_pct=100)[0], LIGHT_SLEEP)
+        self.assertEqual(policy(in_standby=1, battery_pct=-1)[0], LIGHT_SLEEP)                          # an unreadable gauge is not a reason to stop the clock
+
+    def test_the_clock_is_paused_and_drawn_before_the_sleep(self):
+        self.assertEqual(policy(in_standby=1, battery_pct=10, clock_paused=1, screen_busy=1)[0], STAY)  # --:-- is being drawn: the panel is not cut
+        self.assertEqual(policy(in_standby=1, battery_pct=10, clock_paused=0, screen_busy=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, battery_pct=10, lock_ready=0)[0], STAY)                   # the lock screen is not there yet
+        self.assertEqual(policy(in_standby=1, battery_pct=10, clock_paused=1, lock_ready=0)[0], STAY)
+
+    def test_usb_never_deep_sleeps_and_a_paused_clock_comes_back_when_the_reason_is_gone(self):
+        for standby, pct in ((0, 5), (8 * HOUR, 60), (30 * HOUR, 1)):
+            self.assertEqual(policy(in_standby=1, on_usb=1, standby_ms=standby, battery_pct=pct)[0], STAY, (standby, pct))
+        self.assertEqual(policy(in_standby=1, on_usb=1, battery_pct=5, clock_paused=1)[0], RESUME_CLOCK)   # the charger came: the clock ticks again
+        self.assertEqual(policy(in_standby=1, battery_pct=60, clock_paused=1, standby_ms=HOUR)[0], RESUME_CLOCK)   # the battery came back above 15
+        self.assertEqual(policy(in_standby=1, battery_pct=5, clock_paused=1)[0], DEEP_SLEEP)               # still due: stays paused
+        self.assertEqual(policy(in_standby=1, battery_pct=60, clock_paused=0)[0], LIGHT_SLEEP)              # nothing to resume
 
     def test_ota_and_keep_awake_block_deep_sleep(self):
-        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, ota_active=1)[0], STAY)
-        self.assertEqual(policy(in_standby=1, standby_ms=99 * MIN, keep_awake=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * HOUR, ota_active=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, standby_ms=99 * HOUR, keep_awake=1)[0], STAY)
+        self.assertEqual(policy(in_standby=1, battery_pct=3, ota_active=1)[0], STAY)
 
     def test_not_in_standby_never_deep_sleeps(self):
-        self.assertEqual(policy(in_standby=0, idle_ms=99 * MIN, standby_ms=99 * MIN)[0], ENTER_STANDBY)
+        self.assertEqual(policy(in_standby=0, idle_ms=99 * MIN, standby_ms=99 * HOUR, battery_pct=2)[0], ENTER_STANDBY)
+        self.assertEqual(policy(in_standby=0, idle_ms=0, standby_ms=99 * HOUR, battery_pct=2)[0], STAY)
 
-    def test_the_last_light_sleep_ends_at_the_deep_sleep_boundary(self):
-        self.assertEqual(policy(in_standby=1, standby_ms=0), (LIGHT_SLEEP, 600000))
-        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN), (LIGHT_SLEEP, 300000))    # 5 minutes left to 30: sleep 5 minutes, then deep sleep
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1500), (LIGHT_SLEEP, 1500))  # to the millisecond
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 1), (LIGHT_SLEEP, 1))
-        self.assertEqual(policy(in_standby=1, standby_ms=25 * MIN, deep_sleep_min=NEVER), (LIGHT_SLEEP, 600000))
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 20000, ms_to_minute=40000), (LIGHT_SLEEP, 20000))   # the minute is later than the deep sleep: cut to it
-        self.assertEqual(policy(in_standby=1, standby_ms=30 * MIN - 20000, ms_to_minute=5000), (LIGHT_SLEEP, 5000))     # the minute is sooner: the minute wins
+    def test_a_person_who_just_touched_it_is_never_put_to_deep_sleep_under_the_finger(self):
+        low = dict(in_standby=1, battery_pct=8)
+        self.assertEqual(policy(wake=WAKE_USER, since_wake_ms=1500, idle_ms=1500, **low)[0], STAY)
+        self.assertEqual(policy(wake=WAKE_USER, since_wake_ms=3999, idle_ms=3999, **low)[0], STAY)
+        self.assertEqual(policy(wake=WAKE_USER, since_wake_ms=4000, idle_ms=4000, **low)[0], PAUSE_CLOCK)   # untouched for 4 s: back to sleep, the deep one
+        self.assertEqual(policy(wake=WAKE_BOOT, since_wake_ms=14999, idle_ms=14999, **low)[0], STAY)        # a boot from deep sleep at low battery: the slider can be used
+        self.assertEqual(policy(wake=WAKE_BOOT, since_wake_ms=15000, idle_ms=15000, **low)[0], PAUSE_CLOCK)
+        self.assertEqual(policy(wake=WAKE_TIMER, since_wake_ms=30000, idle_ms=2000, **low)[0], STAY)        # an input after the timer wake is a user wake
+        self.assertEqual(policy(wake=WAKE_USER, since_wake_ms=1500, idle_ms=1500, in_standby=1, standby_ms=9 * HOUR)[0], STAY)
+
+    def test_a_sync_window_is_not_waited_for_when_a_deep_sleep_is_due(self):
+        w = dict(in_standby=1, sync_window=1, since_wake_ms=1000, idle_ms=99 * MIN)
+        self.assertEqual(policy(battery_pct=8, **w)[0], PAUSE_CLOCK)                                       # a sync is no use at 8 percent
+        self.assertEqual(policy(battery_pct=60, **w)[0], STAY)                                             # the rule of the window still holds otherwise
+        self.assertEqual(policy(battery_pct=8, clock_paused=1, **w)[0], DEEP_SLEEP)
+
+    def test_the_last_light_sleep_ends_at_the_long_idle_deep_sleep_time(self):
+        self.assertEqual(policy(in_standby=1, standby_ms=0), (LIGHT_SLEEP, P15))
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 5 * MIN), (LIGHT_SLEEP, 5 * MIN))     # 5 minutes left to 8 hours: sleep 5 minutes, then the clock is paused
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 1500), (LIGHT_SLEEP, 1500))            # to the millisecond
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 1), (LIGHT_SLEEP, 1))
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 20000, ms_to_minute=40000), (LIGHT_SLEEP, 20000))   # the minute is later than the deep sleep: cut to it
+        self.assertEqual(policy(in_standby=1, standby_ms=8 * HOUR - 20000, ms_to_minute=5000), (LIGHT_SLEEP, 5000))     # the minute is sooner: the minute wins
 
     def test_the_boundary_is_reached_even_if_every_wake_is_a_timer_wake(self):
-        """從進待機起算：第一次睡 600 秒、之後每次醒來最多醒 20 秒（同步窗口上限）再睡，最後一次被截短；累計不會超過 30 分鐘太多。"""
-        standby_ms, wakes = 0, 0
-        for _ in range(20):
-            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 20000, idle_ms=99 * MIN)
-            if act == DEEP_SLEEP:
+        """From the lock on: minute wakes with a short awake time each; the loop ends with PAUSE_CLOCK, then DEEP_SLEEP, at 8 hours and not much later."""
+        standby_ms = 0
+        for _ in range(2000):
+            act, timer = policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=NEVER if standby_ms == 0 else 800, idle_ms=99 * HOUR, ms_to_minute=59000)
+            if act != LIGHT_SLEEP:
                 break
-            self.assertEqual(act, LIGHT_SLEEP)
-            standby_ms += timer + 20000
-            wakes += 1
-        self.assertEqual(act, DEEP_SLEEP)
-        self.assertLess(standby_ms, 30 * MIN + 10 * MIN)
+            standby_ms += timer + 800
+        self.assertEqual(act, PAUSE_CLOCK)
+        self.assertGreaterEqual(standby_ms, 8 * HOUR)
+        self.assertLess(standby_ms, 8 * HOUR + 2 * MIN)
+        self.assertEqual(policy(in_standby=1, standby_ms=standby_ms, since_wake_ms=800, idle_ms=99 * HOUR, clock_paused=1)[0], DEEP_SLEEP)
+
+    def test_deep_due_and_ota_allowed_are_pure_functions(self):
+        L = ctypes.CDLL(str(build("build/libew_power.so")))
+        L.ew_power_deep_due.restype = ctypes.c_int
+        L.ew_power_deep_due.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
+        L.ew_power_ota_allowed.restype = ctypes.c_int
+        L.ew_power_ota_allowed.argtypes = [ctypes.c_int, ctypes.c_int]
+        deep = L.ew_power_deep_due
+        self.assertEqual([deep(p, 0, 0) for p in (-1, 0, 14, 15, 16, 100)], [0, 1, 1, 0, 0, 0])
+        self.assertEqual([deep(60, 0, t) for t in (0, 8 * HOUR - 1, 8 * HOUR, 0xFFFFFFFF)], [0, 0, 1, 1])
+        self.assertEqual([deep(p, 1, 99 * HOUR) for p in (-1, 0, 14, 100)], [0, 0, 0, 0])              # USB: never
+        ok = L.ew_power_ota_allowed
+        self.assertEqual([ok(p, 0) for p in (-1, 0, 29, 30, 31, 100)], [0, 0, 0, 0, 1, 1])            # more than 30, not 30 and above
+        self.assertEqual([ok(p, 1) for p in (-1, 0, 5, 30, 100)], [1, 1, 1, 1, 1])                    # on USB at any level
+        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h")
+        self.assertRegex(h, r"#define EW_POWER_DEEP_BATT_PCT 15u")
+        self.assertRegex(h, r"#define EW_POWER_DEEP_IDLE_MS 28800000u")
+        self.assertRegex(h, r"#define EW_OTA_MIN_BATT_PCT 30u")
+
+    def test_nothing_is_left_of_the_thirty_minute_deep_sleep(self):
+        h = code(ROOT / "firmware" / "ew_system" / "power_policy.h") + code(ROOT / "firmware" / "ew_system" / "power_policy.c")
+        for gone in ("EW_POWER_DEEP_MIN_DEFAULT", "EW_POWER_DEEP_MIN_MAX", "EW_POWER_DEEP_NEVER", "deep_sleep_min", "EW_POWER_SYNC_PERIOD_MS"):
+            self.assertNotIn(gone, h, gone)
+        self.assertNotIn("deep_sleep_min", {name for name, _ in PowerInput._fields_})
+        k = (MAIN / "Kconfig.projbuild").read_text()
+        self.assertNotIn("METALIO_DEEP_SLEEP", k)
+        self.assertNotIn("kDeepSleepMin", read(MAIN / "power_main.cpp"))
 
 
 class LowBatteryRule(unittest.TestCase):
@@ -585,7 +697,7 @@ class DeepSleepFirmware(unittest.TestCase):
         self.assertIn("esp_sleep_get_ext1_wakeup_status()", b)
 
     def test_power_main_drops_the_link_and_wifi_before_deep_sleep(self):
-        body = func_body(read(MAIN / "power_main.cpp"), "void do_deep_sleep()")
+        body = func_body(read(MAIN / "power_main.cpp"), "void do_deep_sleep(")
         order = [body.index(sname) for sname in ("radio_down()", "board::deep_sleep(", "radio_up()")]
         self.assertEqual(order, sorted(order))
         r = read(MAIN / "power_main.cpp")
@@ -594,17 +706,17 @@ class DeepSleepFirmware(unittest.TestCase):
         self.assertIn("ML_WAKE_POWER | ML_WAKE_TOUCH", body)
         self.assertIn("sleep_retry_at_ms", body)                                          # 沒睡成就過一陣子再試
 
-    def test_power_main_feeds_the_policy_and_obeys_the_kconfig(self):
+    def test_power_main_feeds_the_policy_and_acts_on_what_it_decides(self):
         c = read(MAIN / "power_main.cpp")
         self.assertIn("in.standby_ms = locked ? standby_ms(now, lock_since) : 0;", c)
-        self.assertIn("in.deep_sleep_min = kDeepSleepMin;", c)
+        self.assertIn("in.sync_mode = system_sync_mode();", c)
+        self.assertIn("in.battery_pct = locked ? battery_percent() : -1;", c)
+        self.assertIn("in.clock_paused = locked ? system_lock_clock_paused() : 0;", c)
         self.assertIn("d.action == EW_POWER_DEEP_SLEEP", c)
+        self.assertIn("system_lock_pause_clock(d.action == EW_POWER_PAUSE_CLOCK ? 1 : 0)", c)
+        self.assertNotIn("CONFIG_METALIO_DEEP_SLEEP", c)                                     # no second switch: the policy decides when it pays off
         i = c.index("d.action == EW_POWER_DEEP_SLEEP")
-        self.assertIn("#if CONFIG_METALIO_DEEP_SLEEP", c[i:i + 120])
-        self.assertIn("constexpr uint32_t kDeepSleepMin = EW_POWER_DEEP_NEVER;", c)        # 關掉就是政策的「不深睡」，light sleep 照舊
-        k = (MAIN / "Kconfig.projbuild").read_text()
-        self.assertRegex(k, r"config METALIO_DEEP_SLEEP\s+bool[^\n]*\n\s+default y")
-        self.assertRegex(k, r"config METALIO_DEEP_SLEEP_MIN\s+int[^\n]*\n\s+depends on METALIO_DEEP_SLEEP\n\s+default 30\n\s+range 1 1440")
+        self.assertIn("do_deep_sleep(in.standby_ms)", c[i:i + 200])
 
     def test_standby_time_counts_timer_sleeps_even_if_esp_timer_stood_still(self):
         c = read(MAIN / "power_main.cpp")
@@ -1105,7 +1217,7 @@ class Vbus(unittest.TestCase):
         self.assertIn("ml_usb_step(", u)                                      # 判斷在純函式裡，主機上測（tests/test_metalio_board.py UsbPresent）
         self.assertNotIn("stat != 0", u)                                      # 不能再只看 VBUS_STAT
         self.assertIn("esp_driver_usb_serial_jtag", read(BOARD / "CMakeLists.txt"))
-        self.assertEqual(len(re.findall(r"\busb_present\(\)", read(MAIN / "power_main.cpp"))), 3)   # 呼叫端都經它：政策輸入、統計 log、電源紀錄
+        self.assertEqual(len(re.findall(r"\busb_present\(\)", read(MAIN / "power_main.cpp"))), 4)   # 呼叫端都經它：政策輸入、統計 log、電源紀錄、OTA 閘門
 
     def test_every_runtime_i2c_transfer_goes_through_the_gate(self):
         raw = re.compile(r"i2c_master_(?:transmit|transmit_receive|receive)\(")

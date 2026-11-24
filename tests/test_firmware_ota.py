@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import ids
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from tests.support import build
@@ -361,6 +362,169 @@ class ResumeAndRetry(unittest.TestCase):
             run(mgr.maybe_update(nid, "n"))
             offsets = [o for m, o in fake.calls if m == "chunk"]
             self.assertEqual(offsets[:3], [0, 3840, 7680])           # peer_max_rx=506（BLE）→ 3840 一塊
+
+
+class OtaBatteryGate(unittest.TestCase):
+    """PWR-3: a pushed OTA is accepted only above 30 percent battery or on USB. The device knows its battery, so the device refuses (`ota_deferred:` from sys.firmware.begin, the platform's ota_gate hook,
+    the rule is ew_power_ota_allowed); the Hub treats that as "try again later", never as a failure."""
+
+    class Gated(ResumeAndRetry.FakeNode):
+        def __init__(self, total, refuse):
+            super().__init__(total)
+            self.refuse = refuse
+
+        async def call(self, node_id, cap, method, args=None, timeout=None):
+            if method == "begin" and self.refuse > 0:
+                self.refuse -= 1
+                self.calls.append(("begin", None))
+                return {"ok": False, "error": "ota_deferred: battery 22%, an update needs more than 30% or USB power"}
+            return await super().call(node_id, cap, method, args, timeout)
+
+    def setup(self, td, fake, data, **kw):
+        from types import SimpleNamespace
+        hub = Hub(TOKEN)
+        mgr = FirmwareManager(hub, Path(td) / "fw", chunk=1000, max_retries=3, poll_s=0)
+        mgr.caller = fake
+        nid = 77
+        hub.registry[nid] = SimpleNamespace(
+            ep=SimpleNamespace(session=SimpleNamespace(peer_max_rx=506)), board=EPD_BOARD, name="n", node_id=nid,
+            caps=[{"kind": "sys.firmware", "id": "fw", "methods": ["status", "begin", "chunk", "finish", "abort"]}])
+        publish_latest(Path(td) / "fw", data, "v2", board=EPD_BOARD, **kw)
+        return hub, mgr, nid
+
+    def status(self, td):
+        return json.loads((Path(td) / "fw" / "ota-status-n.json").read_text())
+
+    def test_a_refused_begin_is_waiting_not_failed_and_nothing_was_started(self):
+        data = fake_app_image(size=3000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.Gated(len(data), refuse=1)
+            hub, mgr, nid = self.setup(td, fake, data)
+            run(mgr.maybe_update(nid, "n"))
+            st = self.status(td)
+            self.assertEqual(st["state"], "waiting_battery", st)
+            self.assertTrue(st["error"].startswith("ota_deferred:"), st)
+            self.assertEqual([m for m, _ in fake.calls], ["status", "begin"])                  # no chunk, no abort: nothing had started
+            self.assertIn(nid, mgr._retry_at)                                                  # it will be asked again
+            self.assertNotIn(nid, mgr.busy)
+            self.assertFalse([e for e in hub.trace.events if e.get("ev") == "ota_status" and e.get("state") == "failed"])
+
+    def test_the_next_look_after_the_battery_is_enough_pushes_it(self):
+        data = fake_app_image(size=3000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.Gated(len(data), refuse=1)
+            hub, mgr, nid = self.setup(td, fake, data)
+
+            async def go():
+                await mgr.maybe_update(nid, "n")                                               # the node came back at a sync window: refused
+                self.assertEqual(self.status(td)["state"], "waiting_battery")
+                self.assertEqual(mgr.check_deferred(), [])                                     # not yet: the retry time is in the future
+                await mgr.maybe_update(nid, "n")                                               # the next sync window (node_up): the battery is enough now
+            run(go())
+            self.assertEqual(self.status(td)["state"], "rebooting")
+            self.assertEqual(fake.received, len(data))
+
+    def test_a_node_that_stays_connected_is_asked_again_after_the_retry_time(self):
+        """Sync mode LIVE keeps the link, so there is no node_up to ask again at: the Hub's own timer does."""
+        data = fake_app_image(size=3000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.Gated(len(data), refuse=1)
+            hub, mgr, nid = self.setup(td, fake, data)
+
+            async def go():
+                await mgr.maybe_update(nid, "n")
+                mgr._retry_at[nid] = 0.0                                                       # the time has come
+                self.assertEqual(mgr.check_deferred(), ["n"])
+                for _ in range(100):
+                    await asyncio.sleep(0.02)
+                    if self.status(td)["state"] == "rebooting":
+                        break
+            run(go())
+            self.assertEqual(self.status(td)["state"], "rebooting")
+            self.assertNotIn(nid, mgr._retry_at)
+
+    def test_a_deferred_drill_does_not_count_as_pushed(self):
+        """A drill version is pushed once per node (a bad image must not loop); a refusal that started nothing is not a push, so the drill is tried again."""
+        data = fake_app_image(size=3000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = self.Gated(len(data), refuse=1)
+            hub, mgr, nid = self.setup(td, fake, data)
+            meta = json.loads((Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).read_text())
+            meta.update(version="drill-1", drill=True)
+            (Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).write_text(json.dumps(meta))
+
+            async def go():
+                await mgr.maybe_update(nid, "n")
+                self.assertEqual(self.status(td)["state"], "waiting_battery")
+                self.assertFalse(mgr._drill_attempted("n", "drill-1"))
+                await mgr.maybe_update(nid, "n")
+            run(go())
+            self.assertEqual(self.status(td)["state"], "rebooting")
+
+    def test_a_real_refusal_is_still_a_failure_and_aborts(self):
+        data = fake_app_image(size=3000)
+
+        class Refuses(ResumeAndRetry.FakeNode):
+            async def call(self, node_id, cap, method, args=None, timeout=None):
+                if method == "begin":
+                    self.calls.append(("begin", None))
+                    return {"ok": False, "error": "ota_begin_failed: image does not fit the inactive slot"}
+                return await super().call(node_id, cap, method, args, timeout)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake = Refuses(len(data))
+            hub, mgr, nid = self.setup(td, fake, data)
+            run(mgr.maybe_update(nid, "n"))
+            self.assertEqual(self.status(td)["state"], "failed")
+            self.assertIn("abort", [m for m, _ in fake.calls])
+            self.assertNotIn(nid, mgr._retry_at)
+
+    def test_the_cli_shows_waiting_for_battery_as_its_own_verdict(self):
+        from cli import device
+        self.assertIn("waiting_battery", device.OTA_VERDICT_TEXT)
+        v = device.ota_node_view({"state": "waiting_battery", "version": "v1", "board": "b"}, [{"board": "b", "version": "v2"}])
+        self.assertEqual(v["verdict"], "waiting_battery")
+        v = device.ota_node_view({"state": "waiting_battery", "version": "v2", "board": "b"}, [{"board": "b", "version": "v2"}])
+        self.assertEqual(v["verdict"], "up_to_date")                                           # it got there another way: nothing is waiting
+
+    def test_the_c_node_refuses_begin_through_the_platform_gate_and_starts_nothing(self):
+        """The real node_core on Linux, with a platform that says no to the first begin (--ota-gate-refuse 1)."""
+        async def go():
+            data = fake_app_image(size=4000)
+            hub = Hub(TOKEN)
+            await hub.start()
+            caller = FirmwareManager(hub, Path("/var/tmp") / "ota-gate-unused", poll_s=0).caller
+            node = FwNode("gate1", hub.port, wait_ms=20000, extra=("--fw-version", "v1", "--ota-gate-refuse", "1"))
+            await node.start()
+            try:
+                await node.wait_in_pool(hub)
+                nid = ids.node_id_for("gate1")
+                args = {"version": "v2", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                r = await caller.call(nid, "fw", "begin", args)
+                self.assertFalse(r["ok"], r)
+                self.assertTrue(r["error"].startswith("ota_deferred: battery 12%"), r)
+                r = await caller.call(nid, "fw", "chunk", {"offset": 0, "data": data[:1000]})
+                self.assertFalse(r["ok"], r)                                                   # nothing was started by the refused begin
+                self.assertNotIn("deferred", r.get("error", ""))
+                r = await caller.call(nid, "fw", "begin", args)
+                self.assertTrue(r["ok"], r)                                                    # the gate let it through the second time
+            finally:
+                hub.unregister_app(caller)
+                await node.close()
+                await hub.stop()
+        run(go())
+
+    def test_the_gate_is_a_platform_hook_and_the_rule_is_the_policys(self):
+        import re
+        from tests.test_metalio_power import MAIN, read
+        pm = read(MAIN / "power_main.cpp")
+        body = pm[pm.index("int power_main_ota_gate("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("ew_power_ota_allowed(pct, board::usb_present() ? 1 : 0)", body)
+        self.assertIn("ew_compat_set_ota_gate(power_main_ota_gate);", read(MAIN / "app_main.cpp"))
+        core = (Path(__file__).resolve().parent.parent / "firmware" / "node_core" / "node_core.c").read_text()
+        i = core.index("n->plat.ota_gate(")
+        self.assertLess(i, core.index("n->plat.ota_begin(n->plat.ctx"))                       # asked before the slot is touched
+        self.assertIsNone(re.search(r"battery|pct|usb", core[i - 200:i + 400].replace("ota_deferred", "").replace("why", "")), "node_core does not know batteries")
 
 
 class InterruptedOta(unittest.TestCase):

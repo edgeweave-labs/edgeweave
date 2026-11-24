@@ -37,11 +37,6 @@ constexpr int kLinkDropMs = 500;                // 叫連線關掉後，等核�
 constexpr uint32_t kSleepRetryMs = 5000;        // light sleep 進不去之後多久再試
 constexpr uint32_t kStandbyRetryMs = 1000;      // 閒置鎖定請求之後至少隔這麼久才再請求（只管閒置這條路，電源鍵不經這裡；待機頁起不來時不要每個 tick 都請求；一次成功的請求下一輪就是「請求中」，不會走到這裡）
 constexpr uint32_t kShutdownLockMs = 30000;     // 等面板刷完（和 board_display 的上限一致）
-#if CONFIG_METALIO_DEEP_SLEEP
-constexpr uint32_t kDeepSleepMin = CONFIG_METALIO_DEEP_SLEEP_MIN;   // 待機之後再閒置多久深睡
-#else
-constexpr uint32_t kDeepSleepMin = EW_POWER_DEEP_NEVER;
-#endif
 
 const node_board *g_board = nullptr;
 node *g_node = nullptr;                    // 核心：問「Hub 說沒有更多了嗎」（node_hub_settled）
@@ -315,7 +310,7 @@ void do_light_sleep(uint32_t timer_ms) {
   if (by == 0) {
     S.slept_in_standby_ms += timer_ms;          // 計時器叫醒：至少睡了這麼久
     S.slept_since_sync_ms += timer_ms;
-    if (ew_power_sync_due(since_sync_ms(S.last_wake_ms))) {
+    if (ew_power_sync_due(system_sync_mode(), since_sync_ms(S.last_wake_ms))) {
       radio_up();                                // the sync window: Wi-Fi comes up now and the core reconnects at once
       sync_window_begins(S.last_wake_ms);
     }                                            // else a tick wake: the radio stays off, nothing starts it (docs/design/metalio-power.md: a minute tick that brings up the radio is a bug)
@@ -337,9 +332,10 @@ uint32_t standby_ms(uint32_t now, uint32_t lock_since_ms) {
   return elapsed > S.slept_in_standby_ms ? elapsed : S.slept_in_standby_ms;
 }
 
-// 深睡（醒來＝重開機）：和 light sleep 一樣先關掉到 Hub 的連線、停 Wi-Fi，然後板子層做完剩下的。成功不回來；沒睡成（被拒絕）就恢復 Wi-Fi、過一陣子再試。
-void do_deep_sleep() {
-  ESP_LOGI(kTag, "deep sleep: standby for %u min on battery; the power key or a touch wakes it (reboot, and the boot lands on the lock screen)", static_cast<unsigned>(kDeepSleepMin));
+// 深睡（醒來＝重開機；政策只在電量低於 15% 或鎖了超過 8 小時時才叫它，而且鎖定畫面已經先顯示時鐘暫停）：和 light sleep 一樣先關掉到 Hub 的連線、停 Wi-Fi，然後板子層做完剩下的。成功不回來；沒睡成（被拒絕）就恢復 Wi-Fi、過一陣子再試。
+void do_deep_sleep(uint32_t standby_ms) {
+  ESP_LOGI(kTag, "deep sleep: battery %d%%, locked for %u min, the clock is paused on the lock screen; the power key or a touch wakes it (reboot, and the boot lands on the lock screen)", battery_percent(),
+           static_cast<unsigned>(standby_ms / 60000u));
   radio_down();
   board::deep_sleep(ML_WAKE_POWER | ML_WAKE_TOUCH);
   radio_up();
@@ -436,9 +432,14 @@ void power_task(void *) {
     int64_t epoch_ms = 0;
     in.ms_to_minute = clock_main_epoch_ms(&epoch_ms) == 0 ? ew_power_ms_to_minute(epoch_ms) : EW_POWER_NO_CLOCK;
     in.standby_ms = locked ? standby_ms(now, lock_since) : 0;
-    in.deep_sleep_min = kDeepSleepMin;
+    in.sync_mode = system_sync_mode();   // 系統設定「省電 › 同步」
+    in.battery_pct = locked ? battery_percent() : -1;   // only the standby decisions (deep sleep) read it
+    in.clock_paused = locked ? system_lock_clock_paused() : 0;
     const ew_power_decision d = ew_power_next(&in);
     S.busy_prev = in.screen_busy != 0 && locked;
+    if (d.action != EW_POWER_MODEM_SLEEP) {
+      board::modem_sleep(false);   // automatic light sleep is only for the locked device with the sync mode LIVE; in use, or any other decision, the CPU runs as usual (touch is an interrupt, not a wake source)
+    }
     if (d.action == EW_POWER_ENTER_STANDBY && static_cast<int32_t>(now - S.standby_retry_at_ms) >= 0) {
       S.standby_retry_at_ms = now + kStandbyRetryMs;
       system_request_lock();   // 閒置鎖定：畫面換成待機頁（時鐘、日期、小工具快照）。系統層記下，下一輪 system_lock_state 就不是「沒鎖」，不會重複請求
@@ -446,6 +447,13 @@ void power_task(void *) {
     } else if (d.action == EW_POWER_END_SYNC) {
       S.redraw_asked = true;
       system_lock_redraw();   // the sync window is over: the lock screen is drawn again from what it brought (nothing is drawn when nothing changed); the next look finds the system busy, then it sleeps
+    } else if (d.action == EW_POWER_PAUSE_CLOCK || d.action == EW_POWER_RESUME_CLOCK) {
+      system_lock_pause_clock(d.action == EW_POWER_PAUSE_CLOCK ? 1 : 0);   // before a deep sleep the lock screen says the clock is stopped (--:--); the next look finds the system busy, then the sleep
+    } else if (d.action == EW_POWER_MODEM_SLEEP) {
+      radio_up();                  // LIVE keeps the link: nothing in this mode stops Wi-Fi (a minute tick never reconnects, there is nothing to reconnect)
+#if CONFIG_METALIO_LIGHT_SLEEP
+      board::modem_sleep(true);
+#endif
     } else if (d.action == EW_POWER_LIGHT_SLEEP) {
 #if CONFIG_METALIO_LIGHT_SLEEP
       if (static_cast<int32_t>(now - S.sleep_retry_at_ms) >= 0) {
@@ -453,11 +461,9 @@ void power_task(void *) {
       }
 #endif
     } else if (d.action == EW_POWER_DEEP_SLEEP) {
-#if CONFIG_METALIO_DEEP_SLEEP
       if (static_cast<int32_t>(now - S.sleep_retry_at_ms) >= 0) {
-        do_deep_sleep();
+        do_deep_sleep(in.standby_ms);
       }
-#endif
     }
   }
 }
@@ -465,6 +471,15 @@ void power_task(void *) {
 }  // namespace
 
 bool power_main_radio_off(void) { return g_wifi_off.load(); }
+
+int power_main_ota_gate(void *, char *why, size_t cap) {
+  const int pct = battery_percent();
+  if (ew_power_ota_allowed(pct, board::usb_present() ? 1 : 0)) {
+    return 0;
+  }
+  snprintf(why, cap, "battery %d%%, an update needs more than %u%% or USB power", pct, static_cast<unsigned>(EW_OTA_MIN_BATT_PCT));
+  return -1;
+}
 
 void power_main_record(node_power_record *out) {
   const uint32_t mv = board::battery_millivolts();
@@ -494,8 +509,9 @@ void power_main_start(const node_board *board, node *n, void (*drop_link)(void),
     ESP_LOGW(kTag, "power task not started: no standby, no light sleep, no power-key shutdown");
     return;
   }
-  ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), light sleep %s (sync window ends when the Hub says nothing more is queued, cap %u ms), deep sleep after %u more min (battery only), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
-           static_cast<unsigned>(system_standby_min()), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off", static_cast<unsigned>(EW_POWER_SYNC_CAP_MS), static_cast<unsigned>(kDeepSleepMin == EW_POWER_DEEP_NEVER ? 0u : kDeepSleepMin),
+  ESP_LOGI(kTag, "power policy ready: standby after %u min idle (system setting), sync mode %d (system setting; 0 live, 1 every 15 min, 2 hourly; the sync window ends when the Hub says nothing more is queued, cap %u ms), light sleep %s, deep sleep only below %u%% battery or after %u h locked (clock paused first), low-battery shutdown below %u mV, power key long press %u ms, internal RAM free %u",
+           static_cast<unsigned>(system_standby_min()), system_sync_mode(), static_cast<unsigned>(EW_POWER_SYNC_CAP_MS), CONFIG_METALIO_LIGHT_SLEEP ? "on" : "off",
+           static_cast<unsigned>(EW_POWER_DEEP_BATT_PCT), static_cast<unsigned>(EW_POWER_DEEP_IDLE_MS / 3600000u),
            static_cast<unsigned>(EW_BATT_SHUTDOWN_MV), static_cast<unsigned>(ML_PWR_LONG_MS),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));   // 全部任務合併後不得低於 60 KB（計畫的「大東西放 PSRAM」）
 }

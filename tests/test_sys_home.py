@@ -23,6 +23,8 @@ REFS_V0210 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.10"      # 待機�
 V0210 = {"standby", "homeedit"}                                   # 待機頁的滑桿；編輯首頁沒有改
 REFS_V0212 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.12"      # 首頁改成三片面板（通知｜首頁｜App）
 V0212 = {"home", "home-default", "home-offline", "applist", "notify", "notify-empty", "softkeys"}
+REFS_V0219 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.19"      # PWR-3: the lock screen shows the time of the last sync and has no local status card; the paused clock
+V0219 = {"standby", "standby-paused"}
 MID = 668 + 32                       # 滑桿軌道（ew_swipe.h：x 32–448、y 668–732）正中的 y
 KNOB = 64                            # 滑塊中心的 x
 PALETTE = ["white", "black"]
@@ -67,7 +69,7 @@ def black(im, box):
 
 def same_as_ref(case, im, name):
     refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
-    check_ref(case, im, name, refs)
+    check_ref(case, im, name, refs, REFS_V0219 if name in V0219 else None)
 
 
 def mask(text, px, x=10, y=10):
@@ -955,6 +957,16 @@ class Screens(unittest.TestCase):
             h.cmd("hub up")
             h.cmd("lock_request")
             same_as_ref(self, image(h), "standby")
+
+    def test_standby_clock_paused(self):
+        """The lock screen as it is just before a deep sleep: the time is --:--, everything else as it was."""
+        with self.host() as h:
+            h.cmd("start")
+            self.full(h)
+            h.cmd("hub up")
+            h.cmd("lock_request")
+            h.cmd("lock_pause 1")
+            same_as_ref(self, image(h), "standby-paused")
 
     def test_notify_with_items(self):
         with self.host() as h:

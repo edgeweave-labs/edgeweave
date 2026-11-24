@@ -57,7 +57,7 @@
 | 代號 | 內容 | 依賴 | 建議分支 | 狀態 |
 |---|---|---|---|---|
 | PWR-2 | 鎖定畫面時鐘每分鐘更新（T0），並且鎖定畫面盡量用區域刷新（owner 2026-11-24）：進待機、時鐘、解鎖回原頁都走局部，只有殘影債超過硬門檻才整頁；鎖定時除了滑桿與電源鍵，其他觸控與按鍵（底部三個觸控鍵、側上鍵、音量鍵）一律不反應、不刷新（owner 2026-11-24） | EPD-1、LOCK-1（已合併） | `feat/metalio-minute-clock` | 待合併（feat/metalio-minute-clock） |
-| PWR-3 | 同步政策 | PWR-2 | `feat/metalio-sync-policy` | 可撿（依賴完成後） |
+| PWR-3 | 同步政策 | PWR-2 | `feat/metalio-sync-policy` | 待合併（feat/metalio-sync-policy） |
 | PWR-4 | 功耗自動優化（SPEC §11-11） | PWR-3 | `feat/metalio-auto-power` | 可撿（依賴完成後） |
 
 - **PWR-2 細節**
@@ -71,7 +71,8 @@
   - 鎖定畫面的連線狀態改成「最後同步 hh:mm」。
   - OTA 只在電量 > 30% 或插電時做。
   - 深睡只在電量 < 15% 或閒置 > 8 小時。
-  - 照原廠，最後一次輸入 30 秒後關 Wi-Fi，要用時再連。
+  - 照原廠，最後一次輸入 30 秒後關 Wi-Fi，要用時再連。**這一項沒做**（見 `metalio-power.md`「Phase 3 as built」）：需要使用中也有一套同步窗口狀態機、「前景需要連線」的輸入，而且主機會看到裝置每閒置 30 秒就離線；留給之後獨立的項目。
+  - 已完成：同步頻率（即時／每 15 分鐘／每小時，預設每 15 分鐘）、鎖定畫面的「同步 hh:mm」、OTA 電量閘門（裝置端拒絕，主機當作晚點再推）、深睡只在電量 < 15% 或鎖定 > 8 小時（先顯示 `--:--`）；30 分鐘深睡已刪除。
 - **PWR-4 細節**
   - 待機時間、同步間隔依使用紀錄自己調。
   - 依電量分段。
@@ -137,7 +138,7 @@
   - 顯示「附近有新裝置想加入」。
 - **API-1 留給後面項目的接口**
   - NET-1、NET-3：平台的 `ew_status` 有 `cellular`、`borrowed`，`ew_system_link_changed` 通知變化；`net.http` 的來源就是 `ew_sysplat.http`（現在只有 Wi-Fi），順序在平台層換，app 不變。
-  - PWR-3：同步窗口何時開只在 `firmware/ew_system/prov_net.c` 的 `window_open` 一個函式；窗口結束呼叫 `ew_system_sync_done`（電源迴圈接）。
+  - PWR-3（已完成）：「何時該同步」只在 `firmware/ew_system/power_policy.c` 的 `ew_power_sync_due`（週期來自設定「同步」）；`prov_net.c` 的 `window_open` 只管使用中的 app 請求；鎖定時窗口結束走 `ew_system_lock_redraw`，net.http 窗口結束呼叫 `ew_system_sync_done`。
   - PWR-4：`app.toml` 的 `[refresh]` 已讀進來、存在 `ew_app_def`（`sys.app.get` 讀得回）。
   - APP-1、APP-3：權限預設（非系統 app 先問我）與詢問頁已有；App 移除呼叫 `ew_system_app_removed`。
 - **APP-NOTIFY 細節**

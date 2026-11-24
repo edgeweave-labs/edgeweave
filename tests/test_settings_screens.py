@@ -28,6 +28,8 @@ REFS_V0212 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.12"    # 首頁改�
 V0212 = {"settings", "settings-keys", "settings-apps", "settings-app-about"}
 REFS_V0217 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.17"    # 按鍵頁的示意圖照實機相片重畫（比例 0.59、1 2 3 在機身下面、側鍵的位置與大小）
 V0217 = {"settings-keys"}
+REFS_V0219 = ROOT / "docs" / "design" / "metalio-ui" / "v0.2.19"    # PWR-3: the power page has the sync frequency
+V0219 = {"settings-power"}
 PALETTE = ["white", "black"]
 MENU_ROW = {"net": 0, "keys": 1, "display": 2, "power": 3, "notify": 4, "apps": 5, "sys": 6}
 
@@ -43,7 +45,7 @@ def same_as_ref(case, im, name):
         check_ref(case, im, name, REFS_CURRENT, REFS_V0217)       # 前一版是 v0.2.13 資料夾裡的那張
         return
     refs = REFS_V0212 if name in V0212 else REFS_V0210 if name in V0210 else REFS_V029 if name in V029 else REFS
-    check_ref(case, im, name, refs)
+    check_ref(case, im, name, refs, REFS_V0219 if name in V0219 else None)
 
 
 def open_menu(h):

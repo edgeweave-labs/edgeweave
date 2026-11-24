@@ -27,13 +27,16 @@ int system_poll_remote_touch(int *kind, int *x, int *y);
 // It always toggles (keep_awake and OTA do not veto it). The power loop keeps no copy of the lock state for it. system_power_wake: the power key woke the CPU from light sleep: unlock if locked, never lock.
 // The slider is judged by the system layer itself; the other keys are dropped while locked.
 // system_timer_wake: the CPU woke at a minute boundary; the system layer draws the minute of the lock screen (C only: no app runs, no radio is needed).
-// system_lock_redraw: a sync window ended; the lock screen app is started again so its widgets and battery show what the window brought.
+// system_lock_redraw: a sync window ended; the lock screen app is started again so its widgets and battery show what the window brought, and the time of the last sync moves to now when the window reached the Hub.
 // system_busy: the system layer still has a tick, a redraw or input to handle: the power loop does not sleep yet. system_lock_ticks: the minute ticks drawn since boot (the T0 count of the power record).
 void system_request_lock(void);
 void system_power_click(void);
 void system_power_wake(void);
 void system_timer_wake(void);
 void system_lock_redraw(void);
+// system_lock_pause_clock: the lock screen shows --:-- instead of the time (1) or the time again (0); the power loop asks before a deep sleep, when the clock cannot tick. system_lock_clock_paused: whether it is paused now.
+void system_lock_pause_clock(int paused);
+int system_lock_clock_paused(void);
 int system_busy(void);
 unsigned system_lock_ticks(void);
 // 互動延遲（電源紀錄的 lat，契約 PowerRecord.lat）：take 取走自上一次成功回報以來的直方圖，commit 在 woke 送出之後歸零（ew_system.h）。系統層還沒起來：take 給全 0、commit 什麼都不做。任何 task 都可以呼叫。
@@ -51,6 +54,9 @@ void system_wifi_changed(int up);
 
 // 系統設定「待機時間」（分鐘：1、3、10）：電源迴圈每一輪問一次，交給電源政策。系統層還沒起來時回預設值（3）。
 unsigned system_standby_min(void);
+
+// 系統設定「省電 › 同步」：EW_SYNC_*（power_policy.h）；電源迴圈每一輪問一次，交給電源政策（週期的數字只在 ew_power_sync_period_ms）。系統層還沒起來時回預設值。
+int system_sync_mode(void);
 
 // 關機畫面上方的裝置名稱（節點的顯示名稱；系統層還沒起來或沒有名稱＝"PDA"）。指標活到系統層結束。
 const char *system_device_title(void);

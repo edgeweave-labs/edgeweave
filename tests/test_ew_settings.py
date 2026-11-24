@@ -20,7 +20,8 @@ def Host(*opts, **kw):
 VECTORS = json.loads((ROOT / "tests" / "data" / "settings_vectors.json").read_text(encoding="utf-8"))
 ROW = {"sort": (100, 50), "every_bad": (300, 50), "vol": (100, 150), "clear": (100, 250), "afterimage": (100, 350), "standby": (100, 450),
        "notify": (100, 550), "home": (100, 650), "reset": (100, 750), "other": (100, 850), "bogus": (100, 950), "info": (100, 1050),
-       "perm": (100, 1150), "text_long": (100, 1250), "text_ok": (100, 1350), "open": (100, 1450), "side": (100, 1550), "keys": (100, 1650)}
+       "perm": (100, 1150), "text_long": (100, 1250), "text_ok": (100, 1350), "open": (100, 1450), "side": (100, 1550), "keys": (100, 1650),
+       "sync": (100, 1750), "sync_live": (100, 1850)}
 MIN = 60000
 
 
@@ -161,7 +162,7 @@ class SystemSettings(unittest.TestCase):
         with Host(fonts=False) as h:
             h.cmd("start")
             inf = h.info()
-            self.assertEqual(inf["sysset"], [0, 1, 1, 0])
+            self.assertEqual(inf["sysset"], [0, 1, 1, 1, 0])
             self.assertEqual((inf["standby_min"], inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (3, 100, 512, 1024))
 
     def test_volume_key_setting_changes_routing(self):
@@ -183,10 +184,10 @@ class SystemSettings(unittest.TestCase):
             h.cmd("start")
             h.cmd("launch t_settings")
             tap(h, "keys")
-            self.assertIn("app t_settings: system keys vol,afterimage,standby,notify", h.logs)
+            self.assertIn("app t_settings: system keys vol,afterimage,standby,sync,notify", h.logs)
             tap(h, "side")
             self.assertTrue(any("set side -> false" in x for x in h.logs), h.logs)
-            self.assertEqual(h.info()["sysset"], [0, 1, 1, 0])
+            self.assertEqual(h.info()["sysset"], [0, 1, 1, 1, 0])
 
     def test_clear_afterimage_button_does_one_full_refresh(self):
         """設定頁的「清除殘影」：點一下做一次整頁刷新（FULL）；其他時候不會。"""
@@ -261,10 +262,10 @@ class SystemSettings(unittest.TestCase):
             h.cmd("launch t_settings")
             for name in ("vol", "afterimage", "standby", "notify"):
                 tap(h, name)
-            self.assertEqual(h.info()["sysset"], [1, 2, 2, 1])
+            self.assertEqual(h.info()["sysset"], [1, 2, 2, 1, 1])
             h.reboot()
             inf = h.info()
-            self.assertEqual(inf["sysset"], [1, 2, 2, 1])
+            self.assertEqual(inf["sysset"], [1, 2, 2, 1, 1])
             self.assertEqual((inf["standby_min"], inf["ghost_scale_pct"], inf["ghost_low"], inf["ghost_hard"]), (10, 50, 256, 512))
 
     def test_unknown_value_is_refused_and_changes_nothing(self):
@@ -273,13 +274,13 @@ class SystemSettings(unittest.TestCase):
             h.cmd("launch t_settings")
             tap(h, "bogus")
             self.assertTrue(any("set bogus -> false" in x for x in h.logs), h.logs)
-            self.assertEqual(h.info()["sysset"], [0, 1, 1, 0])
+            self.assertEqual(h.info()["sysset"], [0, 1, 1, 1, 0])
 
     def test_corrupt_stored_system_settings_fall_back_to_defaults(self):
         with Host(fonts=False) as h:
             h.kv_put("sys", "set", cbor.dumps({"vol": 9, "side": "x", "standby": 2}))
             h.reboot()
-            self.assertEqual(h.info()["sysset"], [0, 1, 2, 0])                # 不合的丟掉、合的留下
+            self.assertEqual(h.info()["sysset"], [0, 1, 2, 1, 0])                # 不合的丟掉、合的留下
 
     def test_an_old_side_value_in_storage_is_ignored_without_error(self):
         """舊版把「側上鍵」存成 side（0＝重新整理、1＝打開通知）：讀到時忽略，其他設定照讀，側上鍵照樣是個人助理，下一次存檔就不再寫它。"""
@@ -288,14 +289,14 @@ class SystemSettings(unittest.TestCase):
                 h.kv_put("sys", "set", cbor.dumps({"vol": 1, "side": old, "afterimage": 2}))
                 h.reboot()
                 inf = h.info()
-                self.assertEqual((inf["sysset"], inf["failures"]), ([1, 2, 1, 0], 0), old)
+                self.assertEqual((inf["sysset"], inf["failures"]), ([1, 2, 1, 1, 0], 0), old)
                 h.key("side")
                 self.assertEqual(h.info()["fg_id"], "assistant", old)               # 不論舊值是什麼：側上鍵都是個人助理
                 h.cmd("launch t_settings")
                 tap(h, "standby")                                                    # 存一次檔：照常成功
-                self.assertEqual(h.info()["sysset"], [1, 2, 2, 0])
+                self.assertEqual(h.info()["sysset"], [1, 2, 2, 1, 0])
                 h.reboot()
-                self.assertEqual(h.info()["sysset"], [1, 2, 2, 0])
+                self.assertEqual(h.info()["sysset"], [1, 2, 2, 1, 0])
 
     def test_an_old_side_value_does_not_matter_when_no_assistant_is_installed(self):
         with Host(fonts=False, shots=True) as h:
@@ -304,7 +305,7 @@ class SystemSettings(unittest.TestCase):
             h.cmd("launch about")
             h.key("side")
             inf = h.info()
-            self.assertEqual((inf["fg_id"], inf["failures"], inf["sysset"]), ("about", 0, [0, 1, 1, 0]))
+            self.assertEqual((inf["fg_id"], inf["failures"], inf["sysset"]), ("about", 0, [0, 1, 1, 1, 0]))
 
     def test_a_missing_clock_does_not_break_settings(self):
         with Host(fonts=False) as h:

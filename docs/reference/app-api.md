@@ -149,12 +149,11 @@ all apps share one timer, and the system sleeps until it. The status bar redraws
 ### `net.status`
 
 `net:get()` returns `{ link, online, hub, last_sync }`: `link` is `wifi`, `cellular`, `borrow` or `none` (preferred in that order; 4G and borrowed links come with NET-1 and NET-3), `online` is `link ~= "none"`,
-`hub` is whether the host is reachable, `last_sync` is the Unix second the last sync window ended (0 unknown). `net:on("changed", fn)`: `{ link, online, hub }` when one of them flips.
+`hub` is whether the host is reachable, `last_sync` is the Unix second of the last sync (0 unknown): the end of a sync window that reached the host, the moment the device was locked while connected, and, with the sync mode `即時`, every minute while locked. `net:on("changed", fn)`: `{ link, online, hub }` when one of them flips.
 `net:on("synced", fn)`: `{ at, requests, failed }` when a sync window ends; a good moment to read data again.
 
 **There is no method that turns the radio on or off.** Apps do not control the radio. They ask for data with `net.http`; the system opens the radio, sends everything that is queued in one sync window,
-and closes it, as described in [../design/metalio-power.md](../design/metalio-power.md) (tier T1). Today a window opens as soon as the foreground app has a queued request; the planned sync
-policy (every 15 minutes, every hour) only changes when windows open, not the API: `net.status` tells the app how old its data is.
+and closes it, as described in [../design/metalio-power.md](../design/metalio-power.md) (tier T1). A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
 
 ### `net.http`
 

@@ -30,6 +30,8 @@ FRAMES_PER_CHUNK = 8
 RPC_TIMEOUT = 60.0          # 不小於 hub.KIND_RPC_TIMEOUT["sys.firmware"]：Hub 那邊先逾時，這邊才讀得到原因
 MAX_RETRIES = 3
 POLL_S = 5.0                # 看公告檔有沒有變的間隔（秒）：stat＋讀幾個小 json，成本可以忽略
+DEFERRED = "ota_deferred"   # 節點的 begin 回覆以它開頭：節點現在不收（電量太低，要高於 30% 或插電），不是失敗，晚點再推
+DEFER_RETRY_S = 900.0       # 節點一直連著（同步頻率「即時」）就不會有 node_up：被延後的節點隔這麼久再比對一次（節點每個同步窗口重連時本來就會再比對）
 
 
 class _Caller(Endpoint):
@@ -125,6 +127,10 @@ def has_unscoped_latest(firmware_dir):
         return False
 
 
+class OtaDeferred(RuntimeError):
+    """節點說「現在不要」（begin 的回覆以 ota_deferred 開頭）：不是失敗，不中止、不記錯誤，晚點再來。"""
+
+
 class FirmwareManager:
     def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES, poll_s=POLL_S):
         """chunk：固定的一塊大小（None＝依連線決定，見 chunk_for）。rpc_timeout：每個 begin／chunk／finish 等多久。
@@ -137,6 +143,7 @@ class FirmwareManager:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.caller = _Caller(hub)
         self.busy = set()
+        self._retry_at = {}                             # node_id → 時間（time.monotonic）：被延後的節點什麼時候再推
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
         self._announced = announcements(self.dir)       # 啟動時已經有的公告當基準：連著的節點本來就各自比對過了，只有「之後變的」才算新公告
@@ -155,6 +162,7 @@ class FirmwareManager:
             await asyncio.sleep(poll_s)
             try:
                 self.check_announcements()
+                self.check_deferred()
             except Exception as e:  # noqa: BLE001 盯公告壞掉不能讓它停下來，也不能拖垮 Hub
                 self.hub.trace.emit("ota_watch_error", error=str(e)[:200])
 
@@ -173,6 +181,21 @@ class FirmwareManager:
                 asyncio.ensure_future(self.maybe_update(rec.node_id, rec.name))
         return offered
 
+    def check_deferred(self):
+        """被延後的節點（電量不夠）：時間到了、還連著就再比對一次。回傳被排到的節點名稱（測試用）。"""
+        now = time.monotonic()
+        offered = []
+        for node_id, at in list(self._retry_at.items()):
+            if at > now:
+                continue
+            del self._retry_at[node_id]
+            rec = self.hub.registry.get(node_id)
+            if rec is None or rec.ep is None:
+                continue                                # 離線了：下次連上（node_up）自然會比對
+            offered.append(rec.name)
+            asyncio.ensure_future(self.maybe_update(node_id, rec.name))
+        return offered
+
     def _drill_file(self, name):
         return self.dir / ("ota-drill-%s.json" % name)
 
@@ -181,6 +204,13 @@ class FirmwareManager:
             return version in json.loads(self._drill_file(name).read_text()).get("versions", [])
         except (OSError, ValueError, AttributeError):
             return False
+
+    def _drill_unmark(self, name, version):
+        try:
+            seen = json.loads(self._drill_file(name).read_text()).get("versions", [])
+            self._drill_file(name).write_text(json.dumps({"versions": [v for v in seen if v != version]}))
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def _drill_mark(self, name, version):
         try:
@@ -257,7 +287,10 @@ class FirmwareManager:
                                        {"version": latest["version"], "size": len(data), "sha256": latest["sha256"]},
                                        timeout=t)
             if not r.get("ok"):
-                raise RuntimeError(r.get("error") or "begin 被拒絕")
+                err = r.get("error") or "begin 被拒絕"
+                if err.startswith(DEFERRED):
+                    raise OtaDeferred(err)
+                raise RuntimeError(err)
             chunk = self.chunk or chunk_for(getattr(getattr(rec.ep, "session", None), "peer_max_rx", None))
             off, retries, last_status = 0, 0, -1
             while off < len(data):
@@ -286,6 +319,12 @@ class FirmwareManager:
                 raise RuntimeError(r.get("error") or "finish 被拒絕")
             self._status(name, board=rec.board, state="rebooting", received=off, total=len(data),
                          **{"from": cur, "to": latest["version"]})
+        except OtaDeferred as e:
+            # 節點現在不收（電量不夠）：什麼都還沒開始，不用 abort；記成「等電量」、晚點再來（節點下次連上時、或隔 DEFER_RETRY_S 還連著）。演練版號不算推過。
+            self._status(name, board=rec.board, state="waiting_battery", error=str(e)[:200], **{"from": cur, "to": latest["version"]})
+            if latest.get("drill") is True:
+                self._drill_unmark(name, latest["version"])
+            self._retry_at[node_id] = time.monotonic() + DEFER_RETRY_S
         except Exception as e:  # noqa: BLE001 節點離線、回絕都只記進度；下次醒來再比對
             self._status(name, board=rec.board, state="failed", error=str(e)[:200],
                          **{"from": cur, "to": latest["version"]})

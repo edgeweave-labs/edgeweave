@@ -205,6 +205,14 @@ void system_lock_redraw(void) {
   }
 }
 
+void system_lock_pause_clock(int paused) {
+  if (g_sys != nullptr) {
+    ew_system_lock_pause_clock(g_sys, paused);
+  }
+}
+
+int system_lock_clock_paused(void) { return g_sys != nullptr ? ew_system_lock_clock_paused(g_sys) : 0; }
+
 int system_busy(void) { return g_sys != nullptr ? ew_system_busy(g_sys) : 0; }
 
 unsigned system_lock_ticks(void) { return g_sys != nullptr ? ew_system_lock_ticks(g_sys) : 0u; }
@@ -285,6 +293,10 @@ void system_keymap(ew_keymap *out) {
 
 unsigned system_standby_min(void) {
   return g_sys != nullptr ? ew_system_standby_min(g_sys) : EW_POWER_STANDBY_MIN_DEFAULT;
+}
+
+int system_sync_mode(void) {
+  return g_sys != nullptr ? ew_system_sync_mode(g_sys) : EW_SYNC_DEFAULT;
 }
 
 const char *system_device_title(void) {
