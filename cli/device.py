@@ -861,8 +861,46 @@ def ota_status(state_dir):
         if not d.get("board"):
             out["legacy_unscoped"] = d
     for f in sorted(fwdir.glob("ota-status-*.json")) if fwdir.exists() else []:
-        out["nodes"].append(json.loads(f.read_text()))
+        n = json.loads(f.read_text())
+        n.update(ota_node_view(n, out["latest"]))
+        out["nodes"].append(n)
     return out
+
+
+OTA_IN_PROGRESS = ("downloading", "rebooting")
+OTA_VERDICT_TEXT = {
+    "up_to_date": "已經是公告版",
+    "update_pending": "公告版比較新，還沒推（Hub 運行中時幾秒內會推給已連線的節點；沒連線的等它下次連上）",
+    "differs": "版本和公告不同，但 Hub 不會推（裝置比較新、或是開發版、版號解析不出來）",
+    "downloading": "正在下載",
+    "rebooting": "已推完，等它重開機換版",
+    "failed": "上次推送失敗",
+    "skipped": "沒有推送",
+    "drill_done": "這個演練版號已經推過一次",
+    "unknown": "沒有足夠資料判斷",
+}
+
+
+def ota_node_view(n, latest):
+    """一個節點的真實狀況：它最後一次回報跑的版本 vs 這種板子現在公告的版本。Hub 的進度檔記的是「上次比對當下」的結論，
+    之後換了公告它就過時了（例如公告 v0.2.7 之後還寫著 up_to_date），所以每次都重新比對，不照抄 state。"""
+    from hub.molt_release import should_update
+    by_board = {l.get("board"): l for l in latest}
+    pub = by_board.get(n.get("board")) if n.get("board") else (latest[0] if len(latest) == 1 else None)
+    running = n.get("version") or n.get("from")
+    published = pub["version"] if pub else None
+    state = n.get("state")
+    if state in OTA_IN_PROGRESS:
+        verdict = state
+    elif running and published and running == published:
+        verdict = "up_to_date"
+    elif state in ("failed", "skipped", "drill_done"):
+        verdict = state
+    elif running and published:
+        verdict = "update_pending" if (pub.get("drill") is True or should_update(running, published)) else "differs"
+    else:
+        verdict = "unknown"
+    return {"running": running, "published": published, "verdict": verdict}
 
 
 # ---------------------------------------------------------------- 遠端 log（sys.log）
@@ -1257,7 +1295,7 @@ def run(a):
                 rep.data.update(r)
                 if r.get("drill"):
                     rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
-                rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：該板子的節點下次醒來（連上 Hub 宣告後）自動檢查更新" % (
+                rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：Hub 運行中幾秒內會推給已連線的同板子節點；睡著的節點下次醒來（連上 Hub 宣告後）自動檢查" % (
                     r["version"], r["board"], r["size"], r["sha256"][:16]))
             else:
                 r = ota_status(a.state_dir)
@@ -1269,8 +1307,11 @@ def run(a):
                 if r["legacy_unscoped"]:
                     rep.say("注意：還有舊版 latest.json（沒有 board 欄位），Hub 不會推它；用 `weave device ota publish --board …` 重新公告")
                 for n in r["nodes"]:
-                    rep.say("  %s：%s %s→%s（%s/%s）%s" % (n.get("node"), n.get("state"), n.get("from"), n.get("to"),
-                                                             n.get("received"), n.get("total"), n.get("error", "")))
+                    rep.say("  %s：跑 %s，公告 %s → %s%s" % (n.get("node"), n.get("running") or "?", n.get("published") or "（無）",
+                                                         OTA_VERDICT_TEXT[n["verdict"]],
+                                                         "（%s/%s）" % (n.get("received"), n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""))
+                    if n.get("error") and n["verdict"] in ("failed", "skipped"):
+                        rep.say("    %s" % n["error"])
             return rep.finish()
         if a.dev_cmd == "build":
             r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt, rescue=a.rescue)

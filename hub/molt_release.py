@@ -10,6 +10,7 @@ Hub 端用這裡判「要不要推」：只有 release 明確比裝置新才推�
 """
 import hashlib
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -124,7 +125,9 @@ def write_latest(fwdir, version, data, board, drill=False):
             "published_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     if drill:
         meta["drill"] = True
-    (fwdir / latest_name(board)).write_text(json.dumps(meta, indent=1))
+    tmp = fwdir / (latest_name(board) + ".tmp")      # 先寫暫存再換名：Hub 一直盯著這個檔，不能讓它讀到寫到一半的 json
+    tmp.write_text(json.dumps(meta, indent=1))
+    os.replace(tmp, fwdir / latest_name(board))
     return meta
 
 

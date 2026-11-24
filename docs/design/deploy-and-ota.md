@@ -110,6 +110,10 @@ from the Linux build of the device program are marked as not physical.
   the version is just the release tag). When a device of that model connects, the Hub compares versions and pushes only if the announced one is
   clearly newer. The comparison is the same dotted-number rule Molt uses on the device (leading `v` tolerated, only the first three parts count, a
   missing part is 0, a version that cannot be parsed is never "newer"), so a device running a development build is never overwritten and nothing is flashed in a loop.
+- **A new announcement also reaches devices that are already connected.** The CLI only writes files, so the Hub watches the announcement files (every few
+  seconds) and, when one changes, runs the same check for each connected device of that model: same busy rule, same version rule, same checksum check.
+  A device that stays awake for hours (someone is using it) would otherwise never see the update. An announcement that has not changed is not offered again,
+  so a failed push is not retried every few seconds, and a device already on the announced version is only asked for its version.
 - **A failed push is recorded, not repeated in the same wake-up.** The device keeps the old version; the next wake-up compares again. After a lost
   connection the result is unknown until the device has been asked for its identity and firmware state again (`weave device fw`).
 - **First time on a board is USB.** A board without the platform's firmware has no OTA writer yet. `weave device add --usb` builds the firmware with a

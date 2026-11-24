@@ -568,5 +568,231 @@ class DeviceOtaCli(unittest.TestCase):
             os.close(slave)
 
 
+class PublishReachesConnectedNodes(unittest.TestCase):
+    """真機（Metalio v0.2.6）：公告 v0.2.7 後，一直醒著連著的節點永遠收不到（Hub 只在 node_up 比對）。
+    現在 Hub 盯著公告檔，變了就對已連線、板子相符的節點跑同一個 maybe_update。用腳本化的假節點，不經網路。"""
+
+    class Node(ResumeAndRetry.FakeNode):
+        def __init__(self, total, version="v1"):
+            super().__init__(total)
+            self.version = version
+
+        async def call(self, node_id, cap, method, args=None, timeout=None):
+            if method == "status":
+                self.calls.append((method, None))
+                return {"version": self.version, "slot": "ota_0", "pending": False}
+            return await super().call(node_id, cap, method, args, timeout)
+
+    def setup_hub(self, td, fakes, poll_s=0, boards=None):
+        """fakes：{node_id: 假節點}；boards：{node_id: 板子 id}。回傳 (hub, mgr)。"""
+        from types import SimpleNamespace
+        hub = Hub(TOKEN)
+        mgr = FirmwareManager(hub, Path(td) / "fw", chunk=1000, max_retries=3, poll_s=poll_s)
+
+        class Router:
+            async def call(self_, node_id, cap, method, args=None, timeout=None):
+                return await fakes[node_id].call(node_id, cap, method, args, timeout)
+        mgr.caller = Router()
+        for nid in fakes:
+            hub.registry[nid] = SimpleNamespace(
+                node_id=nid, name="n%d" % nid, kind="node", board=(boards or {}).get(nid, EPD_BOARD),
+                ep=SimpleNamespace(session=SimpleNamespace(peer_max_rx=506)),
+                caps=[{"kind": "sys.firmware", "id": "fw", "methods": ["status", "begin", "chunk", "finish", "abort"]}])
+        return hub, mgr
+
+    def methods(self, fake):
+        return [m for m, _ in fake.calls]
+
+    async def settle(self):
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    def test_a_published_version_reaches_an_already_connected_node(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            node = self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: node})
+
+            async def go():
+                self.assertEqual(mgr.check_announcements(), [])                      # 還沒公告：什麼都不做
+                publish_latest(Path(td) / "fw", data, "v2")
+                self.assertEqual(mgr.check_announcements(), ["n1"])                  # 公告出現：連著的節點被排上
+                await self.settle()
+            run(go())
+            self.assertEqual(node.received, len(data))
+            self.assertIn("finish", self.methods(node))
+            st = json.loads((Path(td) / "fw" / "ota-status-n1.json").read_text())
+            self.assertEqual((st["state"], st["from"], st["to"], st["board"]), ("rebooting", "v1", "v2", EPD_BOARD))
+
+    def test_an_unchanged_announcement_is_not_offered_again(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            node = self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: node})
+
+            async def go():
+                publish_latest(Path(td) / "fw", data, "v2")
+                mgr.check_announcements()
+                await self.settle()
+                n = len(node.calls)
+                self.assertEqual(mgr.check_announcements(), [])                      # 沒變：不再排（失敗的節點不會每幾秒重試）
+                await self.settle()
+                self.assertEqual(len(node.calls), n)
+            run(go())
+
+    def test_a_node_that_reports_the_new_version_is_not_pushed_again(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            node = self.Node(len(data), version="v2")                               # 已經跑公告版（例如剛重開機回來）
+            hub, mgr = self.setup_hub(td, {1: node})
+
+            async def go():
+                publish_latest(Path(td) / "fw", data, "v2")
+                self.assertEqual(mgr.check_announcements(), ["n1"])                  # 會問它一次 status……
+                await self.settle()
+                await mgr.maybe_update(1, "n1")                                      # ……之後它自己再連上來也一樣
+            run(go())
+            self.assertNotIn("begin", self.methods(node))
+            self.assertEqual(node.received, 0)
+            st = json.loads((Path(td) / "fw" / "ota-status-n1.json").read_text())
+            self.assertEqual((st["state"], st["version"]), ("up_to_date", "v2"))
+
+    def test_a_board_that_does_not_match_is_not_pushed_and_a_second_board_still_is(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            epd, lcd = self.Node(len(data)), self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: epd, 2: lcd}, boards={2: LCD349_BOARD})
+
+            async def go():
+                publish_latest(Path(td) / "fw", data, "v2", board=EPD_BOARD)
+                self.assertEqual(mgr.check_announcements(), ["n1"])                  # 只排公告那種板子的節點
+                await self.settle()
+            run(go())
+            self.assertEqual(epd.received, len(data))
+            self.assertEqual(lcd.calls, [])
+            self.assertFalse((Path(td) / "fw" / "ota-status-n2.json").exists())
+
+    def test_a_node_that_is_already_updating_is_left_alone(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            node = self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: node})
+            mgr.busy.add(1)                                                         # 正在被推（同一條 busy 規則）
+
+            async def go():
+                publish_latest(Path(td) / "fw", data, "v2")
+                mgr.check_announcements()
+                await self.settle()
+            run(go())
+            self.assertEqual(node.calls, [])
+
+    def test_a_disconnected_node_and_a_node_without_ota_methods_are_skipped(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            gone, sim = self.Node(len(data)), self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: gone, 2: sim})
+            hub.registry[1].ep = None                                               # 離線（等它下次連上，node_up 會比對）
+            hub.registry[2].caps[0]["methods"] = ["status"]                         # 模擬節點只有 status
+
+            async def go():
+                publish_latest(Path(td) / "fw", data, "v2")
+                self.assertEqual(mgr.check_announcements(), ["n2"])
+                await self.settle()
+            run(go())
+            self.assertEqual(gone.calls, [])
+            self.assertNotIn("begin", self.methods(sim))
+
+    def test_the_hub_watches_the_files_by_itself_and_stops_with_the_hub(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            node = self.Node(len(data))
+
+            async def go():
+                hub, mgr = self.setup_hub(td, {1: node}, poll_s=0.02)
+                publish_latest(Path(td) / "fw", data, "v1")                           # 啟動後才公告的第一份（node 在跑 v1 → 不推）
+                publish_latest(Path(td) / "fw", data, "v2")
+                for _ in range(100):
+                    await asyncio.sleep(0.02)
+                    if node.received == len(data):
+                        break
+                self.assertEqual(node.received, len(data))
+                hub.registry.clear()                                                  # 假節點沒有真的連線可關
+                await hub.stop()
+                await asyncio.sleep(0.05)
+                self.assertTrue(mgr._watch.done())
+            run(go())
+
+    def test_an_announcement_that_exists_at_startup_is_the_baseline(self):
+        data = fake_app_image(size=5000)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            publish_latest(Path(td) / "fw", data, "v2")
+            node = self.Node(len(data))
+            hub, mgr = self.setup_hub(td, {1: node})
+
+            async def go():
+                self.assertEqual(mgr.check_announcements(), [])                      # 開機時就在的公告：node_up 各自比對過，不重推
+                await self.settle()
+            run(go())
+            self.assertEqual(node.calls, [])
+
+    def test_a_half_written_announcement_is_ignored_until_it_is_complete(self):
+        from hub.firmware import announcements
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fw = Path(td)
+            (fw / ("latest-%s.json" % EPD_BOARD)).write_text('{"board": "x", "vers')
+            self.assertEqual(announcements(fw), {})
+            publish_latest(fw, fake_app_image(), "v2")
+            self.assertEqual(list(announcements(fw)), [EPD_BOARD])
+
+    def test_publish_replaces_the_announcement_in_one_step(self):
+        from hub.molt_release import write_latest
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            write_latest(td, "v2", fake_app_image(), EPD_BOARD)
+            self.assertEqual([p.name for p in Path(td).glob("*.tmp")], [])
+
+
+class OtaStatusTellsTheTruth(unittest.TestCase):
+    """`weave device ota status` 比對「節點跑的版本」與「現在公告的版本」，不照抄 Hub 上次比對當下寫的 up_to_date。"""
+
+    def status_for(self, node, latest_version="v0.2.7", drill=False):
+        from cli import device
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            meta = publish_latest(Path(td) / "firmware", fake_app_image(), latest_version, board=EPD_BOARD)
+            if drill:
+                meta["drill"] = True
+                (Path(td) / "firmware" / ("latest-%s.json" % EPD_BOARD)).write_text(json.dumps(meta))
+            (Path(td) / "firmware" / "ota-status-n.json").write_text(json.dumps(dict({"node": "n", "board": EPD_BOARD}, **node)))
+            return device.ota_status(td)["nodes"][0]
+
+    def test_a_stale_up_to_date_does_not_hide_a_newer_announcement(self):
+        n = self.status_for({"state": "up_to_date", "version": "v0.2.6"})
+        self.assertEqual((n["running"], n["published"], n["verdict"]), ("v0.2.6", "v0.2.7", "update_pending"))
+
+    def test_up_to_date_only_when_the_versions_match(self):
+        n = self.status_for({"state": "up_to_date", "version": "v0.2.7"})
+        self.assertEqual(n["verdict"], "up_to_date")
+        n = self.status_for({"state": "rebooting", "from": "v0.2.6", "to": "v0.2.7"}, latest_version="v0.2.7")
+        self.assertEqual(n["verdict"], "rebooting")
+
+    def test_a_node_that_is_newer_or_on_a_dev_build_is_reported_as_different_not_up_to_date(self):
+        self.assertEqual(self.status_for({"state": "up_to_date", "version": "v0.2.9"})["verdict"], "differs")
+        self.assertEqual(self.status_for({"state": "up_to_date", "version": "git-ab12cd3"})["verdict"], "differs")
+
+    def test_a_failed_push_stays_failed_and_a_status_without_a_board_still_compares_when_there_is_one_announcement(self):
+        n = self.status_for({"state": "failed", "error": "boom", "from": "v0.2.6", "to": "v0.2.7"})
+        self.assertEqual(n["verdict"], "failed")
+        from cli import device
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            publish_latest(Path(td) / "firmware", fake_app_image(), "v0.2.7")
+            (Path(td) / "firmware" / "ota-status-old.json").write_text(json.dumps({"node": "old", "state": "up_to_date", "version": "v0.2.6"}))
+            self.assertEqual(device.ota_status(td)["nodes"][0]["verdict"], "update_pending")
+
+    def test_the_cli_line_names_both_versions(self):
+        from cli import device
+        n = self.status_for({"state": "up_to_date", "version": "v0.2.6"})
+        self.assertIn("update_pending", device.OTA_VERDICT_TEXT)
+        self.assertNotEqual(device.OTA_VERDICT_TEXT[n["verdict"]], device.OTA_VERDICT_TEXT["up_to_date"])
+
+
 if __name__ == "__main__":
     unittest.main()

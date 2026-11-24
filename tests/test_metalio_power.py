@@ -218,6 +218,50 @@ def policy(**kw):
 MIN = 60000
 
 
+def elapsed(now, then):
+    L = ctypes.CDLL(str(build("build/libew_power.so")))
+    L.ew_power_elapsed_ms.restype = ctypes.c_uint32
+    L.ew_power_elapsed_ms.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    return L.ew_power_elapsed_ms(now, then)
+
+
+class ElapsedNeverNegative(unittest.TestCase):
+    """v0.2.6 真機：使用者正在碰螢幕，log 一直出現 `standby enter (idle 4294967 s)`。輸入 task 在 power task 讀完 now 之後才更新時間戳，
+    now - last_act 在 uint32 繞成約 0xFFFFFFFF，政策以為閒置了 49 天就立刻進待機。經過的時間一律走 ew_power_elapsed_ms，不會是負的。"""
+
+    def test_normal(self):
+        self.assertEqual(elapsed(1000, 400), 600)
+        self.assertEqual(elapsed(1000, 1000), 0)
+        self.assertEqual(elapsed(180000, 0), 180000)
+
+    def test_timestamp_a_few_ms_newer_than_now_is_zero_not_a_wrap(self):
+        for ahead in (1, 3, 250, 100000):
+            self.assertEqual(elapsed(5000, 5000 + ahead), 0, ahead)
+        self.assertEqual(elapsed(0, 1), 0)
+
+    def test_wrap_around_of_the_32_bit_clock_still_counts(self):
+        self.assertEqual(elapsed(10, 0xFFFFFFF0), 26)             # now 已越過 2^32，then 在繞回之前
+        self.assertEqual(elapsed(0, 0xFFFFFFFF), 1)
+        self.assertEqual(elapsed(5, 0xFFFFFFFE), 7)
+
+    def test_the_race_no_longer_reaches_the_policy(self):
+        self.assertEqual(policy(idle_ms=elapsed(5000, 5003))[0], STAY)        # 修之前這裡的 idle_ms 是 0xFFFFFFFD → ENTER_STANDBY
+        self.assertEqual(policy(idle_ms=(5000 - 5003) & 0xFFFFFFFF)[0], ENTER_STANDBY)   # 確認舊行為真的會踢進待機（測試能抓到退化）
+
+    def test_power_main_uses_it_for_every_racy_elapsed_time(self):
+        c = code(MAIN / "power_main.cpp")
+        self.assertIn("in.idle_ms = ew_power_elapsed_ms(now, last_act);", c)
+        self.assertIn("ew_power_elapsed_ms(now, S.last_wake_ms)", c)
+        self.assertIn("ew_power_elapsed_ms(now, S.standby_enter_ms)", func_body(c, "uint32_t standby_ms("))
+        self.assertNotRegex(c, r"=\s*now\s*-\s*(last_act|S\.last_wake_ms|S\.standby_enter_ms)")      # 不准再有裸的 now - X 當經過時間
+        self.assertNotRegex(c, r"\?\s*now\s*-\s*S\.last_wake_ms")
+
+    def test_board_activity_stamps_are_not_subtracted_unsigned(self):
+        # 板子層的時間用 int64 微秒（相減有號，競爭只會得到負數、不會繞成巨大正數）；32 位元的活動時間戳只做有號比較（t - k > 0）
+        k = code(BOARD / "board_keys.cpp")
+        self.assertIn("static_cast<int32_t>(t - k) > 0", func_body(k, "uint32_t input_last_activity_ms("))
+
+
 class PowerPolicy(unittest.TestCase):
     def test_idle_enters_standby_after_n_minutes(self):
         self.assertEqual(policy(idle_ms=3 * MIN - 1)[0], STAY)                      # 預設 3 分鐘

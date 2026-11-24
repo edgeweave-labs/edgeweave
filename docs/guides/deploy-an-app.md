@@ -166,7 +166,8 @@ plan unless you add `--execute`.
 How a network update runs: you **announce** an image with `weave device ota publish`; each time a device of that model wakes and connects, the Hub compares the
 versions and, only if the announced one is clearly newer, sends the image in chunks in that same connection. The device checks the image, writes the
 other firmware slot and restarts into it. If the new firmware does not come back and report that it works, the next boot returns to the old one. A device
-running a development build (a `git-<hash>` version) is never pushed to. A sleeping device receives the update at its next wake-up.
+running a development build (a `git-<hash>` version) is never pushed to. A sleeping device receives the update at its next wake-up; a device that is connected right now is offered it within a few seconds of the announcement (the Hub watches the announcement files).
+`weave device ota status` shows, for each device, the version it runs, the announced version and what that means (up to date, update pending, in progress, failed), so a device on an older version is never listed as up to date.
 
 If a device ends up in a bad state, `weave device rescue` (over the network) switches it to the rescue image kept in its factory slot, on models that have one
 (see [../metalio-ota-drill.md](../metalio-ota-drill.md) for the drill on one model). The last resort is writing the firmware or a backup over USB
