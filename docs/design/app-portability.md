@@ -413,14 +413,14 @@ cannot be reached at run time (the behaviour of today, kept).
 | How the picture adapts | Three levels (C). A layout system is not a UI toolkit; reuse a known layout model, and put an existing toolkit on top if one is ever needed |
 | What is the firmware of a board | The SDK plus an app. The SDK stays; the app is exchanged without changing the SDK. It is not always the board itself that can decide the exchange: a board without a store on it has its app chosen from outside |
 | Can one app have several shapes | Yes, at the same time, from one package |
+| The order | Clean and decide first (stages 0 and 1), then operating, then the picture, hardware kinds last |
+| On a board whose app is chosen from outside, where the app's Lua runs | As today, on the Hub; on the board once a board has room for the runtime and has to work without the Hub. Either way the app is exchanged without touching the SDK, never built into the image |
 
 ## Open decisions
 
 | # | Decision | Options (the first is proposed) | Decides |
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
-| 2 | The order | **Clean and decide first (stages 0 and 1), then operating, then the picture, hardware kinds last**; or one hardware kind first | The schedule |
-| 3 | On a board whose app is chosen from outside, where does the app's Lua run | **As today, on the Hub; on the board once a board has room for the runtime and has to work without the Hub**; on the board everywhere now. Either way the app is exchanged without touching the SDK, never built into the image | The memory a board needs, whether it works without the Hub |
 
 ## Stages
 
