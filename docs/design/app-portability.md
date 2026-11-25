@@ -26,7 +26,10 @@ different ways of operating them: an app written for a lit colour screen runs on
    catalogue.
 7. **Every firmware is the SDK plus an app.** The SDK stays and the app is exchanged without touching it. Boards differ only in who can choose the app: the board
    itself (it has a store), or only someone outside it. One catalogue and one rule serve both ([the model](#every-firmware-is-the-sdk-plus-an-app)).
-8. **Clean first.** [What is not clean today](#what-is-not-clean-today) is the first stage: it makes today's answers correct and it is the ground for every later
+8. **An app has two parts, and the host has an SDK too.** A device part and an optional host part, in one package and one version. At install the platform splits
+   the package: the host (the computer that runs the Hub) gets the host part, the board gets the device part. The host part brings the host data the device part
+   needs and registers what it requires and what it provides, like any capability ([the host part](#the-host-part-of-an-app-and-the-host-sdk)).
+9. **Clean first.** [What is not clean today](#what-is-not-clean-today) is the first stage: it makes today's answers correct and it is the ground for every later
    stage.
 
 ## What exists today
@@ -99,6 +102,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 - An app made of the kit's parts needs no change for another screen or another way of operating it.
 - A new kind of hardware (a speaker, a microphone, pins) follows a fixed recipe and does not change the architecture.
 - The decision works without the device: asleep, offline, or on a web catalogue.
+- An app that needs data only the host can reach brings its own host part; it does not wait for someone to install a plugin.
 
 **Not goals**
 
@@ -223,6 +227,84 @@ follows. Boards differ in one thing only: who can choose the app.
 the device; on a board without it the board draws scenes, decides the refresh, handles touch, keys, the backlight, sleep and wake, and the Lua that decides what is on the
 picture runs in a process the Hub starts. In both cases the app is exchanged and the SDK stays. The verdict still states it, because it decides whether the app works
 when the Hub is unreachable.
+
+## The host part of an app and the host SDK
+
+Many features need data that only the host can reach: a web service with a key, a large download that has to be cut down, a file on the computer, a service on the
+local network. Today the only way to bring such data is a plugin: trusted Python that the owner installs separately, and "a plugin carries no apps". An app cannot
+bring its own host data, the Lua that runs on the Hub has no network, and when the plugin is missing the verdict can only say "cannot be installed".
+
+### One package, two parts
+
+| Part | Runs on | Written against | Does |
+|---|---|---|---|
+| Device part | The board (or, on a board whose app is chosen from outside, wherever its Lua runs today) | The device SDK: `weave`, the kit, the device's capabilities | The picture and the input |
+| Host part (optional) | The host: the computer that runs the Hub | The host SDK | Fetches, keeps and prepares data; provides it to the device part as capabilities |
+
+- **The platform splits the package at install.** The host gets the host part, the board gets the device part. Both have the same version and are installed,
+  updated, rolled back and removed together; a failure on either side leaves both on the version they had.
+- **An app with only a host part** is what the platform calls today "an app that runs on the Hub": its Lua drives screens from the pool. The model does not need a
+  third kind of app.
+- **An app with only a device part** is what is put on a device today.
+
+### What is registered
+
+Everything is declared in `app.toml`, so the one rule sees it and an author writes nothing twice:
+
+```toml
+[needs.screen]                # the device part's needs, as today
+kind = "display.scene"
+
+[host.needs.web]              # new: what the host part requires from the host
+kind = "host.http"
+
+[host.provides.feed]          # new: what the host part provides to the device part
+kind = "app.feed"             # in the app's own namespace; no other app can bind to it
+  [host.provides.feed.methods.latest]
+  args   = { limit = "int?" }
+  result = { items = "list<any>" }
+  [host.provides.feed.data.changed]
+  type = "int"
+
+[needs.feed]                  # the device part binds to its own host part like to any capability
+kind = "app.feed"
+```
+
+- A kind the host part provides uses the contract's syntax and lives in the app's own namespace; it binds only to the device part of the same app. The two parts
+  have one version, so they never disagree about it and the contract version is not involved.
+- The verdict gains one source, "this app's host part", with the condition "needs the Hub": when the host is unreachable the device part sees the capability
+  offline (`on_link` exists) and keeps working with what it has.
+- Shared host data that many apps use (text rendering, a photo library, a home automation service) stays where it is: a capability of the platform or of a plugin.
+  The host part is for what belongs to one app.
+
+### The host SDK
+
+The host part runs in the Lua runtime that already runs apps on the Hub: the same language, the same `weave` module, the same sandbox (it reads only its own folder).
+On top it gets host capabilities, each declared under `[host.needs]` and checked like any other:
+
+| Capability | For | Permission class |
+|---|---|---|
+| `host.http` | Requests without the device's size limits; responses cached on the host | network |
+| `host.files` | A folder of its own on the host; nothing outside it | read / control |
+| `host.secret` | A setting the owner types once on the host (an API key); it is never sent to a device | none (the owner enters it) |
+| `host.timer` | Runs while the device sleeps; prepares data before the device wakes | none |
+| Capabilities of the pool | Host services and plugins, as today | as declared |
+
+- **Background work happens here.** A device sleeps; the host part keeps the data fresh, and the device reads it when it wakes. This covers most of what a background
+  app model on the device would otherwise be needed for.
+- **The host part does not draw.** It provides data; the device part decides the picture. An app that wants the host to draw (a picture converted for a screen) uses
+  a capability for that, as `photo.library` does today.
+- **Plugins stay** for what a sandbox cannot do: a driver, a library in another language, a new kind every app can use. A plugin is trusted and installed by the owner;
+  a host part is sandboxed and installed with its app.
+
+### What the host must offer
+
+| | |
+|---|---|
+| A host | The verdict needs to know whether the owner has one. Without a host, an app with a host part is "cannot be installed" (or "works with something missing" when its device part declares the host part optional) |
+| Limits | Memory, disk and request rate per host part, declared by the host like a device declares its limits |
+| Simulation | The host part runs in the simulator with fixture data (`sandbox`, as providers do), so the simulated check covers both parts |
+| Trust | A host part from someone else runs on the owner's computer: the sandbox, the declared needs and the permission classes are what make that acceptable |
 
 ## What a device declares, and the traits of a screen
 
@@ -421,6 +503,7 @@ cannot be reached at run time (the behaviour of today, kept).
 | # | Decision | Options (the first is proposed) | Decides |
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
+| 2 | The language of the host part | **Lua in the existing sandbox, with the host SDK** (one language for both parts, safe to install with an app); Python like plugins (more libraries, but full trust on the owner's computer) | What an app from someone else may run on the host |
 
 ## Stages
 
@@ -434,6 +517,7 @@ Each stage can ship and be accepted by itself.
 | 3 Picture | The stack container, sizes, semantic colours, scrolling becomes paging, limited updates | Two existing apps draw a valid picture on two other simulated boards without a change to the apps |
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |
 | 5 Proof on hardware | One `kit` app, unchanged, on a device that chooses its own apps and on a board whose app is chosen from outside | Pictures read back from both physical devices |
+| 5b The host part | Splitting the package at install, `[host.needs]` and `[host.provides]`, the host SDK (`host.http`, `host.files`, `host.secret`, `host.timer`), both parts in the simulated check | One app with a host part, installed once: the host has the host part, the device has the device part, the device shows data that only the host can reach, and both roll back together |
 | 6 Hardware kinds | Sound output, the microphone, external ports, Bluetooth, each by itself; background apps before them | Each accepted by itself |
 
 ## One thing, one owner
@@ -442,7 +526,10 @@ Each stage can ship and be accepted by itself.
 |---|---|---|
 | The words: kinds, trait fields, permission classes, intents | The contract | `contract/capabilities.toml` (SDK) |
 | What a device has | The device (declared by its firmware); the static copy of a model comes from its board profile | The board profile, the system layer's shell, the manifest |
-| What an app requires | The app | `app.toml`, compiled to `app.cbor` by the one loader |
+| What an app requires and what its host part provides | The app | `app.toml`, compiled to `app.cbor` by the one loader |
+| Splitting a package: host part to the host, device part to the device | The installer | One install for both parts, one version |
+| Host data that belongs to one app | That app's host part | The host SDK |
+| Host data every app can use | The platform or a plugin | Providers |
 | Whether it can be installed, what is missing, where it runs | The rule (one planner, a pure function) | Called by the workbench, the device store, the command line and catalogues |
 | Binding at launch | The Hub's rule of binding; the device's system layer for its own providers | `hub/binding.py`, the system layer |
 | How the picture adapts | The kit and the system layer | `weave.ui`, the system layer |
