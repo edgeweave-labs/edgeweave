@@ -90,29 +90,28 @@ class EngineFlowTests(unittest.TestCase):
 
     @run
     async def test_each_screen_really_shows_it_and_other_projects_are_isolated(self, env):
-        """驗收：每個小專案有自己的模擬場，彼此的畫面不會蓋掉。"""
+        """驗收：每個小專案有自己的草稿和自己的模擬裝置（同型號再建一台，一個螢幕同時只屬於一個 App），彼此的畫面不會蓋掉。"""
         env.script(good("countdown", 12))
         a = await make(env)
         await env.wait_idle("countdown")
         env.script(good("second", 99), app="second")
         b = await make(env, "做另一個", "second")
         await env.wait_idle("second")
-        fa, fb = env.engine.field_of("countdown"), env.engine.field_of("second")
-        self.assertNotEqual(fa.info["port"], fb.info["port"])
+        da, db = await env.engine.draft_of("countdown"), await env.engine.draft_of("second")
+        self.assertEqual(sorted(da["targets"]), sorted([C6, EPAPER]))
+        self.assertTrue(set(da["targets"]).isdisjoint(db["targets"]), "the second app got devices of its own: a screen has one owner")
+        self.assertEqual(sorted(x[:20] for x in db["targets"]), sorted([C6[:20], EPAPER[:20]]), "of the same two models")
+        self.assertEqual(sorted(env.stack.deployer.data["sims"]), sorted(da["targets"] + db["targets"]), "the Hub keeps every device")
         shots_a = {t["node"]: px(a.store.dir / t["file"]) for t in a.store.versions[-1]["thumbs"]}
         shots_b = {t["node"]: px(b.store.dir / t["file"]) for t in b.store.versions[-1]["thumbs"]}
         self.assertEqual(set(shots_a), {C6, EPAPER})
-        for node in shots_a:
-            self.assertNotEqual(shots_a[node], shots_b[node], "兩個小專案畫的數字不同，畫面一定不同")
-        # 即時讀回（不是縮圖）：A 的模擬場現在還是 12
-        from cli import hubfile
-        c = await hubfile.tool_client(fa.info, "t")
-        try:
-            n = c.find_node(EPAPER)
-            snap = await c.rpc(n["node_id"], "screen", "snapshot", {})
-            self.assertEqual(len(set(snap["pixels"])) > 1, True)
-        finally:
-            await c.close()
+        self.assertEqual(set(shots_b), set(db["targets"]))
+        for na, nb in zip(sorted(shots_a), sorted(shots_b)):
+            self.assertNotEqual(shots_a[na], shots_b[nb], "兩個小專案畫的數字不同，畫面一定不同")
+        # 即時讀回（不是縮圖）：A 的裝置現在還是 12
+        n = env.stack.deployer.fleet.nodes[EPAPER]
+        snap = await env.client.rpc(n.client.node_id, "screen", "snapshot", {})
+        self.assertEqual(len(set(snap["pixels"])) > 1, True)
         self.assertEqual(len(env.git("log", "--oneline").splitlines()), 2)
 
     @run
@@ -244,17 +243,26 @@ class EngineFlowTests(unittest.TestCase):
         self.assertIn("被擋下", b[0]["text"])
 
 
-class EngineFieldTests(unittest.TestCase):
+class EngineDraftTests(unittest.TestCase):
     @run
-    async def test_opening_the_page_while_a_round_starts_shares_one_field(self, env):
-        """一輪開始和使用者打開頁面同時要模擬場：只能有一個（以前會開兩個 Hub，畫面對不上）。"""
+    async def test_opening_the_page_while_a_round_starts_shares_one_draft(self, env):
+        """一輪開始和使用者打開頁面同時要草稿：只能有一個、一組模擬裝置（不會建出多的）。"""
         env.script(good("countdown"))
         p = await make(env)
-        fields = await asyncio.gather(*[env.engine.open_field("countdown") for _ in range(4)])
-        self.assertEqual(len({id(f) for f in fields}), 1)
+        drafts = await asyncio.gather(*[env.engine.ensure_draft("countdown", restart=False) for _ in range(4)])
+        self.assertEqual(len({tuple(d["targets"]) for d in drafts}), 1)
         await env.wait_idle("countdown")
-        self.assertEqual(len(env.engine.fields), 1)
-        self.assertIs(env.engine.field_of("countdown"), fields[0])
+        self.assertEqual(len(env.stack.deployer.data["drafts"]), 1)
+        self.assertEqual(sorted(env.stack.deployer.data["sims"]), sorted([C6, EPAPER]), "two devices, made once")
+
+    @run
+    async def test_the_agent_gets_a_scoped_hub_file_for_the_round_and_it_is_gone_after(self, env):
+        env.script(good("countdown"))
+        p = await make(env)
+        await env.wait_idle("countdown")
+        self.assertFalse((env.root / "out" / "vibe" / "countdown" / "hub.json").exists(), "the credential is removed when the round ends")
+        self.assertEqual(env.stack.hub.scopes, {}, "and taken back in the Hub")
+        self.assertEqual(env.stack.hub.trace.find("scope_denied"), [], "the agent and the judge needed nothing outside the credential")
 
     @run
     async def test_design_files_alone_do_not_make_a_version(self, env):

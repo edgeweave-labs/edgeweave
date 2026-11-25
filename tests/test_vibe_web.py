@@ -1,10 +1,9 @@
-"""vibe 的 HTTP 介面：開始一個小專案、對話、版本、模擬場轉送（/f/<名稱>/…）、即時事件。用假 agent。"""
+"""vibe 的 HTTP 介面：開始一個小專案、對話、版本、草稿和模擬裝置（都在 Hub 裡）、「在哪裡跑」的列。用假 agent。"""
 import asyncio
 import json
 import unittest
 
 from tests.support import ROOT
-from tests.support_async import TOKEN, HubEnv
 from tests.support_vibe import C6, C6_ID, EPAPER, EPAPER_ID, VibeEnv, app_toml, lua_ok
 from tests.test_workbench import Http
 from vibe import web as vibe_web
@@ -17,18 +16,16 @@ def run(fn):
     def wrapper(self):
         async def go():
             async with VibeEnv(self) as venv:
-                async with HubEnv(self) as henv:
-                    wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": TOKEN}, TEST_BOARDS)
-                    await wb.start()
-                    henv.clients.append(wb.client)
-                    srv = server.build(wb)
-                    vibe_web.mount(srv, venv.engine)
-                    await srv.start()
-                    try:
-                        await asyncio.wait_for(fn(self, venv, Http(srv.port), srv), 120)
-                    finally:
-                        await srv.stop()
-                        await wb.stop()
+                wb = Workbench({"host": "127.0.0.1", "port": venv.stack.hub.port, "token": venv.stack.token}, TEST_BOARDS)
+                await wb.start()
+                srv = server.build(wb)
+                vibe_web.mount(srv, venv.engine)
+                await srv.start()
+                try:
+                    await asyncio.wait_for(fn(self, venv, Http(srv.port), srv), 120)
+                finally:
+                    await srv.stop()
+                    await wb.stop()
         asyncio.run(go())
     wrapper.__name__ = fn.__name__
     return wrapper
@@ -36,7 +33,7 @@ def run(fn):
 
 class VibeWebTests(unittest.TestCase):
     @run
-    async def test_new_project_chat_versions_thumbnails_and_field_proxy(self, venv, http, srv):
+    async def test_new_project_chat_versions_thumbnails_and_the_draft_on_the_hubs_devices(self, venv, http, srv):
         venv.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(21)},
                      {"weave": ["vibe", "check"]}, {"result": "做好了"}])
         venv.engine._unique_name = lambda t: asyncio.sleep(0, "countdown")
@@ -56,45 +53,71 @@ class VibeWebTests(unittest.TestCase):
         self.assertEqual(kinds[-1], "result")
         self.assertIn("200×200", d["sims_text"])
         self.assertEqual(d["versions"][0]["ok"], True)
-        # 模擬場轉送：開了才有；和主工作台同一套路由
-        st, _ = await http.gj("/f/countdown/api/state")
-        self.assertEqual(st, 200 if venv.engine.field_of("countdown") else 404)
+        # the devices are the Hub's: the workbench's own list has them, with their pictures, and says whose draft is on them
         st, r = await http.post("/api/vibe/p/countdown/open", {})
-        self.assertEqual((st, r["field"]), (200, "/f/countdown"))
-        st, f = await http.gj("/f/countdown/api/state")
-        self.assertEqual(sorted(n["name"] for n in f["nodes"]), sorted([C6, EPAPER, "host"]))
-
-        async def drawn():
-            _, f = await http.gj("/f/countdown/api/state")
-            return all(n["screens"][0]["ver"] > 0 for n in f["nodes"] if n["screens"])
+        self.assertEqual((st, sorted(r["draft"]["targets"])), (200, sorted([C6, EPAPER])))
         for _ in range(60):
-            if await drawn():
+            st, ms = await http.gj("/api/state")
+            nodes = {n["name"]: n for n in ms["nodes"]}
+            if {C6, EPAPER} <= set(nodes) and all(nodes[n]["screens"] and nodes[n]["screens"][0]["ver"] > 0 for n in (C6, EPAPER)) \
+                    and all((nodes[n].get("deploy") or {}).get("drafts") for n in (C6, EPAPER)):
                 break
-            await asyncio.sleep(0.1)
-        self.assertTrue(await drawn())
-        st, png = await http.get("/f/countdown/api/screen/%s/screen.png" % EPAPER)
+            await asyncio.sleep(0.2)
+        self.assertEqual(sorted(nodes), sorted([C6, EPAPER, "host"]))
+        for n in (C6, EPAPER):
+            self.assertTrue(nodes[n]["removable"] and nodes[n]["mode"] == "sim")
+            self.assertEqual(nodes[n]["deploy"]["drafts"], [{"app": "countdown", "state": "running"}])
+        st, png = await http.get("/api/screen/%s/screen.png" % EPAPER)
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
-        st, _ = await http.post("/f/countdown/api/inject", {"node": C6, "cap": "boot", "value": "click"})
+        st, _ = await http.post("/api/inject", {"node": C6, "cap": "boot", "value": "click"})
         self.assertEqual(st, 200)
-        # 主工作台自己的畫面不受影響：沒有它的模擬節點
-        st, ms = await http.gj("/api/state")
-        self.assertEqual([n["name"] for n in ms["nodes"]], [])
 
     @run
-    async def test_the_simulator_choice_is_listed_and_changed_over_http(self, venv, http, srv):
-        st, d = await http.gj("/api/vibe/p/neighbour/sims")
+    async def test_the_rows_of_where_it_runs_and_ticking_a_model_makes_a_device_and_shares_it(self, venv, http, srv):
+        st, d = await http.gj("/api/vibe/p/neighbour/targets")
         self.assertEqual(st, 200)
-        by_id = {o["id"]: o for o in d["sims"]}
-        self.assertEqual({k for k, o in by_id.items() if o["on"]}, {EPAPER_ID, C6_ID})
-        self.assertTrue(all(o["fits"] and o["why"] == "" for o in by_id.values()))
-        self.assertNotIn("host-services", by_id)
-        st, r = await http.post("/api/vibe/p/neighbour/sims", {"sims": [C6_ID]})
-        self.assertEqual((st, r["sims"]), (200, [C6_ID]))
-        st, d = await http.gj("/api/vibe/p/neighbour/sims")
-        self.assertEqual([o["id"] for o in d["sims"] if o["on"]], [C6_ID])
-        self.assertEqual((await http.post("/api/vibe/p/neighbour/sims", {"sims": "x"}))[0], 400)
-        self.assertEqual((await http.post("/api/vibe/p/neighbour/sims", {"sims": ["nope"]}))[0], 404)
-        self.assertEqual((await http.gj("/api/vibe/p/nope/sims"))[0], 404)
+        rows = d["rows"]
+        self.assertNotIn("host-services", [r["board"] for r in rows])
+        self.assertTrue(all(r["kind"] == "model" and not r["on"] and r["fits"] and r["why"] == "" for r in rows), "no simulated device yet: every model is a row")
+        # ticking a model creates the device (once) and starts the draft on it
+        st, r = await http.post("/api/vibe/p/neighbour/targets", {"models": [C6_ID]})
+        self.assertEqual((st, r["draft"]["targets"]), (200, [C6]))
+        self.assertEqual(list(venv.stack.deployer.data["sims"]), [C6])
+        st, d = await http.gj("/api/vibe/p/neighbour/targets")
+        rows = {(r["kind"], r["board"]): r for r in d["rows"]}
+        self.assertTrue(rows[("sim", C6_ID)]["on"] and rows[("sim", C6_ID)]["name"] == C6)
+        self.assertNotIn(("model", C6_ID), rows, "the model has a device now: the device is the row")
+        # a second app ticking the same model uses the same device when it is free
+        st, r = await http.post("/api/vibe/p/neighbour/targets", {"nodes": [C6], "models": [EPAPER_ID]})
+        self.assertEqual((st, sorted(r["draft"]["targets"])), (200, sorted([C6, EPAPER])))
+        st, r = await http.post("/api/vibe/p/neighbour/targets", {"nodes": [EPAPER]})
+        self.assertEqual((st, r["draft"]["targets"]), (200, [EPAPER]), "the list is the whole set: C6 is off")
+        st, r = await http.post("/api/vibe/p/neighbour/targets", {"nodes": []})
+        self.assertEqual((st, r["draft"]), (200, None))
+        self.assertEqual(venv.stack.deployer.data["drafts"], {})
+        self.assertEqual(sorted(venv.stack.deployer.data["sims"]), sorted([C6, EPAPER]), "the devices stay: they are the Hub's")
+        # bad requests
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/targets", {"nodes": "x"}))[0], 400)
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/targets", {"nodes": ["nowhere"]}))[0], 409)
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/targets", {"models": ["no-such-model"]}))[0], 409)
+        self.assertEqual((await http.gj("/api/vibe/p/nope/targets"))[0], 404)
+
+    @run
+    async def test_a_screen_someone_else_has_needs_a_replace(self, venv, http, srv):
+        await http.post("/api/vibe/p/neighbour/targets", {"models": [C6_ID]})
+        d = venv.root / "other"
+        d.mkdir()
+        (d / "app.toml").write_text(app_toml("other"))
+        (d / "main.lua").write_text("-- other app\n")
+        st, r = await http.post("/api/vibe/p/other/targets", {"nodes": [C6]})
+        self.assertEqual(st, 409, "the draft of neighbour has the screen")
+        self.assertIn("neighbour", r["error"] or "")
+        st, d = await http.gj("/api/vibe/p/other/targets")
+        row = next(x for x in d["rows"] if x["kind"] == "sim")
+        self.assertEqual(row["owner"], "draft:neighbour")
+        st, r = await http.post("/api/vibe/p/other/targets", {"nodes": [C6], "replace": True})
+        self.assertEqual((st, r["draft"]["targets"]), (200, [C6]))
+        self.assertNotIn("neighbour", venv.stack.deployer.data["drafts"])
 
     @run
     async def test_guards_on_the_http_layer(self, venv, http, srv):
@@ -103,7 +126,7 @@ class VibeWebTests(unittest.TestCase):
         st, d = await http.post("/api/vibe/new", {"text": "   "})
         self.assertEqual(st, 400)
         self.assertIn("說想做什麼", d["error"])
-        for path in ("/api/vibe/p/nope", "/f/nope/api/state", "/api/vibe/p/nope/file/shots/a.png"):
+        for path in ("/api/vibe/p/nope", "/api/vibe/p/nope/file/shots/a.png"):
             st, _ = await http.get(path)
             self.assertEqual(st, 404, path)
         st, _ = await http.post("/api/vibe/p/nope/say", {"text": "hi"})

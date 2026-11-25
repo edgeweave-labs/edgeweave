@@ -40,8 +40,6 @@ max_budget_usd = 2.0            # cost limit of one call (handed to the agent co
 check_timeout_seconds = 12     # when the workbench reads back to verify: the longest wait for the app to draw a picture on every screen
 max_fix_attempts = 2            # how many times a refused picture or an app error that the workbench finds is handed back to the agent to fix
 max_concurrent_rounds = 2       # how many rounds may run at the same time in the whole workbench
-max_fields = 4                  # how many simulated fields may be open at the same time (one per app)
-field_idle_seconds = 900        # a simulated field that nobody watches and that runs no round is closed after this long
 
 [naming]
 # A new app needs a folder name in English; one cheap call makes it. On failure the name is app-<random>.

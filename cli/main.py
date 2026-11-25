@@ -126,11 +126,7 @@ def parser():
     p.add_argument("--host", default="127.0.0.1", help=T("cli.help.ui.host"))
     p.add_argument("--port", type=int, default=0, help=T("cli.help.port_auto"))
     p.add_argument("--allow-host", action="append", default=[], metavar=T("cli.meta.name"), help=T("cli.help.ui.allow_host"))
-    p.add_argument("--app", action="append", default=None, metavar=T("cli.meta.name"), help=T("cli.help.ui.app"))
-    p.add_argument("--no-app", action="store_true", help=T("cli.help.ui.no_app"))
-    p.add_argument("--no-watch", action="store_true", help=T("cli.help.ui.no_watch"))
-    p.add_argument("--no-seed", action="store_true", help=T("cli.help.ui.no_seed"))
-    p.add_argument("--empty", action="store_true", help=T("cli.help.ui.empty"))
+    p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.ui.state_dir"))
     p.add_argument("--no-vibe", action="store_true", help=T("cli.help.ui.no_vibe"))
 
     sub.add_parser("doctor", help=T("cli.help.doctor"))
@@ -599,10 +595,8 @@ def cmd_demo(a):
 def cmd_ui(a):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     from workbench import session
-    apps = [] if a.no_app else (a.app or ["comfort"])
-    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, apps=apps, watch=not a.no_watch,
-                                   seed=not a.no_seed, defaults=not a.empty, allow_hosts=a.allow_host, vibe=not a.no_vibe,
-                                   say=lambda m: print(m, flush=True)))
+    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, allow_hosts=a.allow_host, vibe=not a.no_vibe,
+                                   state_dir=a.state_dir, say=lambda m: print(m, flush=True)))
 
 
 def cmd_ble_bridge(a):

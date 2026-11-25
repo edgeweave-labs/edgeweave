@@ -11,13 +11,15 @@ from pathlib import Path
 
 from tests.support import ROOT, build
 from vibe import config as vconfig
-from vibe import sims
+from hub.client import Client
+from hub.stack import Stack
+from plugins import sources as plugin_sources
 from vibe.engine import Engine
 
 PY = "/usr/bin/python3"
 EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards the tests simulate on (fixtures: tests/fixtures/boards, boards/)
 C6_ID = "waveshare-esp32-c6-touch-lcd-1.83"
-EPAPER, C6 = sims.node_name(EPAPER_ID), sims.node_name(C6_ID)       # the names of their simulated nodes
+EPAPER, C6 = EPAPER_ID[:32].rstrip("-."), C6_ID[:32].rstrip("-.")       # the names the Hub gives their simulated devices (hub/simfleet.py)
 FAKE = str(ROOT / "tests" / "fake_vibe_agent.py")
 
 LUA_OK = '''local weave = require "weave"
@@ -83,13 +85,74 @@ def test_config(**limits):
     cfg["naming"]["enabled"] = False                 # 測試不呼叫真的模型
     cfg["agent"]["argv"] = [PY, FAKE]
     cfg["agent"]["env_drop_prefixes"] = ["CLAUDE_CODE_", "CLAUDECODE"]
-    cfg["limits"].update(timeout_seconds=60, max_turns=40, max_fix_attempts=2, max_concurrent_rounds=2, max_fields=4)
+    cfg["limits"].update(timeout_seconds=60, max_turns=40, max_fix_attempts=2, max_concurrent_rounds=2)
     cfg["limits"].update(limits)
     return cfg
 
 
+class TestLink:
+    """The engine's way to the Hub in tests: a tool client with the Hub's token (what the workbench's own connection is)."""
+
+    def __init__(self, stack, client):
+        self.stack, self.client = stack, client
+
+    async def rpc(self, cap, method, timeout=60.0, **args):
+        return await self.client.rpc(self.client.hub_id, cap, method, args, timeout=timeout)
+
+    def address(self):
+        return "127.0.0.1", self.stack.hub.port
+
+
+async def connect_host(stack):
+    """The Hub's host services (the live Hub has one host node that lends host.status, photos, Home Assistant, the Chinese text rendering): a simulated host with made-up data."""
+    from sim.node import SimNode
+    n = SimNode("host-services", "host", stack.token, sandbox=True)
+    await n.connect("127.0.0.1", stack.hub.port)
+    return n
+
+
+class DraftHub:
+    """A live Hub over a workspace with simulated devices of the given models and a draft of one app on them (what a vibe round has).
+    `info` is the narrow connection the agent and the judge use (a scoped token); `hub_file` holds it for `bin/weave`."""
+
+    def __init__(self, root, app, models=None):
+        self.root, self.app = Path(root), app
+        self.models = list(models if models is not None else [EPAPER_ID, C6_ID])
+        self.state_dir = Path(tempfile.mkdtemp(prefix="ew-draft-state-", dir="/var/tmp"))
+        self.hub_file = self.state_dir / "agent-hub.json"
+        self.stack = self.client = self.info = None
+        self.sim_names = []
+
+    async def __aenter__(self):
+        from cli import hubfile
+        self.stack = await Stack(self.state_dir, sources=[plugin_sources.workspace_source(self.root)]).start()
+        self.client = Client("draft-hub-test", "cli", [], self.stack.token)
+        await self.client.connect("127.0.0.1", self.stack.hub.port)
+        await self.client.watch_directory()
+        self.host = await connect_host(self.stack)
+        for m in self.models:
+            r = await self.rpc("devices", "sim_add", board=m)
+            assert r["ok"], r
+            self.sim_names.append(r["device"]["name"])
+        r = await self.rpc("deploy", "draft_start", app=self.app, nodes=self.sim_names)
+        assert r["ok"], r
+        tok = await self.rpc("deploy", "draft_token", app=self.app)
+        self.info = {"host": "127.0.0.1", "port": self.stack.hub.port, "token": tok["token"], "pid": os.getpid()}
+        hubfile.write(self.info, self.hub_file)
+        return self
+
+    async def rpc(self, cap, method, **args):
+        return await self.client.rpc(self.client.hub_id, cap, method, args, timeout=60)
+
+    async def __aexit__(self, *a):
+        await self.client.close()
+        await self.host.close()
+        await self.stack.stop()
+        shutil.rmtree(self.state_dir, ignore_errors=True)
+
+
 class VibeEnv:
-    """async with VibeEnv(case) as env：env.engine、env.root、env.script([...每次呼叫的步驟...])。"""
+    """async with VibeEnv(case) as env：env.engine、env.root、env.stack（live Hub：模擬裝置和草稿都在裡面）、env.script([...每次呼叫的步驟...])。"""
 
     def __init__(self, case, **limits):
         build("build/libweave_scene.so")
@@ -99,7 +162,8 @@ class VibeEnv:
         self.root = make_workspace()
         self.events = []
         self.script_path = self.root / "out" / "fake-script.json"
-        self.engine = None
+        self.engine = self.stack = self.client = None
+        self.state_dir = Path(tempfile.mkdtemp(prefix="ew-vibe-state-", dir="/var/tmp"))
 
     def script(self, *calls, app=None):
         """每次呼叫 agent 的步驟。app＝只給這個小專案用（其他小專案照原本的劇本）。"""
@@ -113,15 +177,24 @@ class VibeEnv:
 
     async def __aenter__(self):
         os.environ["FAKE_SCRIPT"] = str(self.script_path)
+        self.stack = await Stack(self.state_dir, sources=[plugin_sources.workspace_source(self.root)]).start()
+        self.host = await connect_host(self.stack)
+        self.client = Client("vibe-test", "cli", [], self.stack.token)
+        await self.client.connect("127.0.0.1", self.stack.hub.port)
+        await self.client.watch_directory()
         self.engine = Engine(self.root, cfg=test_config(**self.limits), code_root=ROOT, broadcast=self.events.append,
-                             check_timeout=8.0)
+                             check_timeout=8.0, hub=TestLink(self.stack, self.client))
         self.engine.device_boards = lambda: [EPAPER_ID, C6_ID]        # as if these two devices were registered: a new app starts on their models
         return self
 
     async def __aexit__(self, *a):
         await self.engine.close()
+        await self.client.close()
+        await self.host.close()
+        await self.stack.stop()
         os.environ.pop("FAKE_SCRIPT", None)
         shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.state_dir, ignore_errors=True)
 
     async def wait_idle(self, name, timeout=60, statuses=("idle", "failed", "waiting", "needs_platform", "stopped")):
         end = asyncio.get_running_loop().time() + timeout

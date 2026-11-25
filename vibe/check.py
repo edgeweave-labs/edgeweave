@@ -1,7 +1,7 @@
 """一次「重跑小專案、等它畫完、從每個螢幕讀回畫面、判斷成不成功」。
 
 agent 用它（`bin/weave vibe check`）自己驗證，工作台在每一輪結束時用同一份程式獨立再驗一次——不採信 agent 的說法。
-只用 Hub 的對外介面：hub.control（info／app_restart／apps_list／trace_since）和節點的 display.scene.snapshot。
+只用 Hub 的對外介面：hub.control（info／trace_since）、hub.deploy（drafts／draft_start：草稿在模擬裝置上跑）和節點的 display.scene.snapshot。
 判斷成功的條件（全部要成立）：app 在跑、沒有 app_error／綁定失敗、重跑之後沒有任何一個 show 被螢幕拒絕、
 app 綁到的每個螢幕都至少成功畫過一次。畫面讀回時節點身分（node_id／boot_id／sha256）對不上也算失敗。
 """
@@ -35,7 +35,7 @@ async def run_check(info, app, out_dir, restart=True, quiet=0.8, timeout=10.0, n
     try:
         c = await hubfile.tool_client(info, name or "check-%d" % int(time.time() * 1000 % 100000))
     except (OSError, ConnectionError, asyncio.TimeoutError) as e:
-        raise CheckError("連不上這個小專案的模擬場：%s" % e) from None
+        raise CheckError("連不上 Hub：%s" % e) from None
     try:
         res = await _check(c, app, out_dir, restart, quiet, timeout, t_start)
         bad = _id_problem(app, app_dir)
@@ -64,8 +64,15 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
     async def hub(method, **args):
         return await c.rpc(c.hub_id, "hub", method, args, timeout=20.0)
 
+    async def deploy(method, **args):
+        return await c.rpc(c.hub_id, "deploy", method, args, timeout=40.0)
+
     problems, logs = [], []
-    nodes = {n["name"]: n for n in c.directory["nodes"]}
+    first = (await deploy("drafts", app=app))["drafts"]
+    if not first:
+        raise CheckError("這個小專案沒有草稿（還沒有模擬裝置在跑它）")
+    mine = set(first[0]["targets"])                      # the simulated devices of the draft: the screens that are judged
+    nodes = {n["name"]: n for n in c.directory["nodes"] if n["name"] in mine}
     screens = {}
     for n in nodes.values():
         for cap in n["caps"]:
@@ -75,9 +82,11 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
     inf = await hub("info")
     after = inf["last"]
     if restart:
-        r = await hub("app_restart", id=app)
-        if not r.get("ok"):
-            raise CheckError("重新啟動 %s 失敗：%s" % (app, r.get("error")))
+        r = await deploy("draft_start", app=app)
+        if not r.get("ok"):                                   # the app cannot start at all (app.toml, a need nothing provides): that is the finding, not a failure of the check
+            why = "；".join(r.get("reasons") or [r.get("message") or "原因不明"])
+            return {"ok": False, "app": app, "state": "failed", "screens": [], "logs": [], "seconds": round(time.monotonic() - t_start, 1),
+                    "problems": [_problem("not_running", "小專案沒有跑起來：" + why)]}
     pending = {}                       # hub_rpc -> scene（forwarded 的 show）
     shown, rejected, errors = {}, [], []
     state, item = "stopped", None
@@ -92,7 +101,7 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
             kind = ev["ev"]
             if kind == "rpc_request" and ev.get("method") == "show" and ev.get("status") == "forwarded":
                 pending[ev["hub_rpc"]] = (ev.get("args") or {}).get("scene") or {}
-            elif kind == "rpc_reply" and ev.get("method") == "show" and ev.get("caller") == "app:" + app:
+            elif kind == "rpc_reply" and ev.get("method") == "show" and ev.get("caller") == "draft:" + app:
                 scene = pending.pop(ev.get("hub_rpc"), None)
                 res = ev.get("result") or {}
                 key = (ev.get("target"), ev.get("cap"))
@@ -110,10 +119,10 @@ async def _check(c, app, out_dir, restart, quiet, timeout, t_start):
                 last_hit = time.monotonic()
             elif ev.get("app") == app and kind == "app_log":
                 logs.append(str(ev.get("msg", ""))[:300])
-        apps = (await hub("apps_list"))["apps"]
-        item = next((a for a in apps if a["id"] == app), None)
+        drafts = (await deploy("drafts", app=app))["drafts"]
+        item = drafts[0] if drafts else None
         if item is None:
-            raise CheckError("找不到小專案 %s（%s/app.toml 在嗎？）" % (app, app))
+            raise CheckError("找不到 %s 的草稿（%s/app.toml 在嗎？）" % (app, app))
         state = item["state"]
         want = {(b.split("/")[0], b.split("/")[1]) for need in item["needs"] if need["kind"] == "display.scene" for b in need["bound"]}
         now = time.monotonic()

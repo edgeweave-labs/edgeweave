@@ -1,7 +1,7 @@
 """一個小專案的 vibe 紀錄（<工作區>/<名稱>/.vibe/，不進 git）和版本（git commit，在這個小專案自己的 repo 裡）。
 
 .vibe/
-  meta.json      顯示名稱、模擬器（sims：型號 id 清單）、session id、狀態、最後一句話…
+  meta.json      顯示名稱、session id、狀態、最後一句話…
   chat.json      對話：使用者的話、白話進度、設計稿、版本、結果（工作台顯示用）
   versions.json  版本：序號 → commit、使用者那句話、成不成功、縮圖
   shots/         每個版本當時從模擬節點讀回的畫面
@@ -99,25 +99,6 @@ class Store:
         self.init()
         _write_json(self.dir / "meta.json", self.meta)
 
-    # ------------------------------------------------------------------ simulators (the app's own setting; see vibe/sims.py)
-
-    @property
-    def sims(self):
-        """The model ids the app is simulated on, or None when nothing was chosen yet."""
-        v = self.meta.get("sims")
-        return list(v) if isinstance(v, list) else None
-
-    def save_sims(self, ids):
-        """Keep the choice. It does not count as "vibe worked on this app" (no `updated` bump). The old single `target` is dropped."""
-        self.meta["sims"] = list(ids)
-        self.meta.pop("target", None)
-        self.init()
-        _write_json(self.dir / "meta.json", self.meta)
-
-    @property
-    def touched(self):
-        """Has vibe worked on this app (anything in meta besides the simulator choice)?"""
-        return any(k != "sims" for k in self.meta)
 
     # ------------------------------------------------------------------ 對話
 

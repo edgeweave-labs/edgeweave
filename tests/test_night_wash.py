@@ -251,7 +251,7 @@ class Washing(unittest.TestCase):
         self.assertEqual(asyncio.run(asyncio.wait_for(go(), 60)), ["full", "full"])      # 第一次被拒絕，所以第二次還是要洗
 
     def test_hub_entry_points_install_it(self):
-        for f in ("cli/main.py", "cli/deploy.py"):
+        for f in ("cli/main.py", "hub/stack.py"):
             self.assertIn("night_wash=NightWash.from_env(", (Path(__file__).resolve().parent.parent / f).read_text(encoding="utf-8"), f)
 
 

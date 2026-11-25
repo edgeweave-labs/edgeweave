@@ -76,6 +76,7 @@ class Handshake(unittest.TestCase):
         async def go():
             hub = await lan_hub()
             n = SimNode(EPAPER, "scr", "wrong-token-is-ignored", key=KEY)
+            n.caps = [c for c in n.caps if c["kind"] != "sim.control"]           # hardware does not declare sim.control (the Hub refuses it on this listener)
             try:
                 await n.connect("127.0.0.1", hub.lan_port)
                 self.assertIn(ids.node_id_for("scr"), hub.directory.nodes)

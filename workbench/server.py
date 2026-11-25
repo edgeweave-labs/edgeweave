@@ -142,7 +142,8 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
 
     @post("/api/sim/remove")
     async def sim_remove(req):
-        await wb.remove_sim(str(req.json().get("name")))
+        a = req.json()
+        await wb.remove_sim(str(a.get("name")), bool(a.get("replace")))
         return json_response({"ok": True})
 
     @post("/api/app")

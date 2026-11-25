@@ -376,7 +376,7 @@ D.fillNode = function fillNode(el, n) {
   el.hidden = false;
   const kids = [];
   const run = d.runs[0];
-  if (!d.runs.length) kids.push(h('div', { class: 'dp-line muted' }, icon('rocket'), T('node.no_apps')));
+  if (!d.runs.length && !(d.drafts || []).length) kids.push(h('div', { class: 'dp-line muted' }, icon('rocket'), T('node.no_apps')));
   for (const r of d.runs) {
     const bad = r.state === 'faulted';
     const asleepWait = r.state === 'waiting_wake' && d.next_wake_at ? T('wake.updates_at', { time: hhmm(d.next_wake_at) }) : null;
@@ -391,6 +391,9 @@ D.fillNode = function fillNode(el, n) {
     kids.push(h('div', { class: 'dp-line muted' }, icon('info'),
       h('span', {}, T('sched.page', { i: now.index + 1, n: now.pages, page: now.page || T('sched.no_page') }) +
         (now.keys_lent ? ' ' + T('sched.keys', { prev: sc.keys.prev, next: sc.keys.next }) : ' ' + T('sched.one_page')))));
+  }
+  for (const dr of d.drafts || []) {                            // 草稿佔著這台模擬裝置的畫面：看得出是哪個 App 的草稿
+    kids.push(h('div', { class: 'dp-line' + (dr.state === 'failed' ? ' dp-bad' : '') }, icon('info'), h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(dr.app) }, T('rt.draft_of', { app: dr.app })))));
   }
   const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
   if (w) kids.push(w);

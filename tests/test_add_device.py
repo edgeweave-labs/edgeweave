@@ -100,8 +100,8 @@ class Pairing(Base):
             self.assertEqual(load_pairing(d), {})
             (Path(d) / PAIRING_FILE).write_text(json.dumps({"a-1": "11" * 32, "bad name": "22" * 32, "b": "zz"}))
             self.assertEqual(load_pairing(d), {"a-1": bytes.fromhex("11" * 32)})
-        src = (ROOT / "cli" / "deploy.py").read_text(encoding="utf-8")
-        self.assertIn("{**load_pairing(state.path), **hub_auth.keys_from_env(", src)
+        src = (ROOT / "hub" / "stack.py").read_text(encoding="utf-8")
+        self.assertIn("{**load_pairing(self.state.path), **hub_auth.keys_from_env(", src)
 
     def test_a_device_with_the_made_key_connects_over_the_hmac_listener(self):
         from hub.hub import Hub
@@ -133,7 +133,7 @@ class Pairing(Base):
 
     def test_the_contract_lists_the_new_methods(self):
         c = contract.load()["capabilities"]["hub.devices"]
-        self.assertEqual(sorted(c["methods"]), ["list", "pair", "remove", "rename", "restore", "unpair"])
+        self.assertEqual(sorted(c["methods"]), ["list", "pair", "remove", "rename", "restore", "sim_add", "sim_remove", "unpair"])
 
 
 class Usb(Base):

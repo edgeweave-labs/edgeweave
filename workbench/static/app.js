@@ -902,7 +902,7 @@ function connect() {
   es.onerror = () => { store.connected = false; paintChrome(''); };
 }
 
-window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, controlsView, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
+window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, controlsView, nodeCard, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
 window.addEventListener('resize', () => { document.querySelectorAll('.stage').forEach(s => s._fit && s._fit()); });

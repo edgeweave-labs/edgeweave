@@ -1,13 +1,11 @@
-"""vibe 的 HTTP 介面，掛在工作台同一個伺服器上（/api/vibe/…），以及每個小專案模擬場的轉送（/f/<名稱>/…）。
+"""vibe 的 HTTP 介面，掛在工作台同一個伺服器上（/api/vibe/…）。
 
-模擬場（vibe/field.py）有自己的工作台核心，路由和主工作台一模一樣；這裡只是把 /f/<名稱>/ 底下的請求
-交給它，所以前端用同一套畫面元件顯示它的裝置。
+小專案的草稿和模擬裝置都在 Hub 裡（hub/drafts.py、hub/simfleet.py）；這裡只是跟 Hub 要，前端用主工作台同一套畫面元件顯示裝置。
 """
-import asyncio
 import mimetypes
 
 from vibe.engine import Engine, EngineError
-from workbench.httpd import HttpError, Request, Response, Stream, json_response
+from workbench.httpd import HttpError, Response, Stream, json_response
 
 
 def mount(srv, engine: Engine):
@@ -41,7 +39,7 @@ def mount(srv, engine: Engine):
 
     @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})")
     async def detail(req, name):
-        return json_response(engine.detail(name))
+        return json_response(await engine.detail(name))
 
     @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/file/(.+)")
     async def file(req, name, rel):
@@ -84,27 +82,24 @@ def mount(srv, engine: Engine):
         await engine.revert(name, n)
         return json_response({"ok": True})
 
-    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/sims")
-    async def sims(req, name):
-        return json_response({"sims": engine.sim_options(name, req.lang)})
+    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/targets")
+    async def targets(req, name):
+        """The simulated rows of "where it runs" (devices of the Hub and models without one), with the fit of each."""
+        return json_response({"rows": await engine.targets(name, req.lang)})
 
-    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/sims")
-    async def set_sims(req, name):
-        ids = await engine.set_sims(name, req.json().get("sims"))
-        return json_response({"ok": True, "sims": ids})
+    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/targets")
+    async def set_targets(req, name):
+        a = req.json()
+        nodes, models = a.get("nodes", []), a.get("models", [])
+        if not (isinstance(nodes, list) and isinstance(models, list) and all(isinstance(x, str) for x in nodes + models)):
+            raise HttpError(400, "nodes 和 models 要是名稱的清單")
+        d = await engine.set_targets(name, nodes, models, bool(a.get("replace")))
+        return json_response({"ok": True, "draft": d})
 
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/open")
     async def open_(req, name):
-        await engine.open_field(name)
-        return json_response({"ok": True, "field": "/f/%s" % name})
+        """The page opened: the app has a draft on simulated devices (a new app gets the default ones) and it runs."""
+        d = await engine.ensure_draft(name, restart=False)
+        return json_response({"ok": True, "draft": d})
 
-    async def field_proxy(req, name, rest):
-        f = engine.field_of(name)
-        if f is None:
-            raise HttpError(404, "這個小專案的模擬場還沒開（先開啟小專案頁）")
-        sub = Request(req.method, "/" + rest, req.query, req.headers, req.body)
-        return await f.dispatch(sub)
-
-    srv.route("GET", r"/f/([a-z][a-z0-9_-]{0,31})/(.*)")(wrap(field_proxy))
-    srv.route("POST", r"/f/([a-z][a-z0-9_-]{0,31})/(.*)")(wrap(field_proxy))
     return streams
