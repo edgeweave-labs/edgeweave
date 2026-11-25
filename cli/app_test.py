@@ -3,7 +3,8 @@
 The suite is loaded as the package `app_tests` (a mirror of the app's tests/ in a temporary folder), so the app's tests never clash with
 the platform's own `tests` package: `from tests.support import build` is the platform's test support, relative imports
 (`from .support import X`) are the app's own. The platform sets the environment:
-  PYTHONPATH          the platform repository, the folder with `app_tests`, and the python_path of every loaded plugin
+  PYTHONPATH          the platform repository, the folder with `app_tests`, the SDK (`import contract` works as the first line of a test, before any platform package
+                      has put the SDK on sys.path; it comes after the platform so the SDK's own `tests` package cannot shadow the platform's), and the python_path of every loaded plugin
   EDGEWEAVE_ROOT      the platform repository
   EDGEWEAVE_APP_DIR   the app's folder (its repository root); the tests run with it as the working directory
   EDGEWEAVE_PLUGINS   the plugins in effect (the platform's `tests` package would otherwise reset the list to none)
@@ -18,6 +19,7 @@ from pathlib import Path
 import plugins
 from cli.lang import T
 from plugins import sources
+from sdk_path import SDK_ROOT
 
 ROOT = Path(__file__).resolve().parent.parent
 TAIL = 60
@@ -47,7 +49,7 @@ def mirror(tests_dir, into):
 
 def env_for(app_dir, mount, base=None):
     env = dict(base if base is not None else os.environ)
-    paths = [str(ROOT), str(mount)]
+    paths = [str(ROOT), str(mount), str(SDK_ROOT)]
     loaded = plugins.discover().loaded
     for p in loaded:
         paths += [str(x) for x in p.python_path]
