@@ -45,16 +45,16 @@ different ways of operating them: an app written for a lit colour screen runs on
 | Permissions | `[permissions]` in the contract, confirmed at install | Derived from the needs; an app does not list them twice |
 | Layout from the screen's facts | `weave.layout`, `weave.ui`, `weave.layout.theme(spec)` | Colours and text sizes come from `spec`; a part of the kit reports the height it used |
 | Chrome drawn by the system | `ui.chrome`, `sys.softkeys` | An app gets the rectangle it may draw in |
-| The simulator | `weave app test`, simulated boards | The system layer's own C runs on the computer; there is a 128 x 64 monochrome and an 800 x 480 six-colour simulated board |
+| The simulator | `weave app test`, simulated boards | The system layer's own C runs on the computer; simulated boards of different sizes and palettes exist |
 
-The boards supported today differ in every dimension this page cares about, which makes them a fair test:
+The design has to hold for devices that differ in every dimension this page cares about. Four kinds are enough to test it; none of them is a particular product:
 
-| Device | Screen | Size | Colour | Speed | Input | Who chooses its app |
-|---|---|---|---|---|---|---|
-| Metalio E-Ink 4 | 480 x 800 e-paper | regular | two colours | partial refresh, interactive | touch, previous and next keys | the device itself (its store), or from outside |
-| Waveshare Touch LCD 3.49 | 640 x 172 IPS | strip | many colours | immediate | touch, one key | only from outside |
-| Seeed reTerminal E1002 | 800 x 480 six-colour e-paper | regular | six colours | 15 to 20 seconds a refresh | three keys | only from outside |
-| Waveshare ePaper 1.54G | 200 x 200 four-colour e-paper | small | four colours | full refresh only | one key | only from outside |
+| Kind of device | Size | Colour | Speed | Input | Who chooses its app |
+|---|---|---|---|---|---|
+| A hand-held device with a reflective screen | regular | two colours | partial refresh, can be operated | touch and a few keys | the device itself (it has a store), or from outside |
+| A wide, low, lit strip on a desk | strip | many colours | immediate | touch | only from outside |
+| A wall panel that sleeps between updates | regular | a few colours | many seconds a refresh | a few keys | only from outside |
+| A small tag | small | a few colours | full refresh only | one key | only from outside |
 
 ### Two ways an app reaches a device today
 
@@ -81,12 +81,12 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 |---|---|---|---|
 | 1 | Two planners | `deployplan` plans an install of an app whose Lua runs on the Hub and honours `where`; `appinstall.fit`, written later for apps on the device, only asks whether a kind exists. The device's `bind` checks `where` at launch, so the store can say "fits" for an app that is stopped at launch | One planner for both ways; `fit` is a dry run of it |
 | 2 | The system layer's capabilities are assumed on every device | `local = true` in the contract is documented as "the Hub does not look at the device's declaration". `haptic.pulse` is local, so a board without a motor fits an app that requires it | The device declares what its system layer provides. `local` keeps one meaning: not routed through the pool |
-| 3 | Key numbers of one device in the contract | `sys.softkeys` is defined as "the middle key (2) and the right key (3)" with the fields `k2` and `k3` and their x positions | Soft key *slots*; how many and where is the device's fact. The old fields stay for compatibility |
-| 4 | Pixels of one device in the contract | `ui.widget`: `small` is 214 x 120, `wide` is 440 wide | The size names stay in the contract; the device reports the pixels |
+| 3 | Key numbers of one device in the contract | `sys.softkeys` is defined by two numbered keys of one device: its fields are named after them and its text gives their positions | Soft key *slots*; how many and where is the device's fact. The old fields stay for compatibility |
+| 4 | Pixels of one device in the contract | `ui.widget` defines its sizes `small` and `wide` in the pixels of one screen | The size names stay in the contract; the device reports the pixels |
 | 5 | Two vocabularies for permissions | An install of an app whose Lua runs on the Hub confirms the four classes of the contract (`read`, `control`, `capture`, `network`); an app on the device has three of its own (`net`, `notify`, `control`), mapped by kind name in `permissions_used` | One list, in the contract, each class with the label an owner sees; the mapping is read from the contract |
 | 6 | Requirements written as comments and enforced at run time | The photo example says "every screen that accepts images; others are skipped" in a comment and skips in `main.lua`. The condition syntax exists and is not used | Write them as `where`; then the store can see them |
 | 7 | Two owners for what a key means | A board profile says `label = "NEXT"` to state a use; the system layer has a second table of roles that the Hub cannot see. Apps find a key by its label | Roles are declared once, in the device description, visible to the Hub. Apps receive intents, not key names ([operating](#adapting-how-the-app-is-operated)) |
-| 8 | A generic reference written as one device's | [app-api.md](../reference/app-api.md) opens with "the screen is 480 x 800, 1 bit" and "keys 2, 3, 5, 6" | Generic rules stay in the platform; one device's facts move to that device's repository |
+| 8 | A generic reference written as one device's | [app-api.md](../reference/app-api.md) states the screen size, the colour depth and the key numbers of one device as conventions of every app | Generic rules stay in the platform; one device's facts move to that device's repository |
 | 9 | Two systems for text size | A scene's `text` uses `small`, `medium`, `large`; `raster.text` uses pixels (16, 20, 28, 96) | The kit speaks of roles (title, body, note, large number); the device maps them to sizes |
 | 10 | "Can it be installed" is decided in three places | Capabilities by the Hub's `fit`; free space by the store app from `sys.status.storage`; the device decides again in `sys.install.begin` | All of it in the one rule; the store shows the answer |
 | 11 | The simulated check covers one way only | An app the Hub runs is checked on a simulated device before the install; an app that is put on a device is not | The same check for both ([evidence](#evidence)) |
@@ -102,8 +102,8 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 
 **Not goals**
 
-- Every app on every device. An app designed for one screen (a touch bar, a reader, a game) stays legitimate; the store says where it cannot be installed.
-- Making the one device that runs apps today worse in order to be general.
+- Every app on every device. An app designed for one screen (a control strip, a reader, a game) stays legitimate; the store says where it cannot be installed.
+- Making a device that works well today worse in order to be general.
 - An app that knows a board name or a technology name.
 - A permission question for every kind of hardware. Permission classes stay at five or fewer.
 - Background apps and anything about selling apps or accounts (closed services attach as plugins, see [architecture.md](../architecture.md)).
@@ -193,7 +193,7 @@ Three ideas are new.
 
 - **Shapes.** Three kinds of app already exist without names: the interactive app, the widget on a home page, and the page that only shows (the pages of a
   screen's schedule are this). **One app can offer several shapes at once**, from one package: a countdown is a page on a wall panel, a widget on a home page and an
-  interactive app where it can be operated. The store judges each shape by itself and installs the ones that fit the device: a panel that needs 15 to 20 seconds
+  interactive app where it can be operated. The store judges each shape by itself and installs the ones that fit the device: a panel that needs many seconds
   for a refresh cannot serve the interactive shape and serves the page shape well.
 - **A surface is one thing.** An interactive app requires *a surface*: a screen, the inputs of that screen and its chrome. It no longer asks for the screen, the text
   renderer, touch and each key one by one (half of the needs of a typical device app today are there only for the screen). `[needs]` keeps the real resources: network,
@@ -206,10 +206,10 @@ Three ideas are new.
 The firmware of every board is two layers: the SDK, which stays, and an app, which is exchanged without touching the SDK. This is the model the rest of the page
 follows. Boards differ in one thing only: who can choose the app.
 
-| Who chooses the app | How | Example today |
-|---|---|---|
-| The device itself, and anyone outside it | Its own home page and store; also the workbench and the command line | Metalio E-Ink 4 |
-| Only someone outside the board | The workbench, the command line, a schedule; later the store of another device | The three other boards |
+| Who chooses the app | How |
+|---|---|
+| The device itself, and anyone outside it | Its own home page and store; also the workbench and the command line |
+| Only someone outside the board | The workbench, the command line, a schedule; later the store of another device |
 
 - **Exchanging an app is never a firmware update.** This already holds on every board: an install takes effect without flashing, and a firmware is built once per
   model, independent of the apps. Anything that would tie an app to a firmware image breaks the model. Only the system's own apps (the home page, the settings,
@@ -219,8 +219,8 @@ follows. Boards differ in one thing only: who can choose the app.
 - **The SDK is the layer every app has in common**, on every board. That makes it the layer that carries portability: an app is written against the SDK, never
   against a board.
 
-**Where the Lua of an app executes is not part of the model.** Today it differs (read from the firmware, not a goal): on the Metalio the Lua runs on the device; on
-the three other boards the board draws scenes, decides the refresh, handles touch, keys, the backlight, sleep and wake, and the Lua that decides what is on the
+**Where the Lua of an app executes is not part of the model.** Today it differs (read from the firmware, not a goal): on a device with the system layer the Lua runs on
+the device; on a board without it the board draws scenes, decides the refresh, handles touch, keys, the backlight, sleep and wake, and the Lua that decides what is on the
 picture runs in a process the Hub starts. In both cases the app is exchanged and the SDK stays. The verdict still states it, because it decides whether the app works
 when the Hub is unreachable.
 
@@ -245,7 +245,7 @@ A new optional field that a device sends raises `contract_version`, as the contr
 
 | Trait | Steps | Decides |
 |---|---|---|
-| Size | tiny (128 x 64), small (200 x 200), regular (480 x 800, 800 x 480), strip (640 x 172) | Layout. A touch target is sized from the physical size, never from pixels alone |
+| Size | tiny (a few lines of text), small (one value and its label), regular (a page of rows), strip (very wide and low, or very tall and narrow) | Layout. A touch target is sized from the physical size, never from pixels alone |
 | Colour | two, few (three to seven named colours), many | Colours, how a picture is converted |
 | Speed | live (a lit screen), paper (a partial refresh within a second), still (seconds) | Whether it can be interactive, whether anything moves, how often it may update |
 | Input | pointer (touch), keys (how many, with or without a confirm key), none | [Operating](#adapting-how-the-app-is-operated) |
@@ -261,7 +261,7 @@ whether the picture stays without power (a lock screen and a page rely on it), a
 | Way | What | Gain | Cost |
 |---|---|---|---|
 | A. Facts only | As today: the app reads `spec` and decides | Nothing to build; all freedom | Every app solves it again; most authors serve only their own device; the store can only trust the declaration |
-| B. Everything semantic | An app only says "a list and three buttons"; the system decides the picture | Every app runs everywhere | Every app looks the same; a touch bar, a reader or a lock screen cannot be expressed; the kit and every system app are rewritten |
+| B. Everything semantic | An app only says "a list and three buttons"; the system decides the picture | Every app runs everywhere | Every app looks the same; a control strip, a reader or a lock screen cannot be expressed; the kit and every system app are rewritten |
 | **C. Three levels (proposed)** | The table below | Builds on the kit that exists, step by step; honest about apps that cannot be general | Each level has to state exactly what the system guarantees |
 
 Why C: the parts of `weave.ui` already report the height they used, `ui.paginate` exists, and every part registers a hotspot for what can be activated. What is
@@ -305,7 +305,7 @@ There are six intents: activate, previous, next, back, adjust (plus and minus), 
 | The device has | Move | Activate | Back |
 |---|---|---|---|
 | Touch | Not needed | A tap | The title row's back mark |
-| Touch and page keys (the Metalio today) | The keys stay page keys | A tap | The back mark |
+| Touch and page keys | The keys stay page keys | A tap | The back mark |
 | One key | A short press is next (wraps around) | A long press | A "back" item is added at the end of the page |
 | Two keys (previous, next) | A short press | A long press on next | A long press on previous |
 | Three or more with a confirm key, or a rotary knob | Previous and next, or turning | Confirm, or pressing | A long press on confirm, or a back key |
@@ -315,7 +315,7 @@ There are six intents: activate, previous, next, back, adjust (plus and minus), 
 - Without touch the system moves a focus between the hotspots and draws the focus mark; past the end of a page it turns the page. On e-paper every move is a partial
   refresh, so **the interactive shape needs at least the speed "paper"**. A "still" panel gets the page shape with "one key, one action" (a key that acknowledges
   what the page shows). The focus mark is small (a mark at the side, not an inverted row), so it adds little afterimage.
-- Soft keys become slots instead of "key 2 and key 3". A page with "one key, one action" uses them too.
+- Soft keys become slots instead of numbered keys. A page with "one key, one action" uses them too.
 - Text: an on-screen keyboard needs touch. On a device without touch, text is entered on the host or a phone (the settings page is already drawn by the system and
   the workbench can edit the same settings). An app that requires text input is "works with something missing" or "cannot be installed" on such a device.
 - A gesture (swipe, long press, drag) always has an equivalent part that can be activated. A check enforces it.
@@ -411,7 +411,7 @@ cannot be reached at run time (the behaviour of today, kept).
 | Question | Decision |
 |---|---|
 | How the picture adapts | Three levels (C). A layout system is not a UI toolkit; reuse a known layout model, and put an existing toolkit on top if one is ever needed |
-| What is the firmware of a board | The SDK plus an app. The SDK stays; the app is exchanged without changing the SDK. It is not always the board itself that can decide the exchange: on the other boards it is decided from outside, and they have no store on them |
+| What is the firmware of a board | The SDK plus an app. The SDK stays; the app is exchanged without changing the SDK. It is not always the board itself that can decide the exchange: a board without a store on it has its app chosen from outside |
 | Can one app have several shapes | Yes, at the same time, from one package |
 
 ## Open decisions
