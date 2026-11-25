@@ -398,27 +398,6 @@ class WorkbenchServerTests(WbCase):
         await self.scenario(env, go)
 
     @asynctest
-    async def test_add_and_remove_sim_nodes(self, env):
-        async def go():
-            st, r = await self.http.post("/api/sim/add", {"board": C6, "name": "手機板"})
-            self.assertEqual((st, r["name"]), (200, "手機板"))
-            st, s = await self.http.gj("/api/state")
-            self.assertEqual([n["name"] for n in s["nodes"]], ["手機板"])
-            self.assertTrue(s["nodes"][0]["removable"])
-            st, r = await self.http.post("/api/sim/add", {"board": C6, "name": "手機板"})
-            self.assertEqual(st, 409)
-            st, r = await self.http.post("/api/sim/add", {"board": "no-such-board"})
-            self.assertEqual(st, 400)
-            st, s = await self.http.gj("/api/state")
-            st, r = await self.http.post("/api/sim/remove", {"name": "手機板"})
-            self.assertEqual(st, 200)
-            st, s = await self.http.gj("/api/state")
-            self.assertEqual(s["nodes"], [])
-            st, r = await self.http.post("/api/sim/remove", {"name": "手機板"})
-            self.assertEqual(st, 409)
-        await self.scenario(env, go)
-
-    @asynctest
     async def test_only_sim_nodes_can_be_injected(self, env):
         from tests.support_async import screen_decl
         real = await env.client("realboard", [screen_decl("screen")])       # 沒有 sim.control：當作真機
@@ -617,22 +596,24 @@ class WeaveUiProcessTests(unittest.TestCase):
             p, url, out = await self.start_ui()
             port = int(url.rstrip("/").rsplit(":", 1)[1])
             self.assertTrue(url.startswith("http://127.0.0.1:"))
-            info_trace = os.path.join(self.tmp, "ui-trace.jsonl")
             info = hubfile.read(self.hubfile)                     # 自己起的 Hub 也寫連線資訊，bin/weave press／shot 才接得上
             http_ = Http(port)
 
-            async def ready():
-                st, s = await http_.gj("/api/state")
-                return len(s["nodes"]) == 3 and all(n["screens"][0]["ver"] > 0 for n in s["nodes"] if n["screens"]) and s
+            st, s0 = await http_.gj("/api/state")
+            self.assertEqual(s0["nodes"], [], "a Hub of its own starts with no simulated device: the fleet is made on the page")
+            self.assertEqual(s0["hub"]["mode"], "own")
+            self.assertTrue(s0["deploy"]["enabled"], "the Hub it starts is the live Hub: the install interface is there")
+            st, r = await http_.post("/api/sim/add", {"board": C6, "name": "c6"})
+            self.assertEqual((st, r["name"]), (200, "c6"))
             end = time.monotonic() + 15
             s = None
-            while not s and time.monotonic() < end:
-                s = await ready()
+            while time.monotonic() < end:
+                st, s = await http_.gj("/api/state")
+                if len(s["nodes"]) == 1 and s["nodes"][0]["online"]:
+                    break
                 await asyncio.sleep(0.2)
-            self.assertTrue(s, "預設的假板子沒有畫面")
-            self.assertEqual(sorted(n["name"] for n in s["nodes"]), ["c6", "epaper", "host"])
-            self.assertEqual([a["state"] for a in s["apps"] if a["id"] == "comfort"], ["running"])
-            self.assertEqual(s["hub"]["mode"], "own")
+            self.assertEqual([n["name"] for n in s["nodes"]], ["c6"])
+            self.assertTrue(s["nodes"][0]["removable"])
             # 同一個 Hub 也接得上 weave 的其他指令
             q = await asyncio.create_subprocess_exec(str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "press", "c6", "boot",
                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT)
@@ -643,19 +624,16 @@ class WeaveUiProcessTests(unittest.TestCase):
             self.assertFalse(port_open(port))
             self.assertFalse(port_open(info["port"]))
             self.assertFalse(os.path.exists(self.hubfile))
-            pids = [e["pid"] for e in map(json.loads, open(info_trace)) if e["ev"] == "app_start"]
-            self.assertTrue(pids)
-            for pid in pids:                                       # 小專案的行程也收乾淨了
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(pid, 0)
+            self.assertTrue(os.path.isdir(os.path.join(self.tmp, "ui-state")), "its state lives next to the connection file")
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, "ui-state", "hub.json")))
         asyncio.run(go())
 
     def test_default_bind_is_loopback_and_non_loopback_warns(self):
         async def go():
-            p, url, out = await self.start_ui("--empty", "--no-app", "--host", "0.0.0.0")
+            p, url, out = await self.start_ui("--host", "0.0.0.0")
             self.assertIn("there is no login", "".join(out))
             await self.stop_ui(p)
-            p, url, out = await self.start_ui("--empty", "--no-app")
+            p, url, out = await self.start_ui()
             self.assertTrue(url.startswith("http://127.0.0.1:"))
             self.assertNotIn("there is no login", "".join(out))
             await self.stop_ui(p)

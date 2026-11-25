@@ -263,6 +263,7 @@ class Workbench:
         """Ask the Hub for a simulated device of this model (it is kept in the Hub's state and comes back after a restart). Returns its name."""
         r = await self.devices.call("sim_add", board=str(board_id), **({"name": str(name)} if name else {}))
         self.devices.poke()
+        await self.deploy.refresh()                 # the cards say "removable" from what the Hub says of the device
         if not r.get("ok"):
             raise self._sim_error(r)
         return r["device"]["name"]
@@ -270,8 +271,10 @@ class Workbench:
     async def remove_sim(self, name, replace=False):
         r = await self.devices.call("sim_remove", node=str(name), **({"replace": True} if replace else {}))
         self.devices.poke()
+        await self.deploy.refresh()
         if not r.get("ok"):
             raise self._sim_error(r)
+        self.forget(str(name))                      # a device that is gone is not "offline"
 
     @staticmethod
     def _sim_error(r):

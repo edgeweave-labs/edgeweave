@@ -9,6 +9,7 @@ from cli import hubfile
 from cli.lang import T
 from hub.stack import Stack
 import plugins
+from plugins import sources as plugin_sources
 from workbench import server
 from workbench.core import Workbench
 
