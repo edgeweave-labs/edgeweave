@@ -82,6 +82,14 @@ def system_provides(need):
     return not need["where"] and bool(contract.load()["capabilities"].get(need["kind"], {}).get("local"))
 
 
+def draft_world(caps, nodes):
+    """What a draft on these simulated devices may bind: everything the pool offers except a capability of the permission class `control` that is not on one of
+    the draft's own devices. A draft reads the real services (entities, photos, usage) and acts on nothing real: no screen of a physical device, no host action,
+    no Home Assistant service call. The one rule for both the question "does it fit" (verdict) and the binding of the running draft."""
+    own = set(nodes if not isinstance(nodes, str) else [nodes])
+    return [c for c in caps if c.node_name in own or perm_of(c.kind) != "control"]
+
+
 def known_of(ref, online=True):
     """A Known from a directory.CapRef (what the Hub lends to apps and what the device reports as its own are CapRefs)."""
     return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.spec, "data": ref.data, "methods": ref.methods}, online)

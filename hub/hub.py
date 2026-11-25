@@ -6,6 +6,7 @@ TCP 上的真節點（ConnEndpoint）還是 Hub 內的 app 代理（apphost.AppE
 """
 import asyncio
 import hmac
+import secrets
 import time
 
 import contract
@@ -43,6 +44,7 @@ class Endpoint:
         self.online = True
         self._did = 0
         self.inflight = {}          # delivery id -> (sub key, item seq)
+        self.scope = None           # hub/scope.py: set when the endpoint came in with a scoped token (the agent of vibe mode); None = full access
 
     def alloc_id(self):
         self._did = (self._did + 1) & 0xFFFF
@@ -131,6 +133,7 @@ class Hub:
         self.clock = clock
         self.host, self.port = host, port
         self.rpc_timeout = rpc_timeout
+        self.scopes = {}            # scoped token -> hub/scope.Scope (the agent of vibe mode; in memory only)
         self.rpc_timeouts = dict(KIND_RPC_TIMEOUT if rpc_timeouts is None else rpc_timeouts)
         self.slow_panel_rpc_timeout = SLOW_PANEL_RPC_TIMEOUT
         self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
@@ -161,6 +164,31 @@ class Hub:
         self.T = self.c["topics"]
 
     # ================================================================ 網路
+
+    def scope_for(self, token):
+        """The Scope of a scoped token, or None (constant-time comparison)."""
+        found = None
+        for t, scope in self.scopes.items():
+            if hmac.compare_digest(token.encode(), t.encode()):
+                found = scope
+        return found
+
+    def mint_scope(self, scope):
+        """A new scoped token for `scope` (in memory only)."""
+        token = secrets.token_hex(16)
+        self.scopes[token] = scope
+        return token
+
+    def revoke_scopes(self, app):
+        """Take back every scoped token of an app and end the connections that came in with one. Returns how many tokens."""
+        gone = [t for t, s in self.scopes.items() if s.app == app]
+        for t in gone:
+            del self.scopes[t]
+        for rec in list(self.registry.values()):
+            ep = rec.ep
+            if ep is not None and getattr(ep, "scope", None) is not None and ep.scope.app == app:
+                ep.close(wire.RESET_SECURITY_ERROR)
+        return len(gone)
 
     async def start(self):
         self._server = await asyncio.start_server(self._handle_conn, self.host, self.port)
@@ -256,8 +284,14 @@ class Hub:
         if mode == "hmac":
             if manifest["name"] != authed:
                 return await deny(wire.RESET_SECURITY_ERROR, "宣告的名稱和認證通過的節點不同")
-        elif not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
-            return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
+        elif hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
+            scope = None
+        else:
+            scope = self.scope_for(manifest["auth"])
+            if scope is None:
+                return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
+            if manifest["caps"]:
+                return await deny(wire.RESET_SECURITY_ERROR, "窄權限的 token 只能用在沒有能力的工具連線")
         if mode == "hmac" and any(d["kind"] == "sim.control" for d in manifest["caps"]):
             return await deny(wire.RESET_SECURITY_ERROR, "區網上的連線不能宣告 sim.control（實體裝置不能假冒模擬裝置）")
         if manifest["node_id"] != sess.peer_node_id:
@@ -267,6 +301,7 @@ class Hub:
             if r.name == manifest["name"] and r.node_id != sess.peer_node_id:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
+        ep.scope = scope if mode != "hmac" else None
         ep.contract_version = declared
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
@@ -498,7 +533,10 @@ class Hub:
             else:
                 decl, dn = info
                 cat = self.c["capabilities"][decl["kind"]]["permission"]
-                if self.devbind is not None and ep.node_id in self.devbind.bound and self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn) is not None:
+                if getattr(ep, "scope", None) is not None and ep.scope.check_subscribe(src) is not None:
+                    status, why = M.ACK_NOT_AUTHORIZED, "窄權限的連線（hub/scope.py）"
+                    self.trace.emit("scope_denied", name=ep.name, target=src, cap=decl["kind"], method="subscribe:" + dn)
+                elif self.devbind is not None and ep.node_id in self.devbind.bound and self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn) is not None:
                     status, why = M.ACK_NOT_AUTHORIZED, "app 的權限"        # 裝置上綁著的 app 沒有這一類的權限（hub/devbind.py）
                 elif not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
                     status, why = M.ACK_NOT_AUTHORIZED, "權限"
@@ -597,6 +635,14 @@ class Hub:
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
+        scope = getattr(ep, "scope", None)
+        if req["to"] == self.hub_id and scope is not None:             # 窄權限的連線（hub/scope.py）：只准清單上的那幾個
+            bad = scope.check_hub(req)
+            if bad is not None:
+                self.trace.emit("rpc_request", status="failed", error=bad, node_id=ep.node_id, name=ep.name, caller=ep.name, target="hub", cap=req["cap"], method=req["method"], rpc=req["id"])
+                self.trace.emit("scope_denied", name=ep.name, target="hub", cap=req["cap"], method=req["method"])
+                self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=bad)
+                return M.ACK_ACCEPTED
         if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control、hub.apps、hub.bind…）
             if req.get("app") is not None and self.devbind is not None:
                 kind = self.devbind.kind_of(req["to"], req["cap"])
@@ -622,6 +668,11 @@ class Hub:
             return fail("no_such_capability: 節點 %s 沒有能力 %s" % (rec.name, req["cap"]))
         if req["method"] not in decl["methods"]:
             return fail("no_such_method: %s 沒宣告方法 %s" % (decl["kind"], req["method"]))
+        if scope is not None:
+            bad = scope.check_node(rec.name, decl["kind"], req["method"])
+            if bad is not None:
+                self.trace.emit("scope_denied", name=ep.name, target=rec.name, cap=req["cap"], method=req["method"])
+                return fail(bad)
         mdef = self.c["capabilities"][decl["kind"]]["methods"][req["method"]]
         try:
             args = self.ck.fields(mdef["args"], req["args"], "args")

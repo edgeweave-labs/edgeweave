@@ -296,14 +296,17 @@ class Devices:
         name = a["node"]
         if not self.d.fleet.has(name):
             return _reply(False, "no_such_sim", "%s is not a simulated device of this Hub" % name)
-        apps = self._used_by(name)
+        apps, drafts = self._used_by(name), self.d.drafts.apps_on(name)
         if self.d.sched.keys_for_node(name):
             return _reply(False, "scheduled", "%s has a screen schedule; remove that first" % name)
-        if apps and not a.get("replace"):
-            return _reply(False, "in_use", "apps use it: %s" % ", ".join(apps), ["apps use it: %s" % ", ".join(apps)])
+        if (apps or drafts) and not a.get("replace"):
+            using = ", ".join(apps + ["draft of " + x for x in drafts])
+            return _reply(False, "in_use", "apps use it: %s" % using, ["apps use it: %s" % using])
         async with self.d._mut:
             for app in apps:
                 await self.d._take_off(app, [name], "removed", msg.T("deploy.sim_removed", node=name))
+            for app in drafts:
+                await self.d.drafts.take_off(app, [name])
             await self.d.fleet.remove(name)
         return _reply(True, None, "%s was removed" % name)
 

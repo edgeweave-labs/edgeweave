@@ -37,6 +37,9 @@ from hub.apphost import RT_PATH, AppError, AppHost, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
+from hub.drafts import PREFIX as DRAFT_PREFIX
+from hub.drafts import Drafts
+from hub.scope import Scope
 from hub.simfleet import SimFleet
 from hub.hub import Endpoint
 from link import message as M
@@ -50,7 +53,7 @@ DEFAULT_WAIT = 15.0
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
-READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get"}
+READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get", "drafts"}
 
 
 def _clean(v):
@@ -153,6 +156,7 @@ class Deployer:
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
         self.fleet = SimFleet(self)             # the simulated devices of this Hub (hub/simfleet.py): started here, kept in the state file
+        self.drafts = Drafts(self)              # apps from their working folders on simulated devices (hub/drafts.py)
 
     # ================================================================ 啟動／結束
 
@@ -170,6 +174,7 @@ class Deployer:
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
                 await self._launch(app)
+        await self.drafts.start()
 
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
@@ -183,6 +188,7 @@ class Deployer:
             t.cancel()
         for run in list(self.runs.values()):
             await self._halt(run)
+        await self.drafts.shutdown()
         await self.fleet.stop()
         if self.caller.online:
             self.hub.unregister_app(self.caller)
@@ -568,8 +574,8 @@ class Deployer:
 
     # ================================================================ 規劃：檢查
 
-    def _claims_map(self, exclude=None):
-        """{(節點, 能力 id): app}：目前被哪個小專案佔著（停止的不算；故障的還算，畫面還是它的）。"""
+    def _claims_map(self, exclude=None, exclude_draft=None):
+        """{(節點, 能力 id): app}：目前被哪個小專案佔著（停止的不算；故障的還算，畫面還是它的）。草稿佔著的寫成 "draft:<app>"（exclude_draft：這個 app 自己的草稿不算）。"""
         caps, out = self._known(), {}
         for app, rec in self.data["deployments"].items():
             if app == exclude or rec["state"] == "stopped":
@@ -582,6 +588,8 @@ class Deployer:
                 skip, name = self.sched.claim_name(node, cap, app, exclude)       # 同一個螢幕排程的頁面互相不算衝突
                 if not skip:
                     out.setdefault((node, cap), name)
+        for key, owner in self.drafts.claims(exclude_draft).items():
+            out.setdefault(key, owner)
         return out
 
     def _node_view(self, name, caps, fit=None, claims=None):
@@ -814,6 +822,9 @@ class Deployer:
             if conflict_app.startswith(SCHEDULE_PREFIX):           # 佔著的是螢幕排程：整個排程拆掉（裡面的頁面撤下）
                 await self.sched.drop(conflict_app[len(SCHEDULE_PREFIX):], by=app)
                 continue
+            if conflict_app.startswith(DRAFT_PREFIX):              # 佔著的是草稿：這幾台從草稿拿掉
+                await self.drafts.take_off(conflict_app[len(DRAFT_PREFIX):], {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app})
+                continue
             await self._displace(conflict_app, {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app}, app)
         old = self.runs.pop(app, None)
         if old is not None:
@@ -971,6 +982,28 @@ class Deployer:
             self.hub.trace.emit("deploy_stop", app=app, version=rec["short"])
             return {"ok": True, "message": msg.M("stop.done", app=app), "reasons": [],
                     "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
+
+    async def m_draft_start(self, a):
+        async with self._mut:
+            return await self.drafts.start_draft(a["app"], a.get("nodes"), bool(a.get("replace")))
+
+    async def m_draft_stop(self, a):
+        async with self._mut:
+            return await self.drafts.stop_draft(a["app"], a.get("nodes"))
+
+    async def m_drafts(self, a):
+        return {"drafts": self.drafts.views(a.get("app"))}
+
+    async def m_draft_token(self, a):
+        """A narrow token for the agent of one app (hub/scope.py). Only a full-access connection gets here: the Hub refuses this method to a scoped one."""
+        app = a["app"]
+        if a.get("revoke"):
+            n = self.hub.revoke_scopes(app)
+            return {"ok": True, "message": msg.M("draft.revoked", app=app, n=n), "reasons": []}
+        if app not in self.drafts.records:
+            return self._fail("not_a_draft", msg.M("draft.none", app=app))
+        token = self.hub.mint_scope(Scope(app, lambda app=app: self.drafts.targets_of(app)))
+        return {"ok": True, "message": msg.M("draft.token", app=app), "reasons": [], "token": token}
 
     async def m_retry(self, a):
         async with self._mut:
