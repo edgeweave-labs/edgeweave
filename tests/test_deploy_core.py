@@ -15,7 +15,7 @@ from plugins import sources as plugin_sources
 from hub.deploystate import SCHEMA, StateDir, StateError, StateLocked, default_state_dir
 from sim.node import SimNode
 from tests.support import ROOT
-from tests.support_deploy import C6, EPAPER, MONO, SHOW_LUA, SHOW_TOML, Repo
+from tests.support_deploy import C6, EPAPER, MONO, SHOW_LUA, SPECTRA6, SHOW_TOML, Repo
 
 
 class TmpCase(unittest.TestCase):
@@ -255,13 +255,17 @@ class PlanTests(unittest.TestCase):
         caps = known(EPAPER, "e1")
         got = P.claims(P.plan(self.comfort, ["e1"], caps))
         self.assertEqual({(n, c) for n, c, _ in got}, {("e1", "screen")})                 # 溫度計、按鈕是讀數據，不獨佔
-        got = P.claims(P.plan(self.photo_example, ["e1"], caps + known("host-services", "host")))
-        self.assertEqual({(n, c) for n, c, _ in got}, {("e1", "screen"), ("e1", "sleep")})
+        got = P.claims(P.plan(self.photo_example, ["s1"], known(SPECTRA6, "s1") + known("host-services", "host")))
+        self.assertEqual({(n, c) for n, c, _ in got}, {("s1", "screen"), ("s1", "sleep")})
 
     def test_node_fit_says_why_a_device_does_not_fit(self):
-        caps = known(EPAPER, "e1") + known("host-services", "host") + known(MONO, "m1")
-        ok, why = P.node_fit(self.photo_example, "e1", caps)
+        caps = known(EPAPER, "e1") + known("host-services", "host") + known(MONO, "m1") + known(SPECTRA6, "s1")
+        ok, why = P.node_fit(self.photo_example, "s1", caps)                 # a screen that accepts images
         self.assertTrue(ok, why)
+        for name in ("e1", "m1"):                                            # the photo example's `where` (max_image_bytes) says which screens: the answer is the plan's, not main.lua's
+            ok, why = P.node_fit(self.photo_example, name, caps)
+            self.assertFalse(ok, name)
+            self.assertEqual(why, ["This device's screen does not match (needs: max_image_bytes >= 1)"], name)
         ok, why = P.node_fit(self.photo_example, "host", caps)
         self.assertFalse(ok)
         self.assertEqual(why, ["This device has no screen"])

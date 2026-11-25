@@ -4,9 +4,10 @@ tags = ["display", "photo", "demo"]
 example = true                # an example app shipped with the platform (make check-clean only allows example = true apps in examples/)
 interval_minutes = 60         # how often to change the photo
 
-[needs.screen]                # every screen that accepts images (spec.max_image_bytes); others are skipped
+[needs.screen]                # every screen that accepts images: spec.max_image_bytes is declared (a screen without it is not a match, so the store and the install see it)
 kind  = "display.scene"
 count = "all"
+where = { max_image_bytes = { min = 1 } }
 
 [needs.photos]                # the core's photo.library: a folder of pictures, random without repeats, converted for the screen
 kind  = "photo.library"
