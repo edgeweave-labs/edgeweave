@@ -162,10 +162,13 @@ check point.
 
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
   the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
-  the device's built-in apps are not offered.
+  the device's built-in apps are not offered. Sorted with `update` first, then by name; each row also has `at` (when that version was made) and `bytes` (the package size).
+  `offset` and `limit` return one page, `total` is the length of the whole list, so a small device asks page by page.
 - `install` (also the update), `remove`, `rollback`: push through the device's `sys.install` and read the list back; they succeed only when the device
   reports the new state. The device must be online. A device that sleeps is not woken for an install.
 - `installed`: ask the device what it has and record it.
+- `progress`, `cancel`: while an `install` is waiting for its answer, `progress` says which app is on which step (`prepare`, `download` with the bytes sent of the total, `check`, `swap`) and `cancel`
+  stops it before the commit (the device keeps what it had). One install runs at a time on a device: a second one answers `busy`. The record of a running push is in memory only, for the length of the push.
 - The record, `device_apps.<device>`: `apps.<id>` with `version`, `rev` (the version id that was pushed), `store` (`sd` or `internal`), `prev` (a previous
   version can be rolled back to), `source` (`hub` when the Hub pushed that revision, `device` for anything else, such as an app copied to the card by hand), `at`;
   `builtin` (the ids of the device's own apps); `approved` (the permission classes the owner has answered for each app); `sd` (the card was there at the last read).
