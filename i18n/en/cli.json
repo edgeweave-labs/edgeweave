@@ -168,6 +168,7 @@
  "cli.describe.sleep_deep": "really goes to deep sleep after the hint",
  "cli.describe.sleep_log": "only records it, does not really sleep",
  "cli.describe.sleepy": ", sleeps",
+ "cli.device.sdk_differs": "{board}: building with the SDK pinned by its board pack ({pack_sdk}); the platform has {platform_sdk}. Not a problem: the pack decides its SDK.",
  "cli.device.h00": "Device firmware: build, doctor, ports, and (stage B) backup / flash / restore",
  "cli.device.h01": "Build the firmware (ESP-IDF)",
  "cli.device.h02": "Model ({boards})",

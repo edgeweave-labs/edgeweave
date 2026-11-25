@@ -7,6 +7,17 @@ flash_mb = 16
 psram_mb = 8
 source = "Metalio E-Ink 4（3.97 吋 GDEM0397T81 800×480 電子紙、SSD1677、CST816S 電容觸控 480×800、蓋板三顆虛擬鍵、側鍵＋音量鍵、BQ27220 電量計、CX25601N 充電、TCA9555 IO 擴充、microSD、NT26 4G、ESP32-S3 16MB flash＋8MB octal PSRAM）；EdgeWeave 自己的韌體取代原廠，驅動層級沿用原廠開源程式（MIT）；此處以直向 480×800 登記（面板是橫向 800×480，板子層旋轉）"
 
+# `weave device` reads these (docs/reference/board-profile.md [device]); the flash size is flash_mb above (16 MB: esptool read-only, 2026-11-23).
+# mac_prefix: measured read-only with esptool on 2026-11-23. The USB is the chip's built-in USB-Serial/JTAG (303a:1001): the name under /dev/serial/by-id carries the MAC.
+# reset_after: 2026-11-24 on the real board, the built-in USB-Serial/JTAG stays in the ROM download mode (boot:0x3) after esptool --after hard_reset; only watchdog_reset boots normally.
+# rescue: the firmware has a factory partition and a rescue image (EW_RESCUE_IMAGE): `build --rescue`, `flash --rescue` and `rescue` only accept boards with this.
+[device]
+key        = "metalio"
+mac_prefix = "10:20:ba"
+env        = "edgeweave-metalio-1.env"
+reset_after = "watchdog_reset"
+rescue     = true
+
 # ---- 出處代號（SPEC-METALIO.md §2 同）：
 #  [CZ]  原廠開源韌體 https://github.com/CloudZao/Metalio-E-INK4 @ d12f481f4a42420634bb56a928f3959a977367d4（2026-10-13，v2.0.63，MIT）
 #        main/boards/metalio-e-ink-4/config.h（腳位、時脈、虛擬鍵座標、鏡像旗標）、display/（esp_lcd_panel_ssd1677.c、metalio_epd.cc、metalio_touch.c）、

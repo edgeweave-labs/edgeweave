@@ -108,7 +108,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d["import_link"], {"available": True})
         self.assertEqual(d["boards_dir"], str(self.mine))
         e = next(m for m in d["models"] if m["id"] == "seeed-reterminal-e1002")
-        self.assertEqual((e["origin"], e["status"], e["todo_count"], e["valid"]), ("builtin", "verified", 0, True))
+        self.assertEqual((e["origin"], e["status"], e["todo_count"], e["valid"]), ("pack:boards", "verified", 0, True))
         self.assertEqual((e["screen"]["width"], e["screen"]["height"], e["screen"]["colors"], e["screen"]["refresh"]), (800, 480, 6, "slow"))
         self.assertIn("reTerminal", e["source"])
 
@@ -131,7 +131,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
 
     async def test_detail_of_a_builtin_model_and_unknown_id(self):
         st, d = await self.c.get("/api/models/metalio-e-ink4")
-        self.assertEqual((st, d["model"]["origin"], d["model"]["editable"], d["model"]["problems"]), (200, "builtin", False, []))
+        self.assertEqual((st, d["model"]["origin"], d["model"]["editable"], d["model"]["problems"]), (200, "pack:boards", False, []))
         self.assertTrue(any(g["group"] == "epd" for g in d["model"]["pins"]))
         st, d = await self.c.get("/api/models/no-such-model")
         self.assertEqual((st, d["ok"]), (404, False))
@@ -213,7 +213,7 @@ class FrontEndFiles(unittest.TestCase):
                 self.assertIn(k, cat, (lang, k))
         # dynamic keys: board.origin.<origin>, board.status.<status>, board.conf.<confidence>, board.screen.slow/fast
         for lang in i18n.LANGS:
-            for k in ("board.origin.builtin", "board.origin.mine", "board.status.draft", "board.status.verified", "board.conf.official",
+            for k in ("board.origin.builtin", "board.origin.pack", "board.origin.mine", "board.status.draft", "board.status.verified", "board.conf.official",
                       "board.conf.tested", "board.conf.inferred", "board.conf.unknown", "board.screen.slow", "board.screen.fast"):
                 self.assertIn(k, i18n.catalog(lang), k)
         self.assertEqual(re.findall(r"[一-鿿]", js), [])                 # no Chinese words in the script

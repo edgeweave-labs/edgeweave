@@ -62,7 +62,7 @@ class Case(unittest.TestCase):
 class Folders(Case):
     def test_my_models_come_last_and_only_when_the_folder_exists(self):
         self.assertEqual(sources.board_sources()[0][1], "builtin")
-        self.assertEqual({o for _, o in sources.board_sources()}, {"builtin"})
+        self.assertEqual({o for _, o in sources.board_sources()}, {"builtin", "pack:boards"})     # the platform's own boards/, and the folder of the `boards` setting (here the fixtures)
         self.mine.mkdir()
         self.assertEqual(sources.board_sources()[-1], (self.mine, "mine"))
         self.assertEqual(sources.board_dirs()[0], ROOT / "boards")
@@ -108,6 +108,8 @@ class List(Case):
         self.assertIn("Draft", out)
         self.assertIn("1 to confirm", out)
         self.assertIn("Built-in", out)
+        self.assertIn("Board pack: boards", out)               # a model that comes from a board pack says so (never "Built-in")
+        self.assertNotRegex(out, r"seeed-reterminal-e1002 .*Built-in")
         rc, out, _ = weave("board", "list", lang="zh-TW")
         self.assertIn("我的型號", out)
         self.assertIn("草稿", out)
@@ -119,7 +121,8 @@ class List(Case):
         self.assertEqual(rc, 0)
         self.assertEqual(d["boards_dir"], str(self.mine))
         self.assertEqual(sorted(d["models"][0]), sorted(set(d["models"][0])))
-        self.assertTrue(all(m["origin"] == "builtin" for m in d["models"]))
+        self.assertTrue(all(m["origin"] in ("builtin", "pack:boards") for m in d["models"]))
+        self.assertEqual({m["id"]: m["origin"] for m in d["models"]}["seeed-reterminal-e1002"], "pack:boards")
         self.assertTrue(all(m["valid"] for m in d["models"]))
 
 

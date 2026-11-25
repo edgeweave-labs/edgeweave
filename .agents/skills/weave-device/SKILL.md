@@ -46,7 +46,8 @@ On the Waveshare 3.49, for example, the panel has no power until PWR is long-pre
 ```
 bin/weave device doctor                          # IDF version, toolchain, serial-port permission, secrets files (says whether they exist, never prints values)
 bin/weave device build epd154g --test-values     # builds with fake values: needs no board and no secrets file
-bin/weave device build epd154g [--fw-version v0.1.1]   # real values from the board's secrets file; OTA compares --fw-version (default git-<short hash>)
+bin/weave device build epd154g [--fw-version v0.1.1]   # real values from the board's secrets file; OTA compares --fw-version (default git-<short hash of the board pack>)
+                                                 # the build runs on the board pack's own SDK (deps/edgeweave-sdk) and the image lands in <board pack>/build/fw/idf-<board>/ (a line says when the pack's SDK is not the platform's)
 bin/weave device ports                           # which serial ports exist (does not open them); with several boards, check which is which by MAC prefix
 bin/weave device backup  <board> [--port P] [--wait S]            # plan only
 bin/weave device backup  <board> --port P --execute               # reads the whole flash twice, compares, writes the .json (verified)

@@ -118,7 +118,7 @@ big-endian integer (never 0). Two names that map to the same `node_id` are refus
 Handling rules:
 
 - Keys, Wi-Fi names and passwords never go into the repository, into logs or into commits. Traces and logs contain no keys (tested).
-- A key is inside the firmware image, in clear text. Treat firmware images (`build/fw/idf-*/`) and flash backups as secrets.
+- A key is inside the firmware image, in clear text. Treat firmware images (`<board pack>/build/fw/idf-*/`) and flash backups as secrets.
 - The platform's firmware does not enable flash encryption or secure boot, so anyone who holds the device can read its key out of the flash.
 - There is no key-rotation command. Replacing a key means building the device firmware again with the new key and changing the Hub's
   copy (for a key in the secrets file: edit the file and restart the Hub).

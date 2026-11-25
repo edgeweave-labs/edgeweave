@@ -24,6 +24,8 @@ def _t(key, **params):
 def _origin_label(origin):
     if origin.startswith("plugin:"):
         return _t("board.origin.plugin", id=origin[7:])
+    if origin.startswith("pack:"):
+        return _t("board.origin.pack", name=origin[5:])
     return _t("board.origin." + origin)
 
 
@@ -91,12 +93,13 @@ def cmd_list(a):
         return 0
     w = max(len(r["id"]) for r in rows) + 2
     cols = [_t("cli.board.list.col." + k) for k in ("id", "name", "origin", "status", "todo")]
-    print("%-*s %-32s %-14s %-9s %s" % (w, *cols))
+    wo = max([14] + [len(_origin_label(r["origin"])) for r in rows]) + 1      # "Board pack: <name>" is longer than the other origins
+    print("%-*s %-32s %-*s %-9s %s" % (w, cols[0], cols[1], wo, cols[2], cols[3], cols[4]))
     for r in rows:
         todo = _t("cli.board.list.row_todo", n=r["todo_count"]) if r["todo_count"] else ""
         if not r["valid"]:
             todo = (todo + "  " if todo else "") + _t("cli.board.list.invalid")
-        print("%-*s %-32s %-14s %-9s %s" % (w, r["id"], r["name"][:32], _origin_label(r["origin"]), _t("board.status." + r["status"]), todo))
+        print("%-*s %-32s %-*s %-9s %s" % (w, r["id"], r["name"][:32], wo, _origin_label(r["origin"]), _t("board.status." + r["status"]), todo))
         if r["shadowed"]:
             print(_t("cli.board.list.shadowed", origin=_origin_label(r["shadowed_by"])))
     print(_t("cli.board.list.footer", n=len(rows), mine=len(mine), dir=folder))

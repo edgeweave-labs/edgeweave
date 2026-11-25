@@ -6,6 +6,13 @@ flash_mb = 16
 psram_mb = 8
 source = "Waveshare ESP32-S3-Touch-LCD-3.49 V2（官方 V2 repo waveshareteam/ESP32-S3-Touch-LCD-3.49-V2 的 11_FactoryProgram；規格見 Waveshare wiki）：172×640 IPS 電容觸控（16.7M 色）、AXS15231B QSPI、ESP32-S3R8（8MB PSRAM＋16MB Flash）；此處以橫式 640×172 登記為 Touch Bar 使用方向，腳位以本檔 [pins.*] 為準（出處在各段註解）"
 
+# `weave device` reads these (docs/reference/board-profile.md [device]); the flash size is flash_mb above.
+# mac_prefix: read from the real board's chip_id on 2026-11-18 (MAC 02:00:5e:00:01:05).
+[device]
+key        = "lcd349"
+mac_prefix = "28:84:85"
+env        = "edgeweave-touchbar-1.env"
+
 # ---- 腳位與 I2C 資料。版次：Waveshare ESP32-S3-Touch-LCD-3.49 **V2**（[B] SKILL.md「Which board this is」：絲印 Rev1.1、2026-06-08 後出貨；
 #      V1→V2 改了四件事：TP_INT 引出、充電電流、LCD_TE 與 LCD_RESET 對調 IO、LCD_BL 與 EXIO_INT 對調 IO）。不同版次的資料不能混用。
 # 出處（2026-11-19 逐項打開核對）：

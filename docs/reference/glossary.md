@@ -53,8 +53,9 @@ workbench and the CLI.
 
 | English | 繁體中文 | Meaning |
 |---|---|---|
-| **Model library** | **型號庫** | All models: built-in ones and *my models*. |
-| **Built-in** | **內建** | Ships with the platform (`boards/`). |
+| **Model library** | **型號庫** | All models: built-in ones, the ones of board packs and *my models*. |
+| **Built-in** | **內建** | Ships with the platform (`boards/`: the simulated and host boards). |
+| **Board pack** | **板子包** | A real board's model and firmware layer, kept in a repository of its own and found through the `boards` setting. The model library shows its models as "Board pack: <folder name>", never as built-in. |
 | **My models** | **我的型號** | Your own folder (`boards_dir` in `edgeweave.toml`). |
 | **Draft** | **草稿** | Imported or generated, not yet tried on a physical device. Usable on simulated devices. |
 | **Verified** | **已驗證** | Tried on a physical device, nothing left to confirm. |

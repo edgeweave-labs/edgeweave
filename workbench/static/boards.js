@@ -11,7 +11,8 @@ Object.assign(window.ICONS = window.ICONS || {}, {
 });
 
 const MAX_BYTES = 256 * 1024;
-const originLabel = o => (o && o.startsWith('plugin:') ? T('board.origin.plugin', { id: o.slice(7) }) : T('board.origin.' + o));
+const originLabel = o => (o && o.startsWith('plugin:') ? T('board.origin.plugin', { id: o.slice(7) })
+  : o && o.startsWith('pack:') ? T('board.origin.pack', { name: o.slice(5) }) : T('board.origin.' + o));
 const confLabel = c => T('board.conf.' + (c || 'unknown'));
 const lang = () => (window.I18N && window.I18N.lang) || '';
 
@@ -76,7 +77,8 @@ const Library = {
     return h('a', { class: 'bd-row' + (m.shadowed ? ' shadowed' : ''), href: '#/models/' + encodeURIComponent(m.id), title: m.shadowed ? T('board.shadowed', { origin: originLabel(m.shadowed_by) }) : null },
       h('div', { style: { minWidth: 0 } }, h('div', { class: 'nm' }, m.name), h('div', { class: 'sm' }, m.chip && m.chip !== 'none' ? m.chip : '')),
       h('div', { class: 'sm' }, screenText(m.screen)),
-      h('div', { class: 'tags' }, m.shadowed ? h('span', { class: 'pill' }, T('board.shadowed', { origin: originLabel(m.shadowed_by) })) : pills(m)));
+      h('div', { class: 'tags' }, m.shadowed ? h('span', { class: 'pill' }, T('board.shadowed', { origin: originLabel(m.shadowed_by) })) : pills(m),
+        m.origin && m.origin.startsWith('pack:') ? h('span', { class: 'pill' }, originLabel(m.origin)) : null));
   },
   section(title, rows, emptyText) {
     const { h } = E();
@@ -87,12 +89,14 @@ const Library = {
     const { h } = E();
     const models = this.data.models;
     const mine = models.filter(m => m.origin === 'mine');
-    const others = models.filter(m => m.origin !== 'mine');
+    const packs = models.filter(m => m.origin.startsWith('pack:'));
+    const others = models.filter(m => m.origin !== 'mine' && !m.origin.startsWith('pack:'));
     this.body.replaceChildren(
       h('div', { class: 'bd-entries' },
         this.entry('sparkles', T('board.ai.generate'), T('board.ai.generate_text'), () => generateDialog(), this.data.ai_generate && this.data.ai_generate.available ? null : T('board.gen.unavailable')),
         this.entry('link', T('board.import.link'), T('board.import.link_text'), () => linkDialog())),
       this.section(T('board.section.mine'), mine, T('board.section.mine_empty')),
+      packs.length ? this.section(T('board.section.pack'), packs, T('board.empty')) : null,
       this.section(T('board.section.builtin'), others, T('board.empty')));
   },
   showFail(title, problems, extra) {

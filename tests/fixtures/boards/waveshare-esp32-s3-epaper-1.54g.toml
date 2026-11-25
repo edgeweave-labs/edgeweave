@@ -6,6 +6,13 @@ flash_mb = 8
 psram_mb = 8
 source = "esp32-bench boards.py（腳位來自 esp32-s3-epaper-1.54 韌體的 board_epd154g）；螢幕規格來自該專案 ADR-0002／0003：200×200、四色、只能整頁刷新"
 
+# `weave device` reads these (docs/reference/board-profile.md [device]); the flash size is flash_mb above.
+# mac_prefix: measured on this board (ESP32-S3-PICO-1), from the e-paper project's dev skill.
+[device]
+key        = "epd154g"
+mac_prefix = "70:04:1d"
+env        = "edgeweave.env"
+
 [[capability]]
 id   = "screen"
 kind = "display.scene"

@@ -7,6 +7,16 @@ flash_mb = 32
 psram_mb = 8
 source = "Seeed reTerminal E1002 V1.2（原理圖 202004321_reTerminal_E1002_V1_2_SCH_251120.pdf）：7.3 吋 E Ink Spectra 6 六色電子紙 800×480（控制器 ED2208-GCA／EL073TF1，只能整頁刷新約 15–20 秒）、ESP32-S3R8（8MB octal PSRAM）＋32MB flash，三顆按鍵、SHT40、PCF8563、綠色 LED、蜂鳴器、鋰電池；EdgeWeave 只跑自己的韌體，不刷 ESPHome"
 
+# `weave device` reads these (docs/reference/board-profile.md [device]); the flash size is flash_mb above (32 MB: esptool flash_id 2026-11-23, manufacturer 0xef, device 0x4019).
+# mac_prefix: measured read-only with esptool on 2026-11-23.
+# usb_by_id: the USB-serial chip is a CH340 (1a86:7523); its name under /dev/serial/by-id has no MAC (and no serial number), so the board is found by this name
+# and the MAC prefix is checked once more after that.
+[device]
+key        = "e1002"
+mac_prefix = "68:9d:d2"
+env        = "edgeweave-e1002-1.env"
+usb_by_id  = "usb-1a86_USB_Serial"
+
 # ---- 腳位與周邊。版次：reTerminal E1002 **V1.2**。不同版次的資料不能混用（board-bringup 鐵則 1、2）。
 # 出處代號（SPEC-E1002.md 同）：
 #  [SCH]  Seeed 官方原理圖 V1.2（2025-11-20）https://files.seeedstudio.com/wiki/reterminal_e10xx/res/202004321_reTerminal_E1002_V1_2_SCH_251120.pdf

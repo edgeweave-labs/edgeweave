@@ -168,6 +168,7 @@
  "cli.describe.sleep_deep": "收到提示後真的深度睡眠",
  "cli.describe.sleep_log": "只記錄，不真的睡",
  "cli.describe.sleepy": "，會睡覺",
+ "cli.device.sdk_differs": "{board}：用板子包自己釘住的 SDK（{pack_sdk}）建置；平台目前是 {platform_sdk}。不影響：SDK 版本由板子包決定。",
  "cli.device.h00": "裝置韌體：build、doctor、ports，以及（B 段）backup／flash／restore",
  "cli.device.h01": "建置韌體（ESP-IDF）",
  "cli.device.h02": "型號（{boards}）",

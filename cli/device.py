@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IDF_VERSION = "v5.5.2"
 import plugins  # noqa: E402
 from plugins import sources as board_sources  # noqa: E402
+from cli import devboards  # noqa: E402
 from sdk_path import SDK_ROOT  # noqa: E402
 
 SECRETS_DIR = plugins.secrets_dir()                  # edgeweave.toml 的 secrets_dir；預設 ~/.config/edgeweave
@@ -32,43 +33,7 @@ SECRETS = SECRETS_DIR / "edgeweave.env"
 TEST_ENV = ROOT / "config" / "test-build.env"
 REQUIRED_FIELDS = ["EDGEWEAVE_WIFI_SSID", "EDGEWEAVE_WIFI_PASSWORD", "EDGEWEAVE_HUB_HOST", "EDGEWEAVE_HUB_PORT",
                    "EDGEWEAVE_NODE_NAME", "EDGEWEAVE_NODE_KEY"]
-BOARDS = {
-    "epd154g": {
-        "board": "waveshare-esp32-s3-epaper-1.54g",
-        "chip": "esp32s3",
-        "flash_bytes": 0x800000,
-        "mac_prefix": "70:04:1d",           # 這塊板子（ESP32-S3-PICO-1）量過的 MAC 前綴（電子紙專案的 dev skill）
-        "env": "edgeweave.env",
-    },
-    "lcd349": {
-        "board": "waveshare-esp32-s3-touch-lcd-3.49",
-        "chip": "esp32s3",
-        "flash_bytes": 0x1000000,
-        "mac_prefix": "28:84:85",           # 2026-11-18 真機 chip_id 量到（MAC 02:00:5e:00:01:05）
-        "env": "edgeweave-touchbar-1.env",
-    },
-    "e1002": {
-        "board": "seeed-reterminal-e1002",
-        "chip": "esp32s3",
-        "flash_bytes": 0x2000000,           # 32MB（2026-11-23 esptool flash_id：製造商 0xef、device 0x4019）
-        "mac_prefix": "68:9d:d2",           # 2026-11-23 esptool 唯讀量到（MAC 02:00:5e:00:01:09）
-        "env": "edgeweave-e1002-1.env",
-        # USB 是 CH340（1a86:7523）：/dev/serial/by-id 的名字沒有 MAC（也沒有序號），所以另外用名字認；認到之後 chip_id 的 MAC 前綴還是會再確認一次身分
-        "usb_by_id": "usb-1a86_USB_Serial",
-    },
-    "metalio": {
-        "board": "metalio-e-ink4",
-        "chip": "esp32s3",
-        "flash_bytes": 0x1000000,           # 16MB（2026-11-23 esptool 唯讀：ESP32-S3 QFN56 rev v0.2、flash 16MB、PSRAM 8MB）
-        "mac_prefix": "10:20:ba",           # 2026-11-23 esptool 唯讀量到。USB 是晶片內建 USB-Serial/JTAG（303a:1001），/dev/serial/by-id 名字帶 MAC，和 epd154g／lcd349 一樣不需要 usb_by_id
-        "env": "edgeweave-metalio-1.env",
-        # 2026-11-24 真機：內建 USB-Serial/JTAG 在 esptool --after hard_reset 之後會停在 ROM 下載模式（boot:0x3）；
-        # 只有 watchdog_reset 會正常開機。別的板子沒有這個欄位，維持 hard_reset。
-        "reset_after": "watchdog_reset",
-        # 有 factory 分區的救援映像（EW_RESCUE_IMAGE）：build --rescue、flash --rescue、rescue 指令只認這個欄位
-        "rescue": True,
-    },
-}
+BOARDS = devboards.BoardTable()          # 板子的資料（短名、MAC 前綴、secrets 檔、reset 方式…）在各板子包 board.toml 的 [device]；這裡不留表
 DEFAULT_RESET_AFTER = "hard_reset"
 RESCUE_MAX_BYTES = 0x300000          # factory 分區的大小（firmware/idf/metalio/partitions.csv）：救援映像一定要放得進去
 FACTORY_OFFSET = 0x20000             # 同一份分區表：factory 的起點
@@ -139,9 +104,22 @@ def project_dir(key):
     raise DeviceError("沒有 %s 的板子包（board.toml 的 id 是 %s、有 idf/ 資料夾）：把它的資料夾加進 `boards` 設定（weave config set boards <資料夾>）" % (key, want))
 
 
+def build_root(key):
+    """這塊板子的建置放哪：板子包自己的 build/（EDGEWEAVE_DEVICE_BUILD 設了就是 <那個資料夾>/<板子>）。平台自己的 build/ 不放韌體。"""
+    return devboards.build_root(key, project_dir(key).parent)
+
+
 def build_dir(key, rescue=False):
     """建置目錄。救援映像自己一個目錄（idf-<板子>-rescue）：公告與一般燒錄預設都看一般那個，不會誤拿救援映像。"""
-    return ROOT / "build" / "fw" / ("idf-" + key + ("-rescue" if rescue else ""))
+    return build_root(key) / "fw" / ("idf-" + key + ("-rescue" if rescue else ""))
+
+
+def sdk_of(pack):
+    """板子包釘住的 SDK（deps/edgeweave-sdk）：韌體用它建，不用平台的。"""
+    sdk = devboards.pack_sdk(pack)
+    if sdk is None:
+        raise DeviceError("板子包 %s 沒有 SDK（deps/edgeweave-sdk 還沒簽出）：在那個資料夾跑 `git submodule update --init --recursive`" % pack)
+    return sdk
 
 
 def check_rescue_size(app_bytes):
@@ -150,10 +128,10 @@ def check_rescue_size(app_bytes):
         raise DeviceError("救援映像 %d bytes，放不進 factory 分區（上限 %d bytes）：救援映像不該帶 runtime、字型、系統層" % (app_bytes, RESCUE_MAX_BYTES))
 
 
-def idf_run(args, cwd, log, timeout=1800):
+def idf_run(args, cwd, log, timeout=1800, env_extra=None):
     """在 ESP-IDF 環境裡跑指令（子行程；不改呼叫者的環境）。輸出全部寫進 log 檔，回傳結束碼。"""
     script = 'export IDF_TARGET=esp32s3; source "$1/export.sh" >/dev/null 2>&1 || exit 97; shift; exec "$@"'
-    env = dict(os.environ, TMPDIR="/var/tmp")
+    env = dict(os.environ, TMPDIR="/var/tmp", **(env_extra or {}))
     env.pop("IDF_PATH", None)
     with open(log, "ab") as f:
         f.write(("\n$ %s\n" % " ".join(shlex.quote(str(a)) for a in args)).encode())
@@ -217,8 +195,9 @@ def config_header(v, fw_version="unknown"):
 
 # ---------------------------------------------------------------- build
 
-def default_fw_version():
-    g = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+def default_fw_version(pack=None):
+    """預設版號 git-<短版號>：韌體是從板子包建的，所以用板子包的 commit（沒給板子包才用平台的）。"""
+    g = devboards.git_head(pack or ROOT, short=True)
     return ("git-" + g) if g else "unknown"
 
 
@@ -293,27 +272,37 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
         fw_version = fw_version or "v0.0.0-rescue"
     sdk_opts = check_sdk_opts(sdk_opts)
     v = load_values(test_values, env_path or (None if test_values else default_env(key)))   # --test-values 不需要 secrets 檔（這塊板子還沒有自己的 secrets 檔）
-    fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version()
+    project = project_dir(key)
+    pack = project.parent
+    sdk = sdk_of(pack)                                   # 板子包釘住的 SDK：契約標頭、板子標頭、內嵌 runtime、CMake 的來源全部用它，不用平台的
+    fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version(pack)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
         raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
     if not idf_dir().joinpath("export.sh").exists():
         raise DeviceError("找不到 ESP-IDF %s（%s）。執行電子紙專案的 scripts/bootstrap-idf.sh 安裝（會下載數 GB）。" % (IDF_VERSION, idf_dir()))
+    root = devboards.build_root(key, pack)
     out = build_dir(key, rescue)
+    differs = bool(devboards.git_head(sdk) and devboards.git_head(SDK_ROOT) and devboards.git_head(sdk) != devboards.git_head(SDK_ROOT))
+    if differs:                                          # 不擋：板子包釘的版本就是它要的版本
+        from cli.lang import T
+        print(T("cli.device.sdk_differs", board=key, pack_sdk=devboards.git_head(sdk, short=True), platform_sdk=devboards.git_head(SDK_ROOT, short=True)), file=sys.stderr, flush=True)
     (out / "config").mkdir(parents=True, exist_ok=True)
     cfg = out / "config" / "edgeweave_config.h"
     fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(config_header(v, fw_version))
-    log = Path(log_dir or ROOT / "out" / "logs") / ("device-build-%s%s-%s.log" % (key, "-rescue" if rescue else "", time.strftime("%Y%m%d-%H%M%S")))
+    log = Path(log_dir or root / "logs") / ("device-build-%s%s-%s.log" % (key, "-rescue" if rescue else "", time.strftime("%Y%m%d-%H%M%S")))
     log.parent.mkdir(parents=True, exist_ok=True)
-    gen = ROOT / "build" / "gen"
-    rt_embed = ROOT / "build" / "rt_embed.c"        # 內建 Lua 檔的位元碼（Makefile 是唯一的產生規則，Hub 上的 weave-rt 用同一個）
-    r = subprocess.run(["make", "-s", "gen", "build/rt_embed.c"], cwd=ROOT, capture_output=True, text=True)
+    gen = root / "gen"
+    rt_embed = root / "rt_embed.c"                  # 內建 Lua 檔的位元碼（SDK 的 Makefile 是唯一的產生規則，Hub 上的 weave-rt 用同一個）
+    # 這個板子包的 SDK 自己的規則，輸出進板子包的 build/；子行程的環境不帶平台的 EDGEWEAVE_BUILD／EDGEWEAVE_SDK
+    sdk_env = dict(os.environ, EDGEWEAVE_BUILD=str(root), EDGEWEAVE_SDK=str(sdk), PYTHONDONTWRITEBYTECODE="1")
+    root.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["make", "-s", "-C", str(sdk), "BUILD=%s" % root, "gen", str(rt_embed)], capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
-        raise DeviceError("make gen build/rt_embed.c 失敗：" + r.stdout[-300:] + r.stderr[-300:])
-    project = project_dir(key)
-    r = subprocess.run([sys.executable, str(SDK_ROOT / "firmware" / "tools" / "gen_board.py"), str(project.parent / "board.toml"), str(gen / ("board_%s.h" % key))],
-                       cwd=ROOT, capture_output=True, text=True)
+        raise DeviceError("板子包的 SDK（%s）make gen rt_embed.c 失敗：%s%s" % (sdk, r.stdout[-300:], r.stderr[-300:]))
+    r = subprocess.run([sys.executable, str(sdk / "firmware" / "tools" / "gen_board.py"), str(pack / "board.toml"), str(gen / ("board_%s.h" % key))],
+                       cwd=pack, capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
     overlay = out / "sdkconfig.overlay"
@@ -325,14 +314,15 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     refresh_sdkconfig(project, out, overlay_text.encode())
     args = ["idf.py", "-B", str(out), "-DSDKCONFIG=%s" % (out / "sdkconfig"), "-DEW_GEN_DIR=%s" % gen,
             "-DEW_CONFIG_DIR=%s" % (out / "config"),
-            "-DEW_RT_EMBED_C=%s" % rt_embed, "-DEW_PLATFORM=%s" % ROOT]       # EW_PLATFORM: build-time tools of the platform (system apps table, fonts)
+            "-DEW_RT_EMBED_C=%s" % rt_embed, "-DEW_PLATFORM=%s" % ROOT]       # EW_PLATFORM: build-time tools of the platform (system apps table, fonts); they run on the pack's SDK (EDGEWEAVE_SDK)
     # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
     args.append("-DSDKCONFIG_DEFAULTS=%s" % (project / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
     args.append("build")
-    rc = idf_run(args, project, log)
+    rc = idf_run(args, project, log, env_extra={"EDGEWEAVE_BUILD": str(root), "EDGEWEAVE_SDK": str(sdk)})
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
-           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts, "role": "rescue" if rescue else "main"}
+           "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts, "role": "rescue" if rescue else "main",
+           "pack": str(pack), "sdk": str(sdk), "sdk_git": devboards.git_head(sdk), "platform_sdk_git": devboards.git_head(SDK_ROOT), "sdk_differs": differs}
     m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes\. (0x[0-9a-f]+) bytes \((\d+)%\) free", text)
     if rc == 0 and m:
         res.update(app_bytes=int(m.group(1), 16), slot_bytes=int(m.group(2), 16), free_bytes=int(m.group(3), 16), free_percent=int(m.group(4)))
@@ -352,7 +342,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
                 "app_sha256": hashlib.sha256(app.read_bytes()).hexdigest() if app else None,
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
                 "project_git": subprocess.run(["git", "-C", str(project), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
-                "sdk_git": subprocess.run(["git", "-C", str(SDK_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}
+                "sdk_git": res["sdk_git"], "platform_sdk_git": res["platform_sdk_git"]}
         (out / "build-info.json").write_text(json.dumps(meta, indent=1))
     return res
 
@@ -410,13 +400,20 @@ def doctor_checks():
         else:
             out.append(("secrets 檔（%s）" % bkey, "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
     out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout config/test-build.env"))
-    bi = build_dir("epd154g") / "build-info.json"
-    if bi.exists():
+    bi = None
+    for k in BOARDS:                                  # 最近一次建置：各板子包自己的 build/ 裡最新的 build-info.json
+        try:
+            cand = build_dir(k) / "build-info.json"
+        except DeviceError:                           # 這塊板子沒有板子包（只有型號）
+            continue
+        if cand.exists() and (bi is None or cand.stat().st_mtime > bi.stat().st_mtime):
+            bi = cand
+    if bi is not None:
         m = json.loads(bi.read_text())
         out.append(("最近一次建置", "ok", "%s，值＝%s，%s" % (m["board"], m["values"], m["built_at"]),
                     ""))
     else:
-        out.append(("最近一次建置", "warn", "還沒建過", "bin/weave device build epd154g --test-values"))
+        out.append(("最近一次建置", "warn", "還沒建過", "bin/weave device build <板子> --test-values"))
     return out
 
 
@@ -564,10 +561,16 @@ def flash_plan(key, port, backup, rescue=False):
     info = BOARDS[key]
     if rescue:
         return rescue_flash_plan(key, port, backup)
-    bd = build_dir(key)
-    bi = bd / "build-info.json"
     problems, extra = [], {}
-    if not bi.exists():
+    try:
+        bd = build_dir(key)
+    except DeviceError as e:                 # 沒有這塊板子的板子包：還是印得出計畫，只是不能執行
+        bd = None
+        problems.append(str(e))
+    bi = bd / "build-info.json" if bd else None
+    if bi is None:
+        pass
+    elif not bi.exists():
         problems.append("還沒有建置：先 `weave device build %s`" % key)
     else:
         meta = json.loads(bi.read_text())
@@ -579,8 +582,8 @@ def flash_plan(key, port, backup, rescue=False):
     except DeviceError as e:
         problems.append(str(e))
     verify = ["@flash_args"]
-    fa = bd / "flash_args"
-    if fa.exists():        # verify_flash 不收 --flash_mode 這類選項，所以只取「位址 檔案」的行
+    fa = bd / "flash_args" if bd else None
+    if fa and fa.exists():        # verify_flash 不收 --flash_mode 這類選項，所以只取「位址 檔案」的行
         verify = [t for line in fa.read_text().splitlines() if not line.startswith("--") for t in line.split()]
     size = "0x%x" % info["flash_bytes"]
     steps = [
@@ -601,9 +604,13 @@ def rescue_flash_plan(key, port, backup):
     info = BOARDS[key]
     if not info.get("rescue"):
         raise DeviceError("板子 %s 沒有救援映像" % key)
-    bd = build_dir(key, rescue=True)
-    bi = bd / "build-info.json"
     problems, extra = [], {}
+    try:
+        bd = build_dir(key, rescue=True)
+    except DeviceError as e:
+        problems.append(str(e))
+        bd = Path("/nonexistent")
+    bi = bd / "build-info.json"
     app = next(iter(sorted(bd.glob("edgeweave_*.bin"))), None)
     if not bi.exists() or app is None:
         problems.append("還沒有建置救援映像：先 `weave device build %s --rescue`（要用真的 secrets 檔，救援映像也要連 Wi-Fi 與 Hub）" % key)
@@ -740,7 +747,10 @@ def hub_file_for(explicit=None):
 
 
 def node_name_for(key):
-    bi = build_dir(key) / "build-info.json"
+    try:
+        bi = build_dir(key) / "build-info.json"
+    except DeviceError:                      # 沒有板子包：沒建置過，用預設名
+        return "epaper-1"
     if bi.exists():
         return json.loads(bi.read_text()).get("node_name") or "epaper-1"
     return "epaper-1"

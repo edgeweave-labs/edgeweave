@@ -10,6 +10,7 @@ from unittest import mock
 from cli import device
 from cli import main as cli_main
 from tests.support import ROOT
+from sdk_path import SDK_ROOT  # noqa: E402
 from tests.paths import TEST_BOARDS  # noqa: E402
 
 
@@ -23,6 +24,26 @@ class Tmp(unittest.TestCase):
         p.write_text(text)
         os.chmod(p, mode)
         return p
+
+
+class StubPack(Tmp):
+    """A board pack made of the fixture profile of a board: board.toml, an idf/ project that names the image, and `deps/edgeweave-sdk` (a link to the SDK this test run uses).
+    The `boards` setting and the build folder point into the temporary folder, so nothing under the platform's own build/ is touched."""
+    KEY, BOARD, PROJECT = "metalio", "metalio-e-ink4", "edgeweave_metalio"
+
+    def setUp(self):
+        super().setUp()
+        self.pack = self.dir / "stub-pack"
+        (self.pack / "idf").mkdir(parents=True)
+        (self.pack / "deps").mkdir()
+        (self.pack / "deps" / "edgeweave-sdk").symlink_to(SDK_ROOT)
+        shutil.copy(TEST_BOARDS / (self.BOARD + ".toml"), self.pack / "board.toml")
+        (self.pack / "idf" / "CMakeLists.txt").write_text("project(%s)\n" % self.PROJECT)
+        (self.pack / "idf" / "sdkconfig.defaults").write_text("CONFIG_A=y\n")
+        env = mock.patch.dict(os.environ, {"EDGEWEAVE_BOARDS": os.pathsep.join([str(self.pack), str(TEST_BOARDS)])})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("EDGEWEAVE_DEVICE_BUILD", None)
 
 
 GOOD = ("EDGEWEAVE_WIFI_SSID=my \"net\"\nEDGEWEAVE_WIFI_PASSWORD=pass\\word?1\nEDGEWEAVE_HUB_HOST=192.0.2.20\n"
@@ -326,7 +347,108 @@ class E1002Board(Tmp):
         self.assertIn("e1002", buf.getvalue())
 
 
-class SdkOpts(Tmp):
+class BoardTable(unittest.TestCase):
+    """The facts about a real board are the `[device]` table of its board profile: this program has no table of its own."""
+
+    def test_the_boards_are_read_from_the_profiles_not_written_in_the_program(self):
+        self.assertEqual(sorted(device.BOARDS), ["e1002", "epd154g", "lcd349", "metalio"])
+        src = (ROOT / "cli" / "device.py").read_text()
+        for word in ("mac_prefix\": \"", "70:04:1d", "28:84:85", "68:9d:d2", "10:20:ba", "edgeweave-e1002-1.env", "usb-1a86_USB_Serial"):
+            self.assertNotIn(word, src)
+        info = device.BOARDS["lcd349"]
+        self.assertEqual((info["board"], info["chip"], info["flash_bytes"], info["mac_prefix"], info["env"]),
+                         ("waveshare-esp32-s3-touch-lcd-3.49", "esp32s3", 0x1000000, "28:84:85", "edgeweave-touchbar-1.env"))
+        self.assertEqual(device.BOARDS["epd154g"]["flash_bytes"], 0x800000)                   # flash_mb of the profile, in bytes
+        self.assertEqual(device.BOARDS["e1002"]["flash_bytes"], 0x2000000)
+
+    def test_a_model_of_my_models_cannot_define_a_board_to_flash(self):
+        mine = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="edgeweave-mine-"))
+        self.addCleanup(shutil.rmtree, mine, ignore_errors=True)
+        text = (TEST_BOARDS / "seeed-reterminal-e1002.toml").read_text().replace('key        = "e1002"', 'key        = "mine1"').replace('id   = "seeed-reterminal-e1002"', 'id   = "my-copy"')
+        (mine / "my-copy.toml").write_text(text)
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_BOARDS_DIR": str(mine)}):
+            self.assertNotIn("mine1", device.BOARDS)
+            self.assertIn("e1002", device.BOARDS)
+
+
+class Layout(StubPack):
+    """The build belongs to the board pack: its SDK, its build/. The platform lends its tools and writes nothing of the firmware into its own build/."""
+
+    def run_build(self, **kw):
+        idf = self.dir / "idf"
+        idf.mkdir(exist_ok=True)
+        (idf / "export.sh").write_text("")
+        seen = {}
+
+        def fake_idf_run(args, cwd, log, timeout=1800, env_extra=None):
+            seen.update(args=[str(a) for a in args], cwd=str(cwd), env_extra=env_extra)
+            out = Path(next(a for a in args if str(a).startswith("-DEW_CONFIG_DIR=")).split("=", 1)[1]).parent
+            (out / ("edgeweave_%s.bin" % self.KEY)).write_bytes(b"image")
+            Path(log).write_text("")
+            return 0
+
+        env = {"EDGEWEAVE_IDF_DIR": str(idf)}
+        env.update(kw.pop("env", {}))
+        with mock.patch.dict(os.environ, env), mock.patch.object(device, "idf_run", side_effect=fake_idf_run):
+            res = device.build(self.KEY, True, **kw)
+        return res, seen
+
+    def test_a_build_uses_the_packs_sdk_and_writes_into_the_pack(self):
+        before = (ROOT / "build" / "fw").exists()
+        res, seen = self.run_build()
+        build = self.pack / "build"
+        self.assertEqual(res["build_dir"], str(build / "fw" / "idf-metalio"))
+        self.assertEqual(seen["cwd"], str(self.pack / "idf"))
+        self.assertEqual(seen["env_extra"], {"EDGEWEAVE_BUILD": str(build), "EDGEWEAVE_SDK": str(self.pack / "deps" / "edgeweave-sdk")})   # the platform's tools run on the pack's SDK
+        self.assertIn("-DEW_GEN_DIR=%s" % (build / "gen"), seen["args"])
+        self.assertIn("-DEW_RT_EMBED_C=%s" % (build / "rt_embed.c"), seen["args"])
+        self.assertIn("-DEW_PLATFORM=%s" % ROOT, seen["args"])
+        for a in seen["args"]:                                  # nothing else points into the platform
+            if a.startswith("-DEW_") and "PLATFORM" not in a:
+                self.assertTrue(a.split("=", 1)[1].startswith(str(build)), a)
+        for f in ("gen/weave_contract.h", "gen/board_metalio.h", "rt_embed.c", "fw/idf-metalio/build-info.json"):
+            self.assertTrue((build / f).is_file(), f)
+        info = json.loads((build / "fw" / "idf-metalio" / "build-info.json").read_text())
+        self.assertEqual(info["project_git"], "")                # a temporary folder is no repository; the keys are there
+        self.assertIn("sdk_git", info)
+        self.assertEqual((ROOT / "build" / "fw").exists(), before)                             # the platform's build/fw is not touched
+        self.assertEqual(device.build_dir("metalio"), build / "fw" / "idf-metalio")           # flash, OTA and the node name look in the same place
+        self.assertEqual(device.build_dir("metalio", rescue=True), build / "fw" / "idf-metalio-rescue")
+
+    def test_the_build_folder_can_be_moved_for_tests(self):
+        where = self.dir / "elsewhere"
+        res, seen = self.run_build(env={"EDGEWEAVE_DEVICE_BUILD": str(where)})
+        self.assertEqual(res["build_dir"], str(where / "metalio" / "fw" / "idf-metalio"))
+        self.assertFalse((self.pack / "build").exists())
+        self.assertEqual(seen["env_extra"]["EDGEWEAVE_BUILD"], str(where / "metalio"))
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_DEVICE_BUILD": str(where)}):
+            self.assertEqual(device.build_dir("metalio"), where / "metalio" / "fw" / "idf-metalio")
+
+    def test_a_pack_without_its_sdk_is_refused_and_a_different_sdk_gets_one_line(self):
+        (self.pack / "deps" / "edgeweave-sdk").unlink()
+        with self.assertRaises(device.DeviceError) as cm:
+            self.run_build()
+        self.assertIn("submodule update", str(cm.exception))
+        (self.pack / "deps" / "edgeweave-sdk").symlink_to(SDK_ROOT)
+        heads = {str(self.pack / "deps" / "edgeweave-sdk"): "a" * 40, str(SDK_ROOT): "b" * 40}
+        with mock.patch.object(device.devboards, "git_head", side_effect=lambda p, short=False: (heads.get(str(p), "") or "")[:7 if short else 40]), \
+                mock.patch("sys.stderr") as err:
+            res, _ = self.run_build()
+        self.assertTrue(res["ok"])                                                              # builds anyway
+        self.assertTrue(res["sdk_differs"])
+        said = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("aaaaaaa", said)
+        self.assertIn("bbbbbbb", said)
+        self.assertEqual(said.strip().count("\n"), 0)                                            # one line
+
+    def test_the_same_sdk_prints_nothing(self):
+        with mock.patch("sys.stderr") as err:
+            res, _ = self.run_build()
+        self.assertFalse(res["sdk_differs"])
+        self.assertEqual("".join(c.args[0] for c in err.write.call_args_list), "")
+
+
+class SdkOpts(StubPack):
     """`weave device build --sdk-opt CONFIG_X=y`：試驗用的 sdkconfig 覆蓋（Metalio 的 EW_EPD_BENCH）。格式嚴格、開關會讓 sdkconfig 重產、試驗映像不能 OTA 公告。"""
 
     def test_only_well_formed_config_lines_are_accepted(self):
@@ -359,18 +481,11 @@ class SdkOpts(Tmp):
 
     def test_an_image_built_with_sdk_opts_cannot_be_published_for_ota(self):
         bd = device.build_dir("metalio")
-        existing = (bd / "build-info.json").read_text() if (bd / "build-info.json").exists() else None
         bd.mkdir(parents=True, exist_ok=True)
-        try:
-            (bd / "build-info.json").write_text(json.dumps({"values": "real", "fw_version": "v0.0.1", "sdk_opts": ["CONFIG_EW_EPD_BENCH=y"]}))
-            with self.assertRaises(device.DeviceError) as cm:
-                device.ota_publish(None, None, str(self.dir / "state"), "metalio")
-            self.assertIn("--sdk-opt", str(cm.exception))
-        finally:
-            if existing is None:
-                (bd / "build-info.json").unlink()
-            else:
-                (bd / "build-info.json").write_text(existing)
+        (bd / "build-info.json").write_text(json.dumps({"values": "real", "fw_version": "v0.0.1", "sdk_opts": ["CONFIG_EW_EPD_BENCH=y"]}))
+        with self.assertRaises(device.DeviceError) as cm:
+            device.ota_publish(None, None, str(self.dir / "state"), "metalio")
+        self.assertIn("--sdk-opt", str(cm.exception))
 
 
 class MetalioBoard(Tmp):
@@ -412,7 +527,7 @@ class MetalioBoard(Tmp):
         self.assertEqual(device.BOARDS["metalio"]["reset_after"], "watchdog_reset")
         for k, v in device.BOARDS.items():
             if k != "metalio":
-                self.assertNotIn("reset_after", v)                                             # 別的板子不動
+                self.assertEqual(v["reset_after"], "hard_reset")                               # 別的板子不動（[device] 沒寫就是預設）
         backup = self.dir / "m.bin"
         for k in device.BOARDS:
             want = "watchdog_reset" if k == "metalio" else "hard_reset"
