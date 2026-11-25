@@ -54,6 +54,7 @@
  "hub.plan.bad_where": "where 不合法：{err}",
  "hub.plan.lacks": "這台裝置沒有{what}",
  "hub.plan.no_provider": "能力池裡現在沒有{what}的提供者",
+ "hub.plan.no_room": "這台裝置的空間不夠：這個 App 要在其中一個儲存空間留出約 {need} KB（套件兩份再多一點）",
  "hub.plan.nothing_useful": "這台裝置沒有這個 App 用得到的能力",
  "hub.plan.spec_mismatch": "這台裝置的{what}規格不符（需要：{need}）",
  "hub.retry.conflict": "不能重試：{list}",
