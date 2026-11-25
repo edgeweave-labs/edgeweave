@@ -836,24 +836,35 @@ class Deployer:
 
     async def _displace(self, app, nodes, by):
         """被別的小專案取代：這些裝置從它的上線清單拿掉；清單空了就停掉它。"""
+        await self._take_off(app, nodes, "displaced", msg.T("deploy.displaced", by=by, nodes=sorted(nodes)))
+        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+
+    async def _take_off(self, app, nodes, action, why, relaunch=True, keep_shown=False):
+        """Take these devices out of an app's install list (the caller holds `_mut`). The others are not reinstalled: the app's process is started again on the
+        devices that are left (it binds "all screens" when it starts), the devices keep their last picture. An empty list means the app is stopped (state stopped,
+        the record and the history stay). `why` is the history note (a message, written in English into the record).
+        keep_shown: the devices that are left keep what is known of them (they show the app's picture and have their read-back), so they stay "running" while the process starts again."""
         rec = self.data["deployments"].get(app)
         if rec is None:
             return
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
-        note = {"version": rec["version"], "short": rec["short"], "subject": msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"),
-                "at": self.clock(), "action": "displaced", "targets": list(rec["targets"])}
-        rec["history"].insert(0, note)
+        rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": msg.say(why, "en"),
+                                  "at": self.clock(), "action": action, "targets": list(rec["targets"])})
         old = self.runs.pop(app, None)
         if old is not None:
             await self._halt(old)
         if rec["targets"]:
             rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
+            rec["last_update"] = {k: v for k, v in rec["last_update"].items() if k in rec["targets"]}
             self.save()
-            await self._launch(app)
+            if relaunch:
+                run = await self._launch(app)
+                if keep_shown and old is not None:
+                    run.last_show.update({n: t for n, t in old.last_show.items() if n in rec["targets"]})
+                    run.evidence_pending -= {n for n in rec["targets"] if n in rec["evidence"]}
         else:
-            rec["state"] = "stopped"
+            rec["state"], rec["fault"] = "stopped", None
             self.save()
-        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
 
     def _prune(self, app, rec):
         """只留最近 keep_versions 個上線過的版本；其他的版本資料夾刪掉（剛取出、還沒用的也一起；prune_min_age 秒內才取出的不動）。"""
@@ -930,11 +941,24 @@ class Deployer:
                                   a.get("wait", DEFAULT_WAIT), "rollback")
 
     async def m_stop(self, a):
+        """Stop an app. `nodes`: only on those devices (they are taken off the install list, the others keep running it; no devices left = stopped as a whole);
+        omitted: on every device."""
         async with self._mut:
             app = a["app"]
             rec = self.data["deployments"].get(app)
             if rec is None:
                 return self._fail("not_deployed", msg.M("not_installed", app=app))
+            nodes = list(dict.fromkeys(a.get("nodes") or []))
+            if a.get("nodes") is not None and not nodes:
+                return self._fail("no_targets", msg.M("stop.no_devices"))
+            rest, unknown = P.without(rec["targets"], nodes) if nodes else (None, [])
+            if unknown:
+                return self._fail("not_there", msg.M("stop.not_there", app=app, nodes=unknown), [msg.M("stop.not_there", app=app, nodes=unknown)])
+            if rest:                                   # some devices stay: the others are not touched
+                await self._take_off(app, nodes, "stopped_on", msg.T("deploy.stopped_on", nodes=sorted(nodes)), relaunch=rec["state"] == "active", keep_shown=True)
+                self.hub.trace.emit("deploy_stop_nodes", app=app, nodes=sorted(nodes))
+                return {"ok": True, "message": msg.M("stop.done_on", app=app, nodes=sorted(nodes)), "reasons": [],
+                        "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
             run = self.runs.pop(app, None)
             if run is not None:
                 await self._halt(run)

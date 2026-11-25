@@ -44,6 +44,7 @@ def migrate(workspace, state_file, dry_run=False, say=print):
     from hub.apphost import AppError, load_app
     from vibe import sims, store
     models = sims.models()
+    host = sims.host_caps()
     done = {}
     for d in sorted(Path(workspace).iterdir()) if Path(workspace).is_dir() else []:
         st = store.Store(workspace, d.name) if store.NAME_RE.match(d.name) else None
@@ -57,7 +58,7 @@ def migrate(workspace, state_file, dry_run=False, say=print):
             spec = None
         by_id = {m["id"]: m for m in models}
         for b in installed_boards(state_file, d.name):
-            if b in by_id and b not in ids and (spec is None or sims.fit(spec, by_id[b])[0]):
+            if b in by_id and b not in ids and (spec is None or sims.fit(spec, by_id[b], host)[0]):
                 ids.append(b)
         ids = [i for i in ids if i in by_id]
         done[d.name] = ids

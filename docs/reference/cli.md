@@ -213,7 +213,7 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 | `weave deploy check APP [--to ...]` | Everything that would be checked, without installing. `--no-sim` skips the simulated check; `--recheck` repeats it. |
 | `weave deploy status [APP] [--readback]` | What runs where. `--readback` reads the online screens back as evidence. |
 | `weave deploy rollback APP [--version COMMIT]` | Go back to the previous (or a recently installed) version. |
-| `weave deploy stop APP`, `retry APP` | Stop an app (devices keep their last picture) / start the current version again after a fault or a stop. |
+| `weave deploy stop APP [--to DEVICE]`, `retry APP` | Stop an app, with `--to` only on those devices (the others keep running it; none left = stopped) (devices keep their last picture) / start the current version again after a fault or a stop. |
 | `weave deploy devices` | The devices the Live Hub knows: kind, online or not, which app uses them. |
 | `weave deploy versions APP [--limit N]` | Installable versions and recently installed ones. |
 | `weave deploy set APP KEY=VALUE ... [--reset KEY]` | Override an app's settings without a new version. |

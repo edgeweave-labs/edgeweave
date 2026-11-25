@@ -84,12 +84,12 @@ The app page shows its log, what it needs and which device each need is bound to
 On the app's page (vibe mode: right of the conversation) the block "Where it runs" lists two groups, each with a checkbox:
 
 - **Physical devices:** every device the Live Hub knows. The tick is the Hub's install state, not a setting of the workbench: ticking opens the usual install
-  dialog (check, simulation check, confirmation) with that device selected; unticking stops the app on that device only (the others keep it).
+  dialog (check, simulation check, confirmation) with that device selected; unticking stops the app on that device only (`hub.deploy.stop` with `nodes`; the others keep it).
 - **Simulators:** every model of the model library (not the host services). The choice is kept per app as `sims` (model ids) in `<app>/.vibe/meta.json`,
   for apps vibe made and apps it did not. A new app starts on the models of your registered physical devices; changing the choice adds or removes
   the simulated devices of the app's environment at once. A model that sleeps deeply stays awake there, so the picture shows.
 
-A row says whether the app fits: the answer is `hub.deployplan.node_fit`, the rule the Hub uses for a physical device, so both groups agree. A row that
+A row says whether the app fits: the simulator rows ask `hub.deployplan.verdict` (with what the field's host services lend); the physical rows are the Hub's own check, which is made of the same planner, so both groups agree. A row that
 does not fit shows the shortest missing part and cannot be ticked. `tools/migrate_vibe_targets.py` moves the old per-app "target" (all screens / e-paper / C6) to models once.
 
 ### Model library

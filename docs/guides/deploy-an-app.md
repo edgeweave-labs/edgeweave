@@ -103,7 +103,7 @@ device.
   weave deploy rollback <app>                  # the previous version
   weave deploy rollback <app> --version <commit>   # one of the recent ones
   ```
-- **Stop** (`weave deploy stop <app>`): the app stops and the screens keep the last picture. **Retry** (`weave deploy retry <app>`) starts the current
+- **Stop** (`weave deploy stop <app>`): the app stops and the screens keep the last picture. `--to <device>` stops it on that device only: the others keep running it (the app starts again on them), and with no device left it is stopped as a whole. **Retry** (`weave deploy retry <app>`) starts the current
   version again.
 - An app that fails three times in a row (an error, a rejected picture; one good picture resets the count) is stopped by the Live Hub, marked red,
   and the screen keeps its last good picture. It is not restarted by itself; fix it, then `retry`. Other apps are not affected.

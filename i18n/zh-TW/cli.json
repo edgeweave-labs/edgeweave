@@ -96,7 +96,7 @@
  "cli.deploy.help.set": "順便覆寫設定值（可重複）",
  "cli.deploy.help.slot": "schedule：一個時段和它的頁面（可重複；本地時間、終點不含、可跨午夜、合起來要蓋滿 24 小時）；頁面寫 freeze＝凍結時段（不刷新）",
  "cli.deploy.help.state_dir": "線上 Hub 的狀態目錄",
- "cli.deploy.help.to": "要安裝的裝置（可重複；完整清單）",
+ "cli.deploy.help.to": "要安裝的裝置；stop 時是要停止的裝置（可重複；安裝是完整清單）",
  "cli.deploy.help.version": "版本（git commit；預設是 app 自己 repo 的最新 commit；範例 app 是最近動過 examples/<app>/ 的那個）",
  "cli.deploy.help.wait": "最多等幾秒讓在線的裝置畫出第一張畫面並讀回（預設 15；0＝不等）",
  "cli.deploy.help.words": "<app>，或 check／status／rollback／stop／retry／devices／versions／set／device-kind／schedule 加參數",

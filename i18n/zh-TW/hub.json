@@ -13,6 +13,7 @@
  "hub.check.ok": "可以安裝：{app} 的版本 {short} → {targets}",
  "hub.check.unknown_device": "線上沒有看過「{name}」這台裝置（它還沒連上過線上；現在知道的：{known}）",
  "hub.deploy.displaced": "被 {by} 取代：{nodes}",
+ "hub.deploy.stopped_on": "在 {nodes} 停止",
  "hub.deploy.done": "已安裝 {app} 的版本 {short}（{subject}）",
  "hub.deploy.no_subject": "無說明",
  "hub.deploy.rolled_back": "已退回 {app} 的版本 {short}（{subject}）",
@@ -150,5 +151,8 @@
  "hub.state.unknown": "不明",
  "hub.state.unreadable": "狀態檔 {path} 讀不了（{err}）。不會自動重建；先備份它再處理。",
  "hub.stop.done": "已停止 {app}（裝置保留最後一張畫面；要再安裝用 retry 或 deploy）",
+ "hub.stop.done_on": "已在 {nodes} 停止 {app}（其他裝置照舊執行；這些裝置保留最後一張畫面）",
+ "hub.stop.no_devices": "要說是在哪些裝置停止（不帶清單就是全部停止）",
+ "hub.stop.not_there": "{app} 沒有裝在：{nodes}",
  "hub.versions.count": "{app} 有 {n} 個可以安裝的版本"
 }

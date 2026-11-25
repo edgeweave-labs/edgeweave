@@ -12,14 +12,13 @@ import asyncio
 import base64
 import json
 
-from hub import deployplan
 from hub.client import RpcError
 from workbench.httpd import HttpError, Response, json_response
 
 REFRESH_SECONDS = 5.0
 ARGS = {"check": ("app", "version", "nodes", "recheck", "sim"),
         "deploy": ("app", "version", "nodes", "replace", "confirm", "recheck", "wait"),
-        "rollback": ("app", "to", "replace", "wait"), "stop": ("app",), "retry": ("app", "wait")}
+        "rollback": ("app", "to", "replace", "wait"), "stop": ("app", "nodes"), "retry": ("app", "wait")}
 
 
 class DeployView:
@@ -209,28 +208,6 @@ def mount(wb, get, post):
         return handler
     for m in ARGS:
         action(m, "/api/deploy/" + m)
-
-    @post("/api/deploy/leave")
-    async def leave(req):
-        """Stop an app on one device (the checkbox of "where it runs"). The live Hub's `deploy` takes the full list of devices, so the install is
-        set again on the rest of them with the same version (the simulation check is remembered); when no device is left the app is stopped."""
-        a = req.json()
-        app, node = a.get("app"), a.get("node")
-        if not isinstance(app, str) or not app:
-            raise HttpError(400, "srv.app_needed")
-        if not isinstance(node, str) or not node:
-            raise HttpError(400, "srv.node_needed")
-        await dv.refresh()
-        dep = next((d for d in dv.deployments if d["app"] == app and d["state"] != "stopped"), None)
-        plan = deployplan.leave([t["node"] for t in dep["targets"]], node) if dep else None
-        if plan is None:
-            raise HttpError(409, "srv.not_there")
-        if plan[0] == "stop":
-            r = await dv.call("stop", lang=req.lang, app=app)
-        else:
-            r = await dv.call("deploy", lang=req.lang, app=app, version=dep["version"], nodes=plan[1], wait=15)
-        dv.poke()
-        return json_response(r)
 
     @get(r"/api/deploy/evidence/([^/]+)/([^/]+)\.png")
     async def evidence(req, app, node):

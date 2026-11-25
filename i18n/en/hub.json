@@ -13,6 +13,7 @@
  "hub.check.ok": "Ready to install: version {short} of {app} on {targets}",
  "hub.check.unknown_device": "The Live Hub has never seen \"{name}\" (it has not connected to the Live Hub; known: {known})",
  "hub.deploy.displaced": "Replaced by {by}: {nodes}",
+ "hub.deploy.stopped_on": "Stopped on {nodes}",
  "hub.deploy.done": "Installed version {short} of {app} ({subject})",
  "hub.deploy.no_subject": "no description",
  "hub.deploy.rolled_back": "Rolled back to version {short} of {app} ({subject})",
@@ -150,5 +151,8 @@
  "hub.state.unknown": "unknown",
  "hub.state.unreadable": "The state file {path} cannot be read ({err}). It is not rebuilt automatically; back it up before doing anything.",
  "hub.stop.done": "Stopped {app} (the devices keep their last picture; install again with retry or deploy)",
+ "hub.stop.done_on": "Stopped {app} on {nodes} (the other devices keep running it; those devices keep their last picture)",
+ "hub.stop.no_devices": "Say which devices to stop it on (leave the list out to stop it everywhere)",
+ "hub.stop.not_there": "{app} is not installed on: {nodes}",
  "hub.versions.count": "{app} has {n} versions that can be installed"
 }

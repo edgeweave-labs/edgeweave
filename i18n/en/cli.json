@@ -96,7 +96,7 @@
  "cli.deploy.help.set": "Also override setting values (repeatable)",
  "cli.deploy.help.slot": "schedule: one time slot and its pages (repeatable; local time, the end is not included, may cross midnight, together they must cover 24 hours); a page named freeze = frozen slot (no refresh)",
  "cli.deploy.help.state_dir": "State folder of the live Hub",
- "cli.deploy.help.to": "Devices to install on (repeatable; the full list)",
+ "cli.deploy.help.to": "Devices to install on, or with stop the devices to stop on (repeatable; the full list)",
  "cli.deploy.help.version": "Version (a git commit; default: the latest commit of the app's own repo, or for an example app the latest commit that touched examples/<app>/)",
  "cli.deploy.help.wait": "How many seconds to wait at most for online devices to draw the first picture and read it back (default 15; 0 = do not wait)",
  "cli.deploy.help.words": "<app>, or check / status / rollback / stop / retry / devices / versions / set / device-kind / schedule with its arguments",

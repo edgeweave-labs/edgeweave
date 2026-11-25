@@ -42,7 +42,7 @@ function panel(app, ctx) {
     if (!nodes.length) return [h('div', { class: 'muted' }, T('install.no_devices'))];
     return nodes.slice().sort((a, b) => (b.fits - a.fits) || a.name.localeCompare(b.name)).map(n => {
       const why = n.fits ? '' : T('install.no_fit', { why: (n.reasons || []).slice(0, 1).join('; ') });
-      const toggle = want => want ? D.open(app, { nodes: [n.name], vibe: ctx && ctx.vibe && ctx.vibe() }) : D.leave(app, n.name);
+      const toggle = want => want ? D.open(app, { nodes: [n.name], vibe: ctx && ctx.vibe && ctx.vibe() }) : D.stopOn(app, n.name);
       return row(on.has(n.name), n.fits, toggle,
         [h('b', {}, E().nameOf(n.name)), D.kindPill(Object.assign({ real_device: n.real_device }, n)), h('span', { class: 'muted' }, modelName(n.board))], why);
     });

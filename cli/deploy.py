@@ -5,7 +5,7 @@
   weave deploy check <app> [--to ...] [--version ...]   only the checks before installing, no install
   weave deploy status [<app>] [--readback]           live status (--readback: read the picture back from online screens as evidence)
   weave deploy rollback <app> [--version <commit>]   go back to the previous version (or a recently installed one)
-  weave deploy stop <app>                            stop (the devices keep their last picture)
+  weave deploy stop <app> [--to ...]                 stop (the devices keep their last picture); --to: only on these devices
   weave deploy retry <app>                           start the current version again after a fault or a stop
   weave deploy nodes                                 the devices the Live Hub knows: kind, online or not, who uses them
   weave deploy versions <app>                        installable versions and recently installed versions
@@ -473,6 +473,8 @@ async def _dispatch(a, sub, rest, rep):
         args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if sub == "retry" and a.wait is not None:
             args["wait"] = a.wait
+        if sub == "stop" and a.to:
+            args["nodes"] = a.to
         return _show_reply(rep, await rpc(a, sub, args), now)
     if sub == "set":
         app = _need(rest, T("cli.deploy.need.app"))

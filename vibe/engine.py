@@ -164,7 +164,7 @@ class Engine:
         spec = self.spec_of(name)
         if spec is None:
             return []
-        ids = sims.defaults(spec, sims.models(), self.device_boards())
+        ids = sims.defaults(spec, sims.models(), self.device_boards(), sims.host_caps())
         st.save_sims(ids)
         return ids
 
@@ -174,7 +174,7 @@ class Engine:
         spec = self.spec_of(name)
         if spec is None:
             raise EngineError("讀不了這個小專案的 app.toml", 409)
-        return sims.options(spec, sims.models(), set(self.sims_of(name)), lang)
+        return sims.options(spec, sims.models(), set(self.sims_of(name)), sims.host_caps(), lang)
 
     async def set_sims(self, name, ids):
         """Change the simulators. A model that is unknown or that the app does not fit is refused as a whole; a running field follows at once."""

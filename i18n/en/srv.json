@@ -88,8 +88,6 @@
  "srv.not_found": "Not found: {path}",
  "srv.not_json": "Not valid JSON: {why}",
  "srv.not_my_sim": "{name} is not a simulated device started by this workbench, so it cannot be removed here",
- "srv.not_there": "This app is not installed on that device",
- "srv.node_needed": "Say which device",
  "srv.pick_board": "Pick at least one model",
  "srv.rejected_gone": "That rejected picture is gone",
  "srv.removed_sim": "Removed {name}",

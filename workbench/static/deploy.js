@@ -427,11 +427,11 @@ D.appsSection = function appsSection() {
 };
 
 /* 讓這個 App 在某一台裝置上停止（其他裝置照舊）：問過再做 */
-D.leave = (app, node) => {
+D.stopOn = (app, node) => {
   const { act, api, toast } = E();
   const name = E().nameOf(node);
-  confirmDialog(T('rt.leave_title', { name }), T('rt.leave_text', { name }), T('rt.leave'), async () => {
-    const r = await act(() => api('/api/deploy/leave', { app, node }));
+  confirmDialog(T('rt.stop_title', { name }), T('rt.stop_text', { name }), T('rt.stop_here'), async () => {
+    const r = await act(() => api('/api/deploy/stop', { app, nodes: [node] }));
     if (r) toast(r.message, !r.ok);
   }, true);
 };
