@@ -161,7 +161,7 @@ locked. So the first call answers `ready = false` with what is known so far; ask
 `status:storage()` returns `{ ready, sd, internal }`; each of the last two is `{ present, total_kb?, used_kb? }`. `present = false` (no card, no slot) has no numbers. `used_kb` is what the file system reports (clusters, not
 bytes of files), so it is more than the sum of the app sizes.
 
-`apps:list(true)` is `sys.apps.list` with usage: every entry also has `store` (`builtin`, `sd` or `internal`) and, when measured, `bytes` (the program: for `sd` and `internal` every file under `apps/<id>/`; for `builtin` the Lua sources
+`apps:list(true)` is `sys.apps.list` with usage: every entry also has, when measured, `bytes` (the program: for `sd` and `internal` every file under `apps/<id>/`; for `builtin` the Lua sources
 in the firmware image, which take flash and no storage), `data_bytes` (the `weave.store` record, kept in the internal storage), `prev_bytes` (the earlier version kept for rollback, only when there is one) and, once the
 app ran since boot, `lua_peak_kb` (the highest Lua memory it reached; reset by a reboot). The reply has `ready` as above. `apps:list()` without the argument is unchanged and cheap.
 
@@ -242,13 +242,16 @@ must be declared in `app.toml` as `[widget] sizes = ["small", "wide"]`. The scen
 
 ### `sys.apps`
 
-`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon? }, ... } }` (`tag` is `SD` for an app on the SD card, `""` otherwise); `apps:list(true)` adds each app's space and Lua memory ([Resources](#resources)); `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
-icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system.
+`apps:list()` returns `{ apps = { { id, name, mark, tag, current, icon?, store?, version?, prev? }, ... } }` (`tag` is `SD` for an app on the SD card, `""` otherwise; `store` says where the app lives, `builtin`, `sd` or `internal`, `version` is the `version` of `app.toml` and `prev` whether a previous version is kept; none of the three for a remote entry); `apps:list(true)` adds each app's space and Lua memory ([Resources](#resources)); `apps:launch(id)` makes it the foreground app after the current turn; `apps:stop()` goes home. `icon` is the app's 288-byte
+icon (see [App icons](#app-icons)). Ids that begin with `~` belong to the system. `apps:on("changed", fn)` runs `fn({ op, id, ok })` when an install or update (`install`), a removal (`remove`) or a rollback (`rollback`) has finished, successfully or not, whoever asked (the Hub or the settings page);
+read `apps:list()` again to see the result.
 
 ### `sys.settings`
 
 A normal app reads and writes only its own settings through the system settings page; it reads them with `weave.settings`. The methods (`system`, `set`, `app`, `app_set`, `app_reset`, `app_home`,
-`app_perm`, `open`, `info`, `clear_afterimage`) are for the system apps (settings, home, ask) and answer `denied` to others.
+`app_perm`, `open`, `info`, `clear_afterimage`, `app_remove`, `app_rollback`) are for the system apps (settings, home, ask) and answer `denied` to others. `app_remove(id)` removes an app that is not built in (its program, its previous version and
+its data) and `app_rollback(id)` swaps it with its previous version; both go through the same installer the Hub uses (`sys.install.remove` and `rollback`), so the rules and the notification (`已移除`, `已退回`) are the same, they work
+without the Hub, and the answer only says the request was queued: `apps:on("changed")` says when it is done.
 
 ## Capabilities from the Hub
 
