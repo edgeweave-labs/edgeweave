@@ -65,7 +65,11 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("emissive", screen_spec("sim-mono-128x64"))
 
     def test_the_contract_version_is_unchanged_by_an_optional_field(self):
-        self.assertEqual(contract.load()["version"], 1)           # an optional field of the contract kinds itself does not bump; the version is 1 since PowerRecord.lat_why (2026-11-25)
+        # an optional field of the contract kinds itself does not bump; the version moves only with an optional field a *device sends*, and every bump is written down in the SDK's contract document
+        import re
+        text = (Path(contract.__file__).resolve().parent.parent / "docs" / "capability-contract.md").read_text(encoding="utf-8")
+        line = next(l for l in text.splitlines() if l.startswith("Versions so far:"))
+        self.assertEqual(contract.load()["version"], max(int(n) for n in re.findall(r"\*\*(\d+)\*\*", line)))
 
 
 class ThemeTests(RuntimeCase):
