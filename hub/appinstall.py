@@ -5,7 +5,7 @@ Who owns what (one thing, one owner):
   sources (the workspace, `examples/`, a plugin's source), packs them (hub/apppack.py, the same packer `weave app pack` uses) and pushes the package. The device never decides
   what is newer, and there is no second install path: everything that puts an app on a device goes through `m_install` here.
 - Which version of which app is on which device is recorded here, once (`data["device_apps"][node]` in the state file). The record is written only from what the device reports
-  (`sys.install.list` read back after every action, and when someone asks `installed`), never from "the push was sent". An app a person copied to the card by hand shows up
+  (`sys.install.list` read back after every action, when someone asks `installed` and before an install decides what to ask), never from "the push was sent". The owner can also remove an app or go back to its previous version on the device itself; the Hub is not asked and finds out at the next read-back. An app a person copied to the card by hand shows up
   in the first read-back and is recorded with source `device`; an app that is gone from the device is gone from the record. The record of a device that is offline is the last
   read-back, and the replies say `stale`.
 - The device owns the files and the swap (firmware/ew_system/install.c): it verifies every file, keeps the old version as `.prev`, and says what happened in `status`.
@@ -113,6 +113,15 @@ class AppInstaller:
             offset += len(page)
             if not page or offset >= r.get("total", 0):
                 return rows, sd
+
+    async def _refresh(self, nid, cap, name):
+        """Read the device's list back into the record before a decision that rests on it: the owner can remove an app (or go back to its previous version) on the device itself, without the Hub,
+        and the record is only what the device last reported. A device that does not answer leaves the record as it was."""
+        try:
+            rows, sd = await self._read_list(nid, cap)
+        except (RuntimeError, asyncio.TimeoutError):
+            return
+        self._store(name, rows, sd)
 
     # ------------------------------------------------------------------ what an app is, for this device
 
@@ -344,6 +353,7 @@ class AppInstaller:
             return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
         used = self.permissions_used(spec, name)
         confirm = [c for c in (a.get("confirm") or []) if c in PERMISSION_CLASSES]
+        await self._refresh(nid, cap, name)             # an app the owner removed on the device is not "asked once" any more
         need = self._confirmed(name, app, used, permissions, confirm)
         if need:
             return _reply(False, "needs_confirm", "%s uses %s: choose automatic, ask or deny for each (permissions), or confirm the default (ask)" % (app, ", ".join(need)),
@@ -440,7 +450,8 @@ class AppInstaller:
 
     async def _simple(self, name, nid, cap, app, method):
         try:
-            before, _ = await self._read_list(nid, cap)
+            before, sd = await self._read_list(nid, cap)
+            self._store(name, before, sd)
             was = next((r for r in before if r["id"] == app), None)
             r = await self._call(nid, cap, method, {"id": app})
             if not r.get("ok"):
