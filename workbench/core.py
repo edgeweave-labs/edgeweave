@@ -10,7 +10,6 @@
 """
 import asyncio
 import io
-import re
 import time
 from collections import OrderedDict, deque
 
@@ -18,7 +17,6 @@ import contract
 import i18n
 from cli import imaging
 from hub.client import Client, RpcError
-from sim.node import SimNode, load_board
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
@@ -32,7 +30,6 @@ SENSOR_RANGE = {"sense.temperature": (-20.0, 60.0, 0.5), "sense.humidity": (0.0,
                 "sense.battery": (0.0, 100.0, 1.0)}
 APP_EVENTS = {"app_start", "app_exit", "app_error", "bind", "bind_failed", "app_control", "app_reload", "watch",
               "app_cap_lost", "directory", "app_up", "app_down", "node_down", "manifest"}
-NAME_RE = re.compile(r"^[^\s/\\?#%][^/\\?#%\x00-\x1f]{0,31}$")
 
 
 class WorkbenchError(Exception):
@@ -291,14 +288,6 @@ class Workbench:
         for k in [k for k in self.values if k[0] == name]:
             del self.values[k]
         self._notify_nodes()
-
-    async def seed_values(self, values):
-        """示範用：對 epaper 之類有感測器的假節點注入起始值。values: {(node, cap): number}"""
-        for (node, cap), v in values.items():
-            try:
-                await self.inject(node, cap, v)
-            except WorkbenchError:
-                pass
 
     # ------------------------------------------------------------------ 能力池 → 節點
 
