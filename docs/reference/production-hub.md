@@ -77,6 +77,8 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 - `deployments.<app>`: `version` (full sha), `targets` (device names), `state` (`active`, `stopped`, `faulted`), `fault`, `settings`
   (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
   first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
+- `sims.<name>`: a simulated device of the Hub: `board`, `created_at`, `values` (the last value of each sensor, set again at the next start), `owner` (an app: a trial device
+  that only runs that app's draft; none: a device of the fleet) and `source` (what it was copied from). The Hub starts them all at start.
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
   `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
@@ -145,7 +147,8 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 | `nodes` | every device the live Hub knows (asleep or offline too), their kind, wake times and who uses which capability |
 | `versions` | installable versions of an app; each has `same_content` (the content to install equals what is live, e.g. a new commit made by "go back to this version") |
 | `check` | the checks above, installs nothing |
-| `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop, restart, override settings |
+| `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop (`nodes`: only on those devices), restart, override settings |
+| `drafts`, `draft_start`, `draft_token` | drafts: the folder of an app run on its trial devices (state, run again, a narrow credential for the vibe agent) |
 | `register_node` | mark a device as `fw-host`, `device` or `unknown` (simulated devices are recognised automatically); a label only, so screens and evidence tell simulated from physical |
 | `status`, `evidence` | live state; the last read-back picture of an app on a device (PNG, base64) |
 | `schedule_get`, `schedule_set`, `schedule_clear` | screen schedules: time slots, each with one or more app pages and keys to change page |

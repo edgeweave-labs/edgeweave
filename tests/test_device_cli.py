@@ -129,6 +129,30 @@ class MyDevicesCliTests(unittest.TestCase):
                 await prod.stop()
         run(go())
 
+    def test_trial_devices_are_hidden_from_the_list_unless_asked_for(self):
+        """A trial device is an app's copy, not one of my devices: `weave device list` leaves it out, `--trial` shows it."""
+        import argparse
+        import contextlib
+        import io
+        from unittest import mock
+        from cli import mydevices as md
+        from cli.main import Report
+        base = {"name": "e1", "label": None, "board": EPAPER, "kind": "sim", "added": True, "online": True, "sleepy": False, "asleep": False, "link": "online",
+                "last_seen_at": None, "next_wake_at": None, "battery": None, "firmware": None, "caps": [], "apps": [], "removable": False, "why_not": [], "fleet": True}
+        listing = {"devices": [dict(base, owner=None), dict(base, name="hello.s3-epaper-1.54g", owner="hello", source="e1")], "removed": [], "now": 0.0, "retention_days": 30}
+
+        async def fake_call(a, method, args=None):
+            return listing
+
+        def names(trial):
+            a = argparse.Namespace(dev_cmd="list", trial=trial)
+            out = io.StringIO()
+            with mock.patch.object(md, "call", fake_call), contextlib.redirect_stdout(out):
+                asyncio.run(md._run(a, lambda *x, **k: 1, Report, True))
+            return [d["name"] for d in json.loads(out.getvalue())["devices"]]
+        self.assertEqual(names(False), ["e1"])
+        self.assertEqual(names(True), ["e1", "hello.s3-epaper-1.54g"])
+
     def test_a_missing_hub_is_reported(self):
         async def go():
             code, out, err = await weave("--hub-file", self.tmp + "/none.json", "device", "list", state=self.tmp + "/s")

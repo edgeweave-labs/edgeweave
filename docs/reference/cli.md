@@ -94,9 +94,7 @@ its own (two simulated boards, host services and the `comfort` app); with a Hub 
 | --- | --- |
 | `--host HOST`, `--port PORT` | Address to listen on (default `127.0.0.1`, any free port). There is no login; do not put it on an open network. |
 | `--allow-host NAME` | Also accept being opened by this name (repeatable) |
-| `--app NAME` / `--no-app` | Apps to start on its own Hub (default `comfort`) / none |
-| `--no-watch` | Do not restart apps when files are saved |
-| `--no-seed`, `--empty` | No demo sensor values / no default simulated boards |
+| `--state-dir DIR` | Where the Hub it starts itself keeps its state (default: `ui-state` next to the connection file) |
 | `--no-vibe` | Do not offer vibe mode |
 
 ```

@@ -27,11 +27,13 @@ Consequences:
 
 ## Apps
 
-### Simulated and live are two Hubs
+### One Hub: installed versions on the fleet, drafts on trial devices
 
-The **simulated** Hub is where an app is written, tried and changed freely (workbench, [vibe mode](../guides/vibe-mode.md)). The **Live** Hub is a separate
-long-running process that physical devices connect to; it runs **only installed versions**. Because they are independent, nothing tried in simulation can
-affect a physical device. The Live Hub keeps its state outside the repository, so it survives restarts, and it does not run apps from a development folder.
+There is one Hub, the live Hub (a long-running process with a state folder that survives restarts). Physical devices and **simulated devices** both belong to it: a
+simulated device is a device without hardware, kept in the Hub's state and started again with it. The fleet (physical devices and the simulated ones made on the home
+page) runs **only installed versions**. An app that is being written is tried on its own **trial devices** (see [one-sim-fleet.md](one-sim-fleet.md)): simulated copies that belong
+to that app and run only its draft, from the working folder. Because the two never share a device, nothing tried in a draft can reach a physical device or take the screen
+of an installed app. The Hub never runs an app from a development folder on the fleet.
 
 ### A version is a commit
 

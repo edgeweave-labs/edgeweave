@@ -14,19 +14,21 @@ Two different things can be put on a device, and they are updated in different w
 | If it goes wrong | **Roll back** to the previous version; the firmware was not touched | The device returns to the previous firmware by itself; worst case rescue over USB |
 | One per board? | No: one app can be installed on many devices | One build per model, **independent of the apps** |
 
-## Simulated and live
+## One Hub, installed versions and trials
 
-| | Simulated | Live |
+There is one Hub: the live Hub (`weave hub --production`, or the one a standalone `weave ui` starts in its own state folder). It has the physical devices and
+the **simulated devices**, which are kept in its state and come back after a restart.
+
+| | Installed version | Trial (a draft) |
 | --- | --- | --- |
-| Started by | `weave ui` (its own Hub) | `weave hub --production` |
-| Devices | Simulated boards inside the computer | Physical devices that connect to the Hub |
-| Runs | Whatever you are editing; restarts on save | Only **installed versions**, and keeps running without the workbench |
-| State | Gone when you stop it | Kept in a state folder and picked up again after a restart |
+| Runs on | Devices of the fleet: physical ones and the simulated ones made on the home page | The app's **trial devices**: simulated copies of a device or a model that belong to that app |
+| Runs | A commit of the app, kept running without the workbench | The folder you are editing; restarts on save |
+| Through | The install procedure below, with its checks and confirmations | `hub.devices.sim_add` with an owner (the app page's "Try on") |
 
-The two are separate Hubs: nothing you try on the simulated one can reach a physical device. See
-[../reference/production-hub.md](../reference/production-hub.md) for the state folder, the options (`--state-dir`, `--workspace`, `--listen-lan`) and
-what a restart keeps. The workbench attached to the Live Hub (`weave --hub-file <state-dir>/hub.json ui`) is where the **Install on device** button works; on
-a simulated Hub the button is off and says why.
+A draft is never put on a device of the fleet and nothing is installed on a trial device, so a trial never takes a screen from an installed app, and nothing
+you try can reach a physical device. See [../reference/production-hub.md](../reference/production-hub.md) for the state folder, the options (`--state-dir`,
+`--workspace`, `--listen-lan`) and what a restart keeps. The **Install on device** button works in the workbench attached to this Hub
+(`weave --hub-file <state-dir>/hub.json ui`).
 
 ## Install on a device
 
