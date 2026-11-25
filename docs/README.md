@@ -47,6 +47,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [firmware-layers.md](../deps/edgeweave-sdk/docs/design/firmware-layers.md) | The firmware layers and the rules for BorrowLink and Molt |
 | [deploy-and-ota.md](design/deploy-and-ota.md) | The two update paths and the install rules |
 | [agent-workflow.md](design/agent-workflow.md) | The working principles for AI-assisted development |
+| [app-portability.md](design/app-portability.md) | Proposal, not implemented: one app on different devices (declared requirements, the store's verdict, adapting the picture and the input) |
 | [metalio-design-direction.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-design-direction.md) | The overall direction of the Metalio PDA interface (visual language, copy rule, structure, icons, keys) and which design-canvas screens exist on the device |
 | [metalio-ui.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-ui.md) | The Metalio PDA interface: pages, keys, the unlock slider, refresh strategy, reference pictures |
 | [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md) | Apps on the device: the SD card and internal storage, the manifest, which copy wins, how the Hub installs, updates, rolls back and removes them |
