@@ -397,9 +397,10 @@ const Home = {
     return s;
   },
   sync() {
-    const names = store.nodes.map(n => n.name);
+    const mine = store.nodes.filter(n => !(n.deploy && n.deploy.owner));       // a trial device belongs to an app's page, not to the home page
+    const names = mine.map(n => n.name);
     for (const [name, c] of this.cards) if (!names.includes(name)) { c.view.el.remove(); this.cards.delete(name); }
-    const secs = IA.sections(store.nodes);
+    const secs = IA.sections(mine);
     for (const sec of secs) {
       const want = sec.key === 'service' ? 'service' : 'board';
       const s = this.section(sec.key);
@@ -414,7 +415,7 @@ const Home = {
     }
     const sectionEls = secs.map(sec => this.secs.get(sec.key).el);
     if (sectionEls.length !== this.wrap.children.length || sectionEls.some((e, i) => this.wrap.children[i] !== e)) this.wrap.replaceChildren(...sectionEls);
-    if (!store.nodes.length) { if (!this.empty.isConnected) this.wrap.after(this.empty); } else this.empty.remove();
+    if (!mine.length) { if (!this.empty.isConnected) this.wrap.after(this.empty); } else this.empty.remove();
   },
   onData(kind) {
     if (kind === 'hub' || kind === 'hello' || kind === 'deploy') this.paintVenue();

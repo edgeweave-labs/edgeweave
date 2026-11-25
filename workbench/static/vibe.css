@@ -90,9 +90,6 @@
 .vv-top .grow { flex: 1; }
 
 .vright { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.vfield-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
-.vfield-head h2 { margin: 0; }
-.vfield-head .muted { font-size: 13px; }
 .vnodes { display: flex; flex-direction: column; gap: 14px; }
 
 @media (max-width: 760px) {
