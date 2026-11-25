@@ -297,6 +297,30 @@ On top it gets host capabilities, each declared under `[host.needs]` and checked
 - **Plugins stay** for what a sandbox cannot do: a driver, a library in another language, a new kind every app can use. A plugin is trusted and installed by the owner;
   a host part is sandboxed and installed with its app.
 
+### Easy to install, easy to package
+
+The host is somebody's own computer, so both the host part and the host itself have to install on the computers most people have, without a compiler or a
+language environment to set up.
+
+**The host part is files, nothing else.** It is Lua in the app's package, next to the device part, listed in the same manifest with sizes and hashes. It has no
+dependencies of its own, no build step and no per-app environment: installing it is copying files, removing it is deleting them. Every library a host part may use
+is in the host SDK, so two apps can never need two versions of the same library.
+
+| Language of the host part | Install on most computers | Package with the app | Safe to install from someone else | Verdict |
+|---|---|---|---|---|
+| **Lua in the existing runtime** | Nothing to install: the runtime is part of the host | Files in the app package | Sandbox, declared needs | **Proposed** |
+| Python, like plugins | A Python environment; every app brings its own libraries, which conflict | Per-app environments, large | Full trust on the owner's computer | Stays for plugins only |
+| JavaScript with a runtime | A large runtime on every host | Package plus its dependencies | Depends on the runtime | No |
+| WebAssembly | A runtime inside the host | One binary file | Sandbox | A later option for heavy work (any language compiles to it); not now |
+
+**The host itself is one download.** Today a host needs `git`, `gcc`, `make`, Python with Pillow and a CJK font, and has only been run on Linux. For most people the
+host has to come as one self-contained bundle per system (Linux, macOS, Windows) with the Lua runtime already built, its own Python, a font and the Hub, and a
+container image for a machine that is always on (a small server or a NAS). The developer path (`git` and `make`) stays as it is.
+
+**The host SDK hides the system.** A host part never sees a system path, a shell or a system service. Files are its own folder, wherever the system keeps
+application data; a secret is kept where the system keeps secrets when it has such a place; timers belong to the Hub, not to the system scheduler. The same host
+part therefore runs unchanged on every system the host runs on, and in the simulator.
+
 ### What the host must offer
 
 | | |
@@ -503,7 +527,8 @@ cannot be reached at run time (the behaviour of today, kept).
 | # | Decision | Options (the first is proposed) | Decides |
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
-| 2 | The language of the host part | **Lua in the existing sandbox, with the host SDK** (one language for both parts, safe to install with an app); Python like plugins (more libraries, but full trust on the owner's computer) | What an app from someone else may run on the host |
+| 2 | The language of the host part | **Lua in the existing runtime, with the host SDK**: nothing to install, packaged as files, sandboxed ([why](#easy-to-install-easy-to-package)); Python like plugins; WebAssembly later for heavy work | What an app from someone else may run on the host, and what every host has to carry |
+| 3 | How the host is distributed | **One self-contained bundle per system (Linux, macOS, Windows) plus a container image**; only the developer path, as today | Whether people without development tools can have a host at all |
 
 ## Stages
 
@@ -518,6 +543,7 @@ Each stage can ship and be accepted by itself.
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |
 | 5 Proof on hardware | One `kit` app, unchanged, on a device that chooses its own apps and on a board whose app is chosen from outside | Pictures read back from both physical devices |
 | 5b The host part | Splitting the package at install, `[host.needs]` and `[host.provides]`, the host SDK (`host.http`, `host.files`, `host.secret`, `host.timer`), both parts in the simulated check | One app with a host part, installed once: the host has the host part, the device has the device part, the device shows data that only the host can reach, and both roll back together |
+| 5c The host for everyone | The self-contained bundle per system and the container image; the host SDK's system layer (application data folder, secret store, timers) on each system | On a fresh computer of each system, with no development tools: install the host, add a device, install an app with a host part |
 | 6 Hardware kinds | Sound output, the microphone, external ports, Bluetooth, each by itself; background apps before them | Each accepted by itself |
 
 ## One thing, one owner
