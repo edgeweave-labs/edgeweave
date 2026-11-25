@@ -935,6 +935,8 @@ OTA_VERDICT_TEXT = {
     "downloading": "正在下載",
     "rebooting": "已推完，等它重開機換版",
     "waiting_battery": "裝置電量不夠（要高於 30% 或插電），晚點再推",
+    "waiting_user": "裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」",
+    "cancelled": "使用者在裝置上取消了這個版本，不再自動推（等他再按「現在更新」）",
     "failed": "上次推送失敗",
     "skipped": "沒有推送",
     "drill_done": "這個演練版號已經推過一次",
@@ -955,7 +957,7 @@ def ota_node_view(n, latest):
         verdict = state
     elif running and published and running == published:
         verdict = "up_to_date"
-    elif state in ("failed", "skipped", "drill_done", "waiting_battery"):
+    elif state in ("failed", "skipped", "drill_done", "waiting_battery", "waiting_user", "cancelled"):
         verdict = state
     elif running and published:
         verdict = "update_pending" if (pub.get("drill") is True or should_update(running, published)) else "differs"
@@ -1371,7 +1373,7 @@ def run(a):
                     rep.say("  %s：跑 %s，公告 %s → %s%s" % (n.get("node"), n.get("running") or "?", n.get("published") or "（無）",
                                                          OTA_VERDICT_TEXT[n["verdict"]],
                                                          "（%s/%s）" % (n.get("received"), n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""))
-                    if n.get("error") and n["verdict"] in ("failed", "skipped", "waiting_battery"):
+                    if n.get("error") and n["verdict"] in ("failed", "skipped", "waiting_battery", "waiting_user"):
                         rep.say("    %s" % n["error"])
             return rep.finish()
         if a.dev_cmd == "build":

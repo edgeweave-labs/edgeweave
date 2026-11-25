@@ -117,6 +117,15 @@ from the Linux build of the device program are marked as not physical.
   so a failed push is not retried every few seconds, and a device already on the announced version is only asked for its version.
 - **A failed push is recorded, not repeated in the same wake-up.** The device keeps the old version; the next wake-up compares again. After a lost
   connection the result is unknown until the device has been asked for its identity and firmware state again (`weave device fw`).
+- **The owner's say on the device (update screens).** A device with a screen shows the update to its owner: a settings page (is there a newer version, how big, since when, "update now"), a page while it downloads
+  (version change, progress, the three steps, cancel until the image is complete) and, after the reboot, "updated" once or "did not update, still on X" with "try again". The ownership is split on purpose and nothing is kept twice:
+  - **Whether there is a newer version, whether the owner pressed "update now", and whether he cancelled** are the Hub's, in `FirmwareManager` (`hub.firmware`: `offer`, `update`; the Hub lends it to the device's own apps like `hub.apps`).
+    The cancel itself is the device's act (`sys.update.cancel`): while the image comes in, node_core does not send the calls a device app queues for the Hub (a lesson of the BLE link), so the Hub hears it from the device's answer to the next chunk
+    (`ota_cancelled:`). A cancelled version is not pushed again by itself, but stays on offer; "update now" pushes it whatever the update mode and whatever was cancelled.
+  - **Progress and failure** are the device's (node_core knows how far it has written and whether it verified; `sys.update.state`). The Hub's `ota-status-<node>.json` stays its own record of the push for `weave device ota status`.
+  - **The update mode** ("automatic", the default, or "ask me") is a system setting of the device. The Hub never reads it: with "ask me" the device answers a `begin` that does not carry `confirmed` with `ota_deferred`
+    and `defer = "ask"`, posts one notification ("a new version is out") and starts nothing; the Hub records `waiting_user` and tries again at the next sync. "Update now" makes the Hub send `begin` with `confirmed`.
+  - **Whether the battery is enough** stays the device's gate (`ota_gate`, `ew_power_ota_allowed`): the settings page asks the same function to draw the button dashed ("after plugging in").
 - **First time on a board is USB.** A board without the platform's firmware has no OTA writer yet. `weave device add --usb` builds the firmware with a
   per-device key, backs up and verifies the factory flash, and only then writes. Without `--execute` every writing command only prints its plan.
 
