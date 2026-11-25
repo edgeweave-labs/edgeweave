@@ -145,6 +145,7 @@ async def _serve(a):
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
         fwmgr = FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
+        control.extensions["firmware"] = fwmgr            # 裝置的更新畫面：有沒有新版、現在更新、取消（hub.firmware，hub/firmware.py）
         from hub.settle import HubSettle
         HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
         from hub.nodehealth import NodeHealth

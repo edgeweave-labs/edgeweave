@@ -7,11 +7,16 @@
 醒著的連線裡 begin → chunk×N → finish；節點驗 sha256 後自己切槽重開機。進度寫
 ota-status-<節點名>.json（state／received／total／from／to），trace 也留事件。
 失敗只記下來，不重試同一次醒來（下一次醒來會再比對）；節點端失敗一律留舊版。
+裝置的更新畫面（設定 › 更新、更新中、完成）的主機這一半也在這裡（kind hub.firmware：offer、update）：「有沒有新版」「使用者按了現在更新沒有」「取消過沒」只有這裡記一份；
+進度是裝置自己的（node_core 讀自己寫到哪），ota-status 檔是這裡推送的紀錄，給 `weave device ota status` 看。
+取消是裝置自己的事（sys.update.cancel：下載時裝置上的 app 對主機的呼叫不會送出，node_core 收韌體時不送它們）：Hub 從下一塊 chunk 的 `ota_cancelled` 回覆聽到，記成 cancelled，之後不再自動推這個版本。裝置的系統設定「更新方式」是「先問我」時，
+裝置對沒帶 confirmed 的 begin 回 ota_deferred、defer＝ask（Hub 從來不讀那個設定，只聽裝置怎麼答）：狀態記成 waiting_user，不推，等使用者按「現在更新」（hub.firmware.update）。
 公告是 CLI 寫檔（`weave device ota publish` 在另一個行程，打不到 Hub），所以 Hub 每 POLL_S 秒看一次公告檔有沒有變：變了就對「現在已連線、
 板子相符」的節點跑同一個 maybe_update（同樣的 busy、方法齊全、版號規則、sha256 檢查）。一直醒著連著的節點（使用者正在用）不會再有 node_up，
 沒有這一步它永遠收不到新公告。只有公告「變了」才再推，所以失敗的節點不會每 POLL_S 秒重試、已經是新版的節點只多一次 status 查詢。
 """
 import asyncio
+import datetime
 import hashlib
 import json
 import time
@@ -30,7 +35,12 @@ FRAMES_PER_CHUNK = 8
 RPC_TIMEOUT = 60.0          # 不小於 hub.KIND_RPC_TIMEOUT["sys.firmware"]：Hub 那邊先逾時，這邊才讀得到原因
 MAX_RETRIES = 3
 POLL_S = 5.0                # 看公告檔有沒有變的間隔（秒）：stat＋讀幾個小 json，成本可以忽略
+CANCELLED_REPLY = "ota_cancelled"   # chunk 的回覆以它開頭：使用者在裝置上取消了
+DEFER_ASK = "ask"           # begin 結果的 defer 欄位：裝置的更新方式是「先問我」，使用者還沒按
 DEFERRED = "ota_deferred"   # 節點的 begin 回覆以它開頭：節點現在不收（電量太低，要高於 30% 或插電），不是失敗，晚點再推
+WAIT_USER = "waiting_user"  # 狀態：裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」
+CANCELLED = "cancelled"     # 狀態：使用者取消過這個版本：不再自動推，等他再按「現在更新」
+START_WAIT_S = 30.0         # hub.firmware.update 最多等裝置收下（begin 通過）這麼久
 DEFER_RETRY_S = 900.0       # 節點一直連著（同步頻率「即時」）就不會有 node_up：被延後的節點隔這麼久再比對一次（節點每個同步窗口重連時本來就會再比對）
 
 
@@ -128,13 +138,34 @@ def has_unscoped_latest(firmware_dir):
 
 
 class OtaDeferred(RuntimeError):
-    """節點說「現在不要」（begin 的回覆以 ota_deferred 開頭）：不是失敗，不中止、不記錯誤，晚點再來。"""
+    """節點說「現在不要」（begin 的回覆以 ota_deferred 開頭）：不是失敗，不中止、不記錯誤，晚點再來。ask＝它在等使用者按「現在更新」（回覆的 defer 欄位）。"""
+
+    def __init__(self, msg, ask=False):
+        super().__init__(msg)
+        self.ask = ask
+
+
+class OtaCancelled(RuntimeError):
+    """使用者在裝置上取消了：裝置對下一塊 chunk 回 `ota_cancelled:`（取消是裝置自己的事，sys.update.cancel；下載時裝置上的 app 對主機的呼叫送不出來）。不是失敗。"""
+
+
+def _epoch(stamp, fallback):
+    """公告的 published_at（"2026-11-26T09:12:00+0800"）轉成 Unix 秒；讀不懂就用 fallback。"""
+    try:
+        return int(datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z").timestamp())
+    except (TypeError, ValueError):
+        return fallback
 
 
 class FirmwareManager:
-    def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES, poll_s=POLL_S):
+    kind = "hub.firmware"
+    bindable = True                                 # 主機借給裝置上的 app（設定的更新頁、更新中的畫面 need 它）：hub/devbind.py 照一般能力綁定
+
+    def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES, poll_s=POLL_S, clock=None):
         """chunk：固定的一塊大小（None＝依連線決定，見 chunk_for）。rpc_timeout：每個 begin／chunk／finish 等多久。
-        poll_s：看公告檔有沒有變的間隔（秒）；0＝不盯（只在節點連上時比對）。在事件迴圈裡建立時才會開始盯。"""
+        poll_s：看公告檔有沒有變的間隔（秒）；0＝不盯（只在節點連上時比對）。在事件迴圈裡建立時才會開始盯。
+        clock：現在的 Unix 秒（預設 time.time）；「最近一次比對」與進度檔的時間用它，測試給固定的時間。"""
+        self.clock = clock or time.time
         self.chunk = chunk
         self.rpc_timeout = rpc_timeout
         self.max_retries = max_retries
@@ -144,6 +175,9 @@ class FirmwareManager:
         self.caller = _Caller(hub)
         self.busy = set()
         self._retry_at = {}                             # node_id → 時間（time.monotonic）：被延後的節點什麼時候再推
+        self._confirmed = {}                            # node_id → 版本：使用者在裝置上按了「現在更新」的那個版本（到推成、失敗、取消為止）
+        self._started = {}                              # node_id → Future：hub.firmware.update 在等裝置收下（begin 的結果）
+        self._checked = {}                              # 節點名稱 → 最近一次比對版本的時間（time.time）
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
         self._announced = announcements(self.dir)       # 啟動時已經有的公告當基準：連著的節點本來就各自比對過了，只有「之後變的」才算新公告
@@ -223,7 +257,7 @@ class FirmwareManager:
             pass
 
     def _status(self, name, **kw):
-        d = {"node": name, "at": time.time()}
+        d = {"node": name, "at": self.clock()}
         d.update(kw)
         try:
             (self.dir / ("ota-status-%s.json" % name)).write_text(json.dumps(d, ensure_ascii=False, indent=1))
@@ -238,21 +272,47 @@ class FirmwareManager:
             return
         asyncio.ensure_future(self.maybe_update(ep.node_id, ep.name))
 
+    def _signal(self, node_id, what):
+        """hub.firmware.update 在等裝置收下：第一個說得出結果的地方叫醒它（begin 通過、被擋、沒有新版…）。"""
+        fut = self._started.pop(node_id, None)
+        if fut is not None and not fut.done():
+            fut.set_result(what)
+
+    def _status_of(self, name):
+        try:
+            return json.loads((self.dir / ("ota-status-%s.json" % name)).read_text())
+        except (OSError, ValueError):
+            return {}
+
     async def maybe_update(self, node_id, name):
+        try:
+            await self._maybe_update(node_id, name)
+        finally:
+            self._signal(node_id, "ended")
+
+    async def _maybe_update(self, node_id, name):
         if node_id in self.busy:
+            self._signal(node_id, "busy")
             return
         rec = self.hub.registry.get(node_id)
         if rec is None or rec.ep is None:
+            self._signal(node_id, "offline")
             return
         decl = next((d for d in rec.caps if d["kind"] == "sys.firmware"), None)
         if decl is None or not {"status", "begin", "chunk", "finish"} <= set(decl["methods"]):
             return                      # 沒有完整 OTA 方法（例如模擬節點只有 status）：不推
+        self._checked[name] = self.clock()
         latest = read_latest(self.dir, rec.board)
         if latest is None:
             if has_unscoped_latest(self.dir):
                 self._status(name, board=rec.board, state="skipped", error="latest.json 沒有 board 欄位，不知道是哪種板子的映像，沒有推送；"
                              "用 `weave device ota publish --board …` 重新公告")
+            self._signal(node_id, "no_offer")
             return
+        confirmed = self._confirmed.get(node_id) == latest["version"]
+        prev = self._status_of(name)
+        if prev.get("state") == CANCELLED and prev.get("to") == latest["version"] and not confirmed:
+            return                      # 使用者取消過這個版本：不再自動推，等他在裝置上再按「現在更新」
         self.busy.add(node_id)
         cap = decl["id"]
         cur = None
@@ -265,32 +325,38 @@ class FirmwareManager:
                 # 但每個節點同一個演練版號只推一次——壞映像開不起來退回舊版、重連時不能再推一次，否則演練變成無限回圈。
                 if cur == latest["version"]:
                     self._status(name, board=rec.board, state="up_to_date", version=cur)
+                    self._signal(node_id, "up_to_date")
                     return
                 if self._drill_attempted(name, latest["version"]):
                     self._status(name, board=rec.board, state="drill_done", version=cur, to=latest["version"])
+                    self._signal(node_id, "up_to_date")
                     return
                 self._drill_mark(name, latest["version"])
             # 版號判斷走轉換層 lib（和 Molt 同規則）：release 明確比較新才推。
             # 相等、裝置比較新、或任一邊無法解析（例如開發版 git-sha）都不推。
             elif not should_update(cur, latest["version"]):
                 self._status(name, board=rec.board, state="up_to_date", version=cur)
+                self._signal(node_id, "up_to_date")
                 return
             data = (self.dir / latest["file"]).read_bytes()
             if hashlib.sha256(data).hexdigest() != latest["sha256"]:
                 self._status(name, board=rec.board, state="failed", error="公告映像的 sha256 與 latest.json 不符，沒有推送",
                              **{"from": cur, "to": latest["version"]})
+                self._signal(node_id, "failed")
                 return
             self._status(name, board=rec.board, state="downloading", received=0, total=len(data),
                          **{"from": cur, "to": latest["version"]})
             t = self.rpc_timeout
-            r = await self.caller.call(node_id, cap, "begin",
-                                       {"version": latest["version"], "size": len(data), "sha256": latest["sha256"]},
-                                       timeout=t)
+            args = {"version": latest["version"], "size": len(data), "sha256": latest["sha256"]}
+            if confirmed:
+                args["confirmed"] = True            # 使用者已經在裝置上按了「現在更新」：更新方式是「先問我」的裝置才肯收
+            r = await self.caller.call(node_id, cap, "begin", args, timeout=t)
             if not r.get("ok"):
                 err = r.get("error") or "begin 被拒絕"
                 if err.startswith(DEFERRED):
-                    raise OtaDeferred(err)
+                    raise OtaDeferred(err, ask=r.get("defer") == DEFER_ASK)
                 raise RuntimeError(err)
+            self._signal(node_id, "started")
             chunk = self.chunk or chunk_for(getattr(getattr(rec.ep, "session", None), "peer_max_rx", None))
             off, retries, last_status = 0, 0, -1
             while off < len(data):
@@ -303,6 +369,8 @@ class FirmwareManager:
                     retries += 1            # 回覆可能掉了：同一塊再送，節點若已經收過會用 received 告訴我們它在哪
                     continue
                 if not r.get("ok"):
+                    if str(r.get("error", "")).startswith(CANCELLED_REPLY):
+                        raise OtaCancelled()
                     got = r.get("received")
                     if isinstance(got, int) and 0 <= got <= len(data) and got != off and retries < self.max_retries:
                         retries += 1
@@ -317,20 +385,154 @@ class FirmwareManager:
             r = await self.caller.call(node_id, cap, "finish", {}, timeout=t)
             if not r.get("ok"):
                 raise RuntimeError(r.get("error") or "finish 被拒絕")
+            self._confirmed.pop(node_id, None)
             self._status(name, board=rec.board, state="rebooting", received=off, total=len(data),
                          **{"from": cur, "to": latest["version"]})
         except OtaDeferred as e:
-            # 節點現在不收（電量不夠）：什麼都還沒開始，不用 abort；記成「等電量」、晚點再來（節點下次連上時、或隔 DEFER_RETRY_S 還連著）。演練版號不算推過。
-            self._status(name, board=rec.board, state="waiting_battery", error=str(e)[:200], **{"from": cur, "to": latest["version"]})
+            # 節點現在不收：什麼都還沒開始，不用 abort；晚點再來（節點下次連上時、或隔 DEFER_RETRY_S 還連著）。演練版號不算推過。
+            # 電量不夠記成「等電量」；更新方式是「先問我」記成「等使用者」（裝置已經發了通知，使用者按「現在更新」會帶 confirmed 再推一次）。
+            self._status(name, board=rec.board, state=WAIT_USER if e.ask else "waiting_battery", error=str(e)[:200],
+                         **{"from": cur, "to": latest["version"]})
             if latest.get("drill") is True:
                 self._drill_unmark(name, latest["version"])
             self._retry_at[node_id] = time.monotonic() + DEFER_RETRY_S
+            self._signal(node_id, "deferred")
+        except OtaCancelled:
+            self._confirmed.pop(node_id, None)
+            self._status(name, board=rec.board, state=CANCELLED, **{"from": cur, "to": latest["version"]})
+            self._signal(node_id, "cancelled")
         except Exception as e:  # noqa: BLE001 節點離線、回絕都只記進度；下次醒來再比對
+            self._confirmed.pop(node_id, None)
             self._status(name, board=rec.board, state="failed", error=str(e)[:200],
                          **{"from": cur, "to": latest["version"]})
             try:
                 await self.caller.call(node_id, cap, "abort", {}, timeout=5.0)
             except Exception:  # noqa: BLE001
                 pass
+            self._signal(node_id, "failed")
         finally:
             self.busy.discard(node_id)
+
+    # ------------------------------------------------------------------ hub.firmware：裝置的更新畫面問的（offer、update）
+
+    def _rec_online(self, name):
+        nid = ids.node_id_for(name)
+        rec = self.hub.registry.get(nid)
+        if rec is None or rec.ep is None or not rec.ep.online or getattr(rec, "kind", "node") != "node":
+            return nid, None
+        return nid, rec
+
+    @staticmethod
+    def _answer(ok, code, message, **more):
+        out = {"ok": ok, "message": message, "reasons": []}
+        if code:
+            out["code"] = code
+        out.update(more)
+        return out
+
+    def _offer_state(self, node_id, name, latest):
+        """主機對這台的更新做到哪（hub.firmware.offer 的 state）：進度檔是推送的紀錄，只有「這個公告版本」的結論才算數。"""
+        if node_id in self.busy:
+            return "downloading"
+        st = self._status_of(name)
+        if st.get("to") == latest["version"] and st.get("state") in (WAIT_USER, "waiting_battery", CANCELLED, "failed"):
+            return st["state"]
+        return "idle"
+
+    async def m_offer(self, a):
+        name = a["node"]
+        nid, rec = self._rec_online(name)
+        if rec is None:
+            return self._answer(False, "offline", "the device is not connected")
+        out = self._answer(True, None, "ok", available=False)
+        if name in self._checked:
+            out["checked"] = int(self._checked[name])
+        latest = read_latest(self.dir, rec.board)
+        decl = next((d for d in rec.caps if d["kind"] == "sys.firmware"), None)
+        if latest is None or decl is None:
+            return out
+        try:
+            cur = (await self.caller.call(nid, decl["id"], "status", {}, timeout=10.0)).get("version", "")
+        except Exception:  # noqa: BLE001 裝置這一刻不回：用最近一次比對時記下的版本
+            cur = self._status_of(name).get("from") or ""
+        if cur:
+            out["from"] = cur
+        drill = latest.get("drill") is True
+        if cur and ((drill and cur != latest["version"]) or (not drill and should_update(cur, latest["version"]))):
+            try:
+                made = (self.dir / latest["file"]).stat().st_mtime
+            except OSError:
+                made = time.time()
+            out.update(available=True, to=latest["version"], size=int(latest["size"]), at=_epoch(latest.get("published_at"), int(made)),
+                       state=self._offer_state(nid, name, latest))
+        return out
+
+    async def m_update(self, a):
+        name = a["node"]
+        nid, rec = self._rec_online(name)
+        if rec is None:
+            return self._answer(False, "offline", "the device is not connected")
+        latest = read_latest(self.dir, rec.board)
+        if latest is None:
+            return self._answer(False, "no_offer", "no firmware is announced for this board")
+        if nid in self.busy:
+            return self._answer(False, "busy", "an update is already running on this device")
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self._confirmed[nid] = latest["version"]        # 使用者說好了：這一次 begin 帶 confirmed；推成、失敗、取消為止都算
+        self._started[nid] = fut
+        self._retry_at.pop(nid, None)
+        task = asyncio.ensure_future(self.maybe_update(nid, rec.name))
+        self.hub._tasks.add(task)
+        task.add_done_callback(self.hub._tasks.discard)
+        try:
+            what = await asyncio.wait_for(fut, START_WAIT_S)
+        except asyncio.TimeoutError:
+            what = "timeout"
+        if what == "started":
+            return self._answer(True, None, "the update has started")
+        table = {"deferred": ("deferred", "the device cannot take an update now (battery)"),
+                 "up_to_date": ("up_to_date", "the device already runs the announced version"),
+                 "no_offer": ("no_offer", "no firmware is announced for this board"),
+                 "offline": ("offline", "the device is not connected"),
+                 "busy": ("busy", "an update is already running on this device")}
+        code, msg = table.get(what, ("failed", "the update did not start"))
+        if what not in table:
+            self._confirmed.pop(nid, None)
+        return self._answer(False, code, msg)
+
+    def handle_rpc(self, ep, req):
+        h = self.hub
+        mdef = h.c["capabilities"]["hub.firmware"]["methods"].get(req["method"])
+        err, args = None, {}
+        if mdef is None:
+            err = "no_such_method: hub.firmware has no method %s" % req["method"]
+        else:
+            try:
+                args = h.ck.fields(mdef["args"], req["args"], "args")
+            except ValueError as e:
+                err = "bad_args: %s" % e
+        if err is None:
+            if req["method"] == "offer":
+                allowed = h.policy.decide("control")[0] == "allow"      # 只讀：和 hub.apps 的唯讀方法同一個檢查
+            else:
+                allowed = h._permit(ep.name, "control", "hub.firmware", req["method"], "hub")
+            if not allowed:
+                err = "permission_denied: %s" % h.c["permissions"]["control"]
+        if err is not None:
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            return M.ACK_ACCEPTED
+        task = asyncio.ensure_future(self._run(ep, req, args))
+        h._tasks.add(task)
+        task.add_done_callback(h._tasks.discard)
+        return M.ACK_ACCEPTED
+
+    async def _run(self, ep, req, args):
+        h = self.hub
+        try:
+            result = json.loads(json.dumps(await getattr(self, "m_" + req["method"])(args), ensure_ascii=False, default=str))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
