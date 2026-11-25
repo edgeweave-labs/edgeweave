@@ -258,6 +258,8 @@ class Hub:
                 return await deny(wire.RESET_SECURITY_ERROR, "宣告的名稱和認證通過的節點不同")
         elif not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
             return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
+        if mode == "hmac" and any(d["kind"] == "sim.control" for d in manifest["caps"]):
+            return await deny(wire.RESET_SECURITY_ERROR, "區網上的連線不能宣告 sim.control（實體裝置不能假冒模擬裝置）")
         if manifest["node_id"] != sess.peer_node_id:
             return await deny(wire.RESET_SECURITY_ERROR, "宣告的 node_id 和 HELLO 不同")
         rec = self.registry.get(sess.peer_node_id)

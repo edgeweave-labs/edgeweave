@@ -14,6 +14,7 @@
  "hub.check.unknown_device": "The Live Hub has never seen \"{name}\" (it has not connected to the Live Hub; known: {known})",
  "hub.deploy.displaced": "Replaced by {by}: {nodes}",
  "hub.deploy.stopped_on": "Stopped on {nodes}",
+ "hub.deploy.sim_removed": "Removed with {node}",
  "hub.deploy.done": "Installed version {short} of {app} ({subject})",
  "hub.deploy.no_subject": "no description",
  "hub.deploy.rolled_back": "Rolled back to version {short} of {app} ({subject})",

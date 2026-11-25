@@ -37,6 +37,7 @@ from hub.apphost import RT_PATH, AppError, AppHost, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
+from hub.simfleet import SimFleet
 from hub.hub import Endpoint
 from link import message as M
 
@@ -151,6 +152,7 @@ class Deployer:
         self._tasks = set()
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
+        self.fleet = SimFleet(self)             # the simulated devices of this Hub (hub/simfleet.py): started here, kept in the state file
 
     # ================================================================ 啟動／結束
 
@@ -163,6 +165,7 @@ class Deployer:
         self._started = True
         self.sched.start()
         self._on_directory()
+        await self.fleet.start()                # before the apps: an installed app may have a simulated device as its target
         for app, rec in sorted(self.data["deployments"].items()):
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
@@ -180,6 +183,7 @@ class Deployer:
             t.cancel()
         for run in list(self.runs.values()):
             await self._halt(run)
+        await self.fleet.stop()
         if self.caller.online:
             self.hub.unregister_app(self.caller)
 
@@ -589,7 +593,7 @@ class Deployer:
         mine = [c for c in caps if c.node_name == name]
         now = self.clock()
         v = {"name": name, "node_id": "0x%016x" % ids.node_id_for(name), "board": info.get("board") or (mine[0].board if mine else ""),
-             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS,
+             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS, "fleet": self.fleet.has(name),
              "online": online, "sleepy": sleepy, "asleep": sleepy and not online, "boot_id": info.get("boot_id"),
              "last_seen_at": info.get("last_seen"), "next_wake_at": info.get("next_wake_at"),
              "wake_in_seconds": max(0, int(info["next_wake_at"] - now)) if info.get("next_wake_at") else None,

@@ -14,6 +14,7 @@
  "hub.check.unknown_device": "線上沒有看過「{name}」這台裝置（它還沒連上過線上；現在知道的：{known}）",
  "hub.deploy.displaced": "被 {by} 取代：{nodes}",
  "hub.deploy.stopped_on": "在 {nodes} 停止",
+ "hub.deploy.sim_removed": "{node} 被移除",
  "hub.deploy.done": "已安裝 {app} 的版本 {short}（{subject}）",
  "hub.deploy.no_subject": "無說明",
  "hub.deploy.rolled_back": "已退回 {app} 的版本 {short}（{subject}）",
