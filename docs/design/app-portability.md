@@ -44,7 +44,7 @@ different ways of operating them: an app written for a lit colour screen runs on
 | Planning an install of an app whose Lua runs on the Hub | [`hub/deployplan.py`](../../hub/deployplan.py) | Pure functions: which capability each need binds to (with `where`), which devices fit and why not, what is borrowed, which outputs the app takes over, which permission classes it uses |
 | A simulated check before that install | [`hub/simcheck.py`](../../hub/simcheck.py) | The version runs on a simulated device of the same model; a refused picture or an error stops the install |
 | Several apps on one screen | `weave deploy schedule` | Time slots with pages; the pages are apps and two keys turn them |
-| The device store's decision | `fit` in [`hub/appinstall.py`](../../hub/appinstall.py) | Answers `fits` and `reasons` for an app that is put on the device |
+| The device store's decision | `fit` in [`hub/appinstall.py`](../../hub/appinstall.py) | A dry run of `deployplan.verdict` (stage 0): answers `fits`, `reasons` and `room` for an app that is put on the device |
 | Permissions | `[permissions]` in the contract, confirmed at install | Derived from the needs; an app does not list them twice |
 | Layout from the screen's facts | `weave.layout`, `weave.ui`, `weave.layout.theme(spec)` | Colours and text sizes come from `spec`; a part of the kit reports the height it used |
 | Chrome drawn by the system | `ui.chrome`, `sys.softkeys` | An app gets the rectangle it may draw in |
@@ -68,7 +68,7 @@ guides call "an app that runs on the Hub": its Lua runs in a process the Hub sta
 |---|---|---|
 | For | Any board with a screen | A device with the system layer |
 | Where the choice is made | The workbench, `weave deploy` | The store app on the device, `weave app` |
-| Does it fit | `deployplan`: binds every need with `where`, says what is missing and what is borrowed | `appinstall.fit`: only asks whether the kind exists |
+| Does it fit | `deployplan.verdict`: binds every need with `where`, says what is missing and what is borrowed | The same `deployplan.verdict` (`appinstall.fit` is a dry run of it; it used to ask only whether the kind exists) |
 | Evidence | A simulated check before the install | None |
 | Permission classes | The four of the contract | Three of its own |
 | Several apps on a screen | A schedule of pages | The home page and its launcher |
@@ -82,7 +82,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 
 | # | Problem | Evidence | Fix |
 |---|---|---|---|
-| 1 | Two planners | `deployplan` plans an install of an app whose Lua runs on the Hub and honours `where`; `appinstall.fit`, written later for apps on the device, only asks whether a kind exists. The device's `bind` checks `where` at launch, so the store can say "fits" for an app that is stopped at launch | One planner for both ways; `fit` is a dry run of it |
+| 1 | Two planners | `deployplan` plans an install of an app whose Lua runs on the Hub and honours `where`; `appinstall.fit`, written later for apps on the device, only asks whether a kind exists. The device's `bind` checks `where` at launch, so the store can say "fits" for an app that is stopped at launch | One planner for both ways; `fit` is a dry run of it. **Done (stage 0):** `deployplan.verdict` is the rule; `appinstall.fit` and the launch in `hub/devbind.py` ask it, the workbench's check asks the two functions it is made of (`node_fit`, `missing_needs`) (`tests/test_one_planner.py`) |
 | 2 | The system layer's capabilities are assumed on every device | `local = true` in the contract is documented as "the Hub does not look at the device's declaration". `haptic.pulse` is local, so a board without a motor fits an app that requires it | The device declares what its system layer provides. `local` keeps one meaning: not routed through the pool |
 | 3 | Key numbers of one device in the contract | `sys.softkeys` is defined by two numbered keys of one device: its fields are named after them and its text gives their positions | Soft key *slots*; how many and where is the device's fact. The old fields stay for compatibility |
 | 4 | Pixels of one device in the contract | `ui.widget` defines its sizes `small` and `wide` in the pixels of one screen | The size names stay in the contract; the device reports the pixels |
@@ -91,7 +91,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 | 7 | Two owners for what a key means | A board profile says `label = "NEXT"` to state a use; the system layer has a second table of roles that the Hub cannot see. Apps find a key by its label | Roles are declared once, in the device description, visible to the Hub. Apps receive intents, not key names ([operating](#adapting-how-the-app-is-operated)) |
 | 8 | A generic reference written as one device's | [app-api.md](../reference/app-api.md) states the screen size, the colour depth and the key numbers of one device as conventions of every app | Generic rules stay in the platform; one device's facts move to that device's repository |
 | 9 | Two systems for text size | A scene's `text` uses `small`, `medium`, `large`; `raster.text` uses pixels (16, 20, 28, 96) | The kit speaks of roles (title, body, note, large number); the device maps them to sizes |
-| 10 | "Can it be installed" is decided in three places | Capabilities by the Hub's `fit`; free space by the store app from `sys.status.storage`; the device decides again in `sys.install.begin` | All of it in the one rule; the store shows the answer |
+| 10 | "Can it be installed" is decided in three places | Capabilities by the Hub's `fit`; free space by the store app from `sys.status.storage`; the device decides again in `sys.install.begin` | All of it in the one rule; the store shows the answer. **Done on the Hub (stage 0):** the rule takes the device's reported storage and the package size (`storage_room`, `room` in the catalogue row); the store app in the Metalio repository still has its own copy of the check and is to show `room` and `reasons` instead; `sys.install.begin` stays as the last guard |
 | 11 | The simulated check covers one way only | An app the Hub runs is checked on a simulated device before the install; an app that is put on a device is not | The same check for both ([evidence](#evidence)) |
 
 ## Goals

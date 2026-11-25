@@ -54,6 +54,7 @@
  "hub.plan.bad_where": "invalid where: {err}",
  "hub.plan.lacks": "This device has no {what}",
  "hub.plan.no_provider": "Nothing in the pool provides {what} right now",
+ "hub.plan.no_room": "There is not enough room on this device: the app needs about {need} KB free in one storage (the package twice and a little more)",
  "hub.plan.nothing_useful": "This device has no capability this app can use",
  "hub.plan.spec_mismatch": "This device's {what} does not match (needs: {need})",
  "hub.retry.conflict": "Cannot retry: {list}",
