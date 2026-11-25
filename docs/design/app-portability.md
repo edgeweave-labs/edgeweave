@@ -13,7 +13,7 @@ different ways of operating them: an app written for a lit colour screen runs on
 ## Summary
 
 1. **Most of the skeleton exists.** `[needs]` in `app.toml`, the capability declarations of a board, the `where` conditions (`min`, `max`, `has`), a pure planner
-   with a simulated check for the apps the Hub runs, and the device store's `fits` are there. Three things are missing: the two ways an app reaches a device do not
+   with a simulated check for the apps whose Lua runs on the Hub, and the device store's `fits` are there. Three things are missing: the two ways an app reaches a device do not
    share one planner (the device store's own decision is the weaker one), the UI kit does not adapt to a screen, and there is no general rule for operating an app
    with keys.
 2. **Three descriptions, one rule.** What the app requires, what the device has, what the capability pool can lend. One pure function gives the answer; the store,
@@ -24,8 +24,8 @@ different ways of operating them: an app written for a lit colour screen runs on
 5. **Three verdicts.** Works, works with something missing, cannot be installed. What is missing is derived from the declarations, never written by the author.
 6. **A declaration is a promise; it needs evidence.** Every version of an app is run in the simulator against every model, and the measured result travels with the
    catalogue.
-7. **Every board already runs apps.** The interface of a board without the system layer is an app that the Hub runs; such a board lacks a store, not apps. One
-   catalogue and one rule serve both, and the rule also answers [where the app runs](#where-an-app-runs).
+7. **Every firmware is the SDK plus an app.** On most boards that app is fixed: it cannot be switched. On a device with the system layer apps can be switched and
+   installed. A board with a fixed app lacks a store, not an app; one catalogue and one rule serve both ([the model](#every-firmware-is-the-sdk-plus-an-app)).
 8. **Clean first.** [What is not clean today](#what-is-not-clean-today) is the first stage: it makes today's answers correct and it is the ground for every later
    stage.
 
@@ -38,7 +38,7 @@ different ways of operating them: an app written for a lit colour screen runs on
 | An app declares needs | `[needs.<name>]` in `app.toml` | `kind`, `count`, `optional`, `where` |
 | Matching a condition | `match_where` in [`hub/directory.py`](../../hub/directory.py), `ew_where_match` in the system layer | Equal, `min`, `max`, `has`; the Hub and the device follow the same rule |
 | The rule of binding | [`hub/binding.py`](../../hub/binding.py) | The device's own providers first, then the pool; one definition |
-| Planning an install of an app the Hub runs | [`hub/deployplan.py`](../../hub/deployplan.py) | Pure functions: which capability each need binds to (with `where`), which devices fit and why not, what is borrowed, which outputs the app takes over, which permission classes it uses |
+| Planning an install of an app whose Lua runs on the Hub | [`hub/deployplan.py`](../../hub/deployplan.py) | Pure functions: which capability each need binds to (with `where`), which devices fit and why not, what is borrowed, which outputs the app takes over, which permission classes it uses |
 | A simulated check before that install | [`hub/simcheck.py`](../../hub/simcheck.py) | The version runs on a simulated device of the same model; a refused picture or an error stops the install |
 | Several apps on one screen | `weave deploy schedule` | Time slots with pages; the pages are apps and two keys turn them |
 | The device store's decision | `fit` in [`hub/appinstall.py`](../../hub/appinstall.py) | Answers `fits` and `reasons` for an app that is put on the device |
@@ -49,18 +49,19 @@ different ways of operating them: an app written for a lit colour screen runs on
 
 The boards supported today differ in every dimension this page cares about, which makes them a fair test:
 
-| Device | Screen | Size | Colour | Speed | Input | Its apps run |
+| Device | Screen | Size | Colour | Speed | Input | The app of its firmware |
 |---|---|---|---|---|---|---|
-| Metalio E-Ink 4 | 480 x 800 e-paper | regular | two colours | partial refresh, interactive | touch, previous and next keys | on the device (system layer), or on the Hub |
-| Waveshare Touch LCD 3.49 | 640 x 172 IPS | strip | many colours | immediate | touch, one key | on the Hub |
-| Seeed reTerminal E1002 | 800 x 480 six-colour e-paper | regular | six colours | 15 to 20 seconds a refresh | three keys | on the Hub |
-| Waveshare ePaper 1.54G | 200 x 200 four-colour e-paper | small | four colours | full refresh only | one key | on the Hub |
+| Metalio E-Ink 4 | 480 x 800 e-paper | regular | two colours | partial refresh, interactive | touch, previous and next keys | switchable (system layer, store) |
+| Waveshare Touch LCD 3.49 | 640 x 172 IPS | strip | many colours | immediate | touch, one key | fixed |
+| Seeed reTerminal E1002 | 800 x 480 six-colour e-paper | regular | six colours | 15 to 20 seconds a refresh | three keys | fixed |
+| Waveshare ePaper 1.54G | 200 x 200 four-colour e-paper | small | four colours | full refresh only | one key | fixed |
 
 ### Two ways an app reaches a device today
 
-Both are apps: the same `app.toml`, the same `weave` module, the same kit. They grew apart and each has parts the other lacks.
+Both use the same `app.toml`, the same `weave` module and the same kit. They grew apart and each has parts the other lacks. The left column is what the platform's
+guides call "an app that runs on the Hub": its Lua runs in a process the Hub starts and the device receives scenes.
 
-| | The Hub runs the app ("Install on device") | The app is put on the device (the store) |
+| | The Lua runs on the Hub ("Install on device") | The app is put on the device (the store) |
 |---|---|---|
 | For | Any board with a screen | A device with the system layer |
 | Where the choice is made | The workbench, `weave deploy` | The store app on the device, `weave app` |
@@ -68,7 +69,7 @@ Both are apps: the same `app.toml`, the same `weave` module, the same kit. They 
 | Evidence | A simulated check before the install | None |
 | Permission classes | The four of the contract | Three of its own |
 | Several apps on a screen | A schedule of pages | The home page and its launcher |
-| Offline | No: the Hub runs the app | Yes |
+| Offline | No: the Lua runs on the Hub | Yes |
 | System services (chrome, soft keys, widgets, notifications, the app's own settings page) | No | Yes |
 
 ## What is not clean today
@@ -78,11 +79,11 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 
 | # | Problem | Evidence | Fix |
 |---|---|---|---|
-| 1 | Two planners | `deployplan` plans an install of an app the Hub runs and honours `where`; `appinstall.fit`, written later for apps on the device, only asks whether a kind exists. The device's `bind` checks `where` at launch, so the store can say "fits" for an app that is stopped at launch | One planner for both ways; `fit` is a dry run of it |
+| 1 | Two planners | `deployplan` plans an install of an app whose Lua runs on the Hub and honours `where`; `appinstall.fit`, written later for apps on the device, only asks whether a kind exists. The device's `bind` checks `where` at launch, so the store can say "fits" for an app that is stopped at launch | One planner for both ways; `fit` is a dry run of it |
 | 2 | The system layer's capabilities are assumed on every device | `local = true` in the contract is documented as "the Hub does not look at the device's declaration". `haptic.pulse` is local, so a board without a motor fits an app that requires it | The device declares what its system layer provides. `local` keeps one meaning: not routed through the pool |
 | 3 | Key numbers of one device in the contract | `sys.softkeys` is defined as "the middle key (2) and the right key (3)" with the fields `k2` and `k3` and their x positions | Soft key *slots*; how many and where is the device's fact. The old fields stay for compatibility |
 | 4 | Pixels of one device in the contract | `ui.widget`: `small` is 214 x 120, `wide` is 440 wide | The size names stay in the contract; the device reports the pixels |
-| 5 | Two vocabularies for permissions | An install of an app the Hub runs confirms the four classes of the contract (`read`, `control`, `capture`, `network`); an app on the device has three of its own (`net`, `notify`, `control`), mapped by kind name in `permissions_used` | One list, in the contract, each class with the label an owner sees; the mapping is read from the contract |
+| 5 | Two vocabularies for permissions | An install of an app whose Lua runs on the Hub confirms the four classes of the contract (`read`, `control`, `capture`, `network`); an app on the device has three of its own (`net`, `notify`, `control`), mapped by kind name in `permissions_used` | One list, in the contract, each class with the label an owner sees; the mapping is read from the contract |
 | 6 | Requirements written as comments and enforced at run time | The photo example says "every screen that accepts images; others are skipped" in a comment and skips in `main.lua`. The condition syntax exists and is not used | Write them as `where`; then the store can see them |
 | 7 | Two owners for what a key means | A board profile says `label = "NEXT"` to state a use; the system layer has a second table of roles that the Hub cannot see. Apps find a key by its label | Roles are declared once, in the device description, visible to the Hub. Apps receive intents, not key names ([operating](#adapting-how-the-app-is-operated)) |
 | 8 | A generic reference written as one device's | [app-api.md](../reference/app-api.md) opens with "the screen is 480 x 800, 1 bit" and "keys 2, 3, 5, 6" | Generic rules stay in the platform; one device's facts move to that device's repository |
@@ -143,7 +144,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 |---|---|
 | Verdict | works, works with something missing, cannot be installed |
 | Per shape | whether the app, the widget and the page each work |
-| Runs | on the device, or on the Hub ([where an app runs](#where-an-app-runs)) |
+| App of the firmware | fixed or switchable ([the model](#every-firmware-is-the-sdk-plus-an-app)) |
 | Source of each need | this device, its system layer, lent, none |
 | Missing | optional needs nobody provides (a speaker, say) |
 | Needs the Hub | needs that are only met by lending; gone when the Hub is unreachable |
@@ -199,22 +200,25 @@ Three ideas are new.
 - **The author does not fill in resources.** Peak memory and package size are measured when the app is packed and written into the catalogue (the device already
   records `lua_peak_kb`).
 
-## Where an app runs
+## Every firmware is the SDK plus an app
 
-The interface of every board is an app. A board without the system layer has no store on it, but it has apps: the Hub runs them and the board is their screen and
-their input, also for an interactive app with touch. So "where it runs" is not something an author chooses and not a second kind of app; it is part of the verdict.
+The firmware of every board is the SDK plus an app. This is the model the rest of the page follows.
 
-| The device | The app runs | Installed from | Works offline |
-|---|---|---|---|
-| Has the system layer and room for the app | On the device | The store app on the device, the workbench, the command line | Yes |
-| Any other board with a screen | On the Hub | The workbench, the command line, or the store app of another device | No |
+| The firmware | Its app | Example today |
+|---|---|---|
+| SDK and one fixed app | Cannot be switched; changing it is a firmware update | The three boards without the system layer |
+| SDK, the system layer and apps | Switched on the device, installed from the store | Metalio E-Ink 4 |
 
-- **One catalogue, one planner, one set of words.** The two ways of today keep their executors (the Hub's app host, the device's installer). What becomes one is
-  everything in front of them: the list of apps, the verdict, the permission classes, the simulated check, and the words (install, update, roll back, remove).
-- **The same package.** A `kit` app is written once and runs in either place: the kit and `weave.need` are already the same on the Hub and on a device.
-- **What still differs** are the system layer's services: the status bar and title row, soft keys, widgets, notifications, the app's settings page. An app that
-  requires one of them fits only a device that has the system layer. Whether the Hub later offers some of them to the boards it drives (a home page for a touch
-  bar, say) is left open; nothing here depends on it.
+- A board with a fixed app lacks a store, not an app. The catalogue and the verdict cover it like any other device; what "install" means for it follows from
+  [the open decision below](#open-decisions).
+- The SDK is what the fixed app and a switchable app have in common, so it is the layer that makes an app portable: the same app, written against the SDK, is the
+  fixed app of one board and one of many apps on another.
+
+**What the fixed app of the three boards does today** (read from their firmware, not a goal). It is the same program on all three: the portable node core of the SDK
+plus the board layer. On the board run the connection, the capability declarations, drawing a scene, the refresh decisions, touch and keys, the backlight, sleep and
+wake. The board has no Lua. What is on the picture (the menus of a touch bar, the numbers of a dashboard) is computed by the Lua of an app in a process the Hub
+starts and arrives on the board as scenes; data from the host (usage, weather, photos) reaches that Lua, not the board. Whether that part moves onto the board is the
+first open decision.
 
 ## What a device declares, and the traits of a screen
 
@@ -353,7 +357,7 @@ There are six intents: activate, previous, next, back, adjust (plus and minus), 
 
 ### Evidence
 
-A declaration is the author's promise and can be wrong. The simulated check that exists for an app the Hub runs (one model, right before the install) is widened:
+A declaration is the author's promise and can be wrong. The simulated check that exists for an app whose Lua runs on the Hub (one model, right before the install) is widened:
 it covers apps that are put on a device, it runs against every model when an app is packed, and its result is kept:
 
 | Check | How it is known |
@@ -381,8 +385,8 @@ cannot be reached at run time (the behaviour of today, kept).
 
 ## What else shapes the design
 
-1. **Where an app runs.** Part of the verdict, not a choice of the author ([above](#where-an-app-runs)). An app the Hub runs stops when the Hub is unreachable;
-   the verdict says so.
+1. **Fixed or switchable.** Every firmware is the SDK plus an app ([above](#every-firmware-is-the-sdk-plus-an-app)). Anything whose Lua runs on the Hub stops when
+   the Hub is unreachable; the verdict says so.
 2. **A slow panel cannot be interactive.** That is what shapes are for; the page shape is the right use of such a panel.
 3. **Lent capabilities** are gone offline, and some cannot be lent at all (touch belongs to the screen it covers).
 4. **A declaration is not proof.** Hence the simulator run.
@@ -395,15 +399,15 @@ cannot be reached at run time (the behaviour of today, kept).
 10. **Capabilities change**: a card is removed, the Hub is unreachable, a module is plugged in. The decision is not made once at install.
 11. **The lowest common denominator.** Everything general means everything mediocre; the `fixed` level stays for that reason.
 12. **Trust.** Once a microphone and pins are open, where an app comes from and its signature have to follow. Later, while apps are only one's own.
-13. **Proof on hardware.** The claim to prove is one app package on two different physical devices, one that runs it itself and one that the Hub drives. Until
-    then all of this is reasoning.
+13. **Proof on hardware.** The claim to prove is one app on two different physical devices, one with switchable apps and one with a fixed app. Until then all of
+    this is reasoning.
 
 ## Decided
 
 | Question | Decision |
 |---|---|
 | How the picture adapts | Three levels (C). A layout system is not a UI toolkit; reuse a known layout model, and put an existing toolkit on top if one is ever needed |
-| Are the interfaces of the other boards apps | Yes. They are apps without a store; the catalogue and the verdict cover them, and the Hub goes on running them |
+| What is the firmware of a board | The SDK plus an app. On the other boards the app is fixed (it cannot be switched) and there is no store to install from; they are apps all the same |
 | Can one app have several shapes | Yes, at the same time, from one package |
 
 ## Open decisions
@@ -412,7 +416,7 @@ cannot be reached at run time (the behaviour of today, kept).
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
 | 2 | The order | **Clean and decide first (stages 0 and 1), then operating, then the picture, hardware kinds last**; or one hardware kind first | The schedule |
-| 3 | Do the boards the Hub drives get system services (a home page, soft keys, widgets) | **Not now**: a schedule of pages stays their way to hold several apps; later, when an app that needs them is wanted on such a board | Whether a Hub-side counterpart of the system layer is built |
+| 3 | Does the logic of a fixed app run on the board, with only data coming through the host | Not decided. Today the board draws and the Lua that decides the picture runs on the Hub. Moving it means the app runtime (Lua and the kit) on every board, with the app built into the firmware | The memory every board needs, what "install" means for a fixed app (a firmware update), whether a board works without the Hub |
 
 ## Stages
 
@@ -425,7 +429,7 @@ Each stage can ship and be accepted by itself.
 | 2 Operate | Intents, focus, the table of keys, soft key slots | With touch switched off in the simulator, every system app can be used to the end with keys only |
 | 3 Picture | The stack container, sizes, semantic colours, scrolling becomes paging, limited updates | Two existing apps draw a valid picture on two other simulated boards without a change to the apps |
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |
-| 5 Proof on hardware | One `kit` app, unchanged, on a device that runs it itself and on a board the Hub drives | Pictures read back from both physical devices |
+| 5 Proof on hardware | One `kit` app, unchanged, on a device with switchable apps and on a board with a fixed app | Pictures read back from both physical devices |
 | 6 Hardware kinds | Sound output, the microphone, external ports, Bluetooth, each by itself; background apps before them | Each accepted by itself |
 
 ## One thing, one owner
