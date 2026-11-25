@@ -61,7 +61,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
                 engine = None
             if engine is not None:
                 if vibe_engine is None:
-                    engine.device_boards = wb.deploy.physical_boards       # the default simulators of a new app: the models of the devices you have
+                    engine.physical_devices = wb.deploy.physical_devices       # a new app is first tried on copies of the devices you have
                 vibe_web.mount(srv, engine)
         await srv.start()
         shown = host if ":" not in host else "[%s]" % host

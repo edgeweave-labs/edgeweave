@@ -122,9 +122,9 @@ class DeployView:
             out.append(d)
         return out
 
-    def physical_boards(self):
-        """The model ids of the registered physical devices (what the live Hub knows as real hardware)."""
-        return [n["board"] for n in self.nodes if n.get("real_device") and n.get("board")]
+    def physical_devices(self):
+        """The registered physical devices ([{name, board}]: what the live Hub knows as real hardware)."""
+        return [{"name": n["name"], "board": n["board"]} for n in self.nodes if n.get("real_device") and n.get("board")]
 
     # ------------------------------------------------------------------ 併進裝置卡片
 
@@ -146,7 +146,7 @@ class DeployView:
                              "state": t["state"], "app_state": d["state"], "last_update": t["last_update"],
                              "evidence": ev.get("sha256"), "evidence_note": ev.get("note") or "",
                              "evidence_real": bool(ev.get("real_device")), "evidence_reason": ev.get("reason")})
-        return {"kind": nv["kind"], "real_device": nv["real_device"], "fleet": bool(nv.get("fleet")), "sleepy": nv["sleepy"],
+        return {"kind": nv["kind"], "real_device": nv["real_device"], "fleet": bool(nv.get("fleet")), "owner": nv.get("owner"), "source": nv.get("source"), "sleepy": nv["sleepy"],
                 "asleep": nv["asleep"], "link": nv["link"], "next_wake_at": nv["next_wake_at"], "last_seen_at": nv["last_seen_at"],
                 "runs": runs, "drafts": [{"app": d["app"], "state": d["state"]} for d in self.drafts if name in d["targets"]],
                 "schedules": [x for x in self.schedules if x["node"] == name]}

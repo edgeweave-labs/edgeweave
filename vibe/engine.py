@@ -85,7 +85,8 @@ class Engine:
         self.cfg = cfg or load_config()
         self.broadcast = broadcast or (lambda ev: None)
         self.check_timeout = check_timeout or self.cfg["limits"]["check_timeout_seconds"]
-        self.device_boards = lambda: []       # the model ids of the registered physical devices (the workbench sets it; the default simulators start from these)
+        self.physical_devices = lambda: []    # [{name, board}] of the registered physical devices (the workbench sets it; a new app is first tried on copies of these)
+        self.max_trial = 4                    # the Hub's limit of trial devices per app (hub/simfleet.py)
         self.hub = hub
         self._draft_locks = {}
         self.projects = {}
@@ -190,75 +191,74 @@ class Engine:
     async def devices(self):
         return (await self._rpc("devices", "list"))["devices"]
 
-    async def _default_targets(self, name):
-        """The simulated devices a new app starts on: for each registered physical model one simulated device of that model (the fleet's, made when there is none)."""
+    async def _default_copies(self, name):
+        """What a new app is tried on: a copy of every registered physical device the app fits (its model and its sensor values); with no such device, a copy of
+        the first model that fits and has a screen. Returns the names of the trial devices that were made."""
         spec = self.spec_of(name)
         if spec is None:
             raise EngineError("讀不了這個小專案的 app.toml", 409)
-        want = sims.defaults(spec, sims.models(), self.device_boards(), sims.host_caps())
-        devs = await self.devices()
-        owned = {n["name"]: any(c.get("used_by") for c in n["caps"]) for n in (await self._rpc("deploy", "nodes"))["nodes"]}
-        out = []
-        for board in want:
-            # a simulated device of that model that nobody has the screen of; when all are taken (another app's draft), a new one (a screen has one owner)
-            dev = next((d for d in devs if d["kind"] == "sim" and d["board"] == board and not owned.get(d["name"]) and d["name"] not in out), None)
-            if dev is None:
-                r = await self._rpc("devices", "sim_add", board=board)
-                if not r.get("ok"):
-                    raise EngineError("建不起模擬裝置：%s" % r.get("message"), 409)
-                dev = r["device"]
-            out.append(dev["name"])
-        return out
+        models, host = sims.models(), sims.host_caps()
+        by_id = {m["id"]: m for m in models}
+        made = []
+        for dev in self.physical_devices():
+            if dev["board"] in by_id and sims.fit(spec, by_id[dev["board"]], host)[0]:
+                made.append(await self._copy(name, clone_of=dev["name"]))
+        if not made:
+            board = (sims.defaults(spec, models, [], host) or [None])[0]
+            if board is None:
+                raise EngineError("沒有一個型號放得下這個小專案", 409)
+            made.append(await self._copy(name, board=board))
+        return made
+
+    async def _copy(self, name, clone_of=None, board=None):
+        args = {"owner": name}
+        args.update({"clone_of": clone_of} if clone_of else {"board": board})
+        r = await self._rpc("devices", "sim_add", **args)
+        if not r.get("ok"):
+            raise EngineError("複製不起來：%s" % ("；".join(r.get("reasons") or []) or r.get("message")), 409)
+        return r["device"]["name"]
 
     async def ensure_draft(self, name, restart=True):
-        """Make sure the app has a draft on simulated devices, and (re)run it. A new app starts on the default devices."""
+        """Make sure the app has trial devices (a new app gets copies of the registered devices) and its draft runs."""
         self.proj(name)
-        async with self._draft_locks.setdefault(name, asyncio.Lock()):          # the page and a round may ask at the same moment: one draft, one set of devices
+        async with self._draft_locks.setdefault(name, asyncio.Lock()):          # the page and a round may ask at the same moment: one set of copies
             d = await self.draft_of(name)
-            args = {"app": name}
             if d is None:
-                args["nodes"] = await self._default_targets(name)
-            r = await self._rpc("deploy", "draft_start", **args) if (d is None or restart) else {"ok": True, "draft": d}
-            if not r.get("ok"):
-                raise EngineError("草稿跑不起來：%s" % "；".join(r.get("reasons") or [r.get("message")]), 409)
-            return r["draft"]
+                await self._default_copies(name)
+                d = await self.draft_of(name)
+            if restart or d is None:
+                r = await self._rpc("deploy", "draft_start", app=name)
+                if not r.get("ok"):
+                    raise EngineError("草稿跑不起來：%s" % "；".join(r.get("reasons") or [r.get("message")]), 409)
+                d = r["draft"]
+            return d
 
-    async def targets(self, name, lang=None):
-        """The rows of "where it runs" that are about simulated devices (the physical ones come from the Hub's check, in the page): the simulated devices and the models
-        that have none yet, each with the answer of the one rule."""
+    async def trial_rows(self, name, lang=None):
+        """The rows of "try on": this app's trial devices and what it can copy."""
         self.proj(name)
         spec = self.spec_of(name)
         if spec is None:
             raise EngineError("讀不了這個小專案的 app.toml", 409)
-        d = await self.draft_of(name)
-        nodes = (await self._rpc("deploy", "nodes", lang=lang or "en"))["nodes"]
-        owners = {n["name"]: next((c["used_by"] for c in n["caps"] if c["kind"] == "display.scene" and c.get("used_by")), None) for n in nodes}
-        return sims.rows(spec, sims.models(), sims.host_caps(), await self.devices(), (d or {}).get("targets", []), owners, lang)
-
-    async def set_targets(self, name, nodes=(), models=(), replace=False):
-        """Make the draft run on exactly these simulated devices, creating a simulated device for each model that is named (one that already has a device uses it).
-        Nothing left stops the draft."""
-        self.proj(name)
-        nodes = list(dict.fromkeys(nodes))
         devs = await self.devices()
-        for board in dict.fromkeys(models):
-            dev = next((x for x in devs if x["kind"] == "sim" and x["board"] == board), None)
-            if dev is None:
-                r = await self._rpc("devices", "sim_add", board=board)
-                if not r.get("ok"):
-                    raise EngineError("建不起模擬裝置：%s" % r.get("message"), 409)
-                dev = r["device"]
-                devs.append(dev)
-            if dev["name"] not in nodes:
-                nodes.append(dev["name"])
-        if not nodes:
-            if await self.draft_of(name) is not None:
-                await self._rpc("deploy", "draft_stop", app=name)
-            return None
-        r = await self._rpc("deploy", "draft_start", app=name, nodes=nodes, **({"replace": True} if replace else {}))
+        full = len([d for d in devs if d.get("owner") == name]) >= self.max_trial
+        return sims.rows(spec, sims.models(), sims.host_caps(), devs, name, full, lang)
+
+    async def add_trial(self, name, clone_of=None, board=None):
+        """Copy a device (or a model) for this app and run its draft on it."""
+        self.proj(name)
+        if bool(clone_of) == bool(board):
+            raise EngineError("要說從哪一台裝置（clone_of）或哪個型號（board）複製", 400)
+        async with self._draft_locks.setdefault(name, asyncio.Lock()):
+            return await self._copy(name, clone_of=clone_of, board=board)
+
+    async def remove_trial(self, name, node):
+        self.proj(name)
+        devs = {d["name"]: d for d in await self.devices()}
+        if node not in devs or devs[node].get("owner") != name:
+            raise EngineError("%s 不是 %s 的試跑裝置" % (node, name), 404)
+        r = await self._rpc("devices", "sim_remove", node=node)
         if not r.get("ok"):
-            raise EngineError("；".join(r.get("reasons") or [r.get("message")]), 409)
-        return r["draft"]
+            raise EngineError(r.get("message") or "移除不了", 409)
 
     async def _target_boards(self, name):
         d = await self.draft_of(name)

@@ -19,7 +19,19 @@ from vibe.engine import Engine
 PY = "/usr/bin/python3"
 EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards the tests simulate on (fixtures: tests/fixtures/boards, boards/)
 C6_ID = "waveshare-esp32-c6-touch-lcd-1.83"
-EPAPER, C6 = EPAPER_ID[:32].rstrip("-."), C6_ID[:32].rstrip("-.")       # the names the Hub gives their simulated devices (hub/simfleet.py)
+PHYS = {"phys-epaper": EPAPER_ID, "phys-c6": C6_ID}                        # the registered "physical devices" of the tests (device records, never connected)
+
+
+def add_hardware(stack, name, board):
+    """A physical device as the Hub remembers it (kind device, the capabilities of the board): enough to be copied; it is never connected."""
+    from sim.node import load_board
+    caps = [{"id": c["id"], "kind": c["kind"], "spec": c.get("spec") or {}, "data": {}, "methods": []} for c in load_board(board)["capability"]]
+    stack.deployer.data["nodes"][name] = {"kind": "device", "board": board, "caps": caps}
+
+
+def copy_name(app, source):
+    """The name the Hub gives a copy of `source` made for `app` (hub/simfleet.py)."""
+    return "%s.%s" % (app[:14], source[-16:].lstrip("-."))
 FAKE = str(ROOT / "tests" / "fake_vibe_agent.py")
 
 LUA_OK = '''local weave = require "weave"
@@ -131,10 +143,10 @@ class DraftHub:
         await self.client.watch_directory()
         self.host = await connect_host(self.stack)
         for m in self.models:
-            r = await self.rpc("devices", "sim_add", board=m)
+            r = await self.rpc("devices", "sim_add", owner=self.app, board=m)
             assert r["ok"], r
             self.sim_names.append(r["device"]["name"])
-        r = await self.rpc("deploy", "draft_start", app=self.app, nodes=self.sim_names)
+        r = await self.rpc("deploy", "draft_start", app=self.app)
         assert r["ok"], r
         tok = await self.rpc("deploy", "draft_token", app=self.app)
         self.info = {"host": "127.0.0.1", "port": self.stack.hub.port, "token": tok["token"], "pid": os.getpid()}
@@ -184,7 +196,9 @@ class VibeEnv:
         await self.client.watch_directory()
         self.engine = Engine(self.root, cfg=test_config(**self.limits), code_root=ROOT, broadcast=self.events.append,
                              check_timeout=8.0, hub=TestLink(self.stack, self.client))
-        self.engine.device_boards = lambda: [EPAPER_ID, C6_ID]        # as if these two devices were registered: a new app starts on their models
+        for name, board in PHYS.items():
+            add_hardware(self.stack, name, board)
+        self.engine.physical_devices = lambda: [{"name": n, "board": b} for n, b in PHYS.items()]      # as if these two devices were registered: a new app starts on copies of them
         return self
 
     async def __aexit__(self, *a):

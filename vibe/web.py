@@ -82,19 +82,27 @@ def mount(srv, engine: Engine):
         await engine.revert(name, n)
         return json_response({"ok": True})
 
-    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/targets")
-    async def targets(req, name):
-        """The simulated rows of "where it runs" (devices of the Hub and models without one), with the fit of each."""
-        return json_response({"rows": await engine.targets(name, req.lang)})
+    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial")
+    async def trial(req, name):
+        """The "try on" rows: this app's trial devices, and what it can make a copy of (devices of the fleet, models), with the fit of each."""
+        return json_response({"rows": await engine.trial_rows(name, req.lang)})
 
-    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/targets")
-    async def set_targets(req, name):
+    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial")
+    async def add_trial(req, name):
         a = req.json()
-        nodes, models = a.get("nodes", []), a.get("models", [])
-        if not (isinstance(nodes, list) and isinstance(models, list) and all(isinstance(x, str) for x in nodes + models)):
-            raise HttpError(400, "nodes 和 models 要是名稱的清單")
-        d = await engine.set_targets(name, nodes, models, bool(a.get("replace")))
-        return json_response({"ok": True, "draft": d})
+        clone_of, board = a.get("clone_of"), a.get("board")
+        if not all(x is None or isinstance(x, str) for x in (clone_of, board)):
+            raise HttpError(400, "clone_of 和 board 要是文字")
+        node = await engine.add_trial(name, clone_of, board)
+        return json_response({"ok": True, "name": node})
+
+    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial/remove")
+    async def remove_trial(req, name):
+        node = req.json().get("node")
+        if not isinstance(node, str):
+            raise HttpError(400, "要有 node")
+        await engine.remove_trial(name, node)
+        return json_response({"ok": True})
 
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/open")
     async def open_(req, name):
