@@ -163,6 +163,10 @@ check point.
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
   the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
   the device's built-in apps are not offered. Sorted with `update` first, then by name; each row also has `at` (when that version was made) and `bytes` (the package size).
+  Whether a device can take an app is the one rule of `hub/deployplan.py` (`verdict`), the same answer the workbench's check and the launch (`hub.bind`) give: `where` conditions are honoured, and the
+  system layer's kinds count as provided only when asked for without a condition. When the device has reported its free room (`sys.status.storage`, if it declares `sys.status` to the Hub), each row has
+  `room` (`sd` and `internal`: `ok` and `free_kb`) and an app that only lacks room is listed with `fits = false` and the reason; without a report nobody is refused for room and the device's check in
+  `sys.install.begin` stays the last word.
   `offset` and `limit` return one page, `total` is the length of the whole list, so a small device asks page by page.
 - `install` (also the update), `remove`, `rollback`: push through the device's `sys.install` and read the list back; they succeed only when the device
   reports the new state. The device must be online. A device that sleeps is not woken for an install.
@@ -177,7 +181,7 @@ check point.
 ## Apps on devices that use the Hub (`hub.bind`)
 
 `hub.bind` (`hub/devbind.py`; every Hub that has the control interface mounts it) is for the system layer of a device: `bind` binds the needs of the app that starts on the device with the rule of
-`hub/binding.py` (the node's own providers first) and records the app and the permissions the device reported; `release` forgets it. The Hub lends `hub.apps` to such apps (an extension marked `bindable`).
+`hub/binding.py` (the node's own providers first), refuses the launch (`unbound`) when the one rule of `hub/deployplan.py` (`verdict`) says the app does not fit this device, and records the app and the permissions the device reported; `release` forgets it. The Hub lends `hub.apps` to such apps (an extension marked `bindable`).
 The per-app permission check is `DeviceBinder.check`; the trace has `app_bound`, `app_released` and a `perm` event with the subject `app:<id>@<device>`. The design is in
 [apps that use the Hub](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md).
 

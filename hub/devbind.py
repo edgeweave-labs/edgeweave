@@ -13,6 +13,7 @@ answer of the owner (the node-level policy of the Hub still applies, as for ever
 the answer, so the next bind carries it). A request of a node that has no bound app, or of another app than the bound one, is `not_bound:`.
 """
 from hub import binding
+from hub import deployplan as P
 from hub.directory import CapRef, match_where
 from link import message as M
 
@@ -147,12 +148,22 @@ class DeviceBinder:
         found += [p for p in self.provided() if p.kind == need["kind"] and match_where(p.spec, need["where"])]
         return binding.order(found, prefer=ep.node_id)
 
+    def _world(self, ep, own_kinds):
+        """What the one rule (hub/deployplan.py `verdict`) is asked about at a launch: every capability the directory knows, what this device reports as its own and does not declare
+        (the providers of its system layer), and what the Hub itself lends to apps."""
+        h = self.hub
+        world = [P.known_of(c) for c in h.directory.query()]
+        declared = {c.id for c in world if c.node_id == ep.node_id}
+        rec = h.registry.get(ep.node_id)
+        world += [P.known_of(c) for c in binding.own_refs(ep.node_id, ep.name, rec.board if rec else "", [{"id": k, "kind": v} for k, v in own_kinds.items() if k not in declared])]
+        return world + [P.known_of(p) for p in self.provided()]
+
     def m_bind(self, ep, a):
         h = self.hub
         app = a["app"]
         own_kinds = {c["id"]: c["kind"] for c in a["own"]}
         perms = {k: v for k, v in (a.get("perms") or {}).items() if k in CLASSES and v in MODES}
-        out, reasons = [], []
+        out = []
         for need in a["needs"]:
             if need["count"] not in ("one", "all") or need["kind"] not in self.c["capabilities"]:
                 return {"ok": False, "code": "bad_need", "message": "need %s: count is one or all and the kind has to be in the contract" % need["name"], "reasons": [need["name"]],
@@ -162,15 +173,14 @@ class DeviceBinder:
             except ValueError as e:
                 return {"ok": False, "code": "bad_need", "message": "need %s: %s" % (need["name"], e), "reasons": [need["name"]], "rev": h.directory.rev, "bindings": []}
             chosen, multiple = binding.pick(found, need)
-            if not chosen and not need["optional"]:
-                reasons.append("%s (%s)" % (need["name"], need["kind"]))
             h.trace.emit("bind", node_id=ep.node_id, app="%s@%s" % (app["id"], ep.name), need=need["name"], kind=need["kind"], count=need["count"], optional=need["optional"],
                          bound=["%s/%s" % (c.node_name, c.id) for c in chosen], multiple_candidates=multiple,
                          candidates=["%s/%s" % (c.node_name, c.id) for c in found] if multiple else None,
                          rule="own providers first, then the lowest node id" if multiple else None)
             out.append({"name": need["name"], "caps": [self._bound_cap(ep, c) for c in chosen]})
-        if reasons:
-            return {"ok": False, "code": "unbound", "message": "the pool has nothing for: %s" % ", ".join(reasons), "reasons": reasons, "rev": h.directory.rev, "bindings": out}
+        v = P.verdict({"needs": {n["name"]: n for n in a["needs"]}}, ep.name, self._world(ep, own_kinds))      # whether it binds is the rule's answer, the same one the store gave
+        if not v["fits"]:
+            return {"ok": False, "code": "unbound", "message": "the app cannot be bound here: %s" % "; ".join(v["reasons"]), "reasons": v["reasons"], "rev": h.directory.rev, "bindings": out}
         self._drop_subs(ep.node_id)                                  # the new app replaces whatever the node had bound
         self.bound[ep.node_id] = Bound(app, perms, ep.name)
         h.trace.emit("app_bound", node_id=ep.node_id, node=ep.name, app=app["id"], version=app["version"], contract_version=app["contract_version"], perms=perms)
