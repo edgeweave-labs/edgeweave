@@ -29,6 +29,7 @@ TOKEN = "deploy-test"
 EPAPER = "waveshare-esp32-s3-epaper-1.54g"
 C6 = "waveshare-esp32-c6-touch-lcd-1.83"
 MONO = "sim-mono-128x64"
+SPECTRA6 = "sim-spectra6-800x480"        # a screen that accepts images (spec.max_image_bytes); EPAPER (the 200x200 panel) and MONO do not
 HOST = "host-services"
 
 def commit_ticker(env, name="wake-ticker"):

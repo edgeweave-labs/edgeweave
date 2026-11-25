@@ -39,6 +39,19 @@ class PhotoExampleTests(unittest.TestCase):
         kinds = {n["kind"] for n in meta["needs"].values()}
         self.assertEqual(kinds, {"display.scene", "photo.library", "node.sleep"})
 
+    def test_the_screens_that_accept_images_are_declared_in_app_toml_not_skipped_in_lua(self):
+        import tomllib
+        meta = tomllib.loads((APP / "app.toml").read_text(encoding="utf-8"))
+        self.assertEqual(meta["needs"]["screen"]["where"], {"max_image_bytes": {"min": 1}})
+        self.assertNotIn("skipped", (APP / "main.lua").read_text(encoding="utf-8"))
+
+        async def go():
+            async with Env(boards=[BOARD, "sim-mono-128x64"], app_dir=APP, photos=self.library(landscape(1600, 1200))) as env:
+                self.assertEqual(len(env.shows("screen0")), 1)                                     # accepts images: drawn
+                self.assertEqual(env.shows("screen1"), [])                                         # no max_image_bytes: not a match, never asked
+                self.assertEqual(env.app_errors(), [])
+        run(go())
+
     def test_the_picture_arrives_converted_to_the_panel_palette_and_the_refresh_is_slow(self):
         async def go():
             async with Env(boards=[BOARD], app_dir=APP, photos=self.library(landscape(1600, 1200), gradient(1200, 900))) as env:

@@ -12,7 +12,7 @@
 --     the panel and skips the refresh when they are identical; this is the app-side half of the same idea.)
 -- Sizes, palette and colours come from .spec; there is no board name and no pixel number in this file.
 local weave = require "weave"
-local screens = weave.need("screen")
+local screens = weave.need("screen")          -- only screens that accept images: the `where` of [needs.screen] in app.toml
 local photos = weave.need("photos")
 local sleeps = weave.need("sleep") or {}
 
@@ -39,10 +39,6 @@ end
 -- Show the next picture. Returns true when the screen was redrawn.
 local function change(s)
   local spec = s.spec
-  if not spec.max_image_bytes then
-    weave.log("screen " .. s.node .. " does not accept images (no spec.max_image_bytes), skipped")
-    return false
-  end
   local r = photos:next(spec.width, spec.height, spec.palette, spec.panel_rgb, "cover", "photo")
   if not r.ok then
     weave.log("no photo: " .. tostring(r.error))
