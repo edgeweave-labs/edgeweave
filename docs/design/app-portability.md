@@ -24,8 +24,8 @@ different ways of operating them: an app written for a lit colour screen runs on
 5. **Three verdicts.** Works, works with something missing, cannot be installed. What is missing is derived from the declarations, never written by the author.
 6. **A declaration is a promise; it needs evidence.** Every version of an app is run in the simulator against every model, and the measured result travels with the
    catalogue.
-7. **Every firmware is the SDK plus an app.** On most boards that app is fixed: it cannot be switched. On a device with the system layer apps can be switched and
-   installed. A board with a fixed app lacks a store, not an app; one catalogue and one rule serve both ([the model](#every-firmware-is-the-sdk-plus-an-app)).
+7. **Every firmware is the SDK plus an app.** The SDK stays and the app is exchanged without touching it. Boards differ only in who can choose the app: the board
+   itself (it has a store), or only someone outside it. One catalogue and one rule serve both ([the model](#every-firmware-is-the-sdk-plus-an-app)).
 8. **Clean first.** [What is not clean today](#what-is-not-clean-today) is the first stage: it makes today's answers correct and it is the ground for every later
    stage.
 
@@ -49,12 +49,12 @@ different ways of operating them: an app written for a lit colour screen runs on
 
 The boards supported today differ in every dimension this page cares about, which makes them a fair test:
 
-| Device | Screen | Size | Colour | Speed | Input | The app of its firmware |
+| Device | Screen | Size | Colour | Speed | Input | Who chooses its app |
 |---|---|---|---|---|---|---|
-| Metalio E-Ink 4 | 480 x 800 e-paper | regular | two colours | partial refresh, interactive | touch, previous and next keys | switchable (system layer, store) |
-| Waveshare Touch LCD 3.49 | 640 x 172 IPS | strip | many colours | immediate | touch, one key | fixed |
-| Seeed reTerminal E1002 | 800 x 480 six-colour e-paper | regular | six colours | 15 to 20 seconds a refresh | three keys | fixed |
-| Waveshare ePaper 1.54G | 200 x 200 four-colour e-paper | small | four colours | full refresh only | one key | fixed |
+| Metalio E-Ink 4 | 480 x 800 e-paper | regular | two colours | partial refresh, interactive | touch, previous and next keys | the device itself (its store), or from outside |
+| Waveshare Touch LCD 3.49 | 640 x 172 IPS | strip | many colours | immediate | touch, one key | only from outside |
+| Seeed reTerminal E1002 | 800 x 480 six-colour e-paper | regular | six colours | 15 to 20 seconds a refresh | three keys | only from outside |
+| Waveshare ePaper 1.54G | 200 x 200 four-colour e-paper | small | four colours | full refresh only | one key | only from outside |
 
 ### Two ways an app reaches a device today
 
@@ -144,7 +144,8 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 |---|---|
 | Verdict | works, works with something missing, cannot be installed |
 | Per shape | whether the app, the widget and the page each work |
-| App of the firmware | fixed or switchable ([the model](#every-firmware-is-the-sdk-plus-an-app)) |
+| Chosen by | the device itself, or only from outside ([the model](#every-firmware-is-the-sdk-plus-an-app)) |
+| Works without the Hub | whether the app's Lua runs on the device |
 | Source of each need | this device, its system layer, lent, none |
 | Missing | optional needs nobody provides (a speaker, say) |
 | Needs the Hub | needs that are only met by lending; gone when the Hub is unreachable |
@@ -202,23 +203,26 @@ Three ideas are new.
 
 ## Every firmware is the SDK plus an app
 
-The firmware of every board is the SDK plus an app. This is the model the rest of the page follows.
+The firmware of every board is two layers: the SDK, which stays, and an app, which is exchanged without touching the SDK. This is the model the rest of the page
+follows. Boards differ in one thing only: who can choose the app.
 
-| The firmware | Its app | Example today |
+| Who chooses the app | How | Example today |
 |---|---|---|
-| SDK and one fixed app | Cannot be switched; changing it is a firmware update | The three boards without the system layer |
-| SDK, the system layer and apps | Switched on the device, installed from the store | Metalio E-Ink 4 |
+| The device itself, and anyone outside it | Its own home page and store; also the workbench and the command line | Metalio E-Ink 4 |
+| Only someone outside the board | The workbench, the command line, a schedule; later the store of another device | The three other boards |
 
-- A board with a fixed app lacks a store, not an app. The catalogue and the verdict cover it like any other device; what "install" means for it follows from
-  [the open decision below](#open-decisions).
-- The SDK is what the fixed app and a switchable app have in common, so it is the layer that makes an app portable: the same app, written against the SDK, is the
-  fixed app of one board and one of many apps on another.
+- **Exchanging an app is never a firmware update.** This already holds on every board: an install takes effect without flashing, and a firmware is built once per
+  model, independent of the apps. Anything that would tie an app to a firmware image breaks the model. Only the system's own apps (the home page, the settings,
+  the store) are part of an image.
+- **A board that cannot choose by itself lacks a store on it, not an app.** The catalogue and the verdict cover it like any other device; its store is wherever the
+  choice is made.
+- **The SDK is the layer every app has in common**, on every board. That makes it the layer that carries portability: an app is written against the SDK, never
+  against a board.
 
-**What the fixed app of the three boards does today** (read from their firmware, not a goal). It is the same program on all three: the portable node core of the SDK
-plus the board layer. On the board run the connection, the capability declarations, drawing a scene, the refresh decisions, touch and keys, the backlight, sleep and
-wake. The board has no Lua. What is on the picture (the menus of a touch bar, the numbers of a dashboard) is computed by the Lua of an app in a process the Hub
-starts and arrives on the board as scenes; data from the host (usage, weather, photos) reaches that Lua, not the board. Whether that part moves onto the board is the
-first open decision.
+**Where the Lua of an app executes is not part of the model.** Today it differs (read from the firmware, not a goal): on the Metalio the Lua runs on the device; on
+the three other boards the board draws scenes, decides the refresh, handles touch, keys, the backlight, sleep and wake, and the Lua that decides what is on the
+picture runs in a process the Hub starts. In both cases the app is exchanged and the SDK stays. The verdict still states it, because it decides whether the app works
+when the Hub is unreachable.
 
 ## What a device declares, and the traits of a screen
 
@@ -385,8 +389,8 @@ cannot be reached at run time (the behaviour of today, kept).
 
 ## What else shapes the design
 
-1. **Fixed or switchable.** Every firmware is the SDK plus an app ([above](#every-firmware-is-the-sdk-plus-an-app)). Anything whose Lua runs on the Hub stops when
-   the Hub is unreachable; the verdict says so.
+1. **Who chooses the app.** Every firmware is the SDK plus an app, and the app is exchanged without touching the SDK
+   ([above](#every-firmware-is-the-sdk-plus-an-app)). Anything whose Lua runs on the Hub stops when the Hub is unreachable; the verdict says so.
 2. **A slow panel cannot be interactive.** That is what shapes are for; the page shape is the right use of such a panel.
 3. **Lent capabilities** are gone offline, and some cannot be lent at all (touch belongs to the screen it covers).
 4. **A declaration is not proof.** Hence the simulator run.
@@ -399,15 +403,15 @@ cannot be reached at run time (the behaviour of today, kept).
 10. **Capabilities change**: a card is removed, the Hub is unreachable, a module is plugged in. The decision is not made once at install.
 11. **The lowest common denominator.** Everything general means everything mediocre; the `fixed` level stays for that reason.
 12. **Trust.** Once a microphone and pins are open, where an app comes from and its signature have to follow. Later, while apps are only one's own.
-13. **Proof on hardware.** The claim to prove is one app on two different physical devices, one with switchable apps and one with a fixed app. Until then all of
-    this is reasoning.
+13. **Proof on hardware.** The claim to prove is one app on two different physical devices, one that chooses its own apps and one whose app is chosen from
+    outside. Until then all of this is reasoning.
 
 ## Decided
 
 | Question | Decision |
 |---|---|
 | How the picture adapts | Three levels (C). A layout system is not a UI toolkit; reuse a known layout model, and put an existing toolkit on top if one is ever needed |
-| What is the firmware of a board | The SDK plus an app. On the other boards the app is fixed (it cannot be switched) and there is no store to install from; they are apps all the same |
+| What is the firmware of a board | The SDK plus an app. The SDK stays; the app is exchanged without changing the SDK. It is not always the board itself that can decide the exchange: on the other boards it is decided from outside, and they have no store on them |
 | Can one app have several shapes | Yes, at the same time, from one package |
 
 ## Open decisions
@@ -416,7 +420,7 @@ cannot be reached at run time (the behaviour of today, kept).
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
 | 2 | The order | **Clean and decide first (stages 0 and 1), then operating, then the picture, hardware kinds last**; or one hardware kind first | The schedule |
-| 3 | Does the logic of a fixed app run on the board, with only data coming through the host | Not decided. Today the board draws and the Lua that decides the picture runs on the Hub. Moving it means the app runtime (Lua and the kit) on every board, with the app built into the firmware | The memory every board needs, what "install" means for a fixed app (a firmware update), whether a board works without the Hub |
+| 3 | On a board whose app is chosen from outside, where does the app's Lua run | **As today, on the Hub; on the board once a board has room for the runtime and has to work without the Hub**; on the board everywhere now. Either way the app is exchanged without touching the SDK, never built into the image | The memory a board needs, whether it works without the Hub |
 
 ## Stages
 
@@ -429,7 +433,7 @@ Each stage can ship and be accepted by itself.
 | 2 Operate | Intents, focus, the table of keys, soft key slots | With touch switched off in the simulator, every system app can be used to the end with keys only |
 | 3 Picture | The stack container, sizes, semantic colours, scrolling becomes paging, limited updates | Two existing apps draw a valid picture on two other simulated boards without a change to the apps |
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |
-| 5 Proof on hardware | One `kit` app, unchanged, on a device with switchable apps and on a board with a fixed app | Pictures read back from both physical devices |
+| 5 Proof on hardware | One `kit` app, unchanged, on a device that chooses its own apps and on a board whose app is chosen from outside | Pictures read back from both physical devices |
 | 6 Hardware kinds | Sound output, the microphone, external ports, Bluetooth, each by itself; background apps before them | Each accepted by itself |
 
 ## One thing, one owner
