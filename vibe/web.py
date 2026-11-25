@@ -106,8 +106,8 @@ def mount(srv, engine: Engine):
 
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/open")
     async def open_(req, name):
-        """The page opened: the app has a draft on simulated devices (a new app gets the default ones) and it runs."""
-        d = await engine.ensure_draft(name, restart=False)
-        return json_response({"ok": True, "draft": d})
+        """The page opened: the draft of the app, if it has trial devices (nothing is made until a round or a click asks for it)."""
+        engine.proj(name)
+        return json_response({"ok": True, "draft": await engine.draft_of(name)})
 
     return streams

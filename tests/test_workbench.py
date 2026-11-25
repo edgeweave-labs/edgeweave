@@ -593,6 +593,10 @@ class WeaveUiProcessTests(unittest.TestCase):
 
     def test_own_hub_defaults_and_clean_shutdown(self):
         async def go():
+            app = os.path.join(self.tmp, "ws", "apps", "demo")                  # an app of the (temporary) workspace: vibe can ask the Hub about it
+            os.makedirs(app)
+            open(os.path.join(app, "app.toml"), "w").write('id = "demo"\nsummary = "x"\n[needs.s]\nkind = "display.scene"\ncount = "all"\n')
+            open(os.path.join(app, "main.lua"), "w").write("-- demo\n")
             p, url, out = await self.start_ui()
             port = int(url.rstrip("/").rsplit(":", 1)[1])
             self.assertTrue(url.startswith("http://127.0.0.1:"))
@@ -614,6 +618,10 @@ class WeaveUiProcessTests(unittest.TestCase):
                 await asyncio.sleep(0.2)
             self.assertEqual([n["name"] for n in s["nodes"]], ["c6"])
             self.assertTrue(s["nodes"][0]["removable"])
+            st, tr = await http_.gj("/api/vibe/p/demo/trial")
+            self.assertEqual(st, 200, "the vibe engine of a workbench with its own Hub talks to that Hub")
+            self.assertTrue({r["kind"] for r in tr["rows"]} >= {"device", "model"})
+            self.assertTrue(any(r["kind"] == "device" and r["name"] == "c6" for r in tr["rows"]))
             # 同一個 Hub 也接得上 weave 的其他指令
             q = await asyncio.create_subprocess_exec(str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "press", "c6", "boot",
                                                       stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT)

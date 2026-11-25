@@ -61,6 +61,8 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
                 engine = None
             if engine is not None:
                 if vibe_engine is None:
+                    from vibe.engine import HubLink
+                    engine.hub = HubLink(wb)                                    # drafts and trial devices are the live Hub's: the engine asks it
                     engine.physical_devices = wb.deploy.physical_devices       # a new app is first tried on copies of the devices you have
                 vibe_web.mount(srv, engine)
         await srv.start()
