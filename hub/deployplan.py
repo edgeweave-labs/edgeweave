@@ -5,6 +5,8 @@ Binding rules (the live Hub and the simulation check share this one copy, so "bi
 - A need with count = all binds only to capabilities on the devices of this install (it never takes the screen of another device).
 - A need with count = one prefers the install devices' own; only when they have none does it look in the pool for another provider
   (a host service, another device's thermometer).
+- `verdict` is the one rule for "can this app be put on this device" (the device store's `fit` and the launch of an app on a device ask it; the workbench's check asks its two parts, `node_fit` and `missing_needs`, which are all it is made of): the device's own
+  capabilities with `where`, what the pool can lend, what the device's system layer provides (a contract kind marked `local`, asked for without a condition) and the device's free room.
 - An output ("control") capability of a device (screen, LED, buzzer, sleep control) belongs to one app at a time; readers do not take over.
 """
 import contract
@@ -74,6 +76,17 @@ class Known:
         return ref
 
 
+def system_provides(need):
+    """True when the device's own system layer can be counted on for this need: a contract kind marked `local` (not routed through the pool, not declared to the Hub)
+    asked for without a `where`. The Hub knows no spec of a system-layer provider, so a condition on one cannot be judged and is not met."""
+    return not need["where"] and bool(contract.load()["capabilities"].get(need["kind"], {}).get("local"))
+
+
+def known_of(ref, online=True):
+    """A Known from a directory.CapRef (what the Hub lends to apps and what the device reports as its own are CapRefs)."""
+    return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.spec, "data": ref.data, "methods": ref.methods}, online)
+
+
 def query(caps, kind, where):
     out = [c for c in caps if c.kind == kind and match_where(c.spec, where)]
     out.sort(key=lambda c: (c.node_id, c.id))
@@ -105,7 +118,7 @@ def plan(spec, targets, caps):
             chosen = chosen[:1]
         out.append({"name": name, "kind": n["kind"], "count": n["count"], "optional": n["optional"], "bound": chosen,
                     "borrowed": [c for c in chosen if c.node_name not in targets],
-                    "missing": not chosen and not n["optional"], "why": None})
+                    "missing": not chosen and not n["optional"] and not system_provides(n), "why": None})
     return out
 
 
@@ -141,11 +154,53 @@ def node_fit(spec, node, caps):
             ok = []
         if ok:
             useful = True
+        elif system_provides(n):
+            useful = True
         elif not n["optional"] and n["count"] == "all":
             reasons.append(lack_text(n, [c for c in mine if c.kind == n["kind"]]))
     if not reasons and not useful:
         reasons.append(msg.M("plan.nothing_useful"))
     return not reasons, reasons
+
+
+SPACE_FACTOR, SPACE_OVERHEAD = 2, 8192      # an install needs room for the package twice (staging, and the old version kept as .prev) and a little more
+
+
+def storage_room(storage, package_bytes):
+    """Whether each storage of a device has room for the package. `storage` is what the device reported ({"ready", "sd", "internal"}, each side {"present", "total_kb", "used_kb"}),
+    None when the Hub has no report. Returns {"sd": {"ok", "free_kb"}, "internal": {...}}, or None when it cannot tell (no report, not measured yet, size not known): then nobody is refused here
+    and the device's own check in sys.install.begin is the last word."""
+    if not storage or storage.get("ready") is False or package_bytes is None:
+        return None
+    need = package_bytes * SPACE_FACTOR + SPACE_OVERHEAD
+    out = {}
+    for side in ("sd", "internal"):
+        x = storage.get(side)
+        if not x or x.get("present") is False:
+            out[side] = {"ok": False, "free_kb": None}
+        elif x.get("total_kb") is None:
+            out[side] = {"ok": True, "free_kb": None}
+        else:
+            free = max(0, x["total_kb"] - (x.get("used_kb") or 0))
+            out[side] = {"ok": free * 1024 >= need, "free_kb": free}
+    return out
+
+
+def verdict(spec, node, caps, extra=(), storage=None, package_bytes=None):
+    """The one rule: can this app be put on this device, and why not. Pure. The device store (`hub/appinstall.py`) and the launch (`hub/devbind.py`) ask it; the workbench's check (`hub/deploy.py`) calls `node_fit` and `missing_needs`, the two parts it is made of.
+    `caps`: every capability the Hub knows (Known); `extra`: more of the pool that only this question has (what the Hub itself lends, what the device reports as its own);
+    `storage`, `package_bytes`: the device's report and the package's size, for the room check (see storage_room).
+    Returns {"fits", "reasons" (all of them), "lacks" (the reasons that are not about room: what the device or the pool does not have), "room"}."""
+    world = list(caps) + list(extra)
+    _, lacks = node_fit(spec, node, world)
+    lacks = list(lacks)
+    for m in missing_needs(plan(spec, [node], world)):
+        lacks.append(msg.M("check.missing", what=m["label"], why=m["reason"]))
+    room = storage_room(storage, package_bytes)
+    reasons = list(lacks)
+    if room is not None and not any(r["ok"] for r in room.values()):
+        reasons.append(msg.M("plan.no_room", need=-(-(package_bytes * SPACE_FACTOR + SPACE_OVERHEAD) // 1024)))
+    return {"fits": not reasons, "reasons": reasons, "lacks": lacks, "room": room}
 
 
 def missing_needs(pl):

@@ -24,6 +24,7 @@ import json
 import time
 
 from hub import apppack, deploysrc as SRC
+from hub import deployplan as P
 from hub.apphost import AppError
 from link import message as M
 
@@ -83,7 +84,8 @@ class AppInstaller:
                              "source": "hub" if (hub_pushed and a["rev"]) else "device",
                              "at": prev["at"] if prev and prev.get("rev") == a["rev"] and prev.get("store") == a["store"] else self.now()}
         approved = {k: v for k, v in self.record.get(node, {}).get("approved", {}).items() if k in apps}      # what was said about permissions goes with the app
-        self.record[node] = {"at": self.now(), "sd": bool(sd), "apps": apps, "builtin": sorted(builtin), "approved": approved}
+        self.record[node] = {"at": self.now(), "sd": bool(sd), "apps": apps, "builtin": sorted(builtin), "approved": approved,
+                             "storage": self.record.get(node, {}).get("storage")}
         self.d.save()
         return apps
 
@@ -114,6 +116,27 @@ class AppInstaller:
             if not page or offset >= r.get("total", 0):
                 return rows, sd
 
+    async def _read_storage(self, nid, name):
+        """The free room the device reports (`sys.status.storage`), kept in the record of that device for the rule's room check. A device that does not declare sys.status to the Hub, or does not
+        answer, leaves the record as it was: the rule then does not judge the room and the device's own check in sys.install.begin is the last word."""
+        cap = self.d._cap_id(name, "sys.status")
+        if cap is None or name not in self.record:
+            return
+        try:
+            r = await self._call(nid, cap, "storage")
+        except (RuntimeError, asyncio.TimeoutError):
+            return
+        if isinstance(r, dict) and "ready" in r:
+            self.record[name]["storage"] = {"ready": bool(r["ready"]), "sd": r.get("sd"), "internal": r.get("internal")}
+            self.d.save()
+
+    async def _size_of(self, app, sha, vdir):
+        """The size of the package of a version in bytes; None when it cannot be packed (the install says why)."""
+        try:
+            return (await self._meta_of(app, sha, vdir))["bytes"]
+        except (SRC.SourceError, apppack.PackError, AppError, OSError):
+            return None
+
     async def _refresh(self, nid, cap, name):
         """Read the device's list back into the record before a decision that rests on it: the owner can remove an app (or go back to its previous version) on the device itself, without the Hub,
         and the record is only what the device last reported. A device that does not answer leaves the record as it was."""
@@ -142,18 +165,12 @@ class AppInstaller:
     def _local_kinds(self):
         return {k for k, cap in self.c["capabilities"].items() if cap.get("local")}
 
-    def fit(self, spec, name):
-        """Reasons this device cannot take the app (empty = it fits): every needed capability has to come from the device itself, from its system layer, from another node of the pool or from what the Hub itself lends (hub/devbind.py)."""
-        own, local = self._node_kinds(name), self._local_kinds()
-        pool = {c.kind for c in self.d._known() if c.node_name != name}
+    def fit(self, spec, name, package_bytes=None):
+        """Can this device take the app? A dry run of the one rule (hub/deployplan.py `verdict`): the same answer the workbench and the launch give. The world it is asked in is everything the Hub
+        knows plus what the Hub itself lends to apps (hub.apps: the store app needs it); the device's free room is what it reported last (`storage` of its record)."""
         binder = getattr(self.hub, "devbind", None)
-        pool |= {p.kind for p in binder.provided()} if binder is not None else set()          # what the Hub itself lends to apps (hub.apps: the store app needs it)
-        reasons = []
-        for nname, n in spec["needs"].items():
-            if n["optional"] or n["kind"] in own or n["kind"] in local or n["kind"] in pool:
-                continue
-            reasons.append("it needs %s (%s), which neither this device nor anything the Hub knows provides" % (n["kind"], nname))
-        return reasons
+        lent = [P.known_of(p) for p in binder.provided()] if binder is not None else []
+        return P.verdict(spec, name, self.d._known(), lent, self.record.get(name, {}).get("storage"), package_bytes)
 
     def permissions_used(self, spec, name):
         """The permission classes the app will use on this device (derived from its needs, like the Hub's own permission rule: the app never lists them twice)."""
@@ -182,9 +199,8 @@ class AppInstaller:
             self._meta[key] = await asyncio.to_thread(work)
         return self._meta[key]
 
-    def _row(self, app, sha, d, src_row, name, installed, builtin, stale):
+    def _row(self, app, sha, d, src_row, name, installed, builtin, stale, v):
         spec = d["spec"]
-        reasons = self.fit(spec, name)
         state = "none"
         if app in builtin and not installed:
             state = "system"
@@ -193,7 +209,7 @@ class AppInstaller:
             state = "installed" if same else "update"
         row = {"id": app, "name": d["name"], "mark": d["mark"], "summary": spec["summary"], "tags": spec["tags"], "version": spec.get("version") or "",
                "rev": sha, "short": sha[:8], "source": src_row.get("source", {}).get("tag", "other"), "permissions": self.permissions_used(spec, name),
-               "state": state, "installed": installed, "fits": not reasons, "reasons": reasons, "stale": stale}
+               "state": state, "installed": installed, "fits": v["fits"], "reasons": v["reasons"], "room": v["room"], "stale": stale}
         if d.get("icon"):
             row["icon"] = d["icon"].hex()                  # the 288 bytes of the 48 x 48 picture, as hex text (the answer travels as JSON)
         return row
@@ -210,6 +226,7 @@ class AppInstaller:
             try:
                 rows, sd = await self._read_list(nid, cap)
                 self._store(name, rows, sd)
+                await self._read_storage(nid, name)
             except RuntimeError:
                 stale = True
         rec = self.record.get(name, {"apps": {}, "builtin": []})
@@ -217,12 +234,14 @@ class AppInstaller:
         apps = []
         for src_row in listed:
             try:
-                sha, d, _ = await self._source_dict(src_row["id"])
+                sha, d, vdir = await self._source_dict(src_row["id"])
             except (SRC.SourceError, apppack.PackError, AppError, OSError) as e:
                 self.hub.trace.emit("catalog_skip", app=src_row["id"], why=str(e)[:200])
                 continue
-            row = self._row(src_row["id"], sha, d, src_row, name, rec["apps"].get(src_row["id"]), set(rec["builtin"]), stale)
-            if row["fits"] and row["state"] != "system":
+            size = await self._size_of(src_row["id"], sha, vdir) if rec.get("storage") else None      # the size only matters when the device told how much room it has
+            v = self.fit(d["spec"], name, size)
+            row = self._row(src_row["id"], sha, d, src_row, name, rec["apps"].get(src_row["id"]), set(rec["builtin"]), stale, v)
+            if not v["lacks"] and row["state"] != "system":          # an app the device cannot take at all is not listed; one that only lacks room is, with `room` saying where
                 apps.append(row)
         apps.sort(key=lambda r: (r["state"] != "update", r["name"]))
         total = len(apps)
@@ -341,14 +360,18 @@ class AppInstaller:
         except (apppack.PackError, AppError) as e:
             return _reply(False, "blocked", "the app cannot be installed: %s" % e)
         spec = d["spec"]
-        reasons = self.fit(spec, name)
-        if reasons:
-            return _reply(False, "does_not_fit", "%s cannot take %s" % (name, app), reasons)
+        await self._read_storage(nid, name)             # the room the device has now, for the rule below
+        v = self.fit(spec, name)
+        if v["lacks"]:
+            return _reply(False, "does_not_fit", "%s cannot take %s" % (name, app), v["reasons"])
         try:
             files = await asyncio.to_thread(apppack.pack, vdir, sha, app)
         except apppack.PackError as e:
             return _reply(False, "blocked", "the app cannot be packed: %s" % e)
         run["total"] = sum(len(b) for b in files.values())
+        v = self.fit(spec, name, run["total"])          # the same rule again, now that the size is known
+        if not v["fits"]:
+            return _reply(False, "does_not_fit", "%s cannot take %s" % (name, app), v["reasons"])
         if run["cancel"]:
             return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
         used = self.permissions_used(spec, name)
