@@ -14,6 +14,9 @@ A push: begin, chunks, commit, wait for `status` to say done, read the list back
 device; the app that was installed before is not touched (the device only swaps after everything arrived and verified). An install needs the device online: a device that sleeps
 is not woken for it (a sleeping device would also have no one to look at the result).
 
+While an install is running the Hub keeps one record of it per device (`progress`: which app, which step, bytes sent of the total); another call (`progress`, `cancel`) can read or stop it, because the
+install call itself only answers at the end. The record lives only in memory and only for the length of the push: it is not state, the device's own report is.
+
 Wire interface: contract capability `hub.apps` (RPC to the Hub, cap `apps`). Replies carry a stable `code` and an English `message`.
 """
 import asyncio
@@ -28,7 +31,7 @@ CHUNK = 4096                    # bytes per push chunk (the device may ask for l
 STATUS_TIMEOUT = 30.0           # seconds to wait for the device to swap the app in (it does it between two screen turns: normally a fraction of a second)
 STATUS_POLL = 0.2
 CALL_TIMEOUT = 20.0
-READ_ONLY = {"catalog", "installed"}
+READ_ONLY = {"catalog", "installed", "progress"}
 PERMISSION_CLASSES = ("net", "notify", "control")
 CHOICES = ("auto", "ask", "deny")
 TARGETS = ("sd", "internal")
@@ -50,6 +53,8 @@ class AppInstaller:
         self.ck = deployer.ck
         self._locks = {}                          # node name -> the lock of the one action running on it
         self._dicts = {}                          # (app, version) -> app dictionary (hub/apppack.py load_app_dict)
+        self._meta = {}                           # (app, version) -> {"at": commit time, "bytes": size of the package}: facts of a version, they never change
+        self._running = {}                        # node name -> the push in progress: {app, op, step, sent, total, cancel}
 
     # ------------------------------------------------------------------ the record (one owner)
 
@@ -154,6 +159,20 @@ class AppInstaller:
             out.append("control")
         return out
 
+    async def _meta_of(self, app, sha, vdir):
+        """When this version was made and how large its package is (what the store shows on a detail page); computed once per version."""
+        key = (app, sha)
+        if key not in self._meta:
+            def work():
+                files = apppack.pack(vdir, sha, app)
+                try:
+                    at = int(SRC.commit_time(self.d._repo(app), sha))
+                except (SRC.SourceError, OSError, ValueError, TypeError):
+                    at = 0
+                return {"at": at, "bytes": sum(len(b) for b in files.values())}
+            self._meta[key] = await asyncio.to_thread(work)
+        return self._meta[key]
+
     def _row(self, app, sha, d, src_row, name, installed, builtin, stale):
         spec = d["spec"]
         reasons = self.fit(spec, name)
@@ -166,6 +185,8 @@ class AppInstaller:
         row = {"id": app, "name": d["name"], "mark": d["mark"], "summary": spec["summary"], "tags": spec["tags"], "version": spec.get("version") or "",
                "rev": sha, "short": sha[:8], "source": src_row.get("source", {}).get("tag", "other"), "permissions": self.permissions_used(spec, name),
                "state": state, "installed": installed, "fits": not reasons, "reasons": reasons, "stale": stale}
+        if d.get("icon"):
+            row["icon"] = d["icon"].hex()                  # the 288 bytes of the 48 x 48 picture, as hex text (the answer travels as JSON)
         return row
 
     async def m_catalog(self, a):
@@ -195,7 +216,19 @@ class AppInstaller:
             if row["fits"] and row["state"] != "system":
                 apps.append(row)
         apps.sort(key=lambda r: (r["state"] != "update", r["name"]))
-        return _reply(True, None, "%d apps" % len(apps), online=nid is not None, stale=stale, apps=apps)
+        total = len(apps)
+        offset = max(0, a.get("offset") or 0)
+        if a.get("limit") is not None:
+            apps = apps[offset:offset + max(0, a["limit"])]
+        elif offset:
+            apps = apps[offset:]
+        for row in apps:                                # the facts of a version only for the rows that are sent (a page, not the whole catalogue)
+            try:
+                _, _, vdir = await self._source_dict(row["id"], row["rev"])
+                row.update(await self._meta_of(row["id"], row["rev"], vdir))
+            except (SRC.SourceError, apppack.PackError, AppError, OSError):
+                row.update({"at": 0, "bytes": 0})
+        return _reply(True, None, "%d apps" % total, online=nid is not None, stale=stale, apps=apps, total=total)
 
     async def m_installed(self, a):
         name = a["node"]
@@ -283,6 +316,15 @@ class AppInstaller:
             permissions = self._clean_permissions(a.get("permissions"))
         except ValueError as e:
             return _reply(False, "bad_permissions", str(e))
+        if name in self._running:
+            return _reply(False, "busy", "another install is running on %s" % name)
+        run = self._running[name] = {"app": app, "op": "install", "step": "prepare", "sent": 0, "total": 0, "cancel": False}      # from here `progress` and `cancel` can see it
+        try:
+            return await self._install_run(a, name, app, nid, cap, target, permissions, run)
+        finally:
+            self._running.pop(name, None)
+
+    async def _install_run(self, a, name, app, nid, cap, target, permissions, run):
         try:
             sha, d, vdir = await self._source_dict(app, a.get("version"))
         except SRC.SourceError as e:
@@ -297,6 +339,9 @@ class AppInstaller:
             files = await asyncio.to_thread(apppack.pack, vdir, sha, app)
         except apppack.PackError as e:
             return _reply(False, "blocked", "the app cannot be packed: %s" % e)
+        run["total"] = sum(len(b) for b in files.values())
+        if run["cancel"]:
+            return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
         used = self.permissions_used(spec, name)
         confirm = [c for c in (a.get("confirm") or []) if c in PERMISSION_CLASSES]
         need = self._confirmed(name, app, used, permissions, confirm)
@@ -304,9 +349,10 @@ class AppInstaller:
             return _reply(False, "needs_confirm", "%s uses %s: choose automatic, ask or deny for each (permissions), or confirm the default (ask)" % (app, ", ".join(need)),
                           ["permission %s needs an answer" % c for c in need], needs_confirm=need)
         async with self._lock(name):
-            return await self._push(name, nid, cap, app, sha, files, target, permissions, used, confirm)
+            run["step"] = "download"
+            return await self._push(name, nid, cap, app, sha, files, target, permissions, used, confirm, run)
 
-    async def _push(self, name, nid, cap, app, sha, files, target, permissions, used, confirm):
+    async def _push(self, name, nid, cap, app, sha, files, target, permissions, used, confirm, run):
         order = list(files)
         listing = [{"p": p, "n": len(files[p]), "h": _sha(files[p])} for p in order]
         args = {"id": app, "rev": sha, "target": target, "files": listing}
@@ -319,12 +365,21 @@ class AppInstaller:
             stream = b"".join(files[p] for p in order)
             step = max(512, min(CHUNK, int(b.get("chunk_max") or CHUNK)))
             for off in range(0, len(stream), step):
+                if run["cancel"]:
+                    await self._abort(nid, cap)
+                    return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
                 r = await self._call(nid, cap, "chunk", {"offset": off, "data": stream[off:off + step]})
                 if not r.get("ok"):
                     return _reply(False, "transfer_failed", "the transfer to %s failed: %s" % (name, r.get("error")), [str(r.get("error"))])
+                run["sent"] = min(off + step, len(stream))
+            if run["cancel"]:
+                await self._abort(nid, cap)
+                return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
+            run["step"] = "check"                          # from here the device owns it: the commit is the point of no return
             c = await self._call(nid, cap, "commit")
             if not c.get("ok"):
                 return _reply(False, "device_refused", "%s refused the package: %s" % (name, c.get("error")), [str(c.get("error"))])
+            run["step"] = "swap"
             st = await self._wait_done(nid, cap)
             if st.get("state") != "done":
                 return _reply(False, "install_failed", "%s could not put the app in place: %s" % (name, st.get("error")), [str(st.get("error"))])
@@ -342,6 +397,30 @@ class AppInstaller:
         where = got["store"] + (" (the card is not there: the internal storage was used)" if target == "sd" and got["store"] == "internal" else "")
         self.hub.trace.emit("app_installed", node=name, app=app, short=sha[:8], store=got["store"])
         return _reply(True, None, "%s is on %s (%s)" % (app, name, where), installed=dict(got, id=app, short=sha[:8], fallback=target == "sd" and got["store"] == "internal"))
+
+    async def m_progress(self, a):
+        name = a["node"]
+        _, _, known = self._node(name)
+        if not known:
+            return _reply(False, "no_such_device", "no such device: %s" % name)
+        run = self._running.get(name)
+        if run is None:
+            return _reply(True, None, "no install is running on %s" % name, active=False)
+        return _reply(True, None, "%s is being installed on %s" % (run["app"], name), active=True,
+                      **{k: run[k] for k in ("app", "op", "step", "sent", "total")})
+
+    async def m_cancel(self, a):
+        name = a["node"]
+        _, _, known = self._node(name)
+        if not known:
+            return _reply(False, "no_such_device", "no such device: %s" % name)
+        run = self._running.get(name)
+        if run is None:
+            return _reply(False, "not_active", "no install is running on %s" % name)
+        if run["step"] not in ("prepare", "download"):
+            return _reply(False, "too_late", "%s is already being put in place on %s; it cannot be cancelled now" % (run["app"], name))
+        run["cancel"] = True
+        return _reply(True, None, "the install of %s on %s is being cancelled" % (run["app"], name))
 
     async def m_remove(self, a):
         name, app = a["node"], a["app"]
