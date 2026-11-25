@@ -93,6 +93,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 | 9 | Two systems for text size | A scene's `text` uses `small`, `medium`, `large`; `raster.text` uses pixels (16, 20, 28, 96) | The kit speaks of roles (title, body, note, large number); the device maps them to sizes |
 | 10 | "Can it be installed" is decided in three places | Capabilities by the Hub's `fit`; free space by the store app from `sys.status.storage`; the device decides again in `sys.install.begin` | All of it in the one rule; the store shows the answer. **Done on the Hub (stage 0):** the rule takes the device's reported storage and the package size (`storage_room`, `room` in the catalogue row); the store app in the Metalio repository still has its own copy of the check and is to show `room` and `reasons` instead; `sys.install.begin` stays as the last guard |
 | 11 | The simulated check covers one way only | An app the Hub runs is checked on a simulated device before the install; an app that is put on a device is not | The same check for both ([evidence](#evidence)) |
+| 12 | The host assumes Linux in many places | The Lua runtime's platform layer is POSIX only; the Hub's state lock uses a POSIX file lock; host status reads `/proc`, `hwmon` and a service manager; text rendering looks for fonts at Linux paths; serial ports are found by Linux device names; configuration and state paths follow one desktop convention; the always-on Hub is a Linux service unit; the build needs `gcc` and `make` | One platform layer on the host, the only owner of every difference between systems ([below](#linux-macos-and-windows)); everything else calls it; the test suite runs on all three systems |
 
 ## Goals
 
@@ -297,6 +298,45 @@ On top it gets host capabilities, each declared under `[host.needs]` and checked
 - **Plugins stay** for what a sandbox cannot do: a driver, a library in another language, a new kind every app can use. A plugin is trusted and installed by the owner;
   a host part is sandboxed and installed with its app.
 
+### Easy to install, easy to package
+
+The host is somebody's own computer, so both the host part and the host itself have to install on the computers most people have, without a compiler or a
+language environment to set up.
+
+**The host part is files, nothing else.** It is Lua in the app's package, next to the device part, listed in the same manifest with sizes and hashes. It has no
+dependencies of its own, no build step and no per-app environment: installing it is copying files, removing it is deleting them. Every library a host part may use
+is in the host SDK, so two apps can never need two versions of the same library.
+
+| Language of the host part | Install on most computers | Package with the app | Safe to install from someone else | Verdict |
+|---|---|---|---|---|
+| **Lua in the existing runtime** | Nothing to install: the runtime is part of the host | Files in the app package | Sandbox, declared needs | **Proposed** |
+| Python, like plugins | A Python environment; every app brings its own libraries, which conflict | Per-app environments, large | Full trust on the owner's computer | Stays for plugins only |
+| JavaScript with a runtime | A large runtime on every host | Package plus its dependencies | Depends on the runtime | No |
+| WebAssembly | A runtime inside the host | One binary file | Sandbox | A later option for heavy work (any language compiles to it); not now |
+
+**The host itself is one download.** Today a host needs `git`, `gcc`, `make`, Python with Pillow and a CJK font, and has only been run on Linux. For most people the
+host has to come as one self-contained bundle per system (Linux, macOS, Windows) with the Lua runtime already built, its own Python, a font and the Hub, and a
+container image for a machine that is always on (a small server or a NAS). The developer path (`git` and `make`) stays as it is.
+
+**The host SDK hides the system.** A host part never sees a system path, a shell or a system service. Files are its own folder, wherever the system keeps
+application data; a secret is kept where the system keeps secrets when it has such a place; timers belong to the Hub, not to the system scheduler. The same host
+part therefore runs unchanged on every system the host runs on, and in the simulator.
+
+### Linux, macOS and Windows
+
+The host runs on Linux, macOS and Windows, with the same behaviour and the same app packages. That is a requirement, not a later port.
+
+- **One owner for every difference between systems.** A platform layer on the host is the only code that knows which system it runs on: where application data,
+  configuration and state live, how a file is locked, how a secret is kept, how serial ports and Bluetooth are found, where fonts are, what the machine's status
+  is (processor, memory, temperature), and how the always-on Hub is started (a service on Linux, a login item on macOS, a service or a task on Windows). The Hub,
+  the command line, the providers and the host SDK call it; none of them tests the system themselves. This is the host's counterpart of the board layer.
+- **The Lua runtime gets one platform file per system family** (POSIX for Linux and macOS, one for Windows) behind the interface it already has; the rest of the
+  runtime is portable C and stays one copy.
+- **What cannot be the same says so.** A capability a system cannot provide (a reading that one system does not expose, say) is left out of that host's
+  declaration, the way a device leaves out what it does not have; the verdict then says what is missing. A field is never made up.
+- **Proof.** The test suite, the simulated check and building the bundle run on all three systems on every change; a source guard keeps system-specific calls
+  out of everything except the platform layer, the way the firmware guards keep board code out of the SDK.
+
 ### What the host must offer
 
 | | |
@@ -496,6 +536,7 @@ cannot be reached at run time (the behaviour of today, kept).
 | What is the firmware of a board | The SDK plus an app. The SDK stays; the app is exchanged without changing the SDK. It is not always the board itself that can decide the exchange: a board without a store on it has its app chosen from outside |
 | Can one app have several shapes | Yes, at the same time, from one package |
 | The order | Clean and decide first (stages 0 and 1), then operating, then the picture, hardware kinds last |
+| Which systems the host runs on | Linux, macOS and Windows, with the same behaviour and the same app packages |
 | On a board whose app is chosen from outside, where the app's Lua runs | As today, on the Hub; on the board once a board has room for the runtime and has to work without the Hub. Either way the app is exchanged without touching the SDK, never built into the image |
 
 ## Open decisions
@@ -503,7 +544,8 @@ cannot be reached at run time (the behaviour of today, kept).
 | # | Decision | Options (the first is proposed) | Decides |
 |---|---|---|---|
 | 1 | How far pins are opened | **Only the external ports a board lists, through drivers**; not at all; everything | Safety, the permission class, what a board profile gains |
-| 2 | The language of the host part | **Lua in the existing sandbox, with the host SDK** (one language for both parts, safe to install with an app); Python like plugins (more libraries, but full trust on the owner's computer) | What an app from someone else may run on the host |
+| 2 | The language of the host part | **Lua in the existing runtime, with the host SDK**: nothing to install, packaged as files, sandboxed ([why](#easy-to-install-easy-to-package)); Python like plugins; WebAssembly later for heavy work | What an app from someone else may run on the host, and what every host has to carry |
+| 3 | How the host is distributed | **One self-contained bundle per system (Linux, macOS, Windows) plus a container image**; the developer path only, on all three systems | Whether people without development tools can have a host at all |
 
 ## Stages
 
@@ -518,6 +560,7 @@ Each stage can ship and be accepted by itself.
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |
 | 5 Proof on hardware | One `kit` app, unchanged, on a device that chooses its own apps and on a board whose app is chosen from outside | Pictures read back from both physical devices |
 | 5b The host part | Splitting the package at install, `[host.needs]` and `[host.provides]`, the host SDK (`host.http`, `host.files`, `host.secret`, `host.timer`), both parts in the simulated check | One app with a host part, installed once: the host has the host part, the device has the device part, the device shows data that only the host can reach, and both roll back together |
+| 5c The host for everyone | The self-contained bundle per system and the container image; the host SDK on the platform layer of each system | On a fresh computer of each system, with no development tools: install the host, add a device, install an app with a host part |
 | 6 Hardware kinds | Sound output, the microphone, external ports, Bluetooth, each by itself; background apps before them | Each accepted by itself |
 
 ## One thing, one owner
@@ -530,6 +573,7 @@ Each stage can ship and be accepted by itself.
 | Splitting a package: host part to the host, device part to the device | The installer | One install for both parts, one version |
 | Host data that belongs to one app | That app's host part | The host SDK |
 | Host data every app can use | The platform or a plugin | Providers |
+| Every difference between Linux, macOS and Windows | The host's platform layer | One module on the host, one platform file per system family in the Lua runtime |
 | Whether it can be installed, what is missing, where it runs | The rule (one planner, a pure function) | Called by the workbench, the device store, the command line and catalogues |
 | Binding at launch | The Hub's rule of binding; the device's system layer for its own providers | `hub/binding.py`, the system layer |
 | How the picture adapts | The kit and the system layer | `weave.ui`, the system layer |
