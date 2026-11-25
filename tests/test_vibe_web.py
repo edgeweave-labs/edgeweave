@@ -5,7 +5,7 @@ import unittest
 
 from tests.support import ROOT
 from tests.support_async import TOKEN, HubEnv
-from tests.support_vibe import VibeEnv, app_toml, lua_ok
+from tests.support_vibe import C6, C6_ID, EPAPER, EPAPER_ID, VibeEnv, app_toml, lua_ok
 from tests.test_workbench import Http
 from vibe import web as vibe_web
 from workbench import server
@@ -40,13 +40,13 @@ class VibeWebTests(unittest.TestCase):
         venv.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(21)},
                      {"weave": ["vibe", "check"]}, {"result": "做好了"}])
         venv.engine._unique_name = lambda t: asyncio.sleep(0, "countdown")
-        st, r = await http.post("/api/vibe/new", {"text": "做一個倒數計時器", "target": "all"})
+        st, r = await http.post("/api/vibe/new", {"text": "做一個倒數計時器"})
         self.assertEqual((st, r["name"]), (200, "countdown"))
         await venv.wait_idle("countdown")
         st, s = await http.gj("/api/vibe/state")
         p = next(x for x in s["projects"] if x["name"] == "countdown")
         self.assertEqual((p["status"], p["versions"], p["sentence"]), ("idle", 1, "做一個倒數計時器"))
-        self.assertEqual(sorted(t["node"] for t in p["thumbs"]), ["c6", "epaper"])
+        self.assertEqual(sorted(t["node"] for t in p["thumbs"]), sorted([C6, EPAPER]))
         st, png = await http.get(p["thumbs"][0]["url"])
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
         st, d = await http.gj("/api/vibe/p/countdown")
@@ -54,7 +54,7 @@ class VibeWebTests(unittest.TestCase):
         self.assertEqual(kinds[0], "user")
         self.assertIn("version", kinds)
         self.assertEqual(kinds[-1], "result")
-        self.assertIn("螢幕", d["target_text"])
+        self.assertIn("200×200", d["sims_text"])
         self.assertEqual(d["versions"][0]["ok"], True)
         # 模擬場轉送：開了才有；和主工作台同一套路由
         st, _ = await http.gj("/f/countdown/api/state")
@@ -62,7 +62,7 @@ class VibeWebTests(unittest.TestCase):
         st, r = await http.post("/api/vibe/p/countdown/open", {})
         self.assertEqual((st, r["field"]), (200, "/f/countdown"))
         st, f = await http.gj("/f/countdown/api/state")
-        self.assertEqual(sorted(n["name"] for n in f["nodes"]), ["c6", "epaper", "host"])
+        self.assertEqual(sorted(n["name"] for n in f["nodes"]), sorted([C6, EPAPER, "host"]))
 
         async def drawn():
             _, f = await http.gj("/f/countdown/api/state")
@@ -72,13 +72,29 @@ class VibeWebTests(unittest.TestCase):
                 break
             await asyncio.sleep(0.1)
         self.assertTrue(await drawn())
-        st, png = await http.get("/f/countdown/api/screen/epaper/screen.png")
+        st, png = await http.get("/f/countdown/api/screen/%s/screen.png" % EPAPER)
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
-        st, _ = await http.post("/f/countdown/api/inject", {"node": "c6", "cap": "boot", "value": "click"})
+        st, _ = await http.post("/f/countdown/api/inject", {"node": C6, "cap": "boot", "value": "click"})
         self.assertEqual(st, 200)
-        # 主工作台自己的畫面不受影響：沒有 epaper
+        # 主工作台自己的畫面不受影響：沒有它的模擬節點
         st, ms = await http.gj("/api/state")
         self.assertEqual([n["name"] for n in ms["nodes"]], [])
+
+    @run
+    async def test_the_simulator_choice_is_listed_and_changed_over_http(self, venv, http, srv):
+        st, d = await http.gj("/api/vibe/p/neighbour/sims")
+        self.assertEqual(st, 200)
+        by_id = {o["id"]: o for o in d["sims"]}
+        self.assertEqual({k for k, o in by_id.items() if o["on"]}, {EPAPER_ID, C6_ID})
+        self.assertTrue(all(o["fits"] and o["why"] == "" for o in by_id.values()))
+        self.assertNotIn("host-services", by_id)
+        st, r = await http.post("/api/vibe/p/neighbour/sims", {"sims": [C6_ID]})
+        self.assertEqual((st, r["sims"]), (200, [C6_ID]))
+        st, d = await http.gj("/api/vibe/p/neighbour/sims")
+        self.assertEqual([o["id"] for o in d["sims"] if o["on"]], [C6_ID])
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/sims", {"sims": "x"}))[0], 400)
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/sims", {"sims": ["nope"]}))[0], 404)
+        self.assertEqual((await http.gj("/api/vibe/p/nope/sims"))[0], 404)
 
     @run
     async def test_guards_on_the_http_layer(self, venv, http, srv):

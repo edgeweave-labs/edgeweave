@@ -12,6 +12,7 @@ to carry it around:
 Text that is written to the state file (for example why an app was stopped) is stored as a message code with its
 parameters (`dump`), and put into words (`load`) when someone asks, so it follows the asker's language.
 """
+import contextlib
 import contextvars
 
 import i18n
@@ -23,6 +24,16 @@ _lang = contextvars.ContextVar("weave_hub_lang", default=i18n.DEFAULT)
 def use(lang):
     """Choose the language for the rest of this task; an unknown or empty value means English."""
     return _lang.set(i18n.normalize(lang) or i18n.DEFAULT)
+
+
+@contextlib.contextmanager
+def using(lang):
+    """The language for the code inside the block only (the reasons a planner returns are written when it runs); the previous one comes back afterwards."""
+    token = _lang.set(i18n.normalize(lang) or i18n.DEFAULT)
+    try:
+        yield
+    finally:
+        _lang.reset(token)
 
 
 def current():

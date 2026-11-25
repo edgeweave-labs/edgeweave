@@ -107,7 +107,8 @@ function fitScreen(stage, frame, img, w, h2, maxH) {
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
     const dpr = window.devicePixelRatio || 1;
-    const k = Math.max(1, Math.floor(Math.min((cw - padX) * dpr / w, (maxH - padY) * dpr / h2)));
+    const raw = Math.min((cw - padX) * dpr / w, (maxH - padY) * dpr / h2);
+    const k = raw >= 1 ? Math.floor(raw) : raw;           // whole-pixel steps when it fits at 1:1 or more; a screen wider than its box (800 px in a narrow column) is scaled down, not cut off
     img.style.width = (w * k / dpr) + 'px';
     img.style.height = (h2 * k / dpr) + 'px';
   };
@@ -216,7 +217,7 @@ function screenMeta(n, s) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, 'screen.updated')));
     if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
   } else bits.push(h('span', {}, T('screen.none')));
-  bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.epaper') : T('screen.lcd')));
+  bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.slow') : T('screen.fast')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
   if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T('screen.identity_bad')));
   return bits;
@@ -634,6 +635,7 @@ const App = {
       dp && dp.note,
       h('p', { class: 'muted', style: { margin: '-6px 0 18px' } }, a.summary || ''));
     if (window.Deploy) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.Deploy.panel(a.id, null).el));
+    if (window.RunTargets) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.RunTargets.panel(a.id, null).el));
     const err = errLine(a);
     if (err) this.root.append(h('div', { class: 'card panel', style: { marginBottom: '16px' } }, err));
     const needs = h('div', {}, a.needs.map(n => {

@@ -278,7 +278,7 @@ class Workbench:
             name = "%s-%d" % (base[:20], i)
         return name
 
-    async def add_sim(self, board_id, name=None, sources=None):
+    async def add_sim(self, board_id, name=None, sources=None, deep=None):
         try:
             board = load_board(board_id)
         except (FileNotFoundError, ValueError) as e:
@@ -289,7 +289,7 @@ class Workbench:
         if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
             raise WorkbenchError("srv.name_in_use", 409, name=name)
         # 工作台的模擬裝置跑的是還沒驗證過的 app：動作目錄一律用假的，不碰主機真正的設定檔
-        node = SimNode(board["id"], name, self.info["token"], sandbox=True, sources=sources)
+        node = SimNode(board["id"], name, self.info["token"], sandbox=True, sources=sources, deep=deep)       # deep=False: stays awake even if the model sleeps deeply
         try:
             await node.connect(self.info["host"], self.info["port"])
         except (ConnectionError, OSError, asyncio.TimeoutError) as e:

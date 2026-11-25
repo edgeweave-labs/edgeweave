@@ -15,13 +15,13 @@ import time
 from pathlib import Path
 
 from cli import scaffold
-from sim.node import load_board
+from hub.apphost import AppError, load_app
 from vibe import agent as agent_mod
 from vibe import check as check_mod
-from vibe import events, store
+from vibe import events, sims, store
 from vibe.config import ROOT as CODE_ROOT
 from vibe.config import load as load_config
-from vibe.field import TARGETS, Field
+from vibe.field import Field
 
 def tree_digest(app_dir):
     """小專案資料夾底下會影響執行的檔案（app.toml、main.lua…；不含設計稿、說明、.vibe）的內容指紋：用來知道 agent 這一輪有沒有真的改東西。"""
@@ -39,7 +39,6 @@ def tree_digest(app_dir):
 PREV_RE = re.compile(r"^\s*(回到上一版|上一版|回上一版|undo)\s*[。.!！]?\s*$", re.I)
 VER_RE = re.compile(r"^\s*回到第\s*(\d+)\s*版\s*[。.!！]?\s*$")
 SLUG_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+){0,3}")
-TARGET_ZH = {"all": "所有螢幕", "epaper": "電子紙", "c6": "C6 彩色螢幕"}
 
 
 class EngineError(Exception):
@@ -65,6 +64,7 @@ class Engine:
         self.cfg = cfg or load_config()
         self.broadcast = broadcast or (lambda ev: None)
         self.check_timeout = check_timeout or self.cfg["limits"]["check_timeout_seconds"]
+        self.device_boards = lambda: []       # the model ids of the registered physical devices (the workbench sets it; the default simulators start from these)
         self.projects = {}
         self.fields = {}
         self._sem = None
@@ -98,8 +98,8 @@ class Engine:
                   if (p.store.dir / t["file"]).is_file()]               # 檔案被人手動清掉了就不顯示破圖
         return {"name": name, "title": m.get("title") or name, "status": p.status, "queued": len(p.queue),
                 "round": m.get("rounds", 0),                            # 已經開始的最新一輪（排隊中的話是第幾輪，見 say 回的 round）
-                "sentence": m.get("sentence"), "updated": m.get("updated"), "target": m.get("target", "all"),
-                "touched": bool(m), "versions": len(p.store.versions), "thumbs": thumbs,
+                "sentence": m.get("sentence"), "updated": m.get("updated"),
+                "touched": p.store.touched, "versions": len(p.store.versions), "thumbs": thumbs,
                 "summary": self._app_summary(name), "needs": len(p.store.needs())}
 
     def _app_summary(self, name):
@@ -129,7 +129,7 @@ class Engine:
         p = self.proj(name)
         chat = [self._public_entry(name, e) for e in p.store.chat]
         return {"summary": self.summary(name), "chat": chat, "versions": [self._public_version(name, v) for v in p.store.versions],
-                "target_text": self.target_text(p.store.meta.get("target", "all")), "limits": self.cfg["limits"]}
+                "sims_text": self.sims_text(name), "limits": self.cfg["limits"]}
 
     def _public_version(self, name, v):
         v = dict(v)
@@ -147,31 +147,64 @@ class Engine:
                             "height": t.get("height"), "refresh": t.get("refresh")} for t in e.get("thumbs", [])]
         return e
 
-    def target_text(self, target):
-        boards = self.cfg["field"]["boards"]
-        keys = {"all": ["epaper", "c6"], "epaper": ["epaper"], "c6": ["c6"]}.get(target, ["epaper", "c6"])
-        parts = []
-        for k in keys:
-            try:
-                b = load_board(boards[k])
-            except (FileNotFoundError, ValueError):
-                continue
-            scr = next((c for c in b["capability"] if c["kind"] == "display.scene"), None)
-            if scr:
-                sp = scr["spec"]
-                parts.append("%s（節點名 %s）%d×%d、顏色 %s、%s刷新%s" % (
-                    TARGET_ZH.get(k, k), k, sp["width"], sp["height"], "／".join(sp["palette"]),
-                    "慢速" if sp["refresh"] == "slow" else "快速", "、觸控" if any(c["kind"] == "input.touch" for c in b["capability"]) else ""))
-        return "；".join(parts)
+    # ------------------------------------------------------------------ 模擬器（這個小專案在哪些型號上跑；規則在 vibe/sims.py）
+
+    def spec_of(self, name):
+        """The app's `app.toml` as the planner reads it (the working copy), or None when it cannot be read right now (an agent may be mid-edit)."""
+        try:
+            return load_app(self.root / name)
+        except (AppError, OSError):
+            return None
+
+    def sims_of(self, name):
+        """The model ids this app is simulated on. First time (a new app, or one made before the choice existed): the default, which is kept."""
+        st = self.proj(name).store
+        if st.sims is not None:
+            return st.sims
+        spec = self.spec_of(name)
+        if spec is None:
+            return []
+        ids = sims.defaults(spec, sims.models(), self.device_boards())
+        st.save_sims(ids)
+        return ids
+
+    def sim_options(self, name, lang=None):
+        """The simulator choices with the fit of each: [{id, name, screen, fits, why, on}]."""
+        self.proj(name)                               # 404 for an app that does not exist
+        spec = self.spec_of(name)
+        if spec is None:
+            raise EngineError("讀不了這個小專案的 app.toml", 409)
+        return sims.options(spec, sims.models(), set(self.sims_of(name)), lang)
+
+    async def set_sims(self, name, ids):
+        """Change the simulators. A model that is unknown or that the app does not fit is refused as a whole; a running field follows at once."""
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise EngineError("sims 要是型號 id 的清單")
+        by_id = {o["id"]: o for o in self.sim_options(name)}
+        ids = list(dict.fromkeys(ids))
+        for i in ids:
+            if i not in by_id:
+                raise EngineError("沒有這個型號：%s" % i, 404)
+            if not by_id[i]["fits"]:
+                raise EngineError("%s 放不下：%s" % (by_id[i]["name"], by_id[i]["why"]), 409)
+        self.proj(name).store.save_sims(ids)
+        f = self.field_of(name)
+        if f is not None:
+            await f.sync_sims(ids)
+            if self.proj(name).status not in ("running", "queued"):
+                await f.start_app()             # the app binds "all screens" when it starts: run it again so it sees the new set (a round restarts it anyway)
+        return ids
+
+    def sims_text(self, name):
+        by_id = {m["id"]: m for m in sims.models()}
+        return "；".join(sims.describe(by_id[i]) for i in self.sims_of(name) if i in by_id)
 
     # ------------------------------------------------------------------ 對外：做
 
-    async def create(self, text, target="all"):
+    async def create(self, text):
         text = (text or "").strip()
         if not text:
             raise EngineError("先說想做什麼")
-        if target not in TARGET_ZH:
-            target = "all"
         name = await self._unique_name(text)
         self.root.mkdir(parents=True, exist_ok=True)
         try:
@@ -180,7 +213,7 @@ class Engine:
             raise EngineError(str(e)) from None
         st = store.Store(self.root, name)
         st.init()
-        st.save_meta(target=target, created_by_vibe=True, title="", sentence=text, status="idle", rounds=0)
+        st.save_meta(created_by_vibe=True, title="", sentence=text, status="idle", rounds=0)
         self.projects.pop(name, None)
         await self.say(name, text)
         return name
@@ -343,7 +376,7 @@ class Engine:
                 live.remove(victim)
             f = self.fields.get(p.name)
             if f is None:
-                f = self.fields[p.name] = Field(self.root, p.name, self.cfg, p.store.meta.get("target", "all"), code_root=self.code_root)
+                f = self.fields[p.name] = Field(self.root, p.name, self.cfg, self.sims_of(p.name), code_root=self.code_root)
         await f.start()                       # 已經開著就什麼也不做（有鎖）
         f.touch()
         if self._janitor is None:
@@ -397,8 +430,8 @@ class Engine:
         m = p.store.meta
         new = bool(m.get("created_by_vibe")) and not any(v.get("ok") for v in p.store.versions)
         lines = ["小專案：%s/（%s）" % (p.name, "全新的，已經有範本的 app.toml 和 main.lua" if new else "已經存在，在它上面改"),
-                 "目標裝置：" + self.target_text(m.get("target", "all")),
-                 "模擬場裡的節點：%s、host（主機服務：有 raster.text；外掛帶的服務節點也在）" % "、".join(TARGETS.get(m.get("target", "all"), TARGETS["all"]))]
+                 "目標裝置：" + self.sims_text(p.name),
+                 "模擬場裡的節點：%s、host（主機服務：有 raster.text；外掛帶的服務節點也在）" % "、".join(sims.node_name(i) for i in self.sims_of(p.name))]
         if fix:
             lines += ["", "工作台自己驗證了這個小專案（從模擬節點讀回畫面，不是採信你的說法），沒通過：", *["- " + x for x in fix],
                       "請修好；修完用 bin/weave vibe check 自己再確認一次，再用一兩句話告訴使用者結果。"]
@@ -413,7 +446,7 @@ class Engine:
         sentence = item["text"]
         lim = self.cfg["limits"]
         p.round_t0 = time.monotonic()
-        tr = events.Translator(name)
+        tr = events.Translator(name, self._board_name)
         agg = {"cost": 0.0, "have_cost": False, "agent_s": 0.0, "turns": 0, "calls": 0, "usage": {}}
         self._step(p, rnd, {"kind": "start", "text": "開始處理：" + sentence[:60], "lvl": "info", "main": True, "detail": None})
         try:
@@ -556,7 +589,7 @@ class Engine:
                         fn = "designs/r%d-%d-%d.png" % (rnd, i + 1, j + 1)
                         shutil.copyfile(src, st.dir / fn)
                         files.append(fn)
-                        imgs.append(dict(self._shape(st.dir / fn), file=fn))
+                        imgs.append(dict(self._shape(st.dir / fn, p.name), file=fn))
                 opts.append({"title": o["title"], "desc": o.get("desc", ""), "files": files, "imgs": imgs})
             e = st.add("designs", round=rnd, question=d.get("question", ""), options=opts, chosen=None)
         else:
@@ -564,21 +597,23 @@ class Engine:
             e = st.add("choice", round=rnd, question=c["question"], options=c["options"], chosen=None)
         self._emit_entry(p, e)
 
-    def _shape(self, path):
-        """設計圖是哪種螢幕：用圖的尺寸對照模擬場的板子（電子紙是慢速刷新，其他當 LCD）。"""
+    @staticmethod
+    def _board_name(model_id):
+        return next((m["name"] for m in sims.models() if m["id"] == model_id), str(model_id))
+
+    def _shape(self, path, name):
+        """設計圖是哪種螢幕：用圖的尺寸對照這個小專案選的型號（沒有符合的再找整個型號庫）；慢速刷新的當電子紙，其他當 LCD。"""
         try:
             from PIL import Image
             with Image.open(path) as im:
                 w, h = im.size
         except Exception:  # noqa: BLE001
             return {"width": None, "height": None, "refresh": "fast"}
-        for key, board in self.cfg["field"]["boards"].items():
-            try:
-                scr = next(c for c in load_board(board)["capability"] if c["kind"] == "display.scene")["spec"]
-            except (FileNotFoundError, ValueError, StopIteration):
-                continue
-            if (scr["width"], scr["height"]) == (w, h):
-                return {"width": w, "height": h, "refresh": scr["refresh"], "node": key}
+        mine = set(self.sims_of(name))
+        for m in sorted(sims.models(), key=lambda m: m["id"] not in mine):
+            scr = m["screen"]
+            if scr and (scr["width"], scr["height"]) == (w, h):
+                return {"width": w, "height": h, "refresh": scr["refresh"], "node": sims.node_name(m["id"])}
         return {"width": w, "height": h, "refresh": "fast"}
 
     @staticmethod

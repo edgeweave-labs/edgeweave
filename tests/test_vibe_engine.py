@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from tests.support_vibe import (LUA_BAD, LUA_CRASH, VibeEnv, app_toml, lua_ok, make_workspace)
+from tests.support_vibe import (C6, EPAPER, LUA_BAD, LUA_CRASH, VibeEnv, app_toml, lua_ok, make_workspace)
 from tests.support_async import asynctest as _unused  # noqa: F401
 from vibe import store
 from vibe.engine import EngineError
@@ -36,9 +36,9 @@ def px(path):
     return Image.open(path).convert("RGB").tobytes()
 
 
-async def make(env, sentence="做一個倒數計時器", name="countdown", target="all"):
+async def make(env, sentence="做一個倒數計時器", name="countdown"):
     env.engine._unique_name = lambda t: asyncio.sleep(0, name)
-    await env.engine.create(sentence, target)
+    await env.engine.create(sentence)
     return env.engine.proj(name)
 
 
@@ -78,7 +78,7 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(len(p.store.versions), 1)
         v = p.store.versions[0]
         self.assertTrue(v["ok"])
-        self.assertEqual(sorted(t["node"] for t in v["thumbs"]), ["c6", "epaper"])
+        self.assertEqual(sorted(t["node"] for t in v["thumbs"]), sorted([C6, EPAPER]))
         for t in v["thumbs"]:
             self.assertTrue((p.store.dir / t["file"]).is_file())
         self.assertEqual(env.git("log", "-1", "--format=%s"), "選第 1 個設計：大數字\n")
@@ -101,14 +101,14 @@ class EngineFlowTests(unittest.TestCase):
         self.assertNotEqual(fa.info["port"], fb.info["port"])
         shots_a = {t["node"]: px(a.store.dir / t["file"]) for t in a.store.versions[-1]["thumbs"]}
         shots_b = {t["node"]: px(b.store.dir / t["file"]) for t in b.store.versions[-1]["thumbs"]}
-        self.assertEqual(set(shots_a), {"c6", "epaper"})
+        self.assertEqual(set(shots_a), {C6, EPAPER})
         for node in shots_a:
             self.assertNotEqual(shots_a[node], shots_b[node], "兩個小專案畫的數字不同，畫面一定不同")
         # 即時讀回（不是縮圖）：A 的模擬場現在還是 12
         from cli import hubfile
         c = await hubfile.tool_client(fa.info, "t")
         try:
-            n = c.find_node("epaper")
+            n = c.find_node(EPAPER)
             snap = await c.rpc(n["node_id"], "screen", "snapshot", {})
             self.assertEqual(len(set(snap["pixels"])) > 1, True)
         finally:

@@ -12,7 +12,6 @@ Object.assign(window.ICONS = window.ICONS || {}, {
 });
 
 const statusText = s => (window.I18N.has('vibe.status.' + s) ? T('vibe.status.' + s) : s);
-const TARGETS = [['all', 'vibe.target.all'], ['epaper', 'vibe.target.epaper'], ['c6', 'vibe.target.c6']];
 const nodeName = n => (window.I18N.has('vibe.node.' + n) ? T('vibe.node.' + n) : n);
 let EW = null;
 const E = () => EW || (EW = window.EW);
@@ -53,7 +52,7 @@ function statusPill(s, n) {
 function thumbsRow(thumbs, cls) {
   const { h, lightbox } = E();
   return h('div', { class: 'vthumbs ' + (cls || '') }, (thumbs || []).map(t =>
-    h('img', { class: 'vthumb ' + (t.refresh === 'slow' ? 'epaper' : 'lcd'), src: t.url, alt: T('screen.alt', { name: nodeName(t.node) }), title: nodeName(t.node),
+    h('img', { class: 'vthumb ' + (t.refresh === 'slow' ? 'slow' : 'fast'), src: t.url, alt: T('screen.alt', { name: nodeName(t.node) }), title: nodeName(t.node),
       width: t.width, height: t.height, onclick: () => lightbox(t.url) })));
 }
 
@@ -61,13 +60,12 @@ function thumbsRow(thumbs, cls) {
 V.home = () => {
   const { h, icon, act } = E();
   const ta = h('textarea', { class: 'vinput', rows: 2, placeholder: T('vibe.home.ph'), 'aria-label': T('vibe.home.aria') });
-  const sel = h('select', { 'aria-label': T('vibe.home.target_aria') }, TARGETS.map(([k, t]) => h('option', { value: k }, T(t))));
   const go = h('button', { class: 'btn primary' }, icon('sparkles'), T('vibe.home.go'));
   const submit = async () => {
     const text = ta.value.trim();
     if (!text) { ta.focus(); return; }
     go.disabled = true;
-    const r = await act(() => V.vapi('/new', { text, target: sel.value }));
+    const r = await act(() => V.vapi('/new', { text }));
     go.disabled = false;
     if (r) { ta.value = ''; location.hash = '#/make/' + encodeURIComponent(r.name); }
   };
@@ -78,7 +76,7 @@ V.home = () => {
   const root = h('section', { class: 'vhome' },
     h('div', { class: 'card vstart' }, h('h1', {}, T('vibe.home.title')),
       h('p', { class: 'muted', style: { margin: '4px 0 12px' } }, T('vibe.home.intro')),
-      ta, h('div', { class: 'vrow' }, h('label', { class: 'muted vlab' }, T('vibe.home.put_on'), sel), h('div', { class: 'grow' }), go)),
+      ta, h('div', { class: 'vrow' }, h('div', { class: 'grow' }), go)),
     list, needs);
   const draw = () => {
     const mine = V.projects.filter(p => p.touched).slice(0, 8);
@@ -133,9 +131,10 @@ const Page = {
     const composer = h('div', { class: 'vcomposer' }, this.ta, h('div', { class: 'vrow' }, h('span', { class: 'muted hint' }, T('vibe.page.keys')), h('div', { class: 'grow' }), this.stopBtn, this.send));
     this.dnote = h('div', { class: 'vdnote' });            // 「裝到裝置」停用時的白話原因
     this.dpanel = window.Deploy ? window.Deploy.panel(name, this.deployCtx()) : null;        // 線上狀態
+    this.rpanel = window.RunTargets ? window.RunTargets.panel(name, this.deployCtx()) : null;   // 在哪裡跑
     main.append(this.header, this.dnote, h('div', { class: 'vpage' },
       h('div', { class: 'vleft card' }, this.chat, composer),
-      h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.field)));
+      h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.rpanel ? this.rpanel.el : null, this.field)));
     this.fn = (k, d) => {
       if (!main.isConnected) { V.listeners.delete(this.fn); return; }
       if (k === 'event' && d.project === name) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 120); }
@@ -247,7 +246,7 @@ const Page = {
     return h('div', { class: 'vdesigns' }, h('div', { class: 'vq' }, e.question || T('vibe.page.pick_design')),
       h('div', { class: 'vopts' }, e.options.map((o, idx) => h('div', { class: 'card vopt' + (chosen === idx ? ' chosen' : '') + (chosen != null && chosen !== idx ? ' dim' : '') },
         h('div', { class: 'vtitle' }, (idx + 1) + '. ' + o.title), o.desc ? h('div', { class: 'muted' }, o.desc) : null,
-        h('div', { class: 'vthumbs' }, (o.imgs || []).map(m => h('img', { class: 'vthumb ' + (m.refresh === 'slow' ? 'epaper' : 'lcd'), src: m.url, alt: T('vibe.page.design_alt'), onclick: () => lightbox(m.url) }))),
+        h('div', { class: 'vthumbs' }, (o.imgs || []).map(m => h('img', { class: 'vthumb ' + (m.refresh === 'slow' ? 'slow' : 'fast'), src: m.url, alt: T('vibe.page.design_alt'), onclick: () => lightbox(m.url) }))),
         h('button', { class: 'btn small ' + (chosen == null ? 'primary' : ''), disabled: chosen != null || this.busy(),
           onclick: () => act(() => V.vapi('/p/' + encodeURIComponent(this.name) + '/say', { text: T('vibe.page.pick_say', { n: idx + 1, title: o.title }), choice: { kind: 'design', entry: e.id, index: idx } })) },
           chosen === idx ? [icon('check'), T('vibe.page.picked')] : T('vibe.page.pick'))))),
@@ -308,7 +307,7 @@ const Page = {
       if (!c) {
         const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, maxH: 300 }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
         const ctrl = controlsView(n, this.base);
-        const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, nodeName(n.name)), h('div', { class: 'sub' }, n.board_name + ' · ' + T('pill.simulated')))),
+        const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, n.board_name), h('div', { class: 'sub' }, T('pill.simulated')))),
           screens.map(x => h('div', {}, x.sv.el, x.meta)), ctrl.el);
         c = { el, screens, ctrl };
         this.cards.set(n.name, c);
@@ -318,9 +317,12 @@ const Page = {
         const s = n.screens.find(y => y.cap === x.s.cap) || x.s;
         x.sv.node = n;
         x.sv.update(n, s);
-        x.meta.replaceChildren(h('span', {}, s.ver ? E().agoEl(s.updated, 'screen.updated') : T('screen.none')), s.refresh === 'slow' ? h('span', {}, T('screen.epaper')) : h('span', {}, T('screen.lcd')));
+        x.meta.replaceChildren(h('span', {}, s.ver ? E().agoEl(s.updated, 'screen.updated') : T('screen.none')), s.refresh === 'slow' ? h('span', {}, T('screen.slow')) : h('span', {}, T('screen.fast')));
       });
       c.ctrl.update(n);
+    }
+    for (const [name, c] of [...this.cards]) {                 // 取消勾選的模擬器：卡片拿掉
+      if (!nodes.some(n => n.name === name)) { c.el.remove(); this.cards.delete(name); }
     }
     if (!nodes.length) this.fieldBody.replaceChildren(h('div', { class: 'muted' }, T('vibe.field.starting')));
   },

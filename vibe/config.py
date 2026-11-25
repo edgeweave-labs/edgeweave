@@ -28,7 +28,6 @@ DEFAULTS = {
                        "timeout_seconds": 1500, "max_turns": 150, "max_budget_usd": 5.0, "max_fix_attempts": 1, "max_upload_mb": 10,
                        "max_uploads": 8, "max_urls": 12, "max_prefetch": 4},
     "naming": {"enabled": False, "argv": [], "model": "haiku", "timeout_seconds": 60},
-    "field": {"boards": {"epaper": "waveshare-esp32-s3-epaper-1.54g", "c6": "waveshare-esp32-c6-touch-lcd-1.83"}},
 }
 
 

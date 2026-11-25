@@ -61,7 +61,7 @@ def mount(srv, engine: Engine):
     @post("/api/vibe/new")
     async def new(req):
         a = req.json()
-        name = await engine.create(str(a.get("text", "")), str(a.get("target", "all")))
+        name = await engine.create(str(a.get("text", "")))
         return json_response({"ok": True, "name": name})
 
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/say")
@@ -83,6 +83,15 @@ def mount(srv, engine: Engine):
             raise HttpError(400, "要有整數的 version") from None
         await engine.revert(name, n)
         return json_response({"ok": True})
+
+    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/sims")
+    async def sims(req, name):
+        return json_response({"sims": engine.sim_options(name, req.lang)})
+
+    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/sims")
+    async def set_sims(req, name):
+        ids = await engine.set_sims(name, req.json().get("sims"))
+        return json_response({"ok": True, "sims": ids})
 
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/open")
     async def open_(req, name):

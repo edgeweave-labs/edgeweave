@@ -11,9 +11,13 @@ from pathlib import Path
 
 from tests.support import ROOT, build
 from vibe import config as vconfig
+from vibe import sims
 from vibe.engine import Engine
 
 PY = "/usr/bin/python3"
+EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards the tests simulate on (fixtures: tests/fixtures/boards, boards/)
+C6_ID = "waveshare-esp32-c6-touch-lcd-1.83"
+EPAPER, C6 = sims.node_name(EPAPER_ID), sims.node_name(C6_ID)       # the names of their simulated nodes
 FAKE = str(ROOT / "tests" / "fake_vibe_agent.py")
 
 LUA_OK = '''local weave = require "weave"
@@ -111,6 +115,7 @@ class VibeEnv:
         os.environ["FAKE_SCRIPT"] = str(self.script_path)
         self.engine = Engine(self.root, cfg=test_config(**self.limits), code_root=ROOT, broadcast=self.events.append,
                              check_timeout=8.0)
+        self.engine.device_boards = lambda: [EPAPER_ID, C6_ID]        # as if these two devices were registered: a new app starts on their models
         return self
 
     async def __aexit__(self, *a):

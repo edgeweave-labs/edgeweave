@@ -132,6 +132,7 @@ D.open = async function open(app, opts = {}) {
   S.version = (byShort(want) || rows[0] || {}).version || null;
   const dep = S.info.deployment;
   if (dep) dep.targets.forEach(t => S.picked.add(t.node));
+  (opts.nodes || []).forEach(n => S.picked.add(n));                      // 「在哪裡跑」勾了某台：預選它（原本裝著的那些照舊）
   for (const n of S.chk.nodes) if (!n.fits) S.picked.delete(n.name);
 
   const vlabel = r => {
@@ -425,6 +426,16 @@ D.appsSection = function appsSection() {
   return box;
 };
 
+/* 讓這個 App 在某一台裝置上停止（其他裝置照舊）：問過再做 */
+D.leave = (app, node) => {
+  const { act, api, toast } = E();
+  const name = E().nameOf(node);
+  confirmDialog(T('rt.leave_title', { name }), T('rt.leave_text', { name }), T('rt.leave'), async () => {
+    const r = await act(() => api('/api/deploy/leave', { app, node }));
+    if (r) toast(r.message, !r.ok);
+  }, true);
+};
+D.kindPill = kindPill;
 D.NO_DEPLOY = NO_DEPLOY;
 D.verLabel = verLabel;
 window.Deploy = D;

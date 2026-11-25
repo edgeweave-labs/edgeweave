@@ -50,10 +50,6 @@ argv = ["claude", "-p", "--restricted", "--model", "{model}", "--tools", "", "--
 model = "haiku"
 timeout_seconds = 60
 
-[field]
-# The simulated field of each app: a Hub of its own + these fake boards (both when the target is "all screens") + the host services device (the platform's host-services, and the host service boards that plugins bring; all with fake data)
-boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
-
 [network]
 # A coarse switch for the internet, off by default. Only when on are WebSearch, WebFetch (no internal network) and
 # `bin/weave fetch <url> -o <own>/assets/<file>` (<own> is the app's folder in the workspace) allowed in addition; the other sandbox rules stay. See docs/guides/vibe-mode.md.

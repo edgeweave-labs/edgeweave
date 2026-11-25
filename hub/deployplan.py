@@ -158,5 +158,15 @@ def missing_needs(pl):
     return out
 
 
+def leave(targets, node):
+    """Taking one device out of an install: ("stop", []) when it was the only one (the app is stopped), ("keep", rest) otherwise (the install
+    continues on `rest`, in the order it had), None when the app is not installed on that device."""
+    targets = list(targets)
+    if node not in targets:
+        return None
+    rest = [t for t in targets if t != node]
+    return ("keep", rest) if rest else ("stop", [])
+
+
 def cap_name(c):
     return "%s/%s" % (c.node_name, c.id)
