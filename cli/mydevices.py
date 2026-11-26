@@ -8,6 +8,7 @@ EDGEWEAVE_LANG / LC_ALL / LANG (default English). The Hub answers with codes; th
     weave device list [--json]
     weave device show <device>
     weave device rename <device> <new name>      (an empty name shows its own name again)
+    weave device ble <device> [<address>]        (the Bluetooth address the BLE bridge reaches it at; no address clears it)
     weave device remove <device> [--yes]         (undoable for 30 days)
     weave device undo-remove <device>
     weave device add --model <id> (--existing <device> | --pair --id <id> | --usb --id <id>) [...]    (cli/adddevice.py)
@@ -23,7 +24,7 @@ import unicodedata
 
 import i18n
 
-VERBS = ("list", "show", "rename", "remove", "undo-remove", "add")
+VERBS = ("list", "show", "rename", "ble", "remove", "undo-remove", "add")
 
 
 def _t(key, **kw):
@@ -45,6 +46,9 @@ def extend(device_parser):
     q = mk("rename", "dev.cli.help_rename")
     q.add_argument("device", help=_t("dev.cli.arg_device"))
     q.add_argument("name", nargs="*", help=_t("dev.cli.arg_name"))
+    q = mk("ble", "dev.cli.help_ble")
+    q.add_argument("device", help=_t("dev.cli.arg_device"))
+    q.add_argument("address", nargs="?", default=None, help=_t("dev.cli.arg_ble_address"))
     q = mk("remove", "dev.cli.help_remove")
     q.add_argument("device", help=_t("dev.cli.arg_device"))
     q.add_argument("--yes", action="store_true", help=_t("dev.cli.arg_yes"))
@@ -213,6 +217,14 @@ async def _run(a, die, Report, as_json):
             rep.fail(reason_text(r["code"], d))
         rep.data["result"] = r
         return rep.finish()
+    if a.dev_cmd == "ble":
+        r = await call(a, "ble", {"node": d["name"], "address": a.address or ""})
+        if r["ok"]:
+            rep.say(_t("dev.ok.ble_set", name=shown_name(d), address=(r.get("device") or {}).get("ble") or a.address) if a.address else _t("dev.ok.ble_cleared", name=shown_name(d)))
+        else:
+            rep.fail(reason_text(r["code"], d))
+        rep.data["result"] = r
+        return rep.finish()
     if a.dev_cmd == "remove":
         if d["why_not"]:
             rep.fail(_t("dev.cli.cannot_remove", name=shown_name(d)))
@@ -288,6 +300,7 @@ def _show(rep, d, now):
     rows = [(_t("dev.col.model"), board_name(d["board"])), (_t("dev.col.state"), state_text(d, now) + ("" if d["added"] else "  (%s)" % _t("dev.not_added"))),
             (_t("dev.col.battery"), battery_text(d)), (_t("dev.col.firmware"), (d.get("firmware") or {}).get("version", "—")),
             (_t("dev.col.apps"), ", ".join("%s %s" % (x["app"], x["short"] or "") for x in d["apps"]).strip() or "—"),
+            (_t("dev.col.ble"), d.get("ble") or "—"),
             (_t("dev.col.removable"), _t("dev.yes") if d["removable"] else _t("dev.no") + "  (%s)" % "; ".join(reason_text(w, d) for w in d["why_not"]))]
     w = max(_width(k) for k, _ in rows)
     for k, v in rows:

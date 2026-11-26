@@ -133,7 +133,7 @@ class Pairing(Base):
 
     def test_the_contract_lists_the_new_methods(self):
         c = contract.load()["capabilities"]["hub.devices"]
-        self.assertEqual(sorted(c["methods"]), ["list", "pair", "remove", "rename", "restore", "unpair"])
+        self.assertEqual(sorted(c["methods"]), ["ble", "list", "pair", "remove", "rename", "restore", "unpair"])
 
 
 class Usb(Base):

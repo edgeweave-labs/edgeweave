@@ -42,7 +42,7 @@ class ContractTests(unittest.TestCase):
     def test_hub_devices_is_a_contract_capability(self):
         c = contract.load()["capabilities"]["hub.devices"]
         self.assertEqual(c["permission"], "control")
-        self.assertEqual(sorted(c["methods"]), ["list", "pair", "remove", "rename", "restore", "unpair"])
+        self.assertEqual(sorted(c["methods"]), ["ble", "list", "pair", "remove", "rename", "restore", "unpair"])
 
 
 class ListTests(unittest.TestCase):
@@ -154,6 +154,58 @@ class RenameTests(unittest.TestCase):
                 await env.add_node("e1", EPAPER)
                 with self.assertRaises(Exception):
                     await env.dev("rename", node="e1")                         # name is required
+        run(go())
+
+
+class BleTests(unittest.TestCase):
+    """hub.devices.ble: the Bluetooth address the BLE bridge reaches a device at, kept in the device's record (the bridge reads it from `list`)."""
+
+    def test_an_address_is_normalised_listed_and_cleared(self):
+        async def go():
+            async with DevEnv() as env:
+                await env.add_node("e1", EPAPER)
+                self.assertIsNone((await env.device("e1"))["ble"])
+                r = await env.dev("ble", node="e1", address="  aa:bb:cc:dd:ee:0f ")
+                conforms(self, "ble", r)
+                self.assertTrue(r["ok"])
+                self.assertEqual(r["device"]["ble"], "AA:BB:CC:DD:EE:0F")
+                self.assertEqual((await env.device("e1"))["ble"], "AA:BB:CC:DD:EE:0F")
+                self.assertIn("device_ble", [e["ev"] for e in env.hub.trace.events])
+                for empty in ({}, {"address": ""}, {"address": "  "}):
+                    await env.dev("ble", node="e1", address="AA:BB:CC:DD:EE:0F")
+                    self.assertTrue((await env.dev("ble", node="e1", **empty))["ok"])
+                    self.assertIsNone((await env.device("e1"))["ble"])
+        run(go())
+
+    def test_bad_addresses_unknown_devices_and_an_address_that_is_taken(self):
+        async def go():
+            async with DevEnv() as env:
+                await env.add_node("e1", EPAPER)
+                await env.add_node("c1", C6)
+                for bad in ("AA:BB:CC", "ZZ:BB:CC:DD:EE:FF", "AABBCCDDEEFF", "AA-BB-CC-DD-EE-FF"):
+                    self.assertEqual((await env.dev("ble", node="e1", address=bad))["code"], "bad_address", bad)
+                self.assertEqual((await env.dev("ble", node="nobody", address="AA:BB:CC:DD:EE:FF"))["code"], "no_such_device")
+                self.assertTrue((await env.dev("ble", node="e1", address="AA:BB:CC:DD:EE:FF"))["ok"])
+                self.assertEqual((await env.dev("ble", node="c1", address="aa:bb:cc:dd:ee:ff"))["code"], "address_taken")
+                self.assertTrue((await env.dev("ble", node="e1", address="AA:BB:CC:DD:EE:FF"))["ok"])        # its own again is fine
+                self.assertIsNone((await env.device("c1"))["ble"])
+        run(go())
+
+    def test_a_device_that_was_only_paired_can_have_an_address(self):
+        async def go():
+            async with DevEnv() as env:
+                self.assertTrue((await env.dev("pair", node="metalio-9"))["ok"])
+                self.assertTrue((await env.dev("ble", node="metalio-9", address="AA:BB:CC:DD:EE:01"))["ok"])
+        run(go())
+
+    def test_an_address_survives_a_hub_restart(self):
+        async def go():
+            async with DevEnv() as env:
+                await env.add_node("e1", EPAPER)
+                await env.dev("ble", node="e1", address="AA:BB:CC:DD:EE:FF")
+                await env.restart()
+                await env.add_node("e1", EPAPER)
+                self.assertEqual((await env.device("e1"))["ble"], "AA:BB:CC:DD:EE:FF")
         run(go())
 
 

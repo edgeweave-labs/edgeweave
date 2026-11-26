@@ -11,6 +11,8 @@ on top of that record and nothing else:
               deleted for good (checked at start, on `list` and on every removal). A device that is online right now, is an install
               target of an app, or has a screen schedule cannot be removed: removing it would only make it come back as a device
               that is not added yet, or leave an app without its target.
+- Bluetooth   `ble` records the Bluetooth address of a device that connects through the host's BLE bridge (docs/reference/ble-bridge.md); the bridge reads the
+              devices that have one from `list` (the `ble` field), so the Hub's record is the one place that says which devices the bridge serves.
 - pairing     `pair` makes the key of a device that is about to be connected over the network (HMAC, docs/reference/auth.md) and lets the running
               Hub accept it at once; the key is also written to `<state>/pairing.json` (mode 0600) so a restart still knows it
               (cli/deploy.py adds those keys to the Hub's key table when it starts). `unpair` withdraws a key that was never used.
@@ -33,6 +35,7 @@ from pathlib import Path
 from hub import ids
 from hub.nodehealth import node_dir
 from link import message as M
+from link.ble_bridge import norm_addr
 
 RETENTION_DAYS = 30
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")      # a device id that is safe in file names, firmware config and the command line
@@ -186,7 +189,7 @@ class Devices:
         return {"name": name, "label": info.get("label") or None, "board": nv["board"], "kind": nv["kind"],
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
-                "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
+                "ble": info.get("ble"), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
                 "apps": apps, "removable": not why, "why_not": why}
 
     async def m_list(self, a):
@@ -236,6 +239,30 @@ class Devices:
         self.d.save()
         self.hub.trace.emit("device_renamed", node=name, label=label)
         return _reply(True, None, "%s is now called %s" % (name, label), device=self._one(name))
+
+    async def m_ble(self, a):
+        """Record (or clear) the Bluetooth address a device connects through the BLE bridge with; the bridge serves exactly the devices that have one."""
+        name = a["node"]
+        if not (self._exists(name) or name in self.hub.keys.by_name):
+            return _reply(False, "no_such_device", "no such device: %s" % name)
+        raw = (a.get("address") or "").strip()
+        info = self.d.data["nodes"].setdefault(name, {})
+        if not raw:
+            info.pop("ble", None)
+            self.d.save()
+            self.hub.trace.emit("device_ble", node=name, ble=None)
+            return _reply(True, None, "%s is no longer served by the BLE bridge" % name, device=self._one(name))
+        try:
+            addr = norm_addr(raw)
+        except ValueError:
+            return _reply(False, "bad_address", "a Bluetooth address looks like AA:BB:CC:DD:EE:FF")
+        for other, rec in self.d.data["nodes"].items():
+            if other != name and rec.get("ble") == addr:
+                return _reply(False, "address_taken", "%s already has that Bluetooth address" % other)
+        info["ble"] = addr
+        self.d.save()
+        self.hub.trace.emit("device_ble", node=name, ble=addr)
+        return _reply(True, None, "%s connects through the BLE bridge at %s" % (name, addr), device=self._one(name))
 
     async def m_remove(self, a):
         name = a["node"]

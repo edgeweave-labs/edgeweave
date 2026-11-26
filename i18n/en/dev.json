@@ -176,5 +176,12 @@
  "dev.cli.add.error": "Error: {message}",
  "dev.add.err.label_taken": "{name} was added, but another device already has the name {label}. Rename it from its own page.",
  "dev.add.pair.done": "The key for {name} is ready.",
- "dev.cli.services": "Host services ({n})"
+ "dev.cli.services": "Host services ({n})",
+ "dev.cli.help_ble": "Say which Bluetooth address the BLE bridge reaches a device at (no address: the bridge stops serving it)",
+ "dev.cli.arg_ble_address": "The Bluetooth address, AA:BB:CC:DD:EE:FF (the device has to be paired with bluetoothctl first)",
+ "dev.ok.ble_set": "{name} connects through the BLE bridge at {address}.",
+ "dev.ok.ble_cleared": "The BLE bridge no longer serves {name}.",
+ "dev.err.bad_address": "A Bluetooth address looks like AA:BB:CC:DD:EE:FF.",
+ "dev.err.address_taken": "Another device already has that Bluetooth address.",
+ "dev.col.ble": "Bluetooth address"
 }

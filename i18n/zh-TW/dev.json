@@ -176,5 +176,12 @@
  "dev.cli.add.error": "錯誤：{message}",
  "dev.add.err.label_taken": "{name} 已經加入了，但另一台裝置已經用了「{label}」這個名字。請到它自己的頁面改名。",
  "dev.add.pair.done": "{name} 的金鑰做好了。",
- "dev.cli.services": "主機服務（{n}）"
+ "dev.cli.services": "主機服務（{n}）",
+ "dev.cli.help_ble": "指定藍牙橋用哪個藍牙位址連這台裝置（不給位址＝橋不再為它連線）",
+ "dev.cli.arg_ble_address": "藍牙位址 AA:BB:CC:DD:EE:FF（裝置要先用 bluetoothctl 配對）",
+ "dev.ok.ble_set": "{name} 經藍牙橋連上，位址 {address}。",
+ "dev.ok.ble_cleared": "藍牙橋不再為 {name} 連線。",
+ "dev.err.bad_address": "藍牙位址的樣子是 AA:BB:CC:DD:EE:FF。",
+ "dev.err.address_taken": "已經有另一台裝置用這個藍牙位址了。",
+ "dev.col.ble": "藍牙位址"
 }

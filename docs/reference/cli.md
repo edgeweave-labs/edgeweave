@@ -266,6 +266,7 @@ current options. What it offers today:
 | `backup`, `flash`, `restore` | Back up the whole flash, flash firmware (needs a verified backup), restore from a backup |
 | `list`, `show` | My devices: name, model, state, battery, firmware, installed apps / one device |
 | `rename`, `remove`, `undo-remove` | Change the name people see / remove an offline device with no app (undoable for 30 days) / bring it back |
+| `ble DEVICE [ADDRESS]` | Record the Bluetooth address the [BLE bridge](ble-bridge.md) reaches a device at (no address: the bridge stops serving it) |
 | `add` | Add a device in three steps: choose a model, connect it (already connected, network pairing or USB), check that it answers. See [add a device](../guides/add-a-device.md). |
 
 `weave device health DEVICE [--since TIME] [--json]` reads the Hub's trace file and the abnormal-reboot records in the state folder (nothing else, and it does not connect to the Hub or the device).
@@ -288,10 +289,11 @@ metalio-1：11-20 10:00:00 到 11-20 12:59:59，共 2 次 check-in
 
 `--json` prints the same data under `lat`: a list of `{"kind", "count", "phases": {"draw"|"queue"|"epd": {"p50", "p90", "max"}}}`, kinds and phases in the contract's order.
 
-### `weave ble-bridge DEVICE`
+### `weave ble-bridge [DEVICE]`
 
-Host-side Bluetooth bridge: connects a BorrowLink GATT device (by Bluetooth address, paired first) to the Hub and forwards frames; it runs no session
-itself. `--forever` reconnects when the link drops; `--scan-seconds N` bounds the wait for the advertisement; `--hub-addr HOST:PORT` selects the Hub's
+Host-side Bluetooth bridge: connects BorrowLink GATT devices to the Hub and forwards frames; it runs no session
+itself. With a Bluetooth address (paired first) it serves that one device; without it, it serves every device of the Hub's list that has an address
+(`weave device ble`) and keeps running. `--forever` reconnects when the link drops; `--scan-seconds N` bounds the wait for the advertisement; `--hub-addr HOST:PORT` selects the Hub's
 LAN listener; `--write-mode request|command` chooses write-with-response (default) or write-without-response. See [BLE bridge](ble-bridge.md).
 
 ## Models
