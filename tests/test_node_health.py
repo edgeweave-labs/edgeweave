@@ -130,7 +130,7 @@ class HealthCli(unittest.TestCase):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "task_wdt"))
         d = health.as_json(self.run_health(since="09:00:00"))
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
-                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why"})
+                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why", "sync_failures"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
         self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record", "panic_same_image", "key", "decoded", "conclusion", "trial"})
         self.assertEqual(d["abnormal"], 1)
@@ -322,6 +322,76 @@ class LatencyAggregation(unittest.TestCase):
         self.assertEqual(rows[1]["phases"]["draw"], {"p50": 3600, "p90": 3600, "max": 3600})
         self.assertIsNone(nodehealth.summarize_lat([None, []]))
         self.assertIsNone(nodehealth.summarize_lat([]))
+
+
+def fails(*pairs):
+    """A woke.fail_log: (code, ms) per round that did not connect, oldest first."""
+    return [{"code": c, "ms": ms} for c, ms in pairs]
+
+
+class SyncFailures(unittest.TestCase):
+    """Why the syncs did not connect (woke.fail_log), in words: `weave device health` says "最近 5 次同步沒連上：4 次找不到 Wi-Fi、1 次主機沒回應"."""
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.cleanup)
+
+    def run_health(self, since="10:00:00", now="12:59:59"):
+        return health.build(self.fx.dir, NODE, at(since), now=at(now))
+
+    def trace(self, *records):
+        """(time, failures, fail_log or None) per check-in of the same boot."""
+        ev = []
+        for hms, failures, log in records:
+            kw = {"fail_log": log} if log is not None else {}
+            ev += wake(at(hms), 5, failures=failures, **kw)
+        self.fx.trace("08:59:00", ev)
+
+    def test_the_last_stretch_of_failed_syncs_is_said_in_words_with_how_long_each_waited(self):
+        self.trace(("10:05:00", 0, None),
+                   ("11:05:00", 5, fails(("wifi_no_ap", 6000), ("wifi_no_ap", 6100), ("wifi_no_ap", 5900), ("wifi_no_ap", 6000), ("hub_timeout", 5000))))
+        text = health.render(self.run_health())
+        line = next(l for l in text if l.startswith("最近 5 次同步沒連上"))
+        self.assertIn("4 次找不到 Wi-Fi（平均等 6.0 秒）", line)
+        self.assertIn("1 次主機沒回應（平均等 5.0 秒）", line)
+        self.assertLess(line.index("找不到 Wi-Fi"), line.index("主機沒回應"), "the most frequent first")
+
+    def test_when_the_device_remembers_fewer_than_it_counted_the_sentence_says_so(self):
+        self.trace(("11:05:00", 15, fails(*[("wifi_no_ap", 6000)] * 8)))
+        text = health.render(self.run_health())
+        line = next(l for l in text if "同步沒連上" in l)
+        self.assertTrue(line.startswith("連上之前連續 15 次同步沒連上，裝置只記得最近 8 次"), line)
+
+    def test_the_window_as_a_whole_is_added_over_the_check_ins_that_carried_a_reason(self):
+        self.trace(("10:05:00", 2, fails(("wifi_auth", 800), ("wifi_auth", 900))),
+                   ("11:05:00", 1, fails(("hub_refused", 10))),
+                   ("12:05:00", 0, None))
+        r = self.run_health()
+        sf = r["sync_failures"]
+        self.assertEqual([(x["code"], x["count"]) for x in sf["last"]["causes"]], [("hub_refused", 1)])
+        self.assertEqual([(x["code"], x["count"]) for x in sf["window"]["causes"]], [("wifi_auth", 2), ("hub_refused", 1)])
+        text = "\n".join(health.render(r))
+        self.assertIn("這段時間共記到 3 次沒連上", text)
+        self.assertEqual(health.as_json(r)["sync_failures"], sf)
+
+    def test_nothing_is_said_when_every_sync_connected_or_the_firmware_does_not_report(self):
+        self.trace(("10:05:00", 0, None), ("11:05:00", 0, None))
+        r = self.run_health()
+        self.assertIsNone(r["sync_failures"])
+        self.assertNotIn("同步沒連上", "\n".join(health.render(r)))
+
+    def test_a_check_in_before_the_window_does_not_count(self):
+        self.trace(("09:00:00", 3, fails(("no_ip", 1000))), ("10:05:00", 0, None))
+        self.assertIsNone(self.run_health()["sync_failures"])
+
+    def test_a_name_this_hub_does_not_know_is_other_and_junk_is_skipped(self):
+        got = nodehealth.summarize_fail_log([[{"code": "from_the_future", "ms": 7}, "junk", {"code": "no_ip", "ms": -5}, {"code": "no_ip", "ms": True}], "nope", None])
+        self.assertEqual(got, [{"code": "no_ip", "count": 2, "avg_ms": 0}, {"code": "other", "count": 1, "avg_ms": 7}])
+        self.assertIsNone(nodehealth.summarize_fail_log([None, []]))
+
+    def test_every_code_of_the_contract_has_words(self):
+        import contract
+        self.assertEqual(sorted(health.FAIL_ZH), sorted(contract.base()["enums"]["FailCode"]))
 
 
 class HealthLatency(unittest.TestCase):

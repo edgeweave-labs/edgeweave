@@ -664,5 +664,111 @@ class EndToEndWithTheRealNode(unittest.TestCase):
         self.go(run_it())
 
 
+class TrialRollbackWithTheRealNode(unittest.TestCase):
+    """A new image on trial that never gets to the Hub is rolled back by itself (node_config.trial_min_failures / trial_min_s), by a planned restart that goes through the trial boot log. The real node_core
+    (Linux build, deep mode: one round per `wake`); the restart is the `restart` event of the host build (the board's restart is where the trial log writes what is left, the Linux build does the same).
+    Each of these fails on a node without the rule: the trial image stayed on trial for ever as long as it neither crashed nor restarted (v0.2.32 sat for nearly an hour)."""
+
+    def setUp(self):
+        self.td = tmpdir(self)
+        build("build/fw/edgeweave-node-host")
+        self.flash = self.td / "trial-flash.bin"
+
+    def go(self, coro):
+        return asyncio.run(asyncio.wait_for(coro, 60))
+
+    def node(self, port, failures=3, seconds=0, pending=1, flash=True, **kw):
+        extra = ["--trial-min-failures", str(failures), "--trial-min-s", str(seconds), "--trial-pending", str(pending)]
+        if flash:
+            extra += ["--trial-file", str(self.flash)]
+        return FwNode("tnode", port, deep=True, token="tok", wait_ms=300, state_dir=str(self.td / "state"), extra=tuple(extra), **kw)
+
+    @staticmethod
+    async def round(n, first=False):
+        """One round: the events of the node until its `cycle` line (a `restart` comes before it)."""
+        if not first:
+            await n.send("wake timer")
+        events = []
+        while True:
+            line = await asyncio.wait_for(n.proc.stdout.readline(), 20)
+            if not line:
+                raise RuntimeError("the node ended: %s" % (await n.proc.stderr.read()).decode()[-300:])
+            e = json.loads(line)
+            events.append(e["event"])
+            if e["event"] == "cycle":
+                return events, e
+
+    def test_the_third_failed_round_restarts_it_once_and_the_trial_log_says_why(self):
+        state = self.td / "hub"
+
+        async def run_it():
+            n = self.node(1)                                   # a closed port: the Hub is not there
+            await n.start()
+            try:
+                seen = [(await self.round(n, first=True))[0]]
+                seen += [(await self.round(n))[0] for _ in range(3)]
+            finally:
+                await n.close()
+            self.assertEqual(seen, [["cycle"], ["cycle"], ["restart", "cycle"], ["restart", "cycle"]], "from the third failed round on, every failed round asks for a restart (a device does not come back from it)")
+            hub = Hub("tok")                                    # the old image is back and reaches the Hub: the log of the trial boot is read and stored
+            await hub.start()
+            nh = nodehealth.NodeHealth(hub, state)
+            old = FwNode("tnode", hub.port, token="tok", reset="software", boot=3, extra=("--trial-file", str(self.flash)))
+            await old.start()
+            try:
+                await old.wait_in_pool(hub)
+                self.assertTrue(await wait_for(lambda: triallog.read_trials(state, "tnode") and triallog.read_trials(state, "tnode")[0].get("acked") is True, 15))
+                await asyncio.wait_for(nh.idle(), 10)
+            finally:
+                await old.close()
+                await hub.stop()
+        self.go(run_it())
+        (row,) = triallog.read_trials(state, "tnode")
+        text = triallog.read_log(state, "tnode", row["key"])
+        self.assertTrue(any("trial: 3 rounds failed to connect" in l for l in text), text)
+        self.assertEqual(row["reset"], "software")
+
+    def test_failures_alone_do_not_roll_it_back_while_the_time_has_not_come(self):
+        async def run_it():
+            n = self.node(1, failures=3, seconds=3600)
+            await n.start()
+            try:
+                events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(5)]
+            finally:
+                await n.close()
+            self.assertEqual(events, [["cycle"]] * 6)
+        self.go(run_it())
+
+    def test_an_image_that_connected_in_time_is_marked_valid_and_never_rolled_back(self):
+        async def run_it():
+            hub = Hub("tok")
+            await hub.start()
+            n = self.node(hub.port)
+            await n.start()
+            try:
+                events, first = await self.round(n, first=True)
+                self.assertTrue(first["connected"], first)           # the Hub accepted it: marked valid
+                await hub.stop()
+                after = [(await self.round(n))[0] for _ in range(5)]
+            finally:
+                await n.close()
+                await hub.stop()
+            self.assertEqual(events, ["cycle"])
+            self.assertEqual(after, [["cycle"]] * 5, "an image that is valid is never sent back by failed rounds")
+        self.go(run_it())
+
+    def test_an_image_that_is_not_on_trial_and_a_node_without_the_setting_are_left_alone(self):
+        async def run_it():
+            for args in ({"pending": 0}, {"failures": 0}):
+                n = self.node(1, flash=False, **args)
+                await n.start()
+                try:
+                    events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(4)]
+                finally:
+                    await n.close()
+                self.assertEqual(events, [["cycle"]] * 5, args)
+        self.go(run_it())
+
+
 if __name__ == "__main__":
     unittest.main()

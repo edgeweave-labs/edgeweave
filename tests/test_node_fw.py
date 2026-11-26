@@ -11,6 +11,7 @@ import hashlib
 import socket
 import unittest
 
+import contract
 from hub import ids
 from hub.apphost import AppHost
 from hub.client import Client
@@ -248,6 +249,11 @@ class WakeCycle(unittest.TestCase):
                 w = woke_values(hub, "lonely")[0]
                 self.assertEqual((w["failures"], w["offline"]), (11, True))                      # 連上時回報：失敗了幾次、畫面上有標記
                 self.assertEqual(r["failures"], 0)
+                self.assertEqual([e["code"] for e in w["fail_log"]], ["hub_refused"] * 8, "the last 8 of the 11 failed rounds, each with what the TCP connect said: nothing listens on that port")
+                self.assertTrue(all(isinstance(e["ms"], int) and e["ms"] >= 0 for e in w["fail_log"]))
+                contract.checker().check("Wake", w)
+                await n.cycle("timer")
+                self.assertNotIn("fail_log", woke_values(hub, "lonely")[1], "reported once: the Hub has them, the next woke starts empty")
             finally:
                 await n.close()
                 if hub:

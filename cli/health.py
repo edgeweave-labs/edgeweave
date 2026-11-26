@@ -288,6 +288,45 @@ def lat_why_summary(rows, since):
     return nodehealth.summarize_lat_why(r["power"].get("lat_why") for r in rows if r["at"] >= since and isinstance(r.get("power"), dict))
 
 
+# Why a sync did not connect (contract FailCode), in the words of a person who stands in front of the device
+FAIL_ZH = {"wifi_no_ap": "找不到 Wi-Fi", "wifi_auth": "Wi-Fi 密碼不對", "no_ip": "連上 Wi-Fi 但沒拿到 IP", "hub_dns": "找不到主機的位址", "hub_refused": "主機拒絕連線",
+           "hub_timeout": "主機沒回應", "window_timeout": "同步窗口到了還沒連上", "session": "和主機的連線建不起來", "hub_auth": "主機認證沒過",
+           "hub_nak": "主機沒接受裝置的宣告", "link_lost": "連上之後中途斷線", "other": "原因不明"}
+
+
+def fail_causes(rows):
+    """[{"code", "count", "avg_ms"}] -> 「4 次找不到 Wi-Fi（平均等 6.0 秒）、1 次主機沒回應（平均等 5.0 秒）」。"""
+    return "、".join("%d 次%s（平均等 %.1f 秒）" % (r["count"], FAIL_ZH.get(r["code"], r["code"]), r["avg_ms"] / 1000.0) for r in rows)
+
+
+def sync_failures(rows, since):
+    """The check-ins of the window that carried woke.fail_log: the latest (what the last stretch of failed syncs was before it connected) and the window as a whole. None when none did (older firmware,
+    or every sync connected). Each check-in's list is what happened since the one before it (RAM on the device, cleared when reported), so the lists of a window do not overlap."""
+    got = [r for r in rows if r["at"] >= since and r.get("fail_log")]
+    if not got:
+        return None
+    last = got[-1]
+    entries = last["fail_log"]
+    return {"last": {"at": last["at"], "failures": last["failures"] or 0, "shown": len(entries), "causes": nodehealth.summarize_fail_log([entries])},
+            "window": {"checkins": len(got), "causes": nodehealth.summarize_fail_log(r["fail_log"] for r in got)}}
+
+
+def render_sync_failures(sf):
+    """「最近 5 次同步沒連上：4 次找不到 Wi-Fi、1 次主機沒回應」；連續失敗的次數比裝置記得的多時，先說連續幾次。"""
+    if not sf:
+        return []
+    last, win = sf["last"], sf["window"]
+    n = sum(r["count"] for r in last["causes"] or [])
+    head = "最近 %d 次同步沒連上" % n
+    if last["failures"] > n:
+        head = "連上之前連續 %d 次同步沒連上，裝置只記得最近 %d 次" % (last["failures"], n)
+    out = ["%s（%s 連上）：%s" % (head, timeline.fmt_time(last["at"]), fail_causes(last["causes"]))]
+    total = sum(r["count"] for r in win["causes"] or [])
+    if win["checkins"] > 1:
+        out.append("  這段時間共記到 %d 次沒連上（%d 次 check-in 帶著原因）：%s" % (total, win["checkins"], fail_causes(win["causes"])))
+    return out
+
+
 def build(state_dir, node, since, now=None):
     """state_dir：Hub 的狀態目錄（trace 在底下的 logs/）；since：視窗開始的 epoch。"""
     from pathlib import Path
@@ -305,7 +344,8 @@ def build(state_dir, node, since, now=None):
     boot_reported = any(r["boot"] is not None for r in inwin)
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
-           "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since), "lat_why": lat_why_summary(rows, since)}
+           "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since), "lat_why": lat_why_summary(rows, since),
+           "sync_failures": sync_failures(rows, since)}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -408,6 +448,7 @@ def render(r):
     out += render_power(r.get("power"))
     out += render_lat(r.get("lat"))
     out += render_lat_why(r.get("lat_why"))
+    out += render_sync_failures(r.get("sync_failures"))
     if not r["boot_reported"]:
         out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
         return out
@@ -479,7 +520,8 @@ def as_json(r):
             "checkins": r["checkins"], "reboots": r["reboots"], "abnormal": r["abnormal"],
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
-            "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat"), "lat_why": r.get("lat_why")}
+            "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat"), "lat_why": r.get("lat_why"),
+            "sync_failures": r.get("sync_failures")}
 
 
 def add_arguments(q):

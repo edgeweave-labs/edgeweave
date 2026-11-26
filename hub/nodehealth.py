@@ -425,3 +425,23 @@ def summarize_lat(lats):
             rows.append({"kind": kind, "count": max(p["count"] for p in phases.values()),
                          "phases": {k: {x: v[x] for x in ("p50", "p90", "max")} for k, v in phases.items()}})
     return rows or None
+
+
+def summarize_fail_log(logs):
+    """Why the rounds that did not connect did not (woke.fail_log, contract FailEntry: code and ms; every check-in carries only what happened since the one before it, so lists can be added).
+    `logs` is an iterable of such lists (a missing or malformed one is skipped). Returns [{"code", "count", "avg_ms"}], most frequent first (ties in the contract's FailCode order), or None when
+    nothing was reported. A code the contract does not know is counted as "other": an older Hub reading a newer device never fails on a name."""
+    c = contract.base()
+    known = list(c["enums"]["FailCode"])
+    count, total = {}, {}
+    for log in logs:
+        for e in log if isinstance(log, list) else ():
+            if not isinstance(e, dict):
+                continue
+            code = e.get("code") if e.get("code") in known else "other"
+            ms = e.get("ms") if isinstance(e.get("ms"), int) and not isinstance(e.get("ms"), bool) and e["ms"] >= 0 else 0
+            count[code] = count.get(code, 0) + 1
+            total[code] = total.get(code, 0) + ms
+    rows = [{"code": k, "count": count[k], "avg_ms": total[k] // count[k]} for k in known if k in count]
+    rows.sort(key=lambda r: -r["count"])
+    return rows or None

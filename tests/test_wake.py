@@ -27,7 +27,7 @@ class ContractTests(unittest.TestCase):
         c = contract.load()
         self.assertEqual(c["capabilities"]["node.sleep"]["data"]["woke"]["type"], "Wake")
         self.assertEqual(c["enums"]["WakeReason"], ["first_boot", "timer", "button", "other"])
-        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline", "reset", "boot", "power"])
+        self.assertEqual(list(c["types"]["Wake"]), ["reason", "missed", "failures", "offline", "reset", "boot", "power", "fail_log"])
         self.assertEqual(sorted(c["capabilities"]["node.sleep"]["methods"]), ["hint", "hold", "settled", "status"])
 
     def test_woke_value_is_checked_by_the_contract(self):
@@ -177,6 +177,9 @@ class WokeDrivenAppTests(unittest.TestCase):
                 w = [e["value"] for e in hub.trace.find("publish", data="woke")][0]
                 self.assertEqual((w["failures"], w["offline"]), (13, True))
                 self.assertEqual(n.persist["failures"], 0)
+                self.assertEqual([e["code"] for e in w["fail_log"]], ["hub_refused"] * 8, "the last 8 of the 13 failed rounds, and why: nothing listens on that port")
+                contract.checker().check("Wake", w)
+                self.assertEqual(n.fail_log, [], "reported once: the Hub has them")
             finally:
                 await n.close()
                 await hub.stop()

@@ -25,7 +25,8 @@ updates is offline most of the time, so the sequence is reversed: **the device w
    | --- | --- |
    | `reason` | `first_boot`, `timer`, `button` or `other` |
    | `missed` | how many earlier wake-ups timed out without an answer (reset once somebody answers) |
-   | `failures` | how many connection attempts failed in a row before this one |
+   | `failures` | how many rounds (one round is one whole connection attempt: Wi-Fi, the Hub, the session, the announcement) failed in a row before this one; kept across reboots |
+   | `fail_log` (optional) | why the last few of those rounds failed and how long each ran, `{code, ms}` (`FailCode`: `wifi_no_ap`, `wifi_auth`, `no_ip`, `hub_dns`, `hub_refused`, `hub_timeout`, `window_timeout`, `session`, `hub_auth`, `hub_nak`, `link_lost`, `other`); at most 8, oldest first, only what happened since the last report (RAM on the device, never written to flash), so it can be shorter than `failures` |
    | `offline` | whether the offline marker is on the screen right now |
    | `reset` (optional) | why the chip **booted**: `power_on`, `deep_sleep`, `panic`, `task_wdt`, `brownout`, ... |
    | `boot` (optional) | boot counter; the RTC memory that holds it is lost when power is cut, so it starts again at 1 |
@@ -34,6 +35,7 @@ updates is offline most of the time, so the sequence is reversed: **the device w
    `reset` and `boot` describe the boot, not the round: a wired device that checks in again during the same boot repeats the same values,
    and a jump in `boot` between two rounds means it rebooted in between. Older firmware leaves both out.
    `weave device timeline <device>` uses them to print what happened over a period.
+   `weave device health <device>` turns `fail_log` into a sentence: `最近 5 次同步沒連上：4 次找不到 Wi-Fi、1 次主機沒回應`.
 2. An app that subscribes to `woke` decides: send a new picture (`display.scene.show`, with `next_wake_seconds`), or only call `hint`
    when nothing changed (it tells the device when to come back next).
 3. The device answers the Hub, which replies right after the picture is validated; the panel is refreshed after that reply, and Wi-Fi
