@@ -11,8 +11,10 @@ import time
 import contract
 from contract import cbor
 from hub import auth as hub_auth
+from hub import borrowhttp
 from hub import ids
 from hub import nightwash
+from hub.borrowhttp import BorrowHttp
 from hub.broker import Broker
 from hub.directory import Directory
 from hub.perms import Policy
@@ -115,11 +117,13 @@ class Pending:
 
 class Hub:
     def __init__(self, token, trace=None, policy=None, clock=time.monotonic, host="127.0.0.1", port=0,
-                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None, rpc_timeouts=None, night_wash=None):
+                 rpc_timeout=RPC_TIMEOUT, max_rx=session.DEFAULT_MAX_RX, keys=None, lan_listen=None, rpc_timeouts=None, night_wash=None, borrow_http=None):
         """keys：{節點名稱: 金鑰 bytes}。lan_listen：(位址, port)，另外在區網位址開一個只收 HMAC 認證節點的監聽（預設關；
         一定要有 keys，位址不可以是「所有介面」）。127.0.0.1 上的 token 監聽照舊，給本機的工具與 app 用。
         night_wash：hub.nightwash.NightWash（每天夜間對支援局部刷新的螢幕送一次 refresh=full）；None＝不做（測試的預設，免得結果看牆上時間；
-        `weave hub` 與正式場 `weave deploy serve` 會裝上）。"""
+        `weave hub` 與正式場 `weave deploy serve` 會裝上）。
+        borrow_http：借網路（BorrowLink HTTP profile，hub/borrowhttp.py）。None＝開了區網監聽就自動用預設的（標準函式庫的 upstream）；傳一個 BorrowHttp（例如換掉 upstream 的測試用）＝用它；
+        False＝不借。只有區網監聽（HMAC）收這種 session，token 監聽一律 RESET: UNSUPPORTED_PROFILE。"""
         self.c = contract.load()
         self.ck = contract.checker()
         self.token = token
@@ -144,6 +148,11 @@ class Hub:
         self._server = None
         self.keys = hub_auth.KeyTable(keys or {})
         self.lan = lan_listen
+        self.borrow_http = borrow_http if borrow_http is not None else (BorrowHttp() if lan_listen is not None else None)
+        if self.borrow_http is False:
+            self.borrow_http = None
+        if self.borrow_http is not None:
+            self.borrow_http.attach(self)
         self.lan_port = None
         self._lan_server = None
         if lan_listen is not None:
@@ -202,13 +211,18 @@ class Hub:
         peer = None
         try:
             try:
-                sess = await session.respond(reader, writer, self.hub_id, max_rx=self.max_rx)
+                profiles = (wire.PROFILE_MESSAGE, wire.PROFILE_HTTP) if mode == "hmac" and self.borrow_http is not None else (wire.PROFILE_MESSAGE,)
+                sess = await session.respond(reader, writer, self.hub_id, max_rx=self.max_rx, profiles=profiles)
             except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError, wire.WireError) as e:
                 self.trace.emit("link_rejected", reason=str(e) or type(e).__name__)
                 writer.close()
                 return
-            self.trace.emit("link_up", node_id=sess.peer_node_id, xid=sess.xid, profile="message",
+            self.trace.emit("link_up", node_id=sess.peer_node_id, xid=sess.xid, profile="http" if sess.profile == wire.PROFILE_HTTP else "message",
                             delivery="reliable", max_rx_payload=sess.peer_max_rx)
+            if sess.profile == wire.PROFILE_HTTP:                 # borrowing the Hub's network: one request, one answer, no node joins the pool
+                sess.max_message = borrowhttp.MAX_REQUEST
+                await self.borrow_http.serve(self, sess)
+                return
             ep = await self._first_message(sess, mode)
             if ep is None:
                 return

@@ -55,7 +55,8 @@ so `max_rx_payload` can never be larger than 65532 on this transport.
   limit); a longer one is answered with `RESET: LIMIT_EXCEEDED`.
 - Only RELIABLE delivery exists, because TCP is already reliable and ordered. If HELLO asks for REALTIME, the responder selects RELIABLE
   in ACCEPT, which PROTOCOL.md allows. A frame on the Realtime channel is a protocol error.
-- The platform's responder accepts only the **Message** profile. Another profile gets `RESET: UNSUPPORTED_PROFILE`.
+- The platform's responder accepts the **Message** profile on both listeners and the **HTTP** profile on the LAN listener only (a device borrowing the Hub's network, see
+  [borrow-http.md](borrow-http.md): one request, one answer, no node joins the pool). Anything else, and HTTP on the token listener, gets `RESET: UNSUPPORTED_PROFILE`.
 - A HELLO or ACCEPT that arrives in the middle of a session is a protocol error. The handshake has a 5 second time limit.
 - **Closing.** `DATA_END_STREAM` ends only the direction of the side that sends it. When the peer ends its direction first, the Hub
   sends everything it still has queued, then its own `DATA_END_STREAM`, then closes the socket. A logical message cut off by

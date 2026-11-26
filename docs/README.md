@@ -38,6 +38,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [rpc-request.md](reference/rpc-request.md) | The RPC envelope and which way its optional `app` field travels |
 | [stream-binding.md](reference/stream-binding.md) | The TCP stream binding of BorrowLink |
 | [ble-bridge.md](reference/ble-bridge.md) | Bluetooth LE devices through the host-side bridge |
+| [borrow-http.md](reference/borrow-http.md) | A device borrows the Hub's network (BorrowLink HTTP profile) |
 | [weave-hub.service.example](reference/weave-hub.service.example) | A systemd user unit for the Live Hub |
 
 ## Design notes: why it is this way

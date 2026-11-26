@@ -22,6 +22,18 @@ CLASSES = ("net", "notify", "control")
 MODES = ("auto", "ask", "deny")
 
 
+def app_permission_error(contract, mode, app_id, category):
+    """The Hub's one per-app permission decision: None when the owner's answer for the app is `auto`; else the reason, written as the error of a reply
+    (`denied:` or `ask:`). `mode` is the answer the device reports (hub.bind carries it for every app, a borrowed-network request carries it in its proof,
+    docs/reference/borrow-http.md); the callers only differ in where they get it from and what they do with the reason."""
+    if mode == "auto":
+        return None
+    label = contract["permissions"][category]
+    if mode == "deny":
+        return "denied: the owner did not allow %s to use \"%s\"" % (app_id, label)
+    return "ask: %s has to be allowed first (\"%s\"); the device asks its owner" % (app_id, label)
+
+
 class Bound:
     """The app a node has bound now."""
 
@@ -83,12 +95,7 @@ class DeviceBinder:
         cls = CLASS_OF_CATEGORY.get(category)
         mode = b.perms.get(cls, "ask") if cls else "auto"
         self.hub.trace.emit("perm", subject=b.subject(), category=category, cap=kind, action=method, target="hub", mode=mode, decision="allow" if mode == "auto" else "deny")
-        if mode == "auto":
-            return None
-        label = self.c["permissions"][category]
-        if mode == "deny":
-            return "denied: the owner did not allow %s to use \"%s\"" % (b.id, label)
-        return "ask: %s has to be allowed first (\"%s\"); the device asks its owner" % (b.id, label)
+        return app_permission_error(self.c, mode, b.id, category)
 
     # ------------------------------------------------------------------ node lifecycle
 

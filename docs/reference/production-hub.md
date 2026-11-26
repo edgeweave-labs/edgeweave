@@ -47,7 +47,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 ### Listening rules
 
 - The Hub always listens on `127.0.0.1` (the port is in `hub.json`). Tools and the workbench use it with a random token.
-- `--listen-lan` opens a **second** listener for physical devices. Only devices that pass the HMAC challenge-response of [auth](auth.md) are accepted.
+- `--listen-lan` opens a **second** listener for physical devices. Only devices that pass the HMAC challenge-response of [auth](auth.md) are accepted. The same listener lends the Hub's network to a device that asks for it with BorrowLink's HTTP profile, with the device's own key as proof ([borrow-http](borrow-http.md)).
   The address must be a specific address of this computer: `0.0.0.0`, `::` and an empty string are refused. Without any device key the listener is
   not opened. Keys come from the secrets file and from `pairing.json` in the state folder (written when a device is added by network pairing).
 - The Hub has no login of its own. Do not expose the local port, and keep the LAN address on a network you trust.
