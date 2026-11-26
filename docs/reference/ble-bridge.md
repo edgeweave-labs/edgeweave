@@ -1,7 +1,7 @@
 # BLE bridge (`weave ble-bridge`)
 
-The BLE bridge lets a device that speaks BorrowLink over Bluetooth Low Energy (GATT) join the Hub. The computer's own Bluetooth adapter
-acts as the central; the bridge copies frames between the device and a TCP connection to the Hub. It only forwards frames. It runs no
+The BLE bridge lets devices that speak BorrowLink over Bluetooth Low Energy (GATT) join the Hub. The computer's own Bluetooth adapter
+acts as the central; the bridge copies frames between each device and a TCP connection to the Hub. It only forwards frames. It runs no
 BorrowLink session and never touches a key: the session, the HMAC authentication ([auth.md](auth.md)) and the capability announcement
 all happen end to end between the device and the Hub.
 
@@ -9,7 +9,12 @@ all happen end to end between the device and the Hub.
 device (GATT peripheral)  <--BLE-->  bridge on the host (BlueZ central)  <--TCP-->  Hub (LAN listener)
 ```
 
-Implementation: `link/ble_bridge.py`. Tests: `tests/test_ble_bridge.py` and the other `tests/test_ble_*.py` files.
+The same link carries two kinds of sessions one after the other: the device's Message session (it joins the Hub, announces, serves apps) and, when it has no
+network of its own, an HTTP-profile session for each request it wants carried out ([borrow-http.md](borrow-http.md)). The bridge does not tell them apart: every HELLO
+opens a new Hub connection (see below).
+
+Implementation: `link/ble_bridge.py` (one device) and `link/ble_bridges.py` (all of them). Tests: `tests/test_ble_bridge.py`, `tests/test_ble_bridges.py` and the other
+`tests/test_ble_*.py` files.
 
 ## How frames map
 
@@ -55,7 +60,41 @@ lost its side of the bond (for example after it was flashed again): `bluetoothct
 The bridge also enforces the bond-to-identity rule of PROTOCOL.md section 5: on one bond only one `node_id` is accepted. If the
 device's HELLO shows a different `node_id` than before, the bridge stops and says so instead of quietly connecting a different device.
 
-## Run it
+## Which devices: the Hub's list
+
+The Hub's device list is the one place that says which devices the bridge serves. A device is in it when it has a Bluetooth address:
+
+```
+bin/weave device ble metalio-1 AA:BB:CC:DD:EE:FF      # record the address (the device has to be paired first, above)
+bin/weave device ble metalio-1                        # no address: the bridge stops serving it
+bin/weave device show metalio-1                       # shows it
+```
+
+`weave ble-bridge` without an address reads the list from the Hub (`hub.devices.list`, over the Hub connection file) and serves every device that has an address; it reads the list again
+about every 30 seconds, so adding or removing an address needs no restart. When the Hub cannot be asked (it is restarting) the devices already served keep being served, and the bridge says so once.
+The address is the device's Bluetooth address, not its id: the id is what the device announces to the Hub (and has its key under), the address is only how the host's Bluetooth reaches it.
+
+```
+bin/weave ble-bridge                                  # every device of the Hub's list that has an address; keeps running
+bin/weave ble-bridge AA:BB:CC:DD:EE:FF [--forever]    # one device, as before (no list needed)
+```
+
+### Several devices: one process, one thread per device
+
+Waiting for a battery device's advertisement and connecting to it take seconds to half a minute and block, and the devices do not wake together. So the bridge is **one process with one worker
+thread per device**, and each worker has its **own D-Bus connection** (`dbus.SystemBus(private=True)`):
+
+- BlueZ counts a scan per D-Bus client. A worker that stops its scan, or whose connection is closed, never stops another worker's scan, and nothing has to be shared between workers (no scan
+  reference counting of our own).
+- A slow wait or connect of one device never holds up another: each worker is the per-device bridge described below, unchanged.
+- One process is one thing to supervise (`edgeweave-ble-bridge.service`) however many devices there are; one process per device would need a unit per device and a copy of the list logic in the init system.
+
+The supervisor makes the set of workers match the list: a worker starts for a device that got an address, stops cleanly (Disconnect, the Hub connection closed, its D-Bus connection closed) for a device
+that lost it or was removed, and is replaced when the address changed. `SIGTERM` or Ctrl-C stops every worker cleanly before the process exits (code 128 plus the signal). A worker that has to give up for a
+reason a retry cannot fix (the device is not paired, another node id behind the same bond) is reported **once, by the device's name**, and stays stopped until its address changes or it leaves the list;
+the others go on. An unexpected error in one worker restarts that worker after a pause and nothing else. Every line a worker prints starts with `[device id]`.
+
+### One device
 
 ```
 bin/weave ble-bridge AA:BB:CC:DD:EE:FF
@@ -64,7 +103,7 @@ bin/weave ble-bridge AA:BB:CC:DD:EE:FF --forever
 
 | Option | Meaning |
 |---|---|
-| `device` | Bluetooth address of the device, in the form `AA:BB:CC:DD:EE:FF`. It must be paired. |
+| `device` | Bluetooth address of the device, in the form `AA:BB:CC:DD:EE:FF`. It must be paired. Without it the bridge serves the devices of the Hub's list (above) and always keeps running. |
 | `--scan-seconds N` | How long to wait for the advertisement (default 30). The bridge scans for the BorrowLink service only. |
 | `--forever` | Stay running: when the GATT link drops, wait for the advertisement and connect again. Without it the bridge ends at the first disconnect. |
 | `--hub-addr HOST:PORT` | The Hub's LAN listener. The default is `lan_host` and `lan_port` from the Hub connection file, which the Hub writes when started with `--listen-lan`. Without both, the bridge stops and explains. |
@@ -76,7 +115,7 @@ Data characteristics, acquire their notification and write channels, then forwar
 to the Hub is opened on the first frame, not before. Ctrl-C or SIGTERM disconnects BLE and closes the Hub connection before exiting
 (exit code 128 plus the signal number); a failure exits with code 1.
 
-For a permanent setup, wrap `--forever` in a service of your init system, as for the Hub. The bridge serves one device at a time.
+For a permanent setup, wrap `weave ble-bridge` (all devices of the list) or `weave ble-bridge <address> --forever` (one) in a service of your init system, as for the Hub.
 
 ### Quiet logging while the device sleeps
 
@@ -113,7 +152,7 @@ PROTOCOL.md section 6 makes writes from the host to the device **Write With Resp
 - Only already paired devices.
 - The frame size is bounded by the negotiated ATT MTU (a GATT value is at most MTU - 3 bytes). The session layer already splits to
   the peer's `max_rx_payload`; the bridge refuses (and reports) a frame that would not fit instead of truncating it.
-- One device and one session at a time (BorrowLink v1 allows one session on one GATT link).
+- One session at a time per device (BorrowLink v1 allows one session on one GATT link); a device with a Message session open and a request to carry out ends one before it starts the other.
 - The Hub side needs no changes: the bridge is an ordinary client of the Hub's LAN listener.
 
 ## Tests

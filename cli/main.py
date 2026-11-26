@@ -136,7 +136,7 @@ def parser():
     sub.add_parser("doctor", help=T("cli.help.doctor"))
     sub.add_parser("plugins", help=T("cli.help.plugins"))
     p = sub.add_parser("ble-bridge", help=T("cli.help.ble"))
-    p.add_argument("device", help=T("cli.help.ble.device"))
+    p.add_argument("device", nargs="?", default=None, help=T("cli.help.ble.device"))
     p.add_argument("--scan-seconds", type=int, default=30, help=T("cli.help.ble.scan"))
     p.add_argument("--forever", action="store_true", help=T("cli.help.ble.forever"))
     p.add_argument("--hub-addr", default=None, metavar="HOST:PORT", help=T("cli.help.ble.hub_addr"))
@@ -607,7 +607,7 @@ def cmd_ui(a):
 
 def cmd_ble_bridge(a):
     from link import ble_bridge
-    args = [a.device, "--scan-seconds", str(a.scan_seconds)] + (["--forever"] if a.forever else [])
+    args = ([a.device] if a.device else []) + ["--scan-seconds", str(a.scan_seconds)] + (["--forever"] if a.forever else [])
     if a.hub_addr:
         args += ["--hub-addr", a.hub_addr]
     args += ["--write-mode", a.write_mode]

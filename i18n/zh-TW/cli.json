@@ -304,7 +304,7 @@
  "cli.help.app.test.app": "App 名稱（工作區或範例）或 App 資料夾路徑",
  "cli.help.app.test.rest": "其餘的參數交給 unittest（例如 -k 名稱、-v）",
  "cli.help.ble": "Host 端的 BLE 橋：把 BorrowLink GATT 裝置接到 Hub（只轉框，不跑 session）",
- "cli.help.ble.device": "裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）",
+ "cli.help.ble.device": "裝置的藍牙位址（AA:BB:CC:DD:EE:FF；要先配對好）。不給＝為 Hub 裝置清單裡有藍牙位址的每一台連線（用 weave device ble 登記）並一直跑",
  "cli.help.ble.forever": "常駐：斷線就回頭等廣播再連（Hub 每輪斷線不影響 GATT）",
  "cli.help.ble.hub_addr": "Hub 的區網 HMAC 監聽（預設讀 Hub 連線檔的 lan_host／lan_port）",
  "cli.help.ble.scan": "等廣播出現最多幾秒",

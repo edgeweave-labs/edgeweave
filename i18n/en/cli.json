@@ -304,7 +304,7 @@
  "cli.help.app.test.app": "App name (workspace or example) or app folder path",
  "cli.help.app.test.rest": "The remaining arguments go to unittest (e.g. -k name, -v)",
  "cli.help.ble": "Host-side BLE bridge: connects a BorrowLink GATT device to the Hub (forwards frames only, runs no session)",
- "cli.help.ble.device": "Bluetooth address of the device (AA:BB:CC:DD:EE:FF; pair it first)",
+ "cli.help.ble.device": "Bluetooth address of the device (AA:BB:CC:DD:EE:FF; pair it first). Without it the bridge serves every device of the Hub's list that has a Bluetooth address (`weave device ble`) and keeps running",
  "cli.help.ble.forever": "Stay running: when the link drops, wait for the advertisement and connect again (a Hub round ending does not affect GATT)",
  "cli.help.ble.hub_addr": "LAN HMAC listener of the Hub (default: lan_host / lan_port of the Hub connection file)",
  "cli.help.ble.scan": "How many seconds to wait for the advertisement at most",
