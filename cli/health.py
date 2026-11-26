@@ -19,7 +19,7 @@ from pathlib import Path
 
 from cli import timeline
 from cli.lang import T
-from hub import crashdecode, nodehealth
+from hub import crashdecode, nodehealth, triallog
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
 LOG_SHOWN = 10                   # 最近一次異常顯示幾行 log
@@ -90,9 +90,34 @@ def what_crashed(entry):
     return "%s，pc=%s（沒有解碼：%s）" % (text, p["pc"] or "?", why or "原因不明")
 
 
-def failure_sentence(version, entry):
-    """韌體更新失敗的一句話。entry 是連上的當機紀錄（沒有就是 None）。"""
-    return "%s 開機失敗：%s" % (version or "新版", what_crashed(entry) if entry else NO_CRASH_RECORD)
+TRIAL_TAIL = 2               # 一句話裡放試開機 log 的最後幾行
+CLIP = 100                   # 一行 log 在一句話裡最多留幾個字
+
+
+def clip(text, n=CLIP):
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def trial_cause(row):
+    """一次試開機的 log（hub/triallog.py 存的索引那一筆）→ 一句話：log 最後幾行說了什麼、之後是怎麼結束的（接下來那次開機的重置原因）。沒有當機紀錄時，原因只能從這裡看。"""
+    ended = row.get("reset")
+    how = "之後以「%s」重開機、被退回舊版" % reason_text(ended) if ended else "之後重開機、被退回舊版（結束的原因裝置不知道）"
+    tail = [clip(t) for t in row.get("tail") or [] if str(t).strip()][-TRIAL_TAIL:]
+    if not tail:
+        return "試開機沒有留下任何 log 行，%s" % how
+    return "試開機的 log（共 %d 行）最後是「%s」，%s" % (row.get("lines") or len(tail), "」「".join(tail), how)
+
+
+def failure_sentence(version, entry, trial=None):
+    """韌體更新失敗的一句話。entry 是連上的當機紀錄（沒有就是 None）；trial 是連上的試開機 log（沒有就是 None）。
+    有當機摘要就說當機；沒有當機摘要但有試開機 log，就根據 log 說（最後幾行、怎麼結束的），不再只說「沒有當機紀錄」。"""
+    v = version or "新版"
+    if entry and entry.get("panic"):
+        return "%s 開機失敗：%s" % (v, what_crashed(entry))
+    if trial:
+        return "%s 開機失敗：沒有當機紀錄；%s" % (v, trial_cause(trial))
+    return "%s 開機失敗：%s" % (v, what_crashed(entry) if entry else NO_CRASH_RECORD)
 
 
 def ota_failure(state_dir, status):
@@ -101,11 +126,17 @@ def ota_failure(state_dir, status):
     rows = {r.get("key"): r for r in nodehealth.read_resets(state_dir, status.get("node"))}
     crashes = [rows[k] for k in keys if k in rows]
     pick = next((c for c in crashes if c.get("panic")), crashes[0] if crashes else None)
-    if keys and pick is None:
+    tkeys = list(status.get("trial_keys") or [])
+    trows = {r.get("key"): r for r in triallog.read_trials(state_dir, status.get("node"))}
+    trials = [trows[k] for k in tkeys if k in trows]
+    tpick = trials[-1] if trials else None                       # 最近一次試開機（同一個版本被退回兩次時，最新的那一次說明現在的狀況）
+    if keys and pick is None and tpick is None:
         sentence = "%s 開機失敗：當機紀錄已被清掉（每個節點最多留 %d 筆）" % (status.get("to") or "新版", nodehealth.MAX_ENTRIES)
+    elif tkeys and tpick is None and not (pick and pick.get("panic")):
+        sentence = "%s 開機失敗：試開機的 log 已被清掉（每個節點最多留 %d 次）" % (status.get("to") or "新版", triallog.MAX_ENTRIES)
     else:
-        sentence = failure_sentence(status.get("to"), pick)
-    return {"version": status.get("to"), "keys": keys, "crashes": crashes, "sentence": sentence}
+        sentence = failure_sentence(status.get("to"), pick, tpick)
+    return {"version": status.get("to"), "keys": keys, "crashes": crashes, "trial_keys": tkeys, "trials": trials, "sentence": sentence}
 
 
 def _ota_status_of(state_dir, node):
@@ -159,7 +190,7 @@ def _hub_running(state_dir, trace_path):
 def _abnormal_detail(state_dir, node, at, reset, boot):
     """最近一次異常的細節：版本、槽、重開機前的 log（從 resets.jsonl 找同一次開機）。"""
     out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": [], "panic_same_image": None,
-           "key": None, "decoded": None, "conclusion": None}
+           "key": None, "decoded": None, "conclusion": None, "trial": None}
     entry = None
     for r in nodehealth.read_resets(state_dir, node):
         if r.get("boot") == boot:
@@ -169,11 +200,15 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         return out
     out["version"], out["slot"] = entry.get("version"), entry.get("slot")
     out["key"], out["decoded"] = entry.get("key"), entry.get("decoded")
+    trial = next((r for r in triallog.read_trials(state_dir, node) if r.get("key") == entry.get("trial_key")), None) if entry.get("trial_key") else None
+    out["trial"] = trial
     st = _ota_status_of(state_dir, node)
     if st.get("state") == "rejected" and entry.get("key") in (st.get("crash_keys") or ()):
-        out["conclusion"] = failure_sentence(st.get("to"), entry)             # 這一筆就是韌體更新被退回的證據
+        out["conclusion"] = failure_sentence(st.get("to"), entry, trial)      # 這一筆就是韌體更新被退回的證據
     elif entry.get("panic"):
         out["conclusion"] = "當機：" + what_crashed(entry)
+    elif trial:
+        out["conclusion"] = "試開機沒有通過（沒有當機紀錄）：" + trial_cause(trial)
     out["panic_record"] = [_panic_text(t) for t in entry.get("panic") or []]
     out["panic_same_image"] = entry.get("crash_same_image")         # False：當機的是退回前的那一版（節點讀自己的 core dump 回報的）；None：不知道
     lines = entry.get("log") or []
@@ -424,6 +459,11 @@ def render(r):
             out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
     elif la["reset"] in nodehealth.DUMP_RESETS:
         out.append("  沒有當機紀錄（這個版本之前的韌體不會留；或 core dump 沒寫成）")
+    t = la["trial"]
+    if t:
+        out.append("  試開機的 log（韌體 %s，映像 %s；裝置在新版試用期間另外存的，不會被遠端 log 擠掉；%d 行%s，全文在 %s）：" % (
+            t.get("version") or "?", t.get("app") or "?", t.get("lines") or 0, "，中間有省略" if t.get("omitted") else "", t.get("file")))
+        out += ["    " + x for x in t.get("tail") or []]
     if la["log_note"]:
         out.append("  " + la["log_note"])
     if la["log_before_reboot"]:

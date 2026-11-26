@@ -167,6 +167,7 @@ class Hub:
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
         self.crash_hooks = []              # nodehealth 存好一筆異常重開機紀錄時的 callback（節點名, 紀錄）；韌體的 rejected 記錄用它連上當機證據
+        self.trial_hooks = []              # hub/triallog.py 存好一次試開機的 log 時的 callback（節點名, 索引那一筆）；韌體的 rejected 記錄用它連上試開機 log
         self.node_down_hooks = []          # 節點下線時的 callback（ep）；devbind 忘掉它綁著的 app
         self.T = self.c["topics"]
 

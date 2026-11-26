@@ -21,6 +21,10 @@ Hub 經契約的 sys.firmware.last_crash 讀摘要（當機的 task、例外原�
 `weave device health` 顯示它們。存好、ack 之後，Hub 在背景執行緒把 pc 與回溯位址解成函式、檔案、行號，寫進同一筆紀錄的 `decoded`（hub/crashdecode.py：用摘要的 app sha 找公告時存的那一版 ELF；找不到 ELF 或 addr2line 就在 decoded 說原因、位址照留）。
 紀錄存好時也呼叫 hub.crash_hooks：韌體的 rejected 記錄（hub/firmware.py）用 key 引用這一筆。ack 沒成功時證據還在裝置上、紀錄裡 `panic_acked` 是 False（下一次當機會由新的一份取代它）。只有會留 core dump 的重置原因（DUMP_RESETS）才去讀：
 電壓掉太低之類不經過 panic 處理，裝置上留著的 dump 若有也是更早的一次，不能算在這一次頭上。
+
+沒有 panic 的失敗（連不上 Wi-Fi 或 Hub、軟體重開、斷電、驗證逾時）沒有 core dump，遠端 log 又很快被擠掉：新映像試用期間裝置另外把這次開機的 log 存進 flash，Hub 經 sys.firmware.trial_log 讀、
+存好才 ack_trial_log（hub/triallog.py 擁有讀、存、ack 與存放的格式；這裡只決定「什麼時候讀」）：節點每次連上（node_up，宣告了 trial_log 才問）與每次異常開機。
+異常開機那一筆紀錄的 `trial_key` 引用同一次開機讀到的試開機 log（只放 key，內容在 trials/<key>.log 一份）。
 """
 import asyncio
 import json
@@ -30,7 +34,7 @@ import time
 from pathlib import Path
 
 import contract
-from hub import crashdecode
+from hub import crashdecode, triallog
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
@@ -41,6 +45,7 @@ RPC_TIMEOUT = 15.0
 BOOT_LINE = "=== boot #%d "  # 每次開機的第一行：`=== boot #N reset=<原因> kept=<保留的行數> ===`（契約 sys.log 的說明）
 PANIC_TAG = " lastpanic: "    # 節點開機時寫的上一次當機摘要，每行形如 `W (812) lastpanic: task=ui cause=28 …`（panic_main.cpp）
 MAX_PANIC_LINES = 8
+TRIAL_LINK_S = 120.0         # 異常開機的紀錄連上這麼久之內存好的試開機 log（同一次連線讀到的）
 
 
 def node_dir(state_dir, name):
@@ -99,6 +104,10 @@ class NodeHealth:
         self._caller = _Caller(hub, "hub-nodehealth")        # 和 FirmwareManager 同一種內部端點，RPC 走一樣的 Hub 檢查點
         hub.register_app(self._caller)
         hub.trace.listeners.append(self.on_event)
+        self.triallogs = triallog.TrialLogs(hub, self.dir, self.rpc, self._declares)
+        hooks = getattr(hub, "node_up_hooks", None)
+        if hooks is not None:                                  # 試開機的 log 在節點連上時問（沒有這個 hook 的簡化 hub：只剩異常開機那個觸發）
+            hooks.append(self._on_node_up)
 
     # ---- 聽 woke
 
@@ -117,6 +126,19 @@ class NodeHealth:
                 return
             self._working.add(work)
             t = loop.create_task(self._capture(name, nid, v, work))
+            self._tasks.add(t)
+            t.add_done_callback(self._tasks.discard)
+        except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
+            try:
+                self.hub.trace.emit("nodehealth_error", error=str(e)[:200])
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _on_node_up(self, ep, manifest):
+        """節點連上了：它若宣告了 trial_log，問一下有沒有還沒 ack 的試開機 log（新映像試用沒通過、退回舊版之後才會有；沒有時只多一個很小的 RPC）。"""
+        try:
+            loop = asyncio.get_running_loop()
+            t = loop.create_task(self.triallogs.capture(ep.name, ep.node_id, "node_up"))
             self._tasks.add(t)
             t.add_done_callback(self._tasks.discard)
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
@@ -188,6 +210,11 @@ class NodeHealth:
                     self.hub.trace.emit("nodehealth_error", error="crash hook: %s" % str(e)[:160])
             if crash is not None and crash.get("present"):
                 await self._ack_crash(nid, name, key, crash["id"])
+            trial = await self.triallogs.capture(name, nid, "abnormal_boot")      # 沒有 panic 的失敗也留得下證據：這次開機若是退回舊版，裝置上有新版試開機的 log
+            if trial is None:                                                      # 同一次連線 node_up 的觸發已經讀走了：連上那一筆（只放 key）
+                trial = triallog.latest_since(self.dir, name, entry["at"] - TRIAL_LINK_S)
+            if trial is not None:
+                self._update(name, key, trial_key=trial["key"])
             if entry["panic"]:
                 await self._decode(name, key, entry["panic"])        # ack 之後才解碼：解碼慢（外部程式）也不能拖住證據的交接
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub

@@ -1407,6 +1407,8 @@ def run(a):
                         rep.say("    %s" % n["evidence"]["sentence"])
                         if n["evidence"]["keys"]:
                             rep.say("    證據：%s（`weave device health %s` 看完整當機紀錄與解碼）" % ("、".join(n["evidence"]["keys"]), n.get("node")))
+                        if n["evidence"].get("trial_keys"):
+                            rep.say("    試開機的 log：%s（存在 Hub 的狀態目錄 nodes/%s/trials/）" % ("、".join(n["evidence"]["trial_keys"]), n.get("node")))
             return rep.finish()
         if a.dev_cmd == "build":
             r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt, rescue=a.rescue)

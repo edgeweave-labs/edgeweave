@@ -132,7 +132,7 @@ class HealthCli(unittest.TestCase):
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
                                   "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
-        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record", "panic_same_image", "key", "decoded", "conclusion"})
+        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record", "panic_same_image", "key", "decoded", "conclusion", "trial"})
         self.assertEqual(d["abnormal"], 1)
         json.dumps(d)
 

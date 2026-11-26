@@ -13,7 +13,8 @@ ota-status-<節點名>.json（state／received／total／from／to），trace �
 公告換成別的版本才重新評估，使用者在裝置上按「現在更新」（hub.firmware.update）仍可手動再試。
 rejected 的記錄帶 pushed_at（推完、等重開機的時間）與 crash_keys：那段時間（pushed_at 到記錄之後 LINK_GRACE_S 秒）該節點在 nodes/<節點>/resets.jsonl 存好的異常重開機紀錄的 key（只放引用，內容與解碼結果只在 resets.jsonl 一份；
 當機的是現在跑的版本、不是退回前那一版的紀錄 crash_same_image＝True 不算）。節點退回後回來、Hub 發現被退回與 nodehealth 存好當機紀錄兩件事誰先誰後不一定：記 rejected 時先連已經有的，之後 nodehealth 存好的（hub.crash_hooks）再補連。
-crash_keys 是空的＝沒有當機紀錄（連不上主機、看門狗或斷電都不會留）。白話結論由 `weave device ota status` 與 `weave device health` 說（cli/health.py 擁有措辭）。取消、退回都是這一條規則（_blocked）：進度檔的 state 是 cancelled 或 rejected 且 to 就是公告的版本。
+crash_keys 是空的＝沒有當機紀錄（連不上主機、看門狗或斷電都不會留）。trial_keys 同樣是引用：被退回的那個版本試開機時裝置另外存的 log（hub/triallog.py 存的 nodes/<節點>/trials/<key>.log）的 key，
+沒有 panic 的失敗靠它說原因；證據更早或更晚存好都一樣（記 rejected 時先連已經有的，之後存好的經 hub.trial_hooks 補連）。白話結論由 `weave device ota status` 與 `weave device health` 說（cli/health.py 擁有措辭）。取消、退回都是這一條規則（_blocked）：進度檔的 state 是 cancelled 或 rejected 且 to 就是公告的版本。
 演練公告（drill）同一條規則，只多一點：演練的映像本來就是壞的，結果（拒收、失敗、退回）就是要驗的東西，所以 failed 也算；不重試。
 取消是裝置自己的事（sys.update.cancel：下載時裝置上的 app 對主機的呼叫不會送出，node_core 收韌體時不送它們）：Hub 從下一塊 chunk 的 `ota_cancelled` 回覆聽到，記成 cancelled，之後不再自動推這個版本。裝置的系統設定「更新方式」是「先問我」時，
 裝置對沒帶 confirmed 的 begin 回 ota_deferred、defer＝ask（Hub 從來不讀那個設定，只聽裝置怎麼答）：狀態記成 waiting_user，不推，等使用者按「現在更新」（hub.firmware.update）。
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import ids, nodehealth
+from hub import ids, nodehealth, triallog
 from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
@@ -191,6 +192,7 @@ class FirmwareManager:
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
         hub.crash_hooks.append(self._link_crashes)
+        hub.trial_hooks.append(self._link_trials)
         self._announced = announcements(self.dir)       # 啟動時已經有的公告當基準：連著的節點本來就各自比對過了，只有「之後變的」才算新公告
         self._watch = None
         if poll_s:
@@ -255,7 +257,8 @@ class FirmwareManager:
             return None
         pushed = prev.get("at")
         keys = self._crash_keys(name, pushed, self.clock() + LINK_GRACE_S) if isinstance(pushed, (int, float)) else []
-        self._status(name, board=board, state=REJECTED, version=cur, device_rejected=rejected_flag is True, pushed_at=pushed, crash_keys=keys,
+        trials = triallog.for_version(self.state_dir, name, prev["to"], since=pushed) if isinstance(pushed, (int, float)) else []
+        self._status(name, board=board, state=REJECTED, version=cur, device_rejected=rejected_flag is True, pushed_at=pushed, crash_keys=keys, trial_keys=trials,
                      **{"from": cur, "to": prev["to"]})
         return prev["to"]
 
@@ -275,6 +278,17 @@ class FirmwareManager:
             st["crash_keys"] = keys
             self._write_status(name, st)                # at 不變：它是「記成 rejected」的時間，時間窗以它為準
             self.hub.trace.emit("ota_status", node=name, state=REJECTED, crash_keys=keys)
+
+    def _link_trials(self, name, entry=None):
+        """hub/triallog.py 存好一次試開機的 log 時：這個節點若記著 rejected、而且那份 log 是被退回的那個版本、在推送之後存的，把 key 補進 trial_keys（只放引用，內容在 trials/<key>.log 一份）。"""
+        st = self._status_of(name)
+        if st.get("state") != REJECTED or not isinstance(st.get("pushed_at"), (int, float)):
+            return
+        keys = triallog.for_version(self.state_dir, name, st.get("to"), since=st["pushed_at"])
+        if keys != st.get("trial_keys"):
+            st["trial_keys"] = keys
+            self._write_status(name, st)                # at 不變
+            self.hub.trace.emit("ota_status", node=name, state=REJECTED, trial_keys=keys)
 
     def _write_status(self, name, d):
         try:
