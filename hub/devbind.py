@@ -17,8 +17,8 @@ from hub import deployplan as P
 from hub.directory import CapRef, match_where
 from link import message as M
 
-CLASS_OF_CATEGORY = {"control": "control", "network": "net"}
-CLASSES = ("net", "notify", "control")
+CLASS_OF_CATEGORY = {"control": "control", "network": "net", "overlay": "overlay", "mic": "mic"}
+CLASSES = ("net", "notify", "control", "overlay", "mic")
 MODES = ("auto", "ask", "deny")
 
 

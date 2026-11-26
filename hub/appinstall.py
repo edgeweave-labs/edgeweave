@@ -33,7 +33,7 @@ STATUS_TIMEOUT = 30.0           # seconds to wait for the device to swap the app
 STATUS_POLL = 0.2
 CALL_TIMEOUT = 20.0
 READ_ONLY = {"catalog", "installed", "progress"}
-PERMISSION_CLASSES = ("net", "notify", "control")
+PERMISSION_CLASSES = ("net", "notify", "control", "overlay", "mic")      # the classes of the device (firmware ew_sys_priv.h EW_PERM_*); overlay is the contract's `overlay`, mic is reserved
 CHOICES = ("auto", "ask", "deny")
 TARGETS = ("sd", "internal")
 
@@ -183,6 +183,9 @@ class AppInstaller:
             out.append("notify")
         if any(k not in own and k not in local and self.c["capabilities"].get(k, {}).get("permission") == "control" for k in kinds):
             out.append("control")
+        for cls in ("overlay", "mic"):               # a kind of the device's own system layer whose permission category is this class (sys.overlay, sys.inspect, sys.capture: overlay)
+            if any(self.c["capabilities"].get(k, {}).get("permission") == cls for k in kinds):
+                out.append(cls)
         return out
 
     async def _meta_of(self, app, sha, vdir):

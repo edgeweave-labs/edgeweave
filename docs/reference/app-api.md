@@ -61,6 +61,9 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | Notifications | [`sys.notify`](#sysnotify) | Post and clear | `notify` |
 | Widgets | [`ui.widget`](#uiwidget) | A card on the home page | no |
 | Vibration | [`haptic.pulse`](#hapticpulse) | A short buzz (only boards with a motor) | no |
+| Overlay | [`sys.overlay`](#sysoverlay) | Draw over the foreground app (a second Lua state of your app) | `overlay` |
+| Inspect | [`sys.inspect`](#sysinspect) | What is at a point of the screen | `overlay` |
+| Capture | [`sys.capture`](#syscapture) | The foreground picture as a 1 bit bitmap | `overlay` |
 | Apps | [`sys.apps`](#sysapps) | List and open apps | no |
 | Settings | [`sys.settings`](#syssettings) | Own settings (system apps: everything) | no |
 | Battery sensor | `sense.battery` | `value` and `voltage` data points | no |
@@ -132,10 +135,38 @@ Lifecycle and the app's own facts. The device has one foreground app and stops t
 |---|---|
 | `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen. Sent after `main` finished, so every handler you registered exists. |
 | `app:on("background", fn)` | `{ reason }`: the system is about to stop the app. `home`, `switch` (another app opens) or `lock` (standby). The handler gets one turn to save state with `weave.store`; calls it makes (drawing, network) are not executed. |
-| `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. While an app runs, `get` also carries its own Lua memory in KB: `lua_kb` (now), `lua_peak_kb` (the highest of this run) and `lua_limit_kb` (the limit that stops it, `heap_kb` of `app.toml` or the system default; see [Resources](#resources)). |
+| `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. While an app runs, `get` also carries its own Lua memory in KB: `lua_kb` (now), `lua_peak_kb` (the highest of this run) and `lua_limit_kb` (the limit that stops it, `heap_kb` of `app.toml` or the system default; see [Resources](#resources)). `launch` is the map of arguments the system started this run with (for example `{ mode = "overlay" }`); it is left out when there were none. |
+| `app:page(name)` | Says which page the app shows now (a short name, at most 31 bytes; `""` clears it). Only [`sys.inspect`](#sysinspect) reads it. |
 | `app:keep_awake(seconds)` | Asks the system not to enter standby for `seconds` (1 to 600, larger is cut to 600); `0` cancels. Each call restarts the timer (no adding up); it ends by itself and when the app leaves the foreground. Returns `{ ok, seconds }` with the granted seconds. Use it while something is happening (a countdown, a transfer), never permanently. |
 
 When a background-capable app model arrives, `background` will stop meaning "about to be stopped"; handlers written as above keep working.
+
+### `sys.overlay`
+
+A board that declares it only. An app draws over the screen of the foreground app, which stays loaded and paused (no input, no redraw) and goes on where it was when the overlay closes. The overlay is **your app started a second time in its own Lua state**
+with the launch arguments `{ mode = "overlay" }` (`app:get().launch.mode`); its heap is smaller than a normal app's. It draws with `show`, not with `display.scene` (that answers `not_supported` in an overlay); the system puts its elements on top of the foreground
+scene and refreshes only what changed. All of this needs the `overlay` permission.
+
+| Name | Meaning |
+|---|---|
+| `overlay:open(mode)` | Asks for an overlay of the calling app (`mode` defaults to `"overlay"`). It opens when the current turn is over. `busy` when one is open; not while locked. |
+| `overlay:show(scene)` | Called by the overlay. Only `scene.elements` are used, on top of the foreground scene. At most the number of elements the device gives an overlay (32 on the PDA), and with the foreground's and the system's elements not more than the screen's `max_elements`. A bad scene is refused whole. |
+| `overlay:close()` | The overlay closes itself (when its turn is over). |
+| `overlay:on("touch", fn)` | `{ kind, x, y }`: every touch while the overlay is open, the status bar too. |
+| `overlay:on("key", fn)` | `{ code }` (`down`, `up`, `click`, `long`): the side key, while this app is the overlay or the foreground app. No other app ever gets that key. |
+| `overlay:on("closed", fn)` | `{ why }` (`home`, `key`, `lock`, `switch`, `apps`, `error`, `app`): the system closed the overlay; the app is stopped right after. |
+
+The system closes an overlay on HOME, on the key the device names for it, on lock, when another app is asked for and when the app catalogue changes. Remote calls the paused foreground app had in flight are dropped.
+
+### `sys.inspect`
+
+`inspect:at(x, y)` says what is at a point of the foreground scene (the one under the overlay when you are an overlay). `{ ok, app, version, system, page, element, label }`: `system` is true for a system app and for the status bar, the title row and the soft key strip;
+`page` is what the app told `app:page`; `element` is `{ index, kind, rect = { x, y, w, h }, text }` of the top element at the point (none when only the background is there); `label` is the nearest piece of text. Needs `overlay`.
+
+### `sys.capture`
+
+`capture:screen(rect)` returns `{ ok, w, h, bits }`: the foreground scene (system chrome included, the overlay not) as 1 bit per pixel, the top row first, each row padded to a whole byte, the high bit on the left; a set bit is ink (a pixel that is not the scene's background).
+`rect` (`{ x, y, w, h }`) crops it. A whole 480 x 800 screen is 48,000 bytes. Needs `overlay`.
 
 ### `sys.clock`
 
@@ -341,6 +372,8 @@ Small persistent data of the app: `weave.store.get(key)` returns a copy (or `nil
 | `net` | `連網路` | `net.http` |
 | `notify` | `發通知` | `sys.notify.post` |
 | `control` | `控制其他裝置` | controlling other devices through borrowed capabilities |
+| `overlay` | `疊在畫面上、看畫面` | `sys.overlay`, `sys.inspect`, `sys.capture` (the row only shows for an app that uses them) |
+| `mic` | `麥克風` | reserved; nothing uses it yet |
 
 Each is `自動`, `先問我` or `不允許` per app. Built-in system apps are always `自動`. Other apps (from the SD card, pushed by the Hub) start with `先問我`. With `先問我`, the first use answers
 `ask: ...` and the system replaces the app with the question page (`權限`: the app name, what it wants, `允許` and `不允許`); the answer is stored and the app is restarted, so its next try works.
