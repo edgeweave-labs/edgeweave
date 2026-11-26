@@ -81,7 +81,7 @@ def _hub_running(state_dir, trace_path):
 
 def _abnormal_detail(state_dir, node, at, reset, boot):
     """最近一次異常的細節：版本、槽、重開機前的 log（從 resets.jsonl 找同一次開機）。"""
-    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": []}
+    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": [], "panic_same_image": None}
     entry = None
     for r in nodehealth.read_resets(state_dir, node):
         if r.get("boot") == boot:
@@ -91,6 +91,7 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         return out
     out["version"], out["slot"] = entry.get("version"), entry.get("slot")
     out["panic_record"] = [_panic_text(t) for t in entry.get("panic") or []]
+    out["panic_same_image"] = entry.get("crash_same_image")         # False：當機的是退回前的那一版（節點讀自己的 core dump 回報的）；None：不知道
     lines = entry.get("log") or []
     if entry.get("log_error"):
         out["log_note"] = "沒有留下重開機前的 log：%s" % entry["log_error"]
@@ -324,8 +325,10 @@ def render(r):
     if la["panic_record"]:
         out.append("  當機紀錄（節點重開機後自己讀 core dump 回報，不用接 USB）：")
         out += ["    " + t for t in la["panic_record"]]
+        if la["panic_same_image"] is False:
+            out.append("    這份紀錄是退回前那一版的（新版開機就當機、bootloader 退回舊版）；上面的韌體版本是現在跑的那一版，不是當機的那一版")
         out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
-    elif la["reset"] in ("panic", "int_wdt", "task_wdt", "other_wdt"):
+    elif la["reset"] in nodehealth.DUMP_RESETS:
         out.append("  沒有當機紀錄（這個版本之前的韌體不會留；或 core dump 沒寫成）")
     if la["log_note"]:
         out.append("  " + la["log_note"])

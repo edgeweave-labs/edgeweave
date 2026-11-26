@@ -132,7 +132,7 @@ class HealthCli(unittest.TestCase):
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
                                   "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
-        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record"})
+        self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record", "panic_same_image"})
         self.assertEqual(d["abnormal"], 1)
         json.dumps(d)
 
@@ -176,6 +176,27 @@ class HealthCli(unittest.TestCase):
         self.assertIn("addr2line", text)
         self.assertNotIn("沒有當機紀錄", text)
         json.dumps(health.as_json(r))
+
+    def test_the_record_the_device_handed_over_is_shown_and_a_rolled_back_crash_says_so(self):
+        """裝置經 sys.firmware.last_crash 交出來的行沒有 log 前綴；新版當機、退回舊版時，health 要說上面的版本不是當機的那一版。"""
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))
+        d = self.fx.dir / "nodes" / NODE
+        d.mkdir(parents=True)
+        lines = ["task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d", "bt 0x4200ab12 0x42001234"]
+        (d / "resets.jsonl").write_text(json.dumps({"at": at("10:05:00"), "node": NODE, "reset": "panic", "boot": 6, "version": "v0.2.26", "slot": "ota_0", "log": ["x"],
+                                                   "panic": lines, "panic_source": "device", "crash_id": 4242, "crash_same_image": False, "panic_acked": True}) + "\n")
+        r = self.run_health(since="09:00:00")
+        self.assertEqual(r["last_abnormal"]["panic_record"], lines)
+        self.assertIs(r["last_abnormal"]["panic_same_image"], False)
+        self.assertIn("退回前那一版", "\n".join(health.render(r)))
+        json.dumps(health.as_json(r))
+
+    def test_a_crash_of_the_running_image_does_not_get_the_rolled_back_note(self):
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))
+        d = self.fx.dir / "nodes" / NODE
+        d.mkdir(parents=True)
+        (d / "resets.jsonl").write_text(json.dumps({"at": at("10:05:00"), "node": NODE, "reset": "panic", "boot": 6, "log": ["x"], "panic": ["task=ui cause=28 x"], "crash_same_image": True}) + "\n")
+        self.assertNotIn("退回前那一版", "\n".join(health.render(self.run_health(since="09:00:00"))))
 
     def test_a_panic_without_a_record_says_so(self):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))
@@ -404,12 +425,18 @@ class HealthLatency(unittest.TestCase):
 class FakeNodeRpc:
     """代替 Hub 的 RPC：記下每次呼叫，回預先排好的答覆。"""
 
-    def __init__(self, log_pages, fw=None, fail=None, epochs=None):
+    def __init__(self, log_pages, fw=None, fail=None, epochs=None, crash=None):
         self.calls = []
         self.log_pages = list(log_pages)
         self.epochs = list(epochs or [77])           # 每次「只問一行」（Hub 問這次開機的身分）回的 epoch，用完停在最後一個
         self.fw = fw or {"version": "v0.2.0", "slot": "ota_1", "pending": False, "image": "x", "rejected": False}
         self.fail = fail
+        # 裝置上的當機證據（sys.firmware.last_crash／ack_crash）：{"id", "lines", "same_image"?} 或 None；規則和 C 節點一樣：讀不清除、ack 只清 id 對得上的那一份
+        self.crash = crash
+        self.crash_error = None                      # last_crash 回這個錯誤（字串）
+        self.ack_error = None                        # ack_crash 回這個錯誤
+        self.on_read = None                          # last_crash 回覆之後呼叫（測試用：「中間又當機一次」）
+        self.on_ack = None                           # ack_crash 實際清除之前呼叫（測試用：這時證據是不是已經存進 Hub 的檔案）
 
     async def call(self, node_id, cap, method, args=None, timeout=None):
         """代替 hub.firmware._Caller.call：能力 id log／fw 對到 sys.log／sys.firmware。"""
@@ -418,6 +445,23 @@ class FakeNodeRpc:
         self.calls.append((kind, method, dict(args)))
         if self.fail:
             raise RuntimeError(self.fail)
+        if kind == "sys.firmware" and method == "last_crash":
+            if self.crash_error:
+                raise RuntimeError(self.crash_error)
+            c = self.crash
+            out = {"present": False} if c is None else dict(c, present=True)
+            if self.on_read:
+                self.on_read()
+            return out
+        if kind == "sys.firmware" and method == "ack_crash":
+            if self.ack_error:
+                raise RuntimeError(self.ack_error)
+            if self.on_ack:
+                self.on_ack(args)
+            cleared = self.crash is not None and self.crash["id"] == args["id"]
+            if cleared:
+                self.crash = None
+            return {"ok": True, "cleared": cleared}
         if kind == "sys.firmware":
             return self.fw
         if args.get("lines") == 1:                     # 問身分的探測：只看 epoch，不吃排好的 log 頁
@@ -431,13 +475,18 @@ class FakeNodeRpc:
     def probes(self):
         return [c for c in self.calls if c[0] == "sys.log" and c[2].get("lines") == 1]
 
+    def crash_calls(self, method=None):
+        return [c for c in self.calls if c[0] == "sys.firmware" and c[1] in (("last_crash", "ack_crash") if method is None else (method,))]
+
 
 def page(lines, first_seq=1, more=False, epoch=77):
     rows = [{"seq": first_seq + i, "text": t} for i, t in enumerate(lines)]
     return {"lines": rows, "epoch": epoch, "next": first_seq + len(rows) - 1, "dropped": 0, "more": more, "reset": False}
 
 
-class Recorder(unittest.TestCase):
+class RecorderBase(unittest.TestCase):
+    """Hub 的 nodehealth 配假的節點 RPC（不連網）：給 Recorder 與 CrashEvidenceOnDevice 共用的設備，自己沒有測試。"""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="edgeweave-nh-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -461,6 +510,9 @@ class Recorder(unittest.TestCase):
             steps()
             await h.idle()
         asyncio.run(go())
+
+
+class Recorder(RecorderBase):
 
     def test_abnormal_reset_fetches_log_once_per_boot(self):
         rpc = FakeNodeRpc([page(["a", "b", "=== boot #7 reset=panic kept=2 ===", "c"])])
@@ -664,6 +716,153 @@ class Recorder(unittest.TestCase):
         h = self.make(FakeNodeRpc([]))
         self.hub.trace.listeners.append(lambda rec: None)
         h.on_event({"ev": "publish", "data": "woke", "status": "ACCEPTED", "value": "not-a-dict", "name": None, "node_id": "zz"})
+
+
+CRASH_LINES = ["task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d", "bt 0x4200ab12 0x42001234 0x420099aa"]
+
+
+def wifi_noise(n, first_seq=1):
+    """開機之後的 Wi-Fi 一長串 log：把開機前段（分隔行、節點開機時寫的摘要）擠出 40 行的視窗。"""
+    return page(["I (%d) wifi: scan result %d" % (1000 + i, i) for i in range(n)][-40:], first_seq=first_seq + max(0, n - 40))
+
+
+class CrashEvidenceOnDevice(RecorderBase):
+    """證據的主人是裝置：Hub 經 sys.firmware.last_crash 讀、存進 resets.jsonl 之後才 ack_crash；不靠遠端 log 裡的 lastpanic 行。
+    （2026-11-26 metalio-1 v0.2.28：開機寫進 log 的摘要被 Wi-Fi 的行擠掉、dump 又被開機時擦了，Hub 約 20 秒後來讀，什麼都沒有。）"""
+
+    def setUp(self):
+        super().setUp()
+        self.hub.registry[NID].caps = [{"id": "log", "kind": "sys.log", "methods": ["tail"]},
+                                       {"id": "fw", "kind": "sys.firmware", "methods": ["status", "begin", "chunk", "finish", "abort", "restart", "rescue", "last_crash", "ack_crash"]}]
+
+    def crash(self, **kw):
+        return dict({"id": 4242, "lines": CRASH_LINES}, **kw)
+
+    def test_the_summary_is_kept_even_when_the_start_of_the_boot_log_is_long_gone(self):
+        # 開機前段已被擠掉：最後 40 行全是 Wi-Fi，往最舊的讀 MAX_PAGES 頁也找不到分隔行，log 裡一個 lastpanic 行都沒有（舊辦法在這裡留下空的 panic）
+        pages = [wifi_noise(60)] + [page(["w %d" % i for i in range(40)], first_seq=1 + 40 * k, more=True) for k in range(nodehealth.MAX_PAGES)]
+        rpc = FakeNodeRpc(pages, crash=self.crash())
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertFalse(row["boot_line_found"])
+        self.assertEqual(row["panic"], CRASH_LINES)
+        self.assertEqual((row["panic_source"], row["crash_id"], row["panic_acked"]), ("device", 4242, True))
+        self.assertIsNone(rpc.crash)                              # ack 之後裝置才清
+
+    def test_the_device_is_told_to_clear_only_after_the_evidence_is_in_the_file(self):
+        seen = {}
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="])], crash=self.crash())
+
+        def on_ack(args):
+            seen["rows"] = self.resets()
+            seen["args"] = dict(args)
+        rpc.on_ack = on_ack
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        self.assertEqual(seen["args"], {"id": 4242})
+        self.assertEqual(len(seen["rows"]), 1)
+        self.assertEqual(seen["rows"][0]["panic"], CRASH_LINES)    # ack 的當下，證據已經在檔案裡
+        self.assertEqual([c[1] for c in rpc.crash_calls()], ["last_crash", "ack_crash"])
+
+    def test_no_evidence_on_the_device_means_an_empty_record_and_no_ack(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="])], crash=None)
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertEqual((row["panic"], row["panic_source"]), ([], "device"))
+        self.assertEqual([c[1] for c in rpc.crash_calls()], ["last_crash"])
+
+    def test_the_log_is_still_saved_as_a_reference_and_its_lastpanic_lines_are_not_the_record(self):
+        lines = ["a", "b", "=== boot #7 reset=panic kept=2 ===", "W (812) lastpanic: task=ui cause=0 IllegalInstruction pc=0x42000000 vaddr=0x00000000 reset=panic app=ab"]
+        rpc = FakeNodeRpc([page(lines)], crash=self.crash())
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertEqual(row["log"], ["a", "b", "=== boot #7 reset=panic kept=2 ==="])
+        self.assertEqual(row["panic"], CRASH_LINES)                 # 證據只有一個主人：裝置的紀錄，不是 log 裡的副本
+
+    def test_a_failed_ack_keeps_the_record_and_leaves_the_evidence_on_the_device(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="])], crash=self.crash())
+        rpc.ack_error = "internal: reply buffer"
+        h = self.make(rpc)
+
+        def steps():
+            self.feed(h, 7, "panic")
+            self.feed(h, 7, "panic")                                # 同一次開機的下一輪 check-in：不重讀、不重 ack
+        self.run_loop(h, steps)
+        row = self.resets()[0]
+        self.assertEqual((row["panic"], row["panic_acked"]), (CRASH_LINES, False))
+        self.assertEqual(len(self.resets()), 1)
+        self.assertIsNotNone(rpc.crash)                             # 證據還在裝置上
+        self.assertEqual(len(rpc.crash_calls("last_crash")), 1)
+        self.assertIn("ack_crash", self.hub.trace.find("nodehealth_error")[0]["error"])
+
+    def test_a_newer_crash_replaces_the_older_one_and_an_ack_of_the_older_id_does_not_clear_it(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="]), page(["=== boot #8 reset=panic kept=0 ==="])], crash=self.crash())
+        newer = self.crash(id=9, lines=["task=net cause=29 StoreProhibited pc=0x42000001 vaddr=0x00000000 reset=panic app=1a2b3c4d", "bt 0x42000001"])
+        rpc.on_read = lambda: setattr(rpc, "crash", newer) if rpc.crash["id"] == 4242 else None      # 讀完之後、ack 之前又當機一次
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        self.assertEqual(self.resets()[0]["panic"], CRASH_LINES)
+        self.assertEqual(rpc.crash, newer)                          # ack 帶的是 4242：新的那一份沒被清
+        rpc.on_read = None
+        self.run_loop(h, lambda: self.feed(h, 8, "panic"))
+        self.assertEqual([r["panic"][0][:8] for r in self.resets()], ["task=ui ", "task=net"])
+        self.assertEqual([r["crash_id"] for r in self.resets()], [4242, 9])
+        self.assertIsNone(rpc.crash)
+
+    def test_a_crash_of_another_image_is_marked_so_the_version_is_not_taken_for_the_crashed_one(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="])], crash=self.crash(same_image=False))
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertIs(row["crash_same_image"], False)
+        self.assertEqual(row["version"], "v0.2.0")                  # 現在跑的那一版（退回之後），不是當機的那一版
+
+    def test_a_node_that_does_not_declare_the_method_keeps_the_old_way(self):
+        self.hub.registry[NID].caps = [{"id": "log", "kind": "sys.log", "methods": ["tail"]}, {"id": "fw", "kind": "sys.firmware", "methods": ["status"]}]
+        after = ["W (812) lastpanic: task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d"]
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="] + after)], crash=self.crash())
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertEqual((row["panic"], row["panic_source"]), (after, "log"))
+        self.assertEqual(rpc.crash_calls(), [])
+        self.assertIsNotNone(rpc.crash)
+
+    def test_not_supported_falls_back_to_the_log_without_an_error_note(self):
+        after = ["W (812) lastpanic: bt 0x4200ab12"]
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="] + after)])
+        rpc.crash_error = "not_supported: this node keeps no crash record"
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertEqual((row["panic"], row["panic_source"]), (after, "log"))
+        self.assertNotIn("panic_error", row)
+
+    def test_a_failed_read_is_noted_falls_back_to_the_log_and_leaves_the_evidence_alone(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=panic kept=0 ==="])], crash=self.crash())
+        rpc.crash_error = "crash_record_unreadable: the crash record could not be read"
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "panic"))
+        row = self.resets()[0]
+        self.assertIn("unreadable", row["panic_error"])
+        self.assertEqual(row["panic"], [])
+        self.assertEqual(rpc.crash_calls("ack_crash"), [])
+        self.assertIsNotNone(rpc.crash)
+
+    def test_resets_that_leave_no_dump_do_not_read_the_record(self):
+        rpc = FakeNodeRpc([page(["=== boot #7 reset=brownout kept=0 ==="])], crash=self.crash())
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 7, "brownout"))
+        self.assertEqual(rpc.crash_calls(), [])                      # 沒經過 panic 處理：裝置上若有 dump 也是更早的一次，不算在這次頭上
+        self.assertEqual(self.resets()[0]["panic"], [])
+        self.assertIsNotNone(rpc.crash)
+
+    def test_every_dump_reset_is_an_abnormal_one(self):
+        self.assertTrue(set(nodehealth.DUMP_RESETS) <= set(nodehealth.ABNORMAL))
+
 
 
 class WithRealHub(unittest.TestCase):

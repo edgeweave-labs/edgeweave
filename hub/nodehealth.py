@@ -13,9 +13,13 @@ trace 裡 woke 事件的 value 就帶著它（通過契約驗證的整個值都�
 同一個（節點、開機）只處理一次（Hub 重啟後也一樣：先讀 resets.jsonl 裡已經有的 key）。「同一次開機」的身分見 boot_key：boot 序號會歸零重複，所以不能單獨當身分。每個節點最多留 MAX_ENTRIES 筆。
 正常的開機原因（power_on、software、deep_sleep、external、usb…）不讀 log：重開機次數 `weave device health` 直接從 trace 算。
 
-當機本身的輸出（回溯）不會進遠端 log（panic 直接寫硬體）。裝置端的辦法是 core dump：當機時寫進 flash，下一次開機第一件事把摘要（當機的 task、例外原因、PC、回溯位址）
-用 tag `lastpanic` 寫進遠端 log（firmware/idf/metalio/main/panic_main.cpp、firmware/ew_system/panic_record.c）；這些行在開機分隔行「之後」，
-所以和重開機前的尾巴分開收：`entry["panic"]`。`weave device health` 顯示它們。
+當機本身的輸出（回溯）不會進遠端 log（panic 直接寫硬體）。裝置端的辦法是 core dump：當機時寫進 flash 的 coredump 分區。**證據的主人是裝置**：那份 dump 留到 Hub 存好為止，
+Hub 經契約的 sys.firmware.last_crash 讀摘要（當機的 task、例外原因、PC、回溯位址、映像的 sha 前綴；每次都從分區重新解析，讀不清除任何東西），寫進 resets.jsonl 的 `panic`
+（文字行）之後才呼叫 ack_crash（帶摘要的 id）讓裝置清掉。不靠遠端 log：開機前段的 log 會被後來的 Wi-Fi 的行擠出視窗，Hub 約 20 秒後才讀，摘要早就不見（metalio-1 v0.2.28 當機那次）。
+節點沒宣告 last_crash（舊韌體、沒有 core dump 的板子）或回 not_supported：維持舊辦法，從開機分隔行「之後」找節點開機時自己寫進遠端 log 的 `lastpanic` 行
+（firmware/idf/metalio/main/panic_main.cpp 開機時仍會寫一份給接 USB 的人看）。兩種都分開存在 `entry["panic"]`，`entry["panic_source"]` 說是哪一種（device／log）；
+`weave device health` 顯示它們。ack 沒成功時證據還在裝置上、紀錄裡 `panic_acked` 是 False（下一次當機會由新的一份取代它）。只有會留 core dump 的重置原因（DUMP_RESETS）才去讀：
+電壓掉太低之類不經過 panic 處理，裝置上留著的 dump 若有也是更早的一次，不能算在這一次頭上。
 """
 import asyncio
 import json
@@ -27,6 +31,7 @@ from pathlib import Path
 import contract
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
+DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
 MAX_ENTRIES = 200            # 每個節點最多留幾筆
 LOG_LINES = 40               # sys.log.tail 單次上限（和契約、node_core 一樣）
 MAX_PAGES = 4                # 找不到本次開機的分隔行時，從最舊的往後最多再讀幾頁（每頁 40 行）
@@ -155,21 +160,64 @@ class NodeHealth:
             seen.add(key)
             entry = {"at": time.time(), "node": name, "key": key, "reset": woke.get("reset"), "boot": woke.get("boot"),
                      "reason": woke.get("reason"), "version": None, "slot": None, "log": [], "boot_line_found": False,
-                     "panic": [], "log_error": None}
+                     "panic": [], "panic_source": None, "log_error": None}
             try:
                 fw = await self.rpc(nid, "sys.firmware", "status", {})
                 entry["version"], entry["slot"] = fw.get("version"), fw.get("slot")
             except Exception:  # noqa: BLE001 沒有 sys.firmware（或節點剛睡）：版本留空，log 照讀
                 pass
+            crash = await self._read_crash(nid, entry)                 # 證據先讀（還留在裝置上，什麼都沒清）；存好之後才 ack
+            log_panic = []
             try:
-                entry["log"], entry["boot_line_found"], entry["panic"] = await self._read_pre_boot_log(nid, woke.get("boot"))
+                entry["log"], entry["boot_line_found"], log_panic = await self._read_pre_boot_log(nid, woke.get("boot"))
             except Exception as e:  # noqa: BLE001 節點離線、沒有 sys.log：留下「發生過」和原因，不重試
                 entry["log_error"] = str(e)[:200]
+            if crash is None:                                         # 節點沒有這個方法（舊韌體）、不支援或這次讀失敗：舊辦法，節點開機時寫進 log 的行
+                entry["panic"] = log_panic
+                entry["panic_source"] = "log" if log_panic else None
             self._append(name, entry)
+            if crash is not None and crash.get("present"):
+                await self._ack_crash(nid, name, key, crash["id"])
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
             self.hub.trace.emit("nodehealth_error", error=str(e)[:200])
         finally:
             self._working.discard(work)
+
+    def _declares(self, nid, kind, method):
+        """節點的宣告裡這個能力有沒有這個方法（沒宣告的舊韌體不呼叫：呼叫了只會得到 no_such_method）。"""
+        reg = self.hub.registry.get(nid)
+        decl = next((d for d in (getattr(reg, "caps", None) or []) if d["kind"] == kind), None)
+        return decl is not None and method in (decl.get("methods") or ())
+
+    async def _read_crash(self, nid, entry):
+        """向節點讀還沒 ack 的當機證據（sys.firmware.last_crash）。回節點的答覆（dict，present 為 True 時 entry 已填好 panic、panic_source、crash_id、crash_same_image）；
+        節點沒宣告這個方法、回 not_supported、或這次讀失敗（失敗的原因記在 entry["panic_error"]）都回 None：呼叫者退回舊辦法。證據留在裝置上，下一次異常開機還讀得到。"""
+        if entry["reset"] not in DUMP_RESETS or not self._declares(nid, "sys.firmware", "last_crash"):
+            return None
+        try:
+            r = await self.rpc(nid, "sys.firmware", "last_crash", {})
+        except Exception as e:  # noqa: BLE001
+            if not str(e).startswith("not_supported"):
+                entry["panic_error"] = str(e)[:200]
+            return None
+        entry["panic_source"] = "device"
+        if r.get("present") and isinstance(r.get("id"), int) and isinstance(r.get("lines"), list):
+            entry["panic"] = [str(x) for x in r["lines"]][:MAX_PANIC_LINES]
+            entry["crash_id"] = r["id"]
+            if isinstance(r.get("same_image"), bool):
+                entry["crash_same_image"] = r["same_image"]       # False：當機的是別的映像（新版當機、bootloader 退回舊版），entry 的 version／slot 是現在跑的那一版
+            return r
+        return {"present": False}
+
+    async def _ack_crash(self, nid, name, key, crash_id):
+        """證據已經存進 resets.jsonl，現在讓裝置清掉那一份。清不掉不是這一輪的錯：證據還在裝置上，紀錄標 panic_acked＝False 並留一筆 trace。"""
+        acked = False
+        try:
+            await self.rpc(nid, "sys.firmware", "ack_crash", {"id": crash_id})
+            acked = True
+        except Exception as e:  # noqa: BLE001
+            self.hub.trace.emit("nodehealth_error", error="ack_crash %s: %s" % (name, str(e)[:160]))
+        self._update(name, key, panic_acked=acked)
 
     async def _read_pre_boot_log(self, nid, boot):
         """回 (最多 40 行, 有沒有找到本次開機的分隔行, 節點開機後自己報的上一次當機摘要)。
@@ -206,6 +254,19 @@ class NodeHealth:
         tmp = p.with_suffix(".tmp")
         tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         os.replace(tmp, p)
+
+
+    def _update(self, name, key, **fields):
+        """把這個 key 的那一筆補上幾個欄位（整份檔原子地換掉）。找不到（被上限擠掉）就算了。"""
+        rows = read_resets(self.dir, name)
+        for r in rows:
+            if r.get("key") == key:
+                r.update(fields)
+                p = resets_path(self.dir, name)
+                tmp = p.with_suffix(".tmp")
+                tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
+                os.replace(tmp, p)
+                return
 
 
 def _panic_lines(texts):
