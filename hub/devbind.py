@@ -34,6 +34,16 @@ def app_permission_error(contract, mode, app_id, category):
     return "ask: %s has to be allowed first (\"%s\"); the device asks its owner" % (app_id, label)
 
 
+def lend_decision(hub, subject, category, kind, action, mode, app_id):
+    """The ONE filter point of what the Hub lends to an app of a device: every use of a lent capability (an RPC of a bound app, a borrowed-network request) is decided here, so the rule of the lender
+    (the next stage: which capability is lent, to whom, to how many at once) is added in one place for all of them. Today: the Hub's own policy for the category, then the answer of the borrowing
+    device's owner for the app (`mode`, see app_permission_error). Returns None, or the reason as the error of a reply. Leaves one `perm` trace event."""
+    allowed = hub.policy.decide(category)[0] == "allow"
+    err = app_permission_error(hub.c, mode, app_id, category) if allowed else "denied: the Hub does not lend \"%s\"" % hub.c["permissions"][category]
+    hub.trace.emit("perm", subject=subject, category=category, cap=kind, action=action, target="hub", mode=mode, decision="allow" if err is None else "deny")
+    return err
+
+
 class Bound:
     """The app a node has bound now."""
 
@@ -94,8 +104,7 @@ class DeviceBinder:
             return "not_bound: %s has not bound this app (hub.bind first)" % ep.name
         cls = CLASS_OF_CATEGORY.get(category)
         mode = b.perms.get(cls, "ask") if cls else "auto"
-        self.hub.trace.emit("perm", subject=b.subject(), category=category, cap=kind, action=method, target="hub", mode=mode, decision="allow" if mode == "auto" else "deny")
-        return app_permission_error(self.c, mode, b.id, category)
+        return lend_decision(self.hub, b.subject(), category, kind, method, mode, b.id)
 
     # ------------------------------------------------------------------ node lifecycle
 

@@ -33,7 +33,7 @@ import urllib.parse
 from collections import OrderedDict
 
 from hub import ids
-from hub.devbind import app_permission_error
+from hub.devbind import lend_decision
 from link import borrow_auth as A
 from link import http as H
 from link import session, wire
@@ -341,10 +341,10 @@ class BorrowHttp:
         if not fresh:                                              # a proper request on a nonce that is spent or old: ask again, nothing is done
             return self._challenge_reply(node), dict(info, status=407, bytes=0, outcome="stale nonce")
         # ---- permission: the node-level policy, then the app's own answer
-        if hub.policy.decide("network")[0] != "allow":
-            raise Refused(wire.RESET_REJECTED, "policy")
-        if app_permission_error(hub.c, line["net"], line["app"], "network") is not None:
-            raise Refused(wire.RESET_REJECTED, "app permission: " + line["net"])
+        # (the one filter point of everything the Hub lends: hub/devbind.py lend_decision, the one hub.bind's check uses too)
+        why = lend_decision(hub, "app:%s@%s" % (line["app"], node), "network", "net.http", "request", line["net"], line["app"])
+        if why is not None:
+            raise Refused(wire.RESET_REJECTED, "policy" if "the Hub does not lend" in why else "app permission: " + line["net"])
         # ---- ceilings
         method_name = H.METHODS[req["method"]]
         if method_name not in METHODS:
