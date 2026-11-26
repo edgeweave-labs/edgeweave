@@ -937,11 +937,16 @@ OTA_VERDICT_TEXT = {
     "waiting_battery": "裝置電量不夠（要高於 30% 或插電），晚點再推",
     "waiting_user": "裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」",
     "cancelled": "使用者在裝置上取消了這個版本，不再自動推（等他再按「現在更新」）",
+    "rejected": "{version} 被裝置退回（開機失敗），不會再自動推（公告換成別的版本才會再推；使用者在裝置上按「現在更新」可以手動再試）",
     "failed": "上次推送失敗",
     "skipped": "沒有推送",
-    "drill_done": "這個演練版號已經推過一次",
     "unknown": "沒有足夠資料判斷",
 }
+
+
+def ota_verdict_text(n):
+    """verdict 的白話（有些要帶公告的版號）。"""
+    return OTA_VERDICT_TEXT[n["verdict"]].format(version=n.get("published") or "公告版")
 
 
 def ota_node_view(n, latest):
@@ -957,7 +962,9 @@ def ota_node_view(n, latest):
         verdict = state
     elif running and published and running == published:
         verdict = "up_to_date"
-    elif state in ("failed", "skipped", "drill_done", "waiting_battery", "waiting_user", "cancelled"):
+    elif state in ("cancelled", "rejected") and n.get("to") == published:
+        verdict = state                 # 取消、退回只對「那一個版本」算數：公告換了就重新比對（Hub 的 _blocked 同一條規則）
+    elif state in ("failed", "skipped", "waiting_battery", "waiting_user"):
         verdict = state
     elif running and published:
         verdict = "update_pending" if (pub.get("drill") is True or should_update(running, published)) else "differs"
@@ -1357,7 +1364,7 @@ def run(a):
                     r = ota_publish(a.image, a.version, a.state_dir, a.board, drill=a.drill)
                 rep.data.update(r)
                 if r.get("drill"):
-                    rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
+                    rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次（結果不管是拒收、失敗或開機失敗被退回都不再推）；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
                 rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：Hub 運行中幾秒內會推給已連線的同板子節點；睡著的節點下次醒來（連上 Hub 宣告後）自動檢查" % (
                     r["version"], r["board"], r["size"], r["sha256"][:16]))
             else:
@@ -1371,7 +1378,7 @@ def run(a):
                     rep.say("注意：還有舊版 latest.json（沒有 board 欄位），Hub 不會推它；用 `weave device ota publish --board …` 重新公告")
                 for n in r["nodes"]:
                     rep.say("  %s：跑 %s，公告 %s → %s%s" % (n.get("node"), n.get("running") or "?", n.get("published") or "（無）",
-                                                         OTA_VERDICT_TEXT[n["verdict"]],
+                                                         ota_verdict_text(n),
                                                          "（%s/%s）" % (n.get("received"), n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""))
                     if n.get("error") and n["verdict"] in ("failed", "skipped", "waiting_battery", "waiting_user"):
                         rep.say("    %s" % n["error"])

@@ -404,9 +404,10 @@ class HealthLatency(unittest.TestCase):
 class FakeNodeRpc:
     """代替 Hub 的 RPC：記下每次呼叫，回預先排好的答覆。"""
 
-    def __init__(self, log_pages, fw=None, fail=None):
+    def __init__(self, log_pages, fw=None, fail=None, epochs=None):
         self.calls = []
         self.log_pages = list(log_pages)
+        self.epochs = list(epochs or [77])           # 每次「只問一行」（Hub 問這次開機的身分）回的 epoch，用完停在最後一個
         self.fw = fw or {"version": "v0.2.0", "slot": "ota_1", "pending": False, "image": "x", "rejected": False}
         self.fail = fail
 
@@ -419,10 +420,16 @@ class FakeNodeRpc:
             raise RuntimeError(self.fail)
         if kind == "sys.firmware":
             return self.fw
+        if args.get("lines") == 1:                     # 問身分的探測：只看 epoch，不吃排好的 log 頁
+            return {"lines": [], "epoch": self.epochs.pop(0) if len(self.epochs) > 1 else self.epochs[0], "next": 0, "dropped": 0, "more": False, "reset": False}
         return self.log_pages.pop(0)
 
     def log_calls(self):
-        return [c for c in self.calls if c[0] == "sys.log"]
+        """讀 log 的呼叫（不含問身分的探測）。"""
+        return [c for c in self.calls if c[0] == "sys.log" and c[2].get("lines") != 1]
+
+    def probes(self):
+        return [c for c in self.calls if c[0] == "sys.log" and c[2].get("lines") == 1]
 
 
 def page(lines, first_seq=1, more=False, epoch=77):
@@ -472,8 +479,56 @@ class Recorder(unittest.TestCase):
         rpc2 = FakeNodeRpc([page(["x"])])
         h2 = self.make(rpc2)
         self.run_loop(h2, lambda: self.feed(h2, 7, "panic"))
-        self.assertEqual(rpc2.calls, [])
+        self.assertEqual(rpc2.log_calls(), [])
         self.assertEqual(len(self.resets()), 1)
+
+    def test_the_same_boot_number_on_a_different_boot_is_recorded_again(self):
+        # 裝置斷電後 boot 序號歸 1 重新數：不同次開機會再出現同一個序號（metalio-1 就有相隔數週的兩個 boot-5）。節點 log 緩衝的 epoch 每次開機不同，key 帶它。
+        rpc = FakeNodeRpc([page(["old", "=== boot #5 reset=panic kept=1 ==="]), page(["new", "=== boot #5 reset=panic kept=1 ==="])], epochs=[0xaaaa, 0xbbbb])
+        h = self.make(rpc)
+
+        def steps():
+            self.feed(h, 5, "panic")
+        self.run_loop(h, steps)
+        self.run_loop(h, steps)
+        rows = self.resets()
+        self.assertEqual([r["key"] for r in rows], ["boot-5/e0000aaaa", "boot-5/e0000bbbb"])
+        self.assertEqual([r["log"][0] for r in rows], ["old", "new"])
+
+    def test_a_reconnect_in_the_same_boot_is_not_recorded_again_even_after_a_hub_restart(self):
+        rpc = FakeNodeRpc([page(["x", "=== boot #5 reset=panic kept=1 ==="])], epochs=[0xaaaa])
+        h = self.make(rpc)
+        for _ in range(3):
+            self.run_loop(h, lambda: self.feed(h, 5, "panic"))       # 同一次開機的每一輪 check-in（registry 的 boot_id 每輪都換）
+            self.hub.registry[NID].boot_id += "x"
+        h2 = self.make(FakeNodeRpc([], epochs=[0xaaaa]))              # Hub 重啟
+        self.run_loop(h2, lambda: self.feed(h2, 5, "panic"))
+        self.assertEqual(len(self.resets()), 1)
+        self.assertEqual(len(rpc.log_calls()), 1)                    # 只有第一次讀了 log；之後每輪只問一行身分
+
+    def test_an_old_format_record_is_still_read_and_does_not_hide_a_new_boot(self):
+        d = nodehealth.node_dir(self.dir, NODE)
+        d.mkdir(parents=True)
+        (d / "resets.jsonl").write_text(json.dumps({"at": 1.0, "node": NODE, "key": "boot-5", "reset": "panic", "boot": 5, "log": ["old"]}) + "\n")
+        rpc = FakeNodeRpc([page(["new", "=== boot #5 reset=panic kept=1 ==="])], epochs=[0xcccc])
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 5, "panic"))
+        self.assertEqual([r["key"] for r in self.resets()], ["boot-5", "boot-5/e0000cccc"])
+
+    def test_without_an_epoch_it_records_rather_than_misses(self):
+        # 問不到身分（探測失敗）：退到這次連線的 boot_id；沒見過的連線就記一筆
+        rpc = FakeNodeRpc([], fail="offline: 節點睡了")
+        h = self.make(rpc)
+        self.run_loop(h, lambda: self.feed(h, 5, "panic"))
+        self.hub.registry[NID].boot_id = "b2"
+        self.run_loop(h, lambda: self.feed(h, 5, "panic"))
+        self.assertEqual([r["key"] for r in self.resets()], ["boot-5/conn-b1", "boot-5/conn-b2"])
+
+    def test_boot_key_is_pure(self):
+        self.assertEqual(nodehealth.boot_key(5, 0xab, "c"), "boot-5/e000000ab")
+        self.assertEqual(nodehealth.boot_key(5, None, "c"), "boot-5/conn-c")
+        self.assertEqual(nodehealth.boot_key(None, 0xab, "c"), "boot-?/e000000ab")
+        self.assertEqual(nodehealth.boot_key(5, None, None), "boot-5")        # 沒有 sys.log 能力的節點
 
     def test_the_panic_summary_after_the_boot_line_is_kept_apart_from_the_pre_crash_tail(self):
         after = ["W (812) lastpanic: task=ui cause=28 LoadProhibited pc=0x4200ab12 vaddr=0x00000010 reset=panic app=1a2b3c4d",
@@ -583,6 +638,7 @@ class Recorder(unittest.TestCase):
         self.run_loop(h, lambda: self.feed(h, 3, "panic"))
         self.assertEqual(rpc.calls, [])
         self.assertIn("sys.log", self.resets()[0]["log_error"])
+        self.assertEqual(self.resets()[0]["key"], "boot-3")                     # 沒有 sys.log：問不到 epoch，也不用連線 id（每輪都換，會洗版）
 
     def test_resets_file_is_capped(self):
         rpc = FakeNodeRpc([page(["=== boot #%d reset=panic kept=0 ===" % b]) for b in range(1, 8)])

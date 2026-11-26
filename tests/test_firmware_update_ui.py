@@ -247,6 +247,119 @@ class Cancel(unittest.TestCase):
             self.assertEqual(fake.aborts, [{}])                                           # an abort: the device records it as a failure
 
 
+class Rejected(unittest.TestCase):
+    """A version the Hub pushed and the device came back from still on the old one (it failed to boot, the bootloader rolled back) is not pushed again by itself:
+    one rule (FirmwareManager._blocked) for announced releases and drill versions alike. The record is the `rejected` state of ota-status-<node>.json."""
+
+    class Rolls(Fake):
+        """After a finished push the device comes back on `cur` again (the bootloader rolled back); `rejected` is what its sys.firmware.status then says."""
+
+        async def call(self, node_id, cap, method, args=None, timeout=None):
+            r = await super().call(node_id, cap, method, args, timeout)
+            if method == "status":
+                r["rejected"] = True
+            return r
+
+    def pushed_and_rolled_back(self, td, version="v2", drill=False):
+        data = fake_app_image(size=3000)
+        fake = self.Rolls(len(data))
+        hub, mgr, nid = setup(td, fake, data, version=version)
+        if drill:
+            meta = json.loads((Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).read_text())
+            meta["drill"] = True
+            (Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).write_text(json.dumps(meta))
+        run(mgr.maybe_update(nid, NODE))
+        self.assertEqual(status(td)["state"], "rebooting")
+        return fake, hub, mgr, nid, data
+
+    def test_a_pushed_version_the_device_came_back_from_is_recorded_and_not_pushed_again(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake, hub, mgr, nid, data = self.pushed_and_rolled_back(td)
+            self.assertEqual(len(fake.begins), 1)
+
+            async def go():
+                await mgr.maybe_update(nid, NODE)                                          # it connects again: still v1, rejected
+                st = status(td)
+                self.assertEqual((st["state"], st["from"], st["to"], st["device_rejected"]), ("rejected", "v1", "v2", True), st)
+                await mgr.maybe_update(nid, NODE)                                          # and again, and again
+                await mgr.maybe_update(nid, NODE)
+            run(go())
+            self.assertEqual(len(fake.begins), 1, "pushed once, never again by itself")
+            self.assertEqual(status(td)["state"], "rejected")
+
+    def test_a_different_announcement_is_evaluated_again_and_update_now_pushes_a_rejected_one(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake, hub, mgr, nid, data = self.pushed_and_rolled_back(td)
+
+            async def go():
+                await mgr.maybe_update(nid, NODE)
+                self.assertEqual(len(fake.begins), 1)
+                offer = await mgr.m_offer({"node": NODE})
+                self.assertEqual((offer["available"], offer["to"], offer["state"]), (True, "v2", "rejected"), offer)   # still offered: the owner can press update now
+                r = await mgr.m_update({"node": NODE})                                     # the owner presses it: it goes, with the owner's yes
+                self.assertTrue(r["ok"], r)
+                for _ in range(200):
+                    await asyncio.sleep(0.02)
+                    if status(td)["state"] == "rebooting":
+                        break
+                self.assertEqual(len(fake.begins), 2)
+                self.assertTrue(fake.begins[1].get("confirmed"))
+            run(go())
+
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as td2:
+                fake, hub, mgr, nid, data = self.pushed_and_rolled_back(td2)
+                run(mgr.maybe_update(nid, NODE))
+                publish_latest(Path(td2) / "fw", data, "v3", board=EPD_BOARD)             # the announcement changes: v3 is judged on its own
+                run(mgr.maybe_update(nid, NODE))
+                self.assertEqual([b["version"] for b in fake.begins], ["v2", "v3"])
+
+    def test_a_device_that_came_back_on_the_new_version_is_not_rejected(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake, hub, mgr, nid, data = self.pushed_and_rolled_back(td)
+            fake.cur = "v2"
+            run(mgr.maybe_update(nid, NODE))
+            self.assertEqual(status(td)["state"], "up_to_date")
+
+    def test_a_failed_push_is_still_retried_but_a_failed_drill_is_not(self):
+        class Refuses(Fake):
+            async def call(self, node_id, cap, method, args=None, timeout=None):
+                if method == "begin":
+                    self.begins.append(args or {})
+                    return {"ok": False, "error": "ota_begin_failed: image does not fit"}
+                return await super().call(node_id, cap, method, args, timeout)
+        for drill, want in ((False, 2), (True, 1)):
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+                data = fake_app_image(size=3000)
+                fake = Refuses(len(data))
+                hub, mgr, nid = setup(td, fake, data)
+                if drill:
+                    meta = json.loads((Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).read_text())
+                    meta.update(drill=True, version="drill-1")
+                    (Path(td) / "fw" / ("latest-%s.json" % EPD_BOARD)).write_text(json.dumps(meta))
+                run(mgr.maybe_update(nid, NODE))
+                run(mgr.maybe_update(nid, NODE))
+                self.assertEqual((drill, len(fake.begins)), (drill, want))
+
+    def test_a_drill_that_booted_badly_is_rejected_by_the_same_rule(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
+            fake, hub, mgr, nid, data = self.pushed_and_rolled_back(td, version="drill-1", drill=True)
+            run(mgr.maybe_update(nid, NODE))
+            run(mgr.maybe_update(nid, NODE))
+            self.assertEqual(status(td)["state"], "rejected")
+            self.assertEqual(len(fake.begins), 1)
+            self.assertFalse((Path(td) / "fw" / ("ota-drill-%s.json" % NODE)).exists(), "no second record of what was tried")
+
+    def test_the_cli_says_in_plain_words_that_the_version_was_rejected(self):
+        from cli import device
+        latest = [{"board": "b", "version": "v0.2.28"}]
+        n = {"state": "rejected", "from": "v0.2.26", "to": "v0.2.28", "version": "v0.2.26", "board": "b"}
+        v = device.ota_node_view(n, latest)
+        self.assertEqual((v["running"], v["verdict"]), ("v0.2.26", "rejected"))
+        self.assertEqual(device.ota_verdict_text(dict(n, **v)), "v0.2.28 被裝置退回（開機失敗），不會再自動推（公告換成別的版本才會再推；使用者在裝置上按「現在更新」可以手動再試）")
+        # the announcement changed: the old rejection says nothing about the new version
+        self.assertEqual(device.ota_node_view(n, [{"board": "b", "version": "v0.2.29"}])["verdict"], "update_pending")
+
+
 class RealNodeCore(unittest.TestCase):
     def test_the_c_node_in_ask_mode_defers_with_ask_until_a_begin_carries_confirmed(self):
         async def go():

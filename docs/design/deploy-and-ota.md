@@ -117,6 +117,10 @@ from the Linux build of the device program are marked as not physical.
   so a failed push is not retried every few seconds, and a device already on the announced version is only asked for its version.
 - **A failed push is recorded, not repeated in the same wake-up.** The device keeps the old version; the next wake-up compares again. After a lost
   connection the result is unknown until the device has been asked for its identity and firmware state again (`weave device fw`).
+- **A version the device rolled back from is not pushed again.** When a push reached `rebooting` and the device later connects on some other version (it failed to boot and the bootloader rolled back; its `sys.firmware.status`
+  also says `rejected`), the Hub records `rejected` (`from` = what it runs, `to` = the pushed version) in `ota-status-<node>.json`, and the automatic push skips that version. Another announced version is judged on its own;
+  "update now" still pushes it. This is the one rule (`FirmwareManager._blocked`) for cancelled versions, rejected versions and drill versions (a drill image is bad on purpose, so for a drill a failed push counts too).
+  `weave device ota status` says it in plain words ("<version> was rejected by the device (it failed to boot), it will not be pushed again by itself", in the CLI's language).
 - **The owner's say on the device (update screens).** A device with a screen shows the update to its owner: a settings page (is there a newer version, how big, since when, "update now"), a page while it downloads
   (version change, progress, the three steps, cancel until the image is complete) and, after the reboot, "updated" once or "did not update, still on X" with "try again". The ownership is split on purpose and nothing is kept twice:
   - **Whether there is a newer version, whether the owner pressed "update now", and whether he cancelled** are the Hub's, in `FirmwareManager` (`hub.firmware`: `offer`, `update`; the Hub lends it to the device's own apps like `hub.apps`).

@@ -65,7 +65,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/evidence/<app>/       pictures read back from devices (<short sha>-<device>.png)
 <state>/checks/<key>.json     results of the simulated check (same version, same screen, same settings: not run again)
 <state>/logs/trace-*.jsonl    trace of each run (the last 7 are kept)
-<state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`)
+<state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`; one record per boot, keyed by the boot number plus the epoch of the device's log buffer, because the boot number restarts at 1 after a power loss)
 <state>/nodes-removed/        devices removed in the last 30 days, restorable
 <state>/firmware/latest.json  the firmware announcement for OTA
 <state>/nightwash.json        which screen had its nightly full refresh on which day

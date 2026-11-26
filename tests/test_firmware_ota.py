@@ -457,7 +457,7 @@ class OtaBatteryGate(unittest.TestCase):
             async def go():
                 await mgr.maybe_update(nid, "n")
                 self.assertEqual(self.status(td)["state"], "waiting_battery")
-                self.assertFalse(mgr._drill_attempted("n", "drill-1"))
+                self.assertNotEqual(self.status(td)["state"], "failed")         # a refusal that started nothing blocks nothing (only a cancel, a rejection or a failed drill does)
                 await mgr.maybe_update(nid, "n")
             run(go())
             self.assertEqual(self.status(td)["state"], "rebooting")

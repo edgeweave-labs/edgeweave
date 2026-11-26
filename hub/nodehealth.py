@@ -10,7 +10,7 @@ trace 裡 woke 事件的 value 就帶著它（通過契約驗證的整個值都�
 在這個檔案；百分位不能相加，所以節點只送直方圖）。桶界讀契約的 [latency]，不抄數字。
 
 不開第二套事件或 log：資料來源只有既有的 woke 數據點（reset、boot）、Molt 的遠端 log（sys.log.tail）與 sys.firmware.status。
-同一個（節點、boot）只處理一次（Hub 重啟後也一樣：先讀 resets.jsonl 裡已經有的 boot）。每個節點最多留 MAX_ENTRIES 筆。
+同一個（節點、開機）只處理一次（Hub 重啟後也一樣：先讀 resets.jsonl 裡已經有的 key）。「同一次開機」的身分見 boot_key：boot 序號會歸零重複，所以不能單獨當身分。每個節點最多留 MAX_ENTRIES 筆。
 正常的開機原因（power_on、software、deep_sleep、external、usb…）不讀 log：重開機次數 `weave device health` 直接從 trace 算。
 
 當機本身的輸出（回溯）不會進遠端 log（panic 直接寫硬體）。裝置端的辦法是 core dump：當機時寫進 flash，下一次開機第一件事把摘要（當機的 task、例外原因、PC、回溯位址）
@@ -63,9 +63,17 @@ def read_resets(state_dir, name):
     return out
 
 
-def boot_key(boot, boot_id):
-    """同一次開機的身分：韌體回報的 boot 序號；舊韌體沒有就用這次連線的 boot_id（至少同一次連線不會重讀）。"""
-    return "boot-%s" % boot if isinstance(boot, int) else "conn-%s" % boot_id
+def boot_key(boot, epoch, conn_id):
+    """同一次開機的身分。能唯一識別一次開機的只有節點 log 緩衝的 epoch（契約 sys.log：每次開機不同、不為 0；節點開機時用亂數產生）：
+    boot 序號在裝置斷電後歸 1 重新數，同一個序號會在不同次開機出現（metalio-1 的 resets.jsonl 就有相隔數週的兩個 boot-5），所以 key＝序號＋epoch，形如 "boot-5/e1a2b3c4"。
+    registry 的 boot_id 不能用：它是節點每一輪（每次連線）重新產生的，同一次開機的每次 check-in 都不同。
+    讀不到 epoch（沒有 sys.log、節點剛睡、舊韌體）就退到這次連線的 boot_id：寧可多記一筆，也不要漏記一次當機（當機回溯報一次就被裝置清掉，漏了就沒了）。
+    節點根本沒有 sys.log 能力（conn_id 給 None）：永遠讀不到 epoch、也沒有 log 可救，每一輪都記一筆只會洗掉別的紀錄，所以只用序號（舊格式 "boot-5"）。
+    舊格式（只有 "boot-5"，沒有 "/"）的紀錄照樣讀得進來，只是不會再和新 key 比對。"""
+    n = "boot-%s" % boot if isinstance(boot, int) else "boot-?"
+    if isinstance(epoch, int) and epoch > 0:
+        return "%s/e%08x" % (n, epoch)
+    return n if conn_id is None else "%s/conn-%s" % (n, conn_id)
 
 
 class NodeHealth:
@@ -76,6 +84,7 @@ class NodeHealth:
         self.rpc_timeout = rpc_timeout
         self.max_entries = max_entries
         self._seen = {}              # 節點名 -> 已處理過的 boot key
+        self._working = set()        # 正在處理的（節點名, boot 序號）：同一次開機的 woke 一輪接一輪來，前一個還沒查完就不重複查
         self._tasks = set()
         self._caller = _Caller(hub, "hub-nodehealth")        # 和 FirmwareManager 同一種內部端點，RPC 走一樣的 Hub 檢查點
         hub.register_app(self._caller)
@@ -93,13 +102,11 @@ class NodeHealth:
                 return
             loop = asyncio.get_running_loop()
             name, nid = rec.get("name"), int(str(rec.get("node_id")), 16)
-            reg = self.hub.registry.get(nid)
-            key = boot_key(v.get("boot"), getattr(reg, "boot_id", None))
-            seen = self._seen_for(name)
-            if key in seen:
+            work = (name, v.get("boot"))
+            if work in self._working:
                 return
-            seen.add(key)
-            t = loop.create_task(self._capture(name, nid, v, key))
+            self._working.add(work)
+            t = loop.create_task(self._capture(name, nid, v, work))
             self._tasks.add(t)
             t.add_done_callback(self._tasks.discard)
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
@@ -128,20 +135,41 @@ class NodeHealth:
             raise RuntimeError("節點沒有 %s 能力" % kind)
         return await self._caller.call(node_id, decl["id"], method, args, timeout=self.rpc_timeout)
 
-    async def _capture(self, name, nid, woke, key):
-        entry = {"at": time.time(), "node": name, "key": key, "reset": woke.get("reset"), "boot": woke.get("boot"),
-                 "reason": woke.get("reason"), "version": None, "slot": None, "log": [], "boot_line_found": False,
-                 "panic": [], "log_error": None}
+    async def _epoch(self, nid):
+        """節點 log 緩衝的 epoch（這次開機的身分）；讀不到回 None。只問一行：每個異常 check-in 都會問一次，要便宜。"""
         try:
-            fw = await self.rpc(nid, "sys.firmware", "status", {})
-            entry["version"], entry["slot"] = fw.get("version"), fw.get("slot")
-        except Exception:  # noqa: BLE001 沒有 sys.firmware（或節點剛睡）：版本留空，log 照讀
-            pass
+            r = await self.rpc(nid, "sys.log", "tail", {"after": -1, "epoch": 0, "lines": 1})
+        except Exception:  # noqa: BLE001 沒有 sys.log、節點剛睡：key 退回連線 id
+            return None
+        e = r.get("epoch")
+        return e if isinstance(e, int) else None
+
+    async def _capture(self, name, nid, woke, work):
         try:
-            entry["log"], entry["boot_line_found"], entry["panic"] = await self._read_pre_boot_log(nid, woke.get("boot"))
-        except Exception as e:  # noqa: BLE001 節點離線、沒有 sys.log：留下「發生過」和原因，不重試
-            entry["log_error"] = str(e)[:200]
-        self._append(name, entry)
+            reg = self.hub.registry.get(nid)
+            has_log = any(d["kind"] == "sys.log" for d in (getattr(reg, "caps", None) or []))
+            key = boot_key(woke.get("boot"), await self._epoch(nid), getattr(reg, "boot_id", "") if has_log else None)
+            seen = self._seen_for(name)
+            if key in seen:
+                return                                  # 這一次開機已經記過了（同一次開機的下一輪 check-in、Hub 重啟）
+            seen.add(key)
+            entry = {"at": time.time(), "node": name, "key": key, "reset": woke.get("reset"), "boot": woke.get("boot"),
+                     "reason": woke.get("reason"), "version": None, "slot": None, "log": [], "boot_line_found": False,
+                     "panic": [], "log_error": None}
+            try:
+                fw = await self.rpc(nid, "sys.firmware", "status", {})
+                entry["version"], entry["slot"] = fw.get("version"), fw.get("slot")
+            except Exception:  # noqa: BLE001 沒有 sys.firmware（或節點剛睡）：版本留空，log 照讀
+                pass
+            try:
+                entry["log"], entry["boot_line_found"], entry["panic"] = await self._read_pre_boot_log(nid, woke.get("boot"))
+            except Exception as e:  # noqa: BLE001 節點離線、沒有 sys.log：留下「發生過」和原因，不重試
+                entry["log_error"] = str(e)[:200]
+            self._append(name, entry)
+        except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
+            self.hub.trace.emit("nodehealth_error", error=str(e)[:200])
+        finally:
+            self._working.discard(work)
 
     async def _read_pre_boot_log(self, nid, boot):
         """回 (最多 40 行, 有沒有找到本次開機的分隔行, 節點開機後自己報的上一次當機摘要)。

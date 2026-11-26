@@ -9,6 +9,9 @@ ota-status-<節點名>.json（state／received／total／from／to），trace �
 失敗只記下來，不重試同一次醒來（下一次醒來會再比對）；節點端失敗一律留舊版。
 裝置的更新畫面（設定 › 更新、更新中、完成）的主機這一半也在這裡（kind hub.firmware：offer、update）：「有沒有新版」「使用者按了現在更新沒有」「取消過沒」只有這裡記一份；
 進度是裝置自己的（node_core 讀自己寫到哪），ota-status 檔是這裡推送的紀錄，給 `weave device ota status` 看。
+被退回：推過版本 X 的節點之後回來跑的不是 X（開機失敗，bootloader 退回舊版；status 的 rejected 是 true），Hub 在下一次比對時把「X 被這個節點退回」記成 rejected（from＝它回來跑的版本、to＝X），之後自動推送跳過 X；
+公告換成別的版本才重新評估，使用者在裝置上按「現在更新」（hub.firmware.update）仍可手動再試。取消、退回都是這一條規則（_blocked）：進度檔的 state 是 cancelled 或 rejected 且 to 就是公告的版本。
+演練公告（drill）同一條規則，只多一點：演練的映像本來就是壞的，結果（拒收、失敗、退回）就是要驗的東西，所以 failed 也算；不重試。
 取消是裝置自己的事（sys.update.cancel：下載時裝置上的 app 對主機的呼叫不會送出，node_core 收韌體時不送它們）：Hub 從下一塊 chunk 的 `ota_cancelled` 回覆聽到，記成 cancelled，之後不再自動推這個版本。裝置的系統設定「更新方式」是「先問我」時，
 裝置對沒帶 confirmed 的 begin 回 ota_deferred、defer＝ask（Hub 從來不讀那個設定，只聽裝置怎麼答）：狀態記成 waiting_user，不推，等使用者按「現在更新」（hub.firmware.update）。
 公告是 CLI 寫檔（`weave device ota publish` 在另一個行程，打不到 Hub），所以 Hub 每 POLL_S 秒看一次公告檔有沒有變：變了就對「現在已連線、
@@ -40,6 +43,7 @@ DEFER_ASK = "ask"           # begin 結果的 defer 欄位：裝置的更新方�
 DEFERRED = "ota_deferred"   # 節點的 begin 回覆以它開頭：節點現在不收（電量太低，要高於 30% 或插電），不是失敗，晚點再推
 WAIT_USER = "waiting_user"  # 狀態：裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」
 CANCELLED = "cancelled"     # 狀態：使用者取消過這個版本：不再自動推，等他再按「現在更新」
+REJECTED = "rejected"       # 狀態：推過這個版本，節點回來跑的不是它（開機失敗被退回）：不再自動推，等他再按「現在更新」
 START_WAIT_S = 30.0         # hub.firmware.update 最多等裝置收下（begin 通過）這麼久
 DEFER_RETRY_S = 900.0       # 節點一直連著（同步頻率「即時」）就不會有 node_up：被延後的節點隔這麼久再比對一次（節點每個同步窗口重連時本來就會再比對）
 
@@ -230,31 +234,21 @@ class FirmwareManager:
             asyncio.ensure_future(self.maybe_update(node_id, rec.name))
         return offered
 
-    def _drill_file(self, name):
-        return self.dir / ("ota-drill-%s.json" % name)
-
-    def _drill_attempted(self, name, version):
-        try:
-            return version in json.loads(self._drill_file(name).read_text()).get("versions", [])
-        except (OSError, ValueError, AttributeError):
+    @staticmethod
+    def _blocked(prev, latest):
+        """進度檔記著「這個公告版本不要再自動推給這個節點」：使用者取消過、或推過被退回。演練版本連 failed 也算（見模組說明）。"""
+        if prev.get("to") != latest["version"]:
             return False
+        return prev.get("state") in (CANCELLED, REJECTED) or (latest.get("drill") is True and prev.get("state") == "failed")
 
-    def _drill_unmark(self, name, version):
-        try:
-            seen = json.loads(self._drill_file(name).read_text()).get("versions", [])
-            self._drill_file(name).write_text(json.dumps({"versions": [v for v in seen if v != version]}))
-        except (OSError, ValueError, AttributeError):
-            pass
-
-    def _drill_mark(self, name, version):
-        try:
-            seen = json.loads(self._drill_file(name).read_text()).get("versions", [])
-        except (OSError, ValueError, AttributeError):
-            seen = []
-        try:
-            self._drill_file(name).write_text(json.dumps({"versions": (seen + [version])[-50:]}))
-        except OSError:
-            pass
+    def _note_rejection(self, name, board, cur, rejected_flag):
+        """上一次推送停在 rebooting（finish 通過、等重開機換版），節點回來跑的卻不是那個版本：記成被退回（回傳被退回的版本）；其他情況回傳 None。"""
+        prev = self._status_of(name)
+        if prev.get("state") != "rebooting" or not prev.get("to") or cur == prev["to"]:
+            return None
+        self._status(name, board=board, state=REJECTED, version=cur, device_rejected=rejected_flag is True,
+                     **{"from": cur, "to": prev["to"]})
+        return prev["to"]
 
     def _status(self, name, **kw):
         d = {"node": name, "at": self.clock()}
@@ -310,31 +304,20 @@ class FirmwareManager:
             self._signal(node_id, "no_offer")
             return
         confirmed = self._confirmed.get(node_id) == latest["version"]
-        prev = self._status_of(name)
-        if prev.get("state") == CANCELLED and prev.get("to") == latest["version"] and not confirmed:
-            return                      # 使用者取消過這個版本：不再自動推，等他在裝置上再按「現在更新」
+        if self._blocked(self._status_of(name), latest) and not confirmed:
+            return                      # 取消過、或推過被退回：不再自動推，等使用者在裝置上再按「現在更新」
         self.busy.add(node_id)
         cap = decl["id"]
         cur = None
         try:
             st = await self.caller.call(node_id, cap, "status", {})
             cur = st.get("version", "")
+            if self._note_rejection(name, rec.board, cur, st.get("rejected")) == latest["version"] and not confirmed:
+                return                  # 剛發現公告的這一版被退回：記下來，這一次就不再推（公告若已經換成別的版本，往下照常評估）
             drill = latest.get("drill") is True
-            if drill:
-                # 演練公告（weave device ota publish --drill，版號 drill-…，解析不出來所以版號規則推不了）：和裝置跑的版號不同就推，
-                # 但每個節點同一個演練版號只推一次——壞映像開不起來退回舊版、重連時不能再推一次，否則演練變成無限回圈。
-                if cur == latest["version"]:
-                    self._status(name, board=rec.board, state="up_to_date", version=cur)
-                    self._signal(node_id, "up_to_date")
-                    return
-                if self._drill_attempted(name, latest["version"]):
-                    self._status(name, board=rec.board, state="drill_done", version=cur, to=latest["version"])
-                    self._signal(node_id, "up_to_date")
-                    return
-                self._drill_mark(name, latest["version"])
-            # 版號判斷走轉換層 lib（和 Molt 同規則）：release 明確比較新才推。
-            # 相等、裝置比較新、或任一邊無法解析（例如開發版 git-sha）都不推。
-            elif not should_update(cur, latest["version"]):
+            # 演練公告（weave device ota publish --drill，版號 drill-…，解析不出來所以版號規則推不了）：和裝置跑的版號不同就推；
+            # 版號判斷走轉換層 lib（和 Molt 同規則）：release 明確比較新才推。相等、裝置比較新、或任一邊無法解析（例如開發版 git-sha）都不推。
+            if cur == latest["version"] or not (drill or should_update(cur, latest["version"])):
                 self._status(name, board=rec.board, state="up_to_date", version=cur)
                 self._signal(node_id, "up_to_date")
                 return
@@ -389,12 +372,10 @@ class FirmwareManager:
             self._status(name, board=rec.board, state="rebooting", received=off, total=len(data),
                          **{"from": cur, "to": latest["version"]})
         except OtaDeferred as e:
-            # 節點現在不收：什麼都還沒開始，不用 abort；晚點再來（節點下次連上時、或隔 DEFER_RETRY_S 還連著）。演練版號不算推過。
+            # 節點現在不收：什麼都還沒開始，不用 abort；晚點再來（節點下次連上時、或隔 DEFER_RETRY_S 還連著）。
             # 電量不夠記成「等電量」；更新方式是「先問我」記成「等使用者」（裝置已經發了通知，使用者按「現在更新」會帶 confirmed 再推一次）。
             self._status(name, board=rec.board, state=WAIT_USER if e.ask else "waiting_battery", error=str(e)[:200],
                          **{"from": cur, "to": latest["version"]})
-            if latest.get("drill") is True:
-                self._drill_unmark(name, latest["version"])
             self._retry_at[node_id] = time.monotonic() + DEFER_RETRY_S
             self._signal(node_id, "deferred")
         except OtaCancelled:
@@ -435,7 +416,7 @@ class FirmwareManager:
         if node_id in self.busy:
             return "downloading"
         st = self._status_of(name)
-        if st.get("to") == latest["version"] and st.get("state") in (WAIT_USER, "waiting_battery", CANCELLED, "failed"):
+        if st.get("to") == latest["version"] and st.get("state") in (WAIT_USER, "waiting_battery", CANCELLED, REJECTED, "failed"):
             return st["state"]
         return "idle"
 
