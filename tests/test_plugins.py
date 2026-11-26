@@ -446,7 +446,7 @@ class ConfigTests(PluginCase):
 
     def test_every_key_has_a_value_and_a_source(self):
         keys = [r["key"] for r in plugins.effective_settings()]
-        self.assertEqual(keys, ["plugins", "boards", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets", "clean_deny"])
+        self.assertEqual(keys, ["plugins", "boards", "workspace", "boards_dir", "secrets_dir", "secrets", "ha_secrets", "addr2line", "clean_deny"])
         for r in plugins.effective_settings():
             self.assertEqual(r["source"], "default", r)
         self.assertEqual(self.row("workspace")["value"], str(Path.home() / ".local/share/edgeweave/apps"))

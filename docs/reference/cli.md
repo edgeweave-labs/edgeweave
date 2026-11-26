@@ -269,9 +269,15 @@ current options. What it offers today:
 | `ble DEVICE [ADDRESS]` | Record the Bluetooth address the [BLE bridge](ble-bridge.md) reaches a device at (no address: the bridge stops serving it) |
 | `add` | Add a device in three steps: choose a model, connect it (already connected, network pairing or USB), check that it answers. See [add a device](../guides/add-a-device.md). |
 
+`weave device ota publish [--elf FILE]` keeps the build's ELF (symbol file) with the announcement when its sha256 matches the image (it looks next to the image by itself; `--from-github` takes a `.elf` asset of the release), and prints one line saying whether it did and why not; the announcement goes out either way.
+`weave device ota status` adds, for a version the device rolled back from, one plain sentence about why it failed to boot and the keys of the crash records behind it (`--json`: the whole evidence, `nodes[].evidence`).
+See [firmware](../design/deploy-and-ota.md#firmware) for how the ELF is kept, decoded and tied to the failure, and the `addr2line` setting in [configuration](configuration.md).
+
 `weave device health DEVICE [--since TIME] [--json]` reads the Hub's trace file and the abnormal-reboot records in the state folder (nothing else, and it does not connect to the Hub or the device).
 `--since` is a local time or an age (`3h`, `90m`, `2d`; default `24h`). It prints, in this order: how many check-ins the period holds, the power section (last battery reading, drain per hour on battery,
 how the time was spent), the interaction latency, then reboots (counted from the boot number, with their reasons), uptime and the log before the latest abnormal reboot.
+
+For the latest abnormal reboot it also prints a one-sentence conclusion (when the crash record is the evidence of a rolled-back update: "<version> failed to boot: ..."; otherwise "crash: ...") and, when the Hub could decode the crash, the function, file and line of each address (`last_abnormal.decoded` in `--json`); when it could not, the reason is printed instead.
 
 The interaction latency section appears only when the firmware reported it (see [power record](sleep-cycle.md#power-record-and-interaction-latency)). It adds the `lat` of every check-in in the period and
 shows one row for each kind of interaction: the count, then for each phase `p50/p90/max` in milliseconds. A percentile is the upper edge of the histogram bucket that holds it, never more than the

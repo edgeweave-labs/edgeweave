@@ -144,7 +144,7 @@ async def _serve(a):
         deployer = Deployer(hub, state, sources=srcs)    # 工作區（每個 app 自己的 repo）、範例（平台 repo）
         control.extensions["deploy"] = deployer
         from hub.firmware import FirmwareManager
-        fwmgr = FirmwareManager(hub, state.path / "firmware")   # 韌體 OTA 公告在 <state>/firmware/latest.json
+        fwmgr = FirmwareManager(hub, state.path / "firmware", state_dir=state.path)   # 韌體 OTA 公告在 <state>/firmware/latest.json
         control.extensions["firmware"] = fwmgr            # 裝置的更新畫面：有沒有新版、現在更新、取消（hub.firmware，hub/firmware.py）
         from hub.settle import HubSettle
         HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）

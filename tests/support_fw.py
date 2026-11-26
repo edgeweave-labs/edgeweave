@@ -18,9 +18,12 @@ EPD_BOARD = "waveshare-esp32-s3-epaper-1.54g"            # C 節點（host 版�
 LCD349_BOARD = "waveshare-esp32-s3-touch-lcd-3.49"
 
 
-def fake_app_image(project="edgeweave_epd154g", version="v2", size=40000, chip=9):
-    """長得像 ESP-IDF 應用映像的假檔：0xE9 開頭、chip id、0xABCD5432 描述符（版本在 48、專案名在 80）。內容不能燒。"""
-    head = bytearray(112)
+def fake_app_image(project="edgeweave_epd154g", version="v2", size=40000, chip=9, elf_sha=None):
+    """長得像 ESP-IDF 應用映像的假檔：0xE9 開頭、chip id、0xABCD5432 描述符（版本在 48、專案名在 80）。內容不能燒。
+    elf_sha（十六進位 64 字元）：描述符裡記的 ELF sha256（位移 176，app_elf_sha256）。"""
+    head = bytearray(208 if elf_sha else 112)
+    if elf_sha:
+        head[176:208] = bytes.fromhex(elf_sha)
     head[0] = 0xE9
     head[12] = chip
     head[32:36] = bytes((0x32, 0x54, 0xCD, 0xAB))
@@ -156,3 +159,28 @@ class FwEnv(Env):
             await self.settle()
             return r
         return await super().cycle(name, reason, wait)
+
+
+def fake_addr2line(directory, table, delay=0.0):
+    """一支假的 xtensa-esp32s3-elf-addr2line（Python 腳本，真的被當成外部程式執行）：照 table 回答，{位址: [(函式, "檔:行"), …]}，最內層（內聯）在前；沒列的位址回 ??。
+    每次被呼叫把參數記進 <directory>/addr2line.calls（一行一個 JSON）。delay：每次呼叫先睡幾秒（測它不拖住事件迴圈）。回腳本路徑。"""
+    import json
+    import stat
+    import sys
+    from pathlib import Path
+    path = Path(directory) / "xtensa-esp32s3-elf-addr2line"
+    path.write_text("#!%s\n" % sys.executable + """import json, sys, time
+TABLE = %s
+args = sys.argv[1:]
+open(%r, "a").write(json.dumps(args) + "\\n")
+time.sleep(%r)
+i = args.index("-e")
+for a in args[i + 2:]:
+    key = "0x%%08x" %% int(a, 16)
+    print(key)
+    for func, loc in TABLE.get(key) or [("??", "??:0")]:
+        print(func)
+        print(loc)
+""" % (json.dumps(table), str(Path(directory) / "addr2line.calls"), delay))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path

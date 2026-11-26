@@ -66,6 +66,8 @@ SETTINGS = {
                    "doc": "LAN node keys of the Hub (weave hub --listen-lan)"},
     "ha_secrets": {"kind": "path", "env": "EDGEWEAVE_HA_ENV", "default": "<secrets_dir>/ha.env",
                    "doc": "Home Assistant credentials (HA_URL, HA_TOKEN)"},
+    "addr2line":  {"kind": "path", "env": "EDGEWEAVE_ADDR2LINE", "default": "<found on PATH, else in the ESP-IDF tools folder>",
+                   "doc": "the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to turn the addresses of a device crash into function, file and line (hub/crashdecode.py); not set: PATH, then the ESP-IDF tools folder"},
     "clean_deny": {"kind": "list", "env": "EDGEWEAVE_CLEAN_DENY", "default": [],
                    "doc": "deny lists for `make check-clean` (TOML files outside the repository: words that must never appear in it); the environment variable holds files separated by `:`"},
 }
@@ -155,6 +157,11 @@ def boards_dir():
     return _path_setting("boards_dir", lambda: Path(DEFAULT_BOARDS).expanduser())
 
 
+def addr2line_setting():
+    """The `addr2line` setting (a path to the Xtensa addr2line), or None when it is not set: the Hub then searches PATH and the ESP-IDF tools folder (hub/crashdecode.py)."""
+    return _path_setting("addr2line", lambda: None)
+
+
 def effective_settings():
     """[{key, value, source, env, default, doc}] for `weave config`: the value in effect and where it came from."""
     out = []
@@ -165,7 +172,8 @@ def effective_settings():
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
                          "secrets": lambda: secrets_file("secrets", "secrets.env"),
-                         "ha_secrets": lambda: secrets_file("ha_secrets", "ha.env")}[key]())
+                         "ha_secrets": lambda: secrets_file("ha_secrets", "ha.env"),
+                         "addr2line": lambda: addr2line_setting() or ""}[key]())
         out.append({"key": key, "value": value, "source": source, "env": meta["env"], "default": meta["default"], "doc": meta["doc"]})
     return out
 

@@ -166,6 +166,7 @@ class Hub:
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
+        self.crash_hooks = []              # nodehealth 存好一筆異常重開機紀錄時的 callback（節點名, 紀錄）；韌體的 rejected 記錄用它連上當機證據
         self.node_down_hooks = []          # 節點下線時的 callback（ep）；devbind 忘掉它綁著的 app
         self.T = self.c["topics"]
 

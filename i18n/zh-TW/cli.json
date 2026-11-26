@@ -191,6 +191,7 @@
  "cli.device.h20": "指定 release tag（預設 latest）",
  "cli.device.h21": "映像檔名尾綴（預設 .bin）",
  "cli.device.h22": "線上 Hub狀態目錄",
+ "cli.device.h_elf": "這個映像的 ELF（符號檔）：公告時一起保存，這一版當機時才能解成函式與行號（預設找映像旁邊同一次建置的 .elf；sha256 對得上映像才保存）",
  "cli.device.h23": "看公告版與各裝置 OTA 進度",
  "cli.device.h25": "經 Hub 讀裝置的遠端 log（sys.log：裝置上的環形緩衝，重開機和深睡後還留著上一次開機的尾巴，斷電才丟；不碰序列埠；裝置要醒著）",
  "cli.device.h26": "裝置名稱（weave pool 看得到的名字）",

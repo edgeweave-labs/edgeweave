@@ -15,10 +15,11 @@ import json
 import sys
 import time
 import unicodedata
+from pathlib import Path
 
 from cli import timeline
 from cli.lang import T
-from hub import nodehealth
+from hub import crashdecode, nodehealth
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
 LOG_SHOWN = 10                   # 最近一次異常顯示幾行 log
@@ -31,6 +32,13 @@ REASON_ZH = {
 }
 
 
+CAUSE_ZH = {"IllegalInstruction": "執行了不合法的指令", "LoadProhibited": "讀了不能讀的位址", "StoreProhibited": "寫了不能寫的位址", "IntegerDivideByZero": "整數除以零",
+            "LoadStoreAlignment": "存取的位址沒有對齊", "InstFetchProhibited": "執行了不能執行的位址", "InstructionFetchError": "取指令出錯", "LoadStoreError": "存取出錯"}
+NO_CRASH_RECORD = "沒有當機紀錄（可能是連不上主機、看門狗或斷電）"
+CHAIN = 3                    # 一句話裡最多放幾層「檔:行號」
+ABORT_FUNCS = ("panic_abort", "esp_system_abort", "__assert_func", "abort")     # 主動中止的處理流程（Xtensa 的 abort 用一條非法指令停下來）：真正的原因在它們的呼叫者
+
+
 class HealthError(Exception):
     pass
 
@@ -38,6 +46,75 @@ class HealthError(Exception):
 def reason_text(reset):
     z = REASON_ZH.get(reset, str(reset))
     return "%s（%s）" % (z, reset) if reset in nodehealth.ABNORMAL else z
+
+
+def short_frame(f):
+    """解碼出的一層 → `檔名:行號`（只留檔名；完整路徑在 --json）。"""
+    name = str(f.get("file") or "?").rsplit("/", 1)[-1]
+    return "%s:%s" % (name, f["line"]) if f.get("line") is not None else name
+
+
+def aborted(decoded):
+    """解碼結果最前面是 abort／assert 的處理流程：不是程式踩到壞指令，是程式自己叫停（assert 失敗、配置記憶體失敗…）。"""
+    frames = (decoded or {}).get("frames") or []
+    return bool(frames) and frames[0].get("func") in ABORT_FUNCS
+
+
+def frame_chain(decoded, n=CHAIN):
+    """解碼結果最前面幾層（pc 先、再往呼叫者），相鄰重複的合併；開頭那幾層 abort 的處理流程跳過（它們不說明為什麼停）。"""
+    out, lead = [], True
+    for f in (decoded or {}).get("frames") or []:
+        if lead and f.get("func") in ABORT_FUNCS:
+            continue
+        lead = False
+        t = short_frame(f)
+        if not out or out[-1] != t:
+            out.append(t)
+    return out[:n]
+
+
+def what_crashed(entry):
+    """一筆 resets.jsonl 紀錄 → 一句話說誰當機、在哪裡：「nimble_host 當機（執行了不合法的指令），ble_gatts.c:1723 ← ew_ble_gatt.cpp:331」。
+    解不出來就留原始位址並說為什麼；紀錄沒有當機摘要（看門狗、電壓不足、舊韌體）就說原因。"""
+    p = crashdecode.parse_panic(entry.get("panic"))
+    if not p["task"]:
+        return "重開機原因是 %s，裝置沒有留下當機摘要" % reason_text(entry.get("reset"))
+    cause = p["cause_name"] if p["cause_name"] and p["cause_name"] != "cause" else "cause=%s" % p["cause"]
+    dec = entry.get("decoded")
+    zh = "abort 或 assert 失敗" if aborted(dec) else CAUSE_ZH.get(p["cause_name"])
+    text = "%s 當機（%s）" % (p["task"], "%s，%s" % (zh, cause) if zh else cause)
+    chain = frame_chain(dec) if isinstance(dec, dict) and dec.get("state") == crashdecode.OK else []
+    if chain:
+        return "%s，%s" % (text, " ← ".join(chain))
+    why = dec.get("reason") if isinstance(dec, dict) else "還沒解碼"
+    return "%s，pc=%s（沒有解碼：%s）" % (text, p["pc"] or "?", why or "原因不明")
+
+
+def failure_sentence(version, entry):
+    """韌體更新失敗的一句話。entry 是連上的當機紀錄（沒有就是 None）。"""
+    return "%s 開機失敗：%s" % (version or "新版", what_crashed(entry) if entry else NO_CRASH_RECORD)
+
+
+def ota_failure(state_dir, status):
+    """被退回（rejected）的進度檔 → {"version", "keys", "crashes", "sentence"}：crash_keys 是引用，內容讀 resets.jsonl（只有一份）。"""
+    keys = list(status.get("crash_keys") or [])
+    rows = {r.get("key"): r for r in nodehealth.read_resets(state_dir, status.get("node"))}
+    crashes = [rows[k] for k in keys if k in rows]
+    pick = next((c for c in crashes if c.get("panic")), crashes[0] if crashes else None)
+    if keys and pick is None:
+        sentence = "%s 開機失敗：當機紀錄已被清掉（每個節點最多留 %d 筆）" % (status.get("to") or "新版", nodehealth.MAX_ENTRIES)
+    else:
+        sentence = failure_sentence(status.get("to"), pick)
+    return {"version": status.get("to"), "keys": keys, "crashes": crashes, "sentence": sentence}
+
+
+def _ota_status_of(state_dir, node):
+    try:
+        with open(Path(state_dir) / "firmware" / ("ota-status-%s.json" % node), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _hub_stopped(path):
@@ -81,7 +158,8 @@ def _hub_running(state_dir, trace_path):
 
 def _abnormal_detail(state_dir, node, at, reset, boot):
     """最近一次異常的細節：版本、槽、重開機前的 log（從 resets.jsonl 找同一次開機）。"""
-    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": [], "panic_same_image": None}
+    out = {"at": at, "reset": reset, "boot": boot, "version": None, "slot": None, "log_before_reboot": [], "log_note": None, "panic_record": [], "panic_same_image": None,
+           "key": None, "decoded": None, "conclusion": None}
     entry = None
     for r in nodehealth.read_resets(state_dir, node):
         if r.get("boot") == boot:
@@ -90,6 +168,12 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         out["log_note"] = "沒有留下重開機前的 log（那時 Hub 還沒開始記錄，或當時讀不到）"
         return out
     out["version"], out["slot"] = entry.get("version"), entry.get("slot")
+    out["key"], out["decoded"] = entry.get("key"), entry.get("decoded")
+    st = _ota_status_of(state_dir, node)
+    if st.get("state") == "rejected" and entry.get("key") in (st.get("crash_keys") or ()):
+        out["conclusion"] = failure_sentence(st.get("to"), entry)             # 這一筆就是韌體更新被退回的證據
+    elif entry.get("panic"):
+        out["conclusion"] = "當機：" + what_crashed(entry)
     out["panic_record"] = [_panic_text(t) for t in entry.get("panic") or []]
     out["panic_same_image"] = entry.get("crash_same_image")         # False：當機的是退回前的那一版（節點讀自己的 core dump 回報的）；None：不知道
     lines = entry.get("log") or []
@@ -322,12 +406,22 @@ def render(r):
         ver.append("槽 %s" % la["slot"])
     if ver:
         out.append("  當時的" + "、".join(ver))
+    if la["conclusion"]:
+        out.append("  結論：" + la["conclusion"])
     if la["panic_record"]:
         out.append("  當機紀錄（節點重開機後自己讀 core dump 回報，不用接 USB）：")
         out += ["    " + t for t in la["panic_record"]]
         if la["panic_same_image"] is False:
             out.append("    這份紀錄是退回前那一版的（新版開機就當機、bootloader 退回舊版）；上面的韌體版本是現在跑的那一版，不是當機的那一版")
-        out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
+        dec = la["decoded"]
+        if isinstance(dec, dict) and dec.get("state") == crashdecode.OK:
+            out.append("    解碼（函式 檔案:行號；Hub 用那一版公告時存的 ELF 解的）：")
+            for f in dec["frames"]:
+                out.append("      %s  %s %s%s" % (f["addr"], f["func"], short_frame(f), "（內聯）" if f.get("inlined") else ""))
+        else:
+            if isinstance(dec, dict):
+                out.append("    沒有解碼：%s" % dec.get("reason"))
+            out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
     elif la["reset"] in nodehealth.DUMP_RESETS:
         out.append("  沒有當機紀錄（這個版本之前的韌體不會留；或 core dump 沒寫成）")
     if la["log_note"]:

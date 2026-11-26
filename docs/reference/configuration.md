@@ -22,6 +22,7 @@ file > default. `weave config set` edits the file only; an environment variable 
 | `secrets_dir` | folder of secret env files (device builds read the board's env file from here) | | `~/.config/edgeweave` |
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
+| `addr2line` | the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to decode a device crash against the saved ELF of that firmware version (see [firmware](../design/deploy-and-ota.md#firmware)) | `EDGEWEAVE_ADDR2LINE` | searched on `PATH`, then in the ESP-IDF tools folder (`$IDF_TOOLS_PATH` or `~/.espressif/tools/xtensa-esp-elf`) |
 | `clean_deny` | list of deny list files for `make check-clean` (see [Deny lists](#deny-lists-for-make-check-clean)) | `EDGEWEAVE_CLEAN_DENY` (files separated by `:`) | none |
 
 The platform's code contains no other location of the workspace or of my models: the defaults above are the only ones. `~` in a value is expanded when it is read.

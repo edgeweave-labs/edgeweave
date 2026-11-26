@@ -28,6 +28,11 @@
 # Home Assistant credentials (HA_URL, HA_TOKEN). Environment variable EDGEWEAVE_HA_ENV. Default: <secrets_dir>/ha.env
 # ha_secrets = "~/.config/edgeweave/ha.env"
 
+# The Xtensa addr2line the Hub uses to decode a device crash (function, file and line of the crash address and its backtrace; see
+# docs/design/deploy-and-ota.md). Environment variable EDGEWEAVE_ADDR2LINE. Default: `xtensa-esp32s3-elf-addr2line` on PATH, else the newest one
+# in the ESP-IDF tools folder ($IDF_TOOLS_PATH or ~/.espressif/tools/xtensa-esp-elf).
+# addr2line = "~/.espressif/tools/xtensa-esp-elf/<version>/xtensa-esp-elf/bin/xtensa-esp32s3-elf-addr2line"
+
 # Deny lists for `make check-clean`: TOML files that live OUTSIDE this repository and name the words that must never appear in it (see
 # docs/reference/configuration.md for the format). Environment variable EDGEWEAVE_CLEAN_DENY: files separated by `:`. Default: none (only generic rules run).
 # clean_deny = ["~/.config/edgeweave/clean-deny.toml"]

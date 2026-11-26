@@ -18,7 +18,8 @@ Hub 經契約的 sys.firmware.last_crash 讀摘要（當機的 task、例外原�
 （文字行）之後才呼叫 ack_crash（帶摘要的 id）讓裝置清掉。不靠遠端 log：開機前段的 log 會被後來的 Wi-Fi 的行擠出視窗，Hub 約 20 秒後才讀，摘要早就不見（metalio-1 v0.2.28 當機那次）。
 節點沒宣告 last_crash（舊韌體、沒有 core dump 的板子）或回 not_supported：維持舊辦法，從開機分隔行「之後」找節點開機時自己寫進遠端 log 的 `lastpanic` 行
 （firmware/idf/metalio/main/panic_main.cpp 開機時仍會寫一份給接 USB 的人看）。兩種都分開存在 `entry["panic"]`，`entry["panic_source"]` 說是哪一種（device／log）；
-`weave device health` 顯示它們。ack 沒成功時證據還在裝置上、紀錄裡 `panic_acked` 是 False（下一次當機會由新的一份取代它）。只有會留 core dump 的重置原因（DUMP_RESETS）才去讀：
+`weave device health` 顯示它們。存好、ack 之後，Hub 在背景執行緒把 pc 與回溯位址解成函式、檔案、行號，寫進同一筆紀錄的 `decoded`（hub/crashdecode.py：用摘要的 app sha 找公告時存的那一版 ELF；找不到 ELF 或 addr2line 就在 decoded 說原因、位址照留）。
+紀錄存好時也呼叫 hub.crash_hooks：韌體的 rejected 記錄（hub/firmware.py）用 key 引用這一筆。ack 沒成功時證據還在裝置上、紀錄裡 `panic_acked` 是 False（下一次當機會由新的一份取代它）。只有會留 core dump 的重置原因（DUMP_RESETS）才去讀：
 電壓掉太低之類不經過 panic 處理，裝置上留著的 dump 若有也是更早的一次，不能算在這一次頭上。
 """
 import asyncio
@@ -29,6 +30,7 @@ import time
 from pathlib import Path
 
 import contract
+from hub import crashdecode
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
@@ -82,10 +84,13 @@ def boot_key(boot, epoch, conn_id):
 
 
 class NodeHealth:
-    def __init__(self, hub, state_dir, rpc_timeout=RPC_TIMEOUT, max_entries=MAX_ENTRIES):
+    def __init__(self, hub, state_dir, rpc_timeout=RPC_TIMEOUT, max_entries=MAX_ENTRIES, firmware_dir=None, addr2line=None, decode_runner=None):
+        """firmware_dir：公告與符號檔（symbols/）的資料夾，預設 <狀態目錄>/firmware。addr2line、decode_runner：解碼用的工具路徑與執行方式（測試給假的；預設照設定找）。"""
         from hub.firmware import _Caller
         self.hub = hub
         self.dir = Path(state_dir)
+        self.firmware_dir = Path(firmware_dir) if firmware_dir else self.dir / "firmware"
+        self.addr2line, self.decode_runner = addr2line, decode_runner
         self.rpc_timeout = rpc_timeout
         self.max_entries = max_entries
         self._seen = {}              # 節點名 -> 已處理過的 boot key
@@ -176,8 +181,15 @@ class NodeHealth:
                 entry["panic"] = log_panic
                 entry["panic_source"] = "log" if log_panic else None
             self._append(name, entry)
+            for hook in list(getattr(self.hub, "crash_hooks", ())):      # 紀錄存好了：韌體的 rejected 記錄在等它（hub/firmware.py）
+                try:
+                    hook(name, entry)
+                except Exception as e:  # noqa: BLE001 別人的 callback 壞了不能讓這一筆紀錄丟掉
+                    self.hub.trace.emit("nodehealth_error", error="crash hook: %s" % str(e)[:160])
             if crash is not None and crash.get("present"):
                 await self._ack_crash(nid, name, key, crash["id"])
+            if entry["panic"]:
+                await self._decode(name, key, entry["panic"])        # ack 之後才解碼：解碼慢（外部程式）也不能拖住證據的交接
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
             self.hub.trace.emit("nodehealth_error", error=str(e)[:200])
         finally:
@@ -208,6 +220,16 @@ class NodeHealth:
                 entry["crash_same_image"] = r["same_image"]       # False：當機的是別的映像（新版當機、bootloader 退回舊版），entry 的 version／slot 是現在跑的那一版
             return r
         return {"present": False}
+
+    async def _decode(self, name, key, panic):
+        """把當機摘要的位址解成函式與行號，寫進同一筆紀錄的 decoded。工具是外部程式（對 17 MB 的 ELF 要幾秒）：在背景執行緒跑，不佔住 Hub 的事件迴圈。
+        找不到 ELF 或工具時 decoded.state／reason 說原因，位址仍在 panic 裡。"""
+        try:
+            loop = asyncio.get_running_loop()
+            decoded = await loop.run_in_executor(None, lambda: crashdecode.decode_panic(self.firmware_dir, panic, tool=self.addr2line, runner=self.decode_runner))
+        except Exception as e:  # noqa: BLE001
+            decoded = {"state": crashdecode.FAILED, "reason": "解碼失敗：%s" % str(e)[:200], "frames": []}
+        self._update(name, key, decoded=decoded)
 
     async def _ack_crash(self, nid, name, key, crash_id):
         """證據已經存進 resets.jsonl，現在讓裝置清掉那一份。清不掉不是這一輪的錯：證據還在裝置上，紀錄標 panic_acked＝False 並留一筆 trace。"""

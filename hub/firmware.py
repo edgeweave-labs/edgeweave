@@ -10,7 +10,10 @@ ota-status-<節點名>.json（state／received／total／from／to），trace �
 裝置的更新畫面（設定 › 更新、更新中、完成）的主機這一半也在這裡（kind hub.firmware：offer、update）：「有沒有新版」「使用者按了現在更新沒有」「取消過沒」只有這裡記一份；
 進度是裝置自己的（node_core 讀自己寫到哪），ota-status 檔是這裡推送的紀錄，給 `weave device ota status` 看。
 被退回：推過版本 X 的節點之後回來跑的不是 X（開機失敗，bootloader 退回舊版；status 的 rejected 是 true），Hub 在下一次比對時把「X 被這個節點退回」記成 rejected（from＝它回來跑的版本、to＝X），之後自動推送跳過 X；
-公告換成別的版本才重新評估，使用者在裝置上按「現在更新」（hub.firmware.update）仍可手動再試。取消、退回都是這一條規則（_blocked）：進度檔的 state 是 cancelled 或 rejected 且 to 就是公告的版本。
+公告換成別的版本才重新評估，使用者在裝置上按「現在更新」（hub.firmware.update）仍可手動再試。
+rejected 的記錄帶 pushed_at（推完、等重開機的時間）與 crash_keys：那段時間（pushed_at 到記錄之後 LINK_GRACE_S 秒）該節點在 nodes/<節點>/resets.jsonl 存好的異常重開機紀錄的 key（只放引用，內容與解碼結果只在 resets.jsonl 一份；
+當機的是現在跑的版本、不是退回前那一版的紀錄 crash_same_image＝True 不算）。節點退回後回來、Hub 發現被退回與 nodehealth 存好當機紀錄兩件事誰先誰後不一定：記 rejected 時先連已經有的，之後 nodehealth 存好的（hub.crash_hooks）再補連。
+crash_keys 是空的＝沒有當機紀錄（連不上主機、看門狗或斷電都不會留）。白話結論由 `weave device ota status` 與 `weave device health` 說（cli/health.py 擁有措辭）。取消、退回都是這一條規則（_blocked）：進度檔的 state 是 cancelled 或 rejected 且 to 就是公告的版本。
 演練公告（drill）同一條規則，只多一點：演練的映像本來就是壞的，結果（拒收、失敗、退回）就是要驗的東西，所以 failed 也算；不重試。
 取消是裝置自己的事（sys.update.cancel：下載時裝置上的 app 對主機的呼叫不會送出，node_core 收韌體時不送它們）：Hub 從下一塊 chunk 的 `ota_cancelled` 回覆聽到，記成 cancelled，之後不再自動推這個版本。裝置的系統設定「更新方式」是「先問我」時，
 裝置對沒帶 confirmed 的 begin 回 ota_deferred、defer＝ask（Hub 從來不讀那個設定，只聽裝置怎麼答）：狀態記成 waiting_user，不推，等使用者按「現在更新」（hub.firmware.update）。
@@ -27,7 +30,7 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import ids
+from hub import ids, nodehealth
 from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
@@ -44,6 +47,7 @@ DEFERRED = "ota_deferred"   # 節點的 begin 回覆以它開頭：節點現在�
 WAIT_USER = "waiting_user"  # 狀態：裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」
 CANCELLED = "cancelled"     # 狀態：使用者取消過這個版本：不再自動推，等他再按「現在更新」
 REJECTED = "rejected"       # 狀態：推過這個版本，節點回來跑的不是它（開機失敗被退回）：不再自動推，等他再按「現在更新」
+LINK_GRACE_S = 600.0        # 被退回的記錄：推完之後到「記成 rejected」之後這麼久內存好的異常重開機紀錄，算這次失敗的證據（Hub 晚一點才發現被退回、或當機紀錄晚一點才存好都算）
 START_WAIT_S = 30.0         # hub.firmware.update 最多等裝置收下（begin 通過）這麼久
 DEFER_RETRY_S = 900.0       # 節點一直連著（同步頻率「即時」）就不會有 node_up：被延後的節點隔這麼久再比對一次（節點每個同步窗口重連時本來就會再比對）
 
@@ -165,10 +169,11 @@ class FirmwareManager:
     kind = "hub.firmware"
     bindable = True                                 # 主機借給裝置上的 app（設定的更新頁、更新中的畫面 need 它）：hub/devbind.py 照一般能力綁定
 
-    def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES, poll_s=POLL_S, clock=None):
+    def __init__(self, hub, firmware_dir, chunk=None, rpc_timeout=RPC_TIMEOUT, max_retries=MAX_RETRIES, poll_s=POLL_S, clock=None, state_dir=None):
         """chunk：固定的一塊大小（None＝依連線決定，見 chunk_for）。rpc_timeout：每個 begin／chunk／finish 等多久。
         poll_s：看公告檔有沒有變的間隔（秒）；0＝不盯（只在節點連上時比對）。在事件迴圈裡建立時才會開始盯。
-        clock：現在的 Unix 秒（預設 time.time）；「最近一次比對」與進度檔的時間用它，測試給固定的時間。"""
+        clock：現在的 Unix 秒（預設 time.time）；「最近一次比對」與進度檔的時間用它，測試給固定的時間。
+        state_dir：狀態目錄（nodes/<節點>/resets.jsonl 在裡面），預設是公告資料夾的上一層。"""
         self.clock = clock or time.time
         self.chunk = chunk
         self.rpc_timeout = rpc_timeout
@@ -176,6 +181,7 @@ class FirmwareManager:
         self.hub = hub
         self.dir = Path(firmware_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir = Path(state_dir) if state_dir else self.dir.parent
         self.caller = _Caller(hub)
         self.busy = set()
         self._retry_at = {}                             # node_id → 時間（time.monotonic）：被延後的節點什麼時候再推
@@ -184,6 +190,7 @@ class FirmwareManager:
         self._checked = {}                              # 節點名稱 → 最近一次比對版本的時間（time.time）
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
+        hub.crash_hooks.append(self._link_crashes)
         self._announced = announcements(self.dir)       # 啟動時已經有的公告當基準：連著的節點本來就各自比對過了，只有「之後變的」才算新公告
         self._watch = None
         if poll_s:
@@ -246,17 +253,39 @@ class FirmwareManager:
         prev = self._status_of(name)
         if prev.get("state") != "rebooting" or not prev.get("to") or cur == prev["to"]:
             return None
-        self._status(name, board=board, state=REJECTED, version=cur, device_rejected=rejected_flag is True,
+        pushed = prev.get("at")
+        keys = self._crash_keys(name, pushed, self.clock() + LINK_GRACE_S) if isinstance(pushed, (int, float)) else []
+        self._status(name, board=board, state=REJECTED, version=cur, device_rejected=rejected_flag is True, pushed_at=pushed, crash_keys=keys,
                      **{"from": cur, "to": prev["to"]})
         return prev["to"]
 
-    def _status(self, name, **kw):
-        d = {"node": name, "at": self.clock()}
-        d.update(kw)
+    def _crash_keys(self, name, since, until):
+        """這個節點在 [since, until] 存好的異常重開機紀錄的 key（由舊到新）。當機的是現在跑的版本（crash_same_image 為 True）不是這次新版失敗的證據，不算。"""
+        return [r["key"] for r in nodehealth.read_resets(self.state_dir, name)
+                if r.get("key") and r.get("reset") in nodehealth.ABNORMAL and isinstance(r.get("at"), (int, float)) and since <= r["at"] <= until
+                and r.get("crash_same_image") is not True]
+
+    def _link_crashes(self, name, entry=None):
+        """nodehealth 存好一筆紀錄時：這個節點若記著 rejected、而且那筆落在它的時間窗裡，把 key 補進 crash_keys（只放引用）。"""
+        st = self._status_of(name)
+        if st.get("state") != REJECTED or not isinstance(st.get("pushed_at"), (int, float)) or not isinstance(st.get("at"), (int, float)):
+            return
+        keys = self._crash_keys(name, st["pushed_at"], st["at"] + LINK_GRACE_S)
+        if keys != st.get("crash_keys"):
+            st["crash_keys"] = keys
+            self._write_status(name, st)                # at 不變：它是「記成 rejected」的時間，時間窗以它為準
+            self.hub.trace.emit("ota_status", node=name, state=REJECTED, crash_keys=keys)
+
+    def _write_status(self, name, d):
         try:
             (self.dir / ("ota-status-%s.json" % name)).write_text(json.dumps(d, ensure_ascii=False, indent=1))
         except OSError:
             pass
+
+    def _status(self, name, **kw):
+        d = {"node": name, "at": self.clock()}
+        d.update(kw)
+        self._write_status(name, d)
         self.hub.trace.emit("ota_status", node=name, **{k: v for k, v in kw.items() if k != "image"})
 
     def _on_node_up(self, ep, manifest):

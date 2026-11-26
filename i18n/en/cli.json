@@ -191,6 +191,7 @@
  "cli.device.h20": "Release tag to use (default latest)",
  "cli.device.h21": "Image file name suffix (default .bin)",
  "cli.device.h22": "State folder of the live Hub",
+ "cli.device.h_elf": "The ELF (symbol file) of this image: kept with the announcement so a crash of this version can be decoded into function, file and line (default: the .elf of the same build next to the image; only an ELF whose sha256 matches the image is kept)",
  "cli.device.h23": "Show the announced version and the OTA progress of each device",
  "cli.device.h25": "Read the remote log of a device through the Hub (sys.log: a ring buffer on the device that keeps the tail of the previous boot over reboots and deep sleep, lost only when power is cut; does not touch the serial port; the device has to be awake)",
  "cli.device.h26": "Device name (the name weave pool shows)",

@@ -834,12 +834,15 @@ def _guard_build_of(src, bi, drill):
         raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA；演練用的映像加 --drill（版號 drill-…）" % "、".join(bi["sdk_opts"]))
 
 
-def ota_publish(image, version, state_dir, key="epd154g", drill=False):
+def ota_publish(image, version, state_dir, key="epd154g", drill=False, elf=None):
     """把映像公告到 <state>/firmware/latest-<board id>.json（一種板子一份）。預設映像取最近一次真值建置；假值建置拒絕公告。
     映像的 IDF 專案名要和這塊板子的專案相符，否則拒絕（不把 A 板的映像公告成 B 板的）。
     drill：演練公告（docs/metalio-ota-drill.md）——只有它能公告 tools/ota_drill.py 做的壞映像和帶 sdk_opts 的建置；版號必須是 drill-…，
     公告檔標 drill:true（Hub 看這個欄位才推演練版號，每個節點同一版號只推一次）；專案名不符也放行（情境 2 就是要讓節點拒絕它）。
-    救援映像永遠不能公告。正式公告（沒有 drill）的規則不變。"""
+    救援映像永遠不能公告。正式公告（沒有 drill）的規則不變。
+    elf：這個映像的 ELF（符號檔）。沒給就找同一次建置的（映像旁邊同名或專案名的 .elf）；只有 ELF 的 sha256 對得上映像裡記的才存進 <state>/firmware/symbols/（hub/crashdecode.py），
+    讓 Hub 之後能把這一版的當機位址解成函式與行號。找不到或對不上只警告（meta["symbols"] 說原因），不擋公告。"""
+    from hub import crashdecode
     from hub.molt_release import MoltReleaseError, app_image_info, is_release_version, write_latest
     key, info = board_info(key)
     sd = state_dir_for(state_dir)
@@ -906,7 +909,20 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False):
         raise DeviceError("映像是專案「%s」，板子 %s 要的是「%s」：不公告" % (got, key, want))
     meta = write_latest(sd / "firmware", version, data, info["board"], drill=drill)
     meta["project"] = got
+    found = Path(elf) if elf else next((c for c in crashdecode.elf_candidates(src, got) if c.is_file()), None)
+    meta["symbols"] = crashdecode.store_elf(sd / "firmware", data, found, info["board"], version)
     return meta
+
+
+def symbols_text(sym):
+    """公告後一行：符號檔（ELF）存了沒有。沒存的原因是警告，不是失敗（公告照常）。"""
+    from hub import crashdecode
+    if not sym:
+        return "沒有保存符號檔"
+    if sym["state"] in ("stored", "exists"):
+        return "符號檔已保存：symbols/%s.elf（%.1f MB，%s；每種板子只留最近 %d 份，更舊的在公告新版時清掉）" % (
+            sym["sha256"], sym["size"] / 1048576.0, "已有同一份" if sym["state"] == "exists" else "新存", crashdecode.SYMBOLS_KEEP)
+    return "注意：沒有保存符號檔。%s" % sym["reason"]
 
 
 def ota_status(state_dir):
@@ -923,6 +939,9 @@ def ota_status(state_dir):
     for f in sorted(fwdir.glob("ota-status-*.json")) if fwdir.exists() else []:
         n = json.loads(f.read_text())
         n.update(ota_node_view(n, out["latest"]))
+        if n["verdict"] == "rejected":                  # 被退回：把那段時間的當機紀錄（已解碼）連上，一句話說為什麼開機失敗（hub/firmware.py 記引用、cli/health.py 擁有措辭）
+            from cli import health
+            n["evidence"] = health.ota_failure(sd, n)
         out["nodes"].append(n)
     return out
 
@@ -1248,6 +1267,7 @@ def add_parser(sub):
                     help=T("cli.device.h19"))
     qq.add_argument("--tag", default=None, help=T("cli.device.h20"))
     qq.add_argument("--asset-suffix", default=".bin", help=T("cli.device.h21"))
+    qq.add_argument("--elf", default=None, help=T("cli.device.h_elf"))
     qq.add_argument("--state-dir", default=None, help=T("cli.device.h22"))
     qq = os_.add_parser("status", help=T("cli.device.h23"))
     qq.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
@@ -1358,15 +1378,16 @@ def run(a):
                 if a.from_github:
                     from hub.molt_release import publish_from_github
                     bkey, binfo = board_info(a.board)
-                    r = publish_from_github(a.from_github, a.state_dir, binfo["board"], tag=a.tag,
-                                            asset_suffix=a.asset_suffix, project=project_name_for(bkey))
+                    r = publish_from_github(a.from_github, state_dir_for(a.state_dir), binfo["board"], tag=a.tag,
+                                            asset_suffix=a.asset_suffix, project=project_name_for(bkey), elf=a.elf)
                 else:
-                    r = ota_publish(a.image, a.version, a.state_dir, a.board, drill=a.drill)
+                    r = ota_publish(a.image, a.version, a.state_dir, a.board, drill=a.drill, elf=a.elf)
                 rep.data.update(r)
                 if r.get("drill"):
                     rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次（結果不管是拒收、失敗或開機失敗被退回都不再推）；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
                 rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：Hub 運行中幾秒內會推給已連線的同板子節點；睡著的節點下次醒來（連上 Hub 宣告後）自動檢查" % (
                     r["version"], r["board"], r["size"], r["sha256"][:16]))
+                rep.say(symbols_text(r.get("symbols")))
             else:
                 r = ota_status(a.state_dir)
                 rep.data.update(r)
@@ -1382,6 +1403,10 @@ def run(a):
                                                          "（%s/%s）" % (n.get("received"), n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""))
                     if n.get("error") and n["verdict"] in ("failed", "skipped", "waiting_battery", "waiting_user"):
                         rep.say("    %s" % n["error"])
+                    if n.get("evidence"):
+                        rep.say("    %s" % n["evidence"]["sentence"])
+                        if n["evidence"]["keys"]:
+                            rep.say("    證據：%s（`weave device health %s` 看完整當機紀錄與解碼）" % ("、".join(n["evidence"]["keys"]), n.get("node")))
             return rep.finish()
         if a.dev_cmd == "build":
             r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt, rescue=a.rescue)

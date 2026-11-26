@@ -73,7 +73,7 @@ a backup restores the product firmware. What simulation cannot show, and must be
 ```
 bin/weave device ota publish --board lcd349       # announce the image of the latest real-values build (one per board model; the image's project name must match)
 bin/weave device ota publish --board e1002 --from-github OWNER/REPO [--tag TAG]   # announce an image taken from a GitHub release (the Hub does not host it)
-bin/weave device ota status                       # announced version and each device's progress
+bin/weave device ota status                       # announced version and each device's progress; a rolled-back version gets a one-sentence reason (decoded crash)
 bin/weave device fw <device> [--wait S]           # what the device runs: slot (factory/ota_0/ota_1), version, image, pending, rejected
 bin/weave device log <device> [--follow] [--wait S] [--all]   # sys.log through the Hub (see below); does not touch the serial port
 bin/weave device timeline <device> [--since 3h] [--until TIME]  # from the Hub trace file: each check-in, wake reason, boot reason, battery mV, time online; gaps over twice the expected interval are marked

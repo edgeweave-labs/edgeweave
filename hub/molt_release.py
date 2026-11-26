@@ -137,11 +137,8 @@ def write_latest(fwdir, version, data, board, drill=False):
     return meta
 
 
-def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".bin", runner=None, project=None):
-    """從 GitHub release 發布：抓 release→下載映像→寫 latest-<board>.json。回傳 meta。
-    project 給了就檢查映像的 IDF 專案名要相符（不符不公告：下載到別種板子的映像）。"""
-    release = fetch_release(owner_repo, tag, runner)
-    asset = pick_asset(release, asset_suffix)
+def _download(owner_repo, release, asset, runner=None):
+    """release 的一個資產的內容（bytes）；大小對不上 release 記載就丟 MoltReleaseError。"""
     if runner is not None:
         data = runner(["download", release["tag"], asset["name"]])
         if not isinstance(data, (bytes, bytearray)):
@@ -161,11 +158,52 @@ def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".b
             data = got[0].read_bytes()
     if asset["size"] and len(data) != asset["size"]:
         raise MoltReleaseError("映像大小 %d 和 release 記載 %d 對不上" % (len(data), asset["size"]))
+    return data
+
+
+def pick_elf_asset(release, image_asset):
+    """release 裡這個映像的 ELF（符號檔）資產：和映像同名的 .elf；沒有同名的、而整個 release 只有一個 .elf 就用它；其他情況（沒有、或猜不準）回 None。"""
+    elfs = [a for a in release.get("assets", []) if a["name"].endswith(".elf")]
+    stem = image_asset["name"].rsplit(".", 1)[0]
+    same = [a for a in elfs if a["name"] == stem + ".elf"]
+    if same:
+        return same[0]
+    return elfs[0] if len(elfs) == 1 else None
+
+
+def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".bin", runner=None, project=None, elf=None):
+    """從 GitHub release 發布：抓 release→下載映像→寫 latest-<board>.json。回傳 meta。
+    project 給了就檢查映像的 IDF 專案名要相符（不符不公告：下載到別種板子的映像）。
+    符號檔（ELF）：release 有 .elf 資產就一起抓、存進 <state>/firmware/symbols/（hub/crashdecode.py，sha256 要對得上映像）；沒有、下載失敗、對不上都只在 meta["symbols"] 說原因，不擋公告。
+    elf：本機的 ELF 路徑（release 沒附 ELF 時自己給）。"""
+    from hub import crashdecode
+    release = fetch_release(owner_repo, tag, runner)
+    asset = pick_asset(release, asset_suffix)
+    data = _download(owner_repo, release, asset, runner)
     if project is not None:
         got, _ver = app_image_info(data)
         if got != project:
             raise MoltReleaseError("映像是專案「%s」，這塊板子要的是「%s」：不公告" % (got, project))
-    return write_latest(Path(state_dir) / "firmware", release["tag"], data, board)
+    fwdir = Path(state_dir) / "firmware"
+    meta = write_latest(fwdir, release["tag"], data, board)
+    elf_asset = None if elf else pick_elf_asset(release, asset)
+    if elf is None and elf_asset is None:
+        meta["symbols"] = {"state": "missing", "sha256": crashdecode.app_elf_sha(data),
+                           "reason": "release %s 沒有 .elf 資產：這一版當機時 Hub 只能留原始位址，解不出函式與行號" % release["tag"]}
+        return meta
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="molt-elf-") as tmp:
+        path = elf
+        if path is None:
+            try:
+                dst = Path(tmp) / "symbols.elf"
+                dst.write_bytes(_download(owner_repo, release, elf_asset, runner))
+                path = dst
+            except (MoltReleaseError, OSError, subprocess.SubprocessError) as e:
+                meta["symbols"] = {"state": "missing", "sha256": crashdecode.app_elf_sha(data), "reason": "下載 ELF 資產失敗：%s" % e}
+                return meta
+        meta["symbols"] = crashdecode.store_elf(fwdir, data, path, board, release["tag"])
+    return meta
 
 
 def should_update(running_version, latest_version):
