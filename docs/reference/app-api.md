@@ -193,7 +193,7 @@ moves the clock one hour.
 
 ### `net.status`
 
-`net:get()` returns `{ link, online, hub, last_sync }`: `link` is `wifi`, `cellular`, `borrow` or `none` (preferred in that order; 4G and borrowed links come with NET-1 and NET-3), `online` is `link ~= "none"`,
+`net:get()` returns `{ link, online, hub, last_sync }`: `link` is `wifi`, `cellular`, `borrow` or `none` (preferred in that order; 4G comes with NET-1, `borrow` is the host's network reached over BLE when the device has no Wi-Fi: see `net.http`), `online` is `link ~= "none"`,
 `hub` is whether the host is reachable, `last_sync` is the Unix second of the last sync (0 unknown): the end of a sync window that reached the host, the moment the device was locked while connected, and, with the sync mode `即時`, every minute while locked. `net:on("changed", fn)`: `{ link, online, hub }` when one of them flips.
 `net:on("synced", fn)`: `{ at, requests, failed }` when a sync window ends; a good moment to read data again.
 
@@ -236,6 +236,11 @@ The answer is `{ ok = true, status, headers, body, truncated? }`. Any HTTP statu
 The home key cancels a request in progress. The call waits until the request is sent and answered; other callbacks keep running meanwhile.
 
 Needs the `net` permission. With `先問我` the first request answers `ask:` and the system opens a question page; see [Permissions](#permissions).
+
+**Which network is the system's business.** With Wi-Fi the request goes out on it. Without Wi-Fi, a device that can borrow its host's network (Metalio, over BLE) asks the host to make the request; the app does not change
+and cannot tell which road its request took (`net:get().link` is `borrow` meanwhile). The host applies the same ceilings as the table above, its own owner's policy and this app's `net` permission, and the errors are the same
+codes: `offline`, `timeout`, `too_large`, `busy`, `cancelled` and `denied` (the host did not allow it). Requests to the host's own machine (loopback and link-local addresses) are refused; a network address of the home is allowed,
+as it is over Wi-Fi. See [borrow-http.md](borrow-http.md) for what the host does.
 
 ### `sys.notify`
 
