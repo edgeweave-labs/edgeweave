@@ -30,6 +30,7 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | `weave.log(...)` | Writes a line to the device log (and the simulator's log). `print` is the same. |
 | `weave.now()` | Monotonic seconds. Only for "how long since"; there is no `os.time`, use `sys.clock`. |
 | `weave.sleep(s)` | Waits `s` seconds in the current callback. |
+| `weave.defer(fn)` | Runs `fn` after the work that is already queued (the inputs that came in while the panel was busy): a burst of inputs each change their state and ask for one redraw, and the redraw happens once for the whole burst. See [Typing](#typing-and-the-on-screen-keyboard). |
 | `weave.every(s, fn)` | Runs `fn` every `s` seconds. Do not use it for the clock: use the `minute` event (aligned, and the system sleeps until it). |
 | `weave.settings` | The effective settings table (declared defaults over what the owner changed). Updated in place when changed. |
 | `weave.on_settings(fn)` | `fn(settings)` runs after the owner changed one of the app's settings while it runs (see [Settings](#settings)). |
@@ -56,6 +57,7 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | Device | [`sys.status`](#sysstatus) | Battery, version, boot count, memory, storage, 24 hours of power use | no |
 | Network state | [`net.status`](#netstatus) | Link, online, last sync | no |
 | HTTP | [`net.http`](#nethttp) | Requests | `net` |
+| Wi-Fi choice | [`net.wifi`](#netwifi) | Scan, known networks, join, forget (**system apps only**) | no |
 | Notifications | [`sys.notify`](#sysnotify) | Post and clear | `notify` |
 | Widgets | [`ui.widget`](#uiwidget) | A card on the home page | no |
 | Vibration | [`haptic.pulse`](#hapticpulse) | A short buzz (only boards with a motor) | no |
@@ -197,6 +199,19 @@ moves the clock one hour.
 
 **There is no method that turns the radio on or off.** Apps do not control the radio. They ask for data with `net.http`; the system opens the radio, sends everything that is queued in one sync window,
 and closes it, as described in [../design/metalio-power.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md) (tier T1). A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
+
+### `net.wifi`
+
+Choosing a Wi-Fi network on the device (Metalio Settings › Network). **System apps only:** any other app gets `denied` for every method, and a platform without Wi-Fi does not declare it (`weave.need` of an optional `net.wifi` is `nil`).
+
+| Method | What it does |
+|---|---|
+| `wifi:scan()` | `{ ok, aps = { { ssid, rssi, level, secure, known, connected }, ... } }`: the networks nearby, one per name (the strongest access point wins), strongest first. `level` is `good`, `fair` or `weak` (the thresholds are the shell's, the same as the status bar's Wi-Fi mark). Hidden networks are not listed. Takes seconds: the call waits, the app's other callbacks keep running. `ok = false` with `busy:` when the radio cannot scan now (it is off, or another scan or join is running). |
+| `wifi:saved()` | `{ ok, networks = { { ssid, last_ok, connected, rssi?, level? }, ... } }`: the known networks (at most 8), the most recent success first; `last_ok` is Unix seconds (0 when the clock was not set). The connected one also has `rssi` and `level`. **No passwords, ever.** |
+| `wifi:join(ssid, password?, hidden?)` | Connects. `password` 0 to 63 characters (empty or absent for an open network, or to use the password stored for a known network); `hidden = true` joins a hidden network by name. `{ ok, result }`: `result` is `joined` (the network is now remembered), `wrong_password`, `not_found`, `timeout`, `busy` or `failed`; nothing is remembered on a failure. Takes seconds; the home key stops it. |
+| `wifi:forget(ssid)` | Removes a known network and its password. Forgetting the network the device is on drops the link; the platform then looks for the next known network. `ok = false` with `not_found:` when it is not in the list. |
+
+The list of known networks and the passwords belong to the platform layer of the board. A password goes in through `join` and is in no log line, no reply and no telemetry; the build-time network of a firmware image is only the seed of the list on the first boot. Which known network the device joins at boot or after a drop is the SDK's rule (`wifi_select.c`): by signal, and within 10 dB of the strongest one left the one that worked most recently.
 
 ### `net.http`
 
@@ -356,20 +371,37 @@ local ui = weave.ui.new(weave.need("screen"), weave.need("text"))
 
 | Group | Methods |
 |---|---|
-| Basics | `ui:text(x, y, str, px, {right, center, color, max_width})` returns `w, h`; `ui:text_h`, `ui:mask`; `ui:rect`, `ui:frame`, `ui:box`, `ui:rule`, `ui:line`; `ui:icon(name, x, y)` (`bell`, `wifi`, `gear`, `chevron_right`, `dot_on`, `dot_off`); `ui:battery`, `ui:pill`, `ui:dashed` |
+| Basics | `ui:text(x, y, str, px, {right, center, color, max_width})` returns `w, h`; `ui:text_h`, `ui:mask`; `ui:rect`, `ui:frame`, `ui:box`, `ui:rule`, `ui:line`; `ui:icon(name, x, y)` (`bell`, `wifi` and `wifi_fair`, `wifi_weak`, `wifi_none`, `wifi_sleep`, `lock`, `gear`, `chevron_right`, `dot_on`, `dot_off`); `ui:battery`, `ui:pill`, `ui:dashed` |
 | Frame | `ui:flush()` shows the page; `ui:take()` returns the elements without showing (widget snapshots); `ui:redraw(fn)` makes overlapping redraws safe |
 | Lists | `ui:row(x, y, w, title, sub, {fn, tag, chevron})` (80 high), `ui:kv(x, y, w, label, value, last)` (52), `ui:section(x, y, str)` (34) |
 | Input | `ui:button(x, y, w, h, label, {fn, filled, dashed, px})` (`dashed`: pressing does nothing now, drawn with a dashed frame), `ui:segmented(x, y, w, labels, sel, pick)`, `ui:choice(x, y, w, label, labels, sel, pick)`, `ui:toggle(x, y, w, label, on, pick)`, `ui:stepper(x, y, w, label, value, unit, lo, hi, step, pick)`, `ui:field(x, y, w, label, value)` |
 | Paging | `ui.paginate(blocks, avail)` splits blocks `{ h, draw }` into pages; `ui:page_mark(cur, total, right, y)`; `ui:dots(n, cur, cx, cy)`; `ui.pager{ total, per_page, page }` (the same as `weave.layout.pager`) for the key paging rule, `ui.hit_test(regions, x, y)` (the same as `weave.layout.hit`) |
 | Empty state | `ui:empty(rect, str)`: one short line, never an explanation |
 | App icon | `ui:app_icon(app, x, y)`: draws `app.icon` or the default glyph (`app` is a `sys.apps.list` entry) |
-| Touch | `ui:hotspot(x, y, w, h, id, fn, z)`, `ui:clear_hotspots()`, `ui:hit(x, y)`, `ui:tap(x, y)`, `ui:on_touch(touch, { tap, long, swipe })`; the widgets above register their own hotspots |
+| Touch | `ui:hotspot(x, y, w, h, id, fn, z)` (`fn(region, x, y)`: the tap point comes along, a big region such as the keyboard needs it), `ui:clear_hotspots()`, `ui:hit(x, y)`, `ui:tap(x, y)`, `ui:on_touch(touch, { tap, long, swipe })`; the widgets above register their own hotspots |
+| Keyboard | `weave.ui.keyboard{ labels }` (the state: page, Shift, the key just pressed; no screen), `ui:draw_keyboard(kb, x, y, w)` (draws it, 224 px high, and registers a hotspot), `ui:text_field(x, y, w, h, text, { secret, reveal, focus })`; see [Typing](#typing-and-the-on-screen-keyboard) |
 | Keys | `ui.softkeys(sk, spec)` |
 | Home cards | `ui.pack_cells`, `ui:draw_cell`, `ui.load_widgets`, `ui.stamp_text` (render widget snapshots) |
 | Time text | `ui.clock_text(clock)`, `ui.date_text(clock)`: `nil` or `""` while the clock is `none` |
 
 Each input widget returns the height it used, so a page is `y = y + ui:row(...)`. Widgets register hotspots as they draw; call `ui:clear_hotspots()` at the start of a page.
 `ui.SEG_H`, `ui.CELL_W`, `ui.CELL_H` and `ui.ICON_SIZE` are the sizes.
+
+### Typing and the on-screen keyboard
+
+`weave.ui.keyboard()` is an English QWERTY keyboard that any app can use: four rows (`qwertyuiop`, `asdfghjkl`, Shift and `zxcvbnm` and delete, `123` space done), a number and symbol page (`123`) with a second symbol page (`#+=`), and `ABC` back. The three pages carry every printable ASCII character. Shift is for one letter; two quick taps (within 0.5 s) lock it (caps lock); a page change drops it. At 480 px a character key is 44 px wide.
+
+```lua
+local kb = weave.ui.keyboard()                      -- labels = { del = "刪除", space = "空白", done = "完成" } by default
+local text, pending = "", false
+kb.on_event = function(ev)                          -- ev.text (one character; space too), ev.del, ev.done, or only ev.changed (Shift, a page); every event has ev.key
+  if ev.text then text = text .. ev.text elseif ev.del then text = text:sub(1, -2) end
+  if not pending then pending = true; weave.defer(function() pending = false; draw() end) end
+end
+-- in draw(): ui:text_field(20, 500, 440, 56, text, { secret = true }); ui:draw_keyboard(kb, 0, 568, ui.W)
+```
+
+**On e-paper, never redraw per key.** A refresh takes about half a second and the next key arrives meanwhile; it waits in the input queue (96 events; a tap is three). A key handler changes the state and asks `weave.defer` for the redraw: the system finishes everything that is queued first, so a burst of keys is one redraw, no key is lost, and the panel refreshes only what changed (the field and the pressed keys), not the keyboard. Keep the field directly above the keyboard and the rest of the page still while typing: the changed area of a keystroke should stay under 40 % of the page, or the system may treat it as a big update. The key just pressed is drawn inverted once (`kb.last`) and put back by the next redraw: no refresh of its own. The interaction latency table counts the redraw as the tap that started the burst.
 
 ## Error codes
 
