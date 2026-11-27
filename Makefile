@@ -53,6 +53,8 @@ $(foreach t,$(patsubst $(BUILD)/%,%,$(TEST_NODES)),$(eval build/$(t): $(BUILD)/$
 build/%: FORCE
 	@$(SDKMAKE) $(BUILD)/$*
 
+# The tests assert the zh-TW wording, so the suite pins the language (the command line otherwise follows the caller's LANG; tests that need English pin it themselves)
+test: export EDGEWEAVE_LANG := zh-TW
 # The full output goes to build/test.log; only the last lines stay on the screen (when a test fails: its name and the reason)
 test: all
 	@mkdir -p build
