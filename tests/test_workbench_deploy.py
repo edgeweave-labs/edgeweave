@@ -271,8 +271,7 @@ class WorkbenchDeployTests(Base):
                 self.assertEqual((st, r["ok"], r["code"]), (200, False, "conflict"))
                 st, r = await t.http.post("/api/deploy/deploy", {"app": "b", "nodes": ["e1"], "replace": True, "wait": 8})
                 self.assertTrue(r["ok"], r)
-                s = await t.state()
-                self.assertEqual([x["app"] for x in t.node(s, "e1")["deploy"]["runs"]], ["b"])
+                s = await t.payload(lambda x: [r["app"] for r in t.node(x, "e1")["deploy"]["runs"]] == ["b"])      # the hub's view follows the replace; wait for it, do not sample once
                 self.assertEqual(next(d for d in s["deploy"]["deployments"] if d["app"] == "a")["state"], "stopped")
                 # 不符合：沒有螢幕的 host 節點，原因是白話
                 st, c = await t.http.post("/api/deploy/check", {"app": "b", "nodes": ["host"], "sim": False})
