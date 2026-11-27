@@ -105,6 +105,7 @@
  "board.problem.duplicate_capability": "The id {id} is already used by {first}.",
  "board.problem.unknown_kind": "There is no capability kind named {kind} (it is not in contract/capabilities.toml and no loaded plugin adds it).",
  "board.problem.unknown_spec_field": "A {kind} capability has no spec field with this name.",
+ "board.problem.system_elements_only_for_screen": "{kind} is not a screen: system_elements only belongs to a display.scene capability.",
  "board.problem.bad_spec_value": "Not a valid value for this field (expected {expected}, found {got}).",
  "board.problem.verified_with_todo": "A verified model cannot have fields left to confirm ({count} in todo).",
  "board.problem.device_needs_flash": "A board with a [device] table needs flash_mb (the size of its flash, in MB): flashing checks the size against it.",

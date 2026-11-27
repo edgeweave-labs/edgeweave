@@ -15,6 +15,7 @@ from hub import borrowhttp
 from hub import ids
 from hub import nightwash
 from hub.borrowhttp import BorrowHttp
+from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
 from hub.perms import Policy
@@ -637,6 +638,12 @@ class Hub:
         if req["method"] not in decl["methods"]:
             return fail("no_such_method: %s 沒宣告方法 %s" % (decl["kind"], req["method"]))
         mdef = self.c["capabilities"][decl["kind"]]["methods"][req["method"]]
+        blobs = self.control.extensions.get("blob") if self.control is not None else None
+        if blobs is not None:                                   # a handle of a blob the device sent (hub/blob.py) becomes the bytes it stands for: the provider sees plain bytes
+            try:
+                req = {**req, "args": blobs.take(ep.node_id, req["args"])}
+            except BlobError as e:
+                return fail(str(e))
         try:
             args = self.ck.fields(mdef["args"], req["args"], "args")
         except ValueError as e:

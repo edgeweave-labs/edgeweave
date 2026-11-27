@@ -105,6 +105,7 @@
  "board.problem.duplicate_capability": "id {id} 已經被 {first} 用掉了。",
  "board.problem.unknown_kind": "沒有叫 {kind} 的能力種類（它不在 contract/capabilities.toml，也沒有已載入的外掛提供它）。",
  "board.problem.unknown_spec_field": "{kind} 能力沒有這個名稱的規格欄位。",
+ "board.problem.system_elements_only_for_screen": "{kind} 不是螢幕：system_elements 只能寫在 display.scene 能力上。",
  "board.problem.bad_spec_value": "這個欄位的值不合法（應該是 {expected}，目前是 {got}）。",
  "board.problem.verified_with_todo": "已驗證的型號不能還有待確認的欄位（todo 裡還有 {count} 項）。",
  "board.problem.device_needs_flash": "有 [device] 的板子要寫 flash_mb（flash 容量，單位 MB）：燒錄時用它檢查容量。",

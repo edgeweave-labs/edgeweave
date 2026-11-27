@@ -63,7 +63,8 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | Vibration | [`haptic.pulse`](#hapticpulse) | A short buzz (only boards with a motor) | no |
 | Overlay | [`sys.overlay`](#sysoverlay) | Draw over the foreground app (a second Lua state of your app) | `overlay` |
 | Inspect | [`sys.inspect`](#sysinspect) | What is at a point of the screen | `overlay` |
-| Capture | [`sys.capture`](#syscapture) | The foreground picture as a 1 bit bitmap | `overlay` |
+| Capture | [`sys.capture`](#syscapture) | The foreground picture as a 1 bit bitmap (a blob) | `overlay` |
+| Microphone | [`audio.mic`](#audiomic) | Record into a blob (only boards with a microphone driver) | `mic` |
 | Apps | [`sys.apps`](#sysapps) | List and open apps | no |
 | Settings | [`sys.settings`](#syssettings) | Own settings (system apps: everything) | no |
 | Battery sensor | `sense.battery` | `value` and `voltage` data points | no |
@@ -151,7 +152,7 @@ scene and refreshes only what changed. All of this needs the `overlay` permissio
 |---|---|
 | `overlay:open(mode)` | Asks for an overlay of the calling app (`mode` defaults to `"overlay"`). It opens when the current turn is over. `busy` when one is open; not while locked. |
 | `overlay:show(scene)` | Called by the overlay. Only `scene.elements` are used, on top of the foreground scene. At most the number of elements the device gives an overlay (32 on the PDA), and with the foreground's and the system's elements not more than the screen's `max_elements`. A bad scene is refused whole. |
-| `overlay:close()` | The overlay closes itself (when its turn is over). |
+| `overlay:close(notice)` | The overlay closes itself (when its turn is over). `notice` (at most 40 bytes) is one line that the system draws at the top of the foreground app with the redraw that the close makes; it is not in the app's scene and the next draw does not have it. |
 | `overlay:on("touch", fn)` | `{ kind, x, y }`: every touch while the overlay is open, the status bar too. |
 | `overlay:on("key", fn)` | `{ code }` (`down`, `up`, `click`, `long`): the side key, while this app is the overlay or the foreground app. No other app ever gets that key. |
 | `overlay:on("closed", fn)` | `{ why }` (`home`, `key`, `lock`, `switch`, `apps`, `error`, `app`): the system closed the overlay; the app is stopped right after. |
@@ -165,8 +166,26 @@ The system closes an overlay on HOME, on the key the device names for it, on loc
 
 ### `sys.capture`
 
-`capture:screen(rect)` returns `{ ok, w, h, bits }`: the foreground scene (system chrome included, the overlay not) as 1 bit per pixel, the top row first, each row padded to a whole byte, the high bit on the left; a set bit is ink (a pixel that is not the scene's background).
-`rect` (`{ x, y, w, h }`) crops it. A whole 480 x 800 screen is 48,000 bytes. Needs `overlay`.
+`capture:screen(rect)` returns `{ ok, w, h, blob }`: the foreground scene (system chrome included, the overlay not) as 1 bit per pixel, the top row first, each row padded to a whole byte, the high bit on the left; a set bit is ink (a pixel that is not the scene's background).
+`rect` (`{ x, y, w, h }`) crops it. The bytes are not in the result: `blob` is a [handle](#blobs) (a whole 480 x 800 screen is 48,000 bytes). Needs `overlay`.
+
+### `audio.mic`
+
+A board that has a microphone driver only (the PDA does not have one yet). `mic:start(max_seconds)` begins a recording into a [blob](#blobs); `mic:stop()` ends it and returns `{ ok, blob, seconds, samples, rate }` (`audio/pcm16`: 16 kHz, 16 bit, mono, little endian).
+A recording stops by itself after `max_seconds` (the most the device allows, 30 s on the PDA; a shorter time may be asked for); the app is told with `mic:on("ended", fn)` (`{ why }`: `max` or `error`) and takes the blob with `stop`. `mic:on("level", fn)` gives `{ level, seconds }` at most once a second (0 to 100),
+so a screen need not be redrawn while someone speaks. One recording at a time (`busy`); it belongs to the app that started it and goes when the app stops or an overlay opens over it. Needs `mic`.
+
+### Blobs
+
+Big data of the system layer (a picture from `sys.capture`, a recording from `audio.mic`) is never given to Lua: the call returns a **handle**, `{ ["$blob"] = id, size, type }`. Put the handle where a call to another node takes bytes and the provider receives plain bytes in that field:
+
+```lua
+local shot = capture:screen()
+local r = assist:submit({ note = { text = "...", screen = { w = shot.w, h = shot.h, bits = shot.blob } } })     -- the provider's `bits` is bytes
+```
+
+The system layer sends the bytes to the Hub in chunks first (the call waits for them), up to three handles in one call, at any depth. A handle is single use: it is released when its bytes have been handed over, and with the app (or overlay) that made it. A handle of another app, one that was sent
+already or one that was never made is `no_such_blob`; a Hub that refuses the data makes the call fail with `blob_upload: ...` (the blob stays with the app, which may try again). The device limits how many blobs and bytes it holds at once (`busy: too many blobs`). Details: SDK `docs/design/blob.md`.
 
 ### `sys.clock`
 
@@ -373,10 +392,11 @@ Small persistent data of the app: `weave.store.get(key)` returns a copy (or `nil
 | `notify` | `發通知` | `sys.notify.post` |
 | `control` | `控制其他裝置` | controlling other devices through borrowed capabilities |
 | `overlay` | `疊在畫面上、看畫面` | `sys.overlay`, `sys.inspect`, `sys.capture` (the row only shows for an app that uses them) |
-| `mic` | `麥克風` | reserved; nothing uses it yet |
+| `mic` | `麥克風` | `audio.mic` |
 
 Each is `自動`, `先問我` or `不允許` per app. Built-in system apps are always `自動`. Other apps (from the SD card, pushed by the Hub) start with `先問我`. With `先問我`, the first use answers
 `ask: ...` and the system replaces the app with the question page (`權限`: the app name, what it wants, `允許` and `不允許`); the answer is stored and the app is restarted, so its next try works.
+When the first refusal is an overlay's, the question page asks **every class the app's needs will use and that is still `先問我`** at once (one line each, one answer for all), and the answer brings back what the user was looking at with the overlay on it again, not the app in the foreground.
 The owner can change any answer in `設定` > `App` > the app. `denied: ...` is the answer when the owner said no. An app that does not need a class shows `用不到` there.
 
 ## `app.toml`

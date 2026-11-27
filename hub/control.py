@@ -14,6 +14,7 @@ from pathlib import Path
 
 import contract
 from hub.apphost import AppError, AppHost, load_app
+from hub.blob import Blobs
 from hub.devbind import DeviceBinder
 from plugins import sources as plugin_sources
 from link import message as M
@@ -80,6 +81,7 @@ class HubControl:
         self.ck = contract.checker()
         hub.control = self
         self.extensions["bind"] = DeviceBinder(hub, self)         # 裝置上的 app 綁定能力（hub.bind）
+        self.extensions["blob"] = Blobs(hub, self)                # 裝置的系統層送來的大資料（hub.blob）：一張畫面、一段錄音，之後帶著它的呼叫在這裡換回 bytes
         hub.trace.listeners.append(self._on_trace)
         if watch:
             self._ensure_watcher()
@@ -262,6 +264,9 @@ class HubControl:
             self.hub.devbind = None
             if binder.node_down in self.hub.node_down_hooks:
                 self.hub.node_down_hooks.remove(binder.node_down)
+        blobs = self.extensions.get("blob")
+        if blobs is not None and blobs.node_down in self.hub.node_down_hooks:
+            self.hub.node_down_hooks.remove(blobs.node_down)
 
     # ------------------------------------------------------------ 存檔就重跑
 
