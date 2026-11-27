@@ -263,6 +263,16 @@ def is_service(d):
     return not any(c["kind"] == "display.scene" for c in d.get("caps") or [])
 
 
+def ble_problem_text(d):
+    """The plain-words reason a device has no registered Bluetooth address; None when it has no problem."""
+    p = d.get("ble_problem")
+    if not p:
+        return None
+    key = "dev.ble.why." + str(p.get("code"))
+    why = _t(key, other=p.get("other") or "", address=p.get("address") or "")
+    return why if why != key else _t("dev.ble.why.no_address")
+
+
 def _list(rep, listing, now):
     devs = listing["devices"]
     services = [d for d in devs if d["added"] and is_service(d)]
@@ -279,6 +289,9 @@ def _list(rep, listing, now):
         rep.say(_t("dev.cli.my_devices", n=len(added)))
         for line in table(rows):
             rep.say("  " + line)
+        for d in added:
+            if d.get("ble_problem"):
+                rep.say("  %s: %s（%s）" % (shown_name(d), _t("dev.ble.nohint"), ble_problem_text(d)))
     if services:
         rep.say(_t("dev.cli.services", n=len(services)))
         for d in services:
@@ -300,9 +313,12 @@ def _show(rep, d, now):
     rows = [(_t("dev.col.model"), board_name(d["board"])), (_t("dev.col.state"), state_text(d, now) + ("" if d["added"] else "  (%s)" % _t("dev.not_added"))),
             (_t("dev.col.battery"), battery_text(d)), (_t("dev.col.firmware"), (d.get("firmware") or {}).get("version", "—")),
             (_t("dev.col.apps"), ", ".join("%s %s" % (x["app"], x["short"] or "") for x in d["apps"]).strip() or "—"),
-            (_t("dev.col.ble"), d.get("ble") or "—"),
+            (_t("dev.col.ble"), (d.get("ble") or "—") + ("  (%s)" % _t("dev.ble.device") if d.get("ble") and d.get("ble_source") == "device" else "")
+             + ("  (%s)" % _t("dev.ble.manual_was", address=d["ble_manual"]) if d.get("ble") and d.get("ble_source") == "device" and d.get("ble_manual") else "")),
             (_t("dev.col.removable"), _t("dev.yes") if d["removable"] else _t("dev.no") + "  (%s)" % "; ".join(reason_text(w, d) for w in d["why_not"]))]
     w = max(_width(k) for k, _ in rows)
     for k, v in rows:
         rep.say("  %s  %s" % (_pad(k, w), v))
+    if d.get("ble_problem"):
+        rep.say("  %s（%s）" % (_t("dev.ble.nohint"), ble_problem_text(d)))
     return rep.finish()
