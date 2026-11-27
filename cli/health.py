@@ -19,7 +19,7 @@ from pathlib import Path
 
 from cli import timeline
 from cli.lang import T
-from hub import crashdecode, nodehealth, triallog
+from hub import crashdecode, devices, nodehealth, triallog
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
 LOG_SHOWN = 10                   # 最近一次異常顯示幾行 log
@@ -345,7 +345,7 @@ def build(state_dir, node, since, now=None):
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
            "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since), "lat_why": lat_why_summary(rows, since),
-           "sync_failures": sync_failures(rows, since)}
+           "sync_failures": sync_failures(rows, since), "ble": ble_of(state_dir, node)}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -439,7 +439,42 @@ def render_lat_why(rows):
     return out
 
 
+BLE_HINT = "沒登記藍牙位址，主機不會去找它"
+
+
+def ble_of(state_dir, node):
+    """從狀態目錄的 state.json（唯讀）取該裝置的藍牙狀態（規則在 hub/devices.ble_state）；沒有檔、讀不到、沒有這台裝置就是 None。"""
+    try:
+        with open(Path(state_dir) / "state.json", encoding="utf-8") as f:
+            info = (json.load(f).get("nodes") or {}).get(node)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return devices.ble_state(info) if isinstance(info, dict) else None
+
+
+def render_ble(ble):
+    p = (ble or {}).get("ble_problem")
+    if not p:
+        return []
+    code = p.get("code")
+    if code == "address_taken":
+        why = "這個位址（%s）已經登記給 %s" % (p.get("address") or "?", p.get("other") or "別的裝置")
+    elif code == "bad_address":
+        why = "裝置回報的位址格式不對"
+    elif code == "no_address":
+        why = "裝置之前回報過位址，這次沒有回報"
+    else:
+        why = str(code)
+    return ["%s：%s" % (BLE_HINT, why)]
+
+
 def render(r):
+    out = _render(r)
+    extra = render_ble(r.get("ble"))
+    return out[:1] + extra + out[1:] if extra else out
+
+
+def _render(r):
     out = []
     head = "%s：%s 到 %s" % (r["node"], timeline.fmt_time(r["since"]), timeline.fmt_time(r["until"]))
     if r["checkins"] == 0:
@@ -521,7 +556,7 @@ def as_json(r):
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
             "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat"), "lat_why": r.get("lat_why"),
-            "sync_failures": r.get("sync_failures")}
+            "sync_failures": r.get("sync_failures"), "ble": r.get("ble")}
 
 
 def add_arguments(q):
