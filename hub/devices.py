@@ -72,6 +72,18 @@ def _save_pairing(state_path, keys):
     os.replace(tmp, path)
 
 
+def ble_state(info):
+    """What the list (and health, from a state.json device record) says about a device's Bluetooth address:
+    ble, ble_source, ble_manual, ble_problem (a stored problem, else no_address when the device reported once and has none now)."""
+    info = info if isinstance(info, dict) else {}
+    ble = info.get("ble")
+    problem = info.get("ble_problem")
+    if not problem and not ble and info.get("ble_reported"):
+        problem = {"code": "no_address"}
+    return {"ble": ble, "ble_source": info.get("ble_source", "manual") if ble else None,
+            "ble_manual": info.get("ble_manual"), "ble_problem": problem}
+
+
 def _reply(ok, code=None, message="", reasons=None, **extra):
     out = {"ok": ok, "code": code, "message": message, "reasons": list(reasons or [])}
     out.update(extra)
@@ -86,6 +98,7 @@ class Devices:
         self.ck = deployer.ck
         self._battery_saved = 0.0
         deployer.hub.trace.listeners.append(self._on_trace)
+        deployer.hub.node_up_hooks.append(self._on_node_up)
 
     def _on_trace(self, rec):
         """Remember the last battery value each device published (kept in its record, written with the next state save)."""
@@ -189,7 +202,7 @@ class Devices:
         return {"name": name, "label": info.get("label") or None, "board": nv["board"], "kind": nv["kind"],
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
-                "ble": info.get("ble"), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
+                **ble_state(info), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
                 "apps": apps, "removable": not why, "why_not": why}
 
     async def m_list(self, a):
@@ -246,23 +259,63 @@ class Devices:
         if not (self._exists(name) or name in self.hub.keys.by_name):
             return _reply(False, "no_such_device", "no such device: %s" % name)
         raw = (a.get("address") or "").strip()
-        info = self.d.data["nodes"].setdefault(name, {})
-        if not raw:
-            info.pop("ble", None)
-            self.d.save()
-            self.hub.trace.emit("device_ble", node=name, ble=None)
-            return _reply(True, None, "%s is no longer served by the BLE bridge" % name, device=self._one(name))
-        try:
-            addr = norm_addr(raw)
-        except ValueError:
+        code, extra, addr = self._set_ble(name, raw, "manual")
+        if code == "bad_address":
             return _reply(False, "bad_address", "a Bluetooth address looks like AA:BB:CC:DD:EE:FF")
-        for other, rec in self.d.data["nodes"].items():
-            if other != name and rec.get("ble") == addr:
-                return _reply(False, "address_taken", "%s already has that Bluetooth address" % other)
-        info["ble"] = addr
-        self.d.save()
-        self.hub.trace.emit("device_ble", node=name, ble=addr)
+        if code == "address_taken":
+            return _reply(False, "address_taken", "%s already has that Bluetooth address" % extra["other"])
+        if addr is None:
+            return _reply(True, None, "%s is no longer served by the BLE bridge" % name, device=self._one(name))
         return _reply(True, None, "%s connects through the BLE bridge at %s" % (name, addr), device=self._one(name))
+
+    def _set_ble(self, name, raw, source):
+        """The one place a device's Bluetooth address is written (typed by hand: source "manual", reported by the device: "device").
+        Returns (code, extra, addr): code None on success (addr None = cleared), else "bad_address" / "address_taken" (extra has other, address)."""
+        info = self.d.data["nodes"].setdefault(name, {})
+        before = json.dumps(info, sort_keys=True, default=str)
+        code, extra, addr = None, {}, None
+        if source == "device":
+            info["ble_reported"] = True
+        if not raw:
+            for k in ("ble", "ble_source", "ble_manual", "ble_problem"):
+                info.pop(k, None)
+        else:
+            try:
+                addr = norm_addr(raw)
+            except ValueError:
+                code, extra = "bad_address", {}
+            if code is None:
+                for other, rec in self.d.data["nodes"].items():
+                    if other != name and rec.get("ble") == addr:
+                        code, extra = "address_taken", {"other": other, "address": addr}
+                        break
+            if code is not None:
+                if source == "device":
+                    info["ble_problem"] = dict({"code": code}, **extra)
+                addr = None
+            else:
+                cur = info.get("ble")
+                if source == "device":
+                    if cur and cur != addr and info.get("ble_source", "manual") == "manual":
+                        info["ble_manual"] = cur
+                else:
+                    info.pop("ble_manual", None)
+                info["ble"], info["ble_source"] = addr, source
+                info.pop("ble_problem", None)
+        if json.dumps(info, sort_keys=True, default=str) != before:
+            self.d.save()
+        old = json.loads(before)
+        if code is None and (old.get("ble"), old.get("ble_source")) != (info.get("ble"), info.get("ble_source")):
+            self.hub.trace.emit("device_ble", node=name, ble=addr, source=source)
+        return code, extra, addr
+
+    def _on_node_up(self, ep, manifest):
+        """A device that reports its Bluetooth address in its manifest is recorded as served by the bridge (no report: nothing is touched)."""
+        raw = manifest.get("ble")
+        if raw is None:
+            return
+        name = ep.name
+        self._set_ble(name, raw.strip() if isinstance(raw, str) and raw.strip() else "\0", "device")
 
     async def m_remove(self, a):
         name = a["node"]

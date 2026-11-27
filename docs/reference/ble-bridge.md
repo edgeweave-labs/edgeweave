@@ -173,3 +173,12 @@ Checking it with a real device:
 3. Data from the device is readable through the Hub (for example in the workbench), and a large scene is accepted in one `show`.
 4. Switch Bluetooth off and on: the bridge reports the GATT disconnect and exits with a non-zero code (or, with `--forever`, connects
    again).
+
+## A device reports its own address
+
+A device whose manifest carries the optional `ble` field (its Bluetooth address) is recorded by the Hub as served by the bridge, with no `weave device ble`:
+the address is normalised and written into the device's record (`ble_source: device`), and the bridge starts a worker on its next read of the list. A device
+whose manifest has no `ble` (older firmware) leaves its record untouched. The same one-address-one-device check as for typed addresses applies; a taken or
+malformed address is not written and the device's `ble_problem` says why (`address_taken`, `bad_address`, or `no_address` when it reported once and has none now).
+If a typed address differs from the reported one, the reported one wins and the typed one stays visible as `ble_manual`.
+A device that has never been on Wi-Fi cannot report anything: it still has to be paired first.
