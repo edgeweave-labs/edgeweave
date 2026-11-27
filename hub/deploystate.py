@@ -7,7 +7,7 @@ It lives outside the repository and everything survives a restart.
     <state>/versions/<app>/<sha>/   installed versions: the app folder taken out of a git commit (used read-only)
     <state>/evidence/<app>/   pictures read back from devices (PNG)
     <state>/checks/           results of simulation checks (the same version and specification is not run again)
-    <state>/logs/             traces (trace-<time>.jsonl, the latest few are kept)
+    <state>/logs/             traces (trace-<time>.jsonl, kept for 7 days)
 
 Default ~/.local/state/edgeweave/; the environment variable EDGEWEAVE_STATE_DIR or --state-dir changes it. Tests always use a temporary folder under /var/tmp.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 from hub import msg
 
 SCHEMA = 1
-LOG_KEEP = 7
+TRACE_KEEP_S = 7 * 24 * 3600
 
 
 class StateError(Exception):
@@ -70,10 +70,11 @@ class StateDir:
     def new_trace_path(self):
         logs = self.path / "logs"
         p = logs / ("trace-%s.jsonl" % time.strftime("%Y%m%d-%H%M%S"))
-        old = sorted(logs.glob("trace-*.jsonl"))
-        for f in old[:max(0, len(old) - LOG_KEEP + 1)]:
+        cutoff = time.time() - TRACE_KEEP_S
+        for f in logs.glob("trace-*.jsonl"):
             try:
-                f.unlink()
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
             except OSError:
                 pass
         return p

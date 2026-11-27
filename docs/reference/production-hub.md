@@ -64,7 +64,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
                               (shots, design, fixtures, tests and .vibe are left out)
 <state>/evidence/<app>/       pictures read back from devices (<short sha>-<device>.png)
 <state>/checks/<key>.json     results of the simulated check (same version, same screen, same settings: not run again)
-<state>/logs/trace-*.jsonl    trace of each run (the last 7 are kept)
+<state>/logs/trace-*.jsonl    trace of each run (kept for 7 days)
 <state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`; one record per boot, keyed by the boot number plus the epoch of the device's log buffer, because the boot number restarts at 1 after a power loss;
                               logs of trial boots that never became valid: trials.jsonl and trials/<key>.log, referenced from resets.jsonl and from the firmware's `rejected` record)
 <state>/nodes-removed/        devices removed in the last 30 days, restorable

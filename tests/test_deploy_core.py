@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from hub import deployplan as P
 from hub import deploysrc as SRC
 from hub.apphost import load_app
 from plugins import sources as plugin_sources
-from hub.deploystate import SCHEMA, StateDir, StateError, StateLocked, default_state_dir
+from hub.deploystate import SCHEMA, TRACE_KEEP_S, StateDir, StateError, StateLocked, default_state_dir
 from sim.node import SimNode
 from tests.support import ROOT
 from tests.support_deploy import C6, EPAPER, MONO, SHOW_LUA, SPECTRA6, SHOW_TOML, Repo
@@ -216,10 +217,18 @@ class StateTests(TmpCase):
 
     def test_trace_logs_are_trimmed(self):
         s = StateDir(Path(self.tmp) / "st")
+        now = time.time()
+        old = s.path / "logs" / "trace-20260101-000000.jsonl"
+        old.write_text("x")
+        os.utime(old, (now - TRACE_KEEP_S - 60, now - TRACE_KEEP_S - 60))
+        recent = []
         for i in range(12):
-            (s.path / "logs" / ("trace-2026010%02d-000000.jsonl" % i)).write_text("x")
+            p = s.path / "logs" / ("trace-20260102-00%02d00.jsonl" % i)
+            p.write_text("x")
+            recent.append(p)
         s.new_trace_path()
-        self.assertLessEqual(len(list((s.path / "logs").glob("trace-*.jsonl"))), 7)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(p.exists() for p in recent))
 
 
 def known(board, name, online=True):
