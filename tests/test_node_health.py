@@ -5,6 +5,7 @@ CLI 的部分用假 trace 檔（格式同 tests/test_timeline.py）；Hub 記錄
 import asyncio
 import io
 import json
+import os
 import shutil
 import tempfile
 import types
@@ -18,6 +19,20 @@ from hub.hub import Hub
 from hub.trace import Trace
 from sim.node import SimNode
 from tests.test_timeline import Fixture, at, checkin
+
+def setUpModule():
+    # 斷言的是中文輸出：語言不跟著執行者的 LANG 走
+    global _lang
+    _lang = os.environ.get("EDGEWEAVE_LANG")
+    os.environ["EDGEWEAVE_LANG"] = "zh_TW"
+
+
+def tearDownModule():
+    if _lang is None:
+        os.environ.pop("EDGEWEAVE_LANG", None)
+    else:
+        os.environ["EDGEWEAVE_LANG"] = _lang
+
 
 NODE = "metalio-1"
 NID = 0x1234
