@@ -665,9 +665,10 @@ class EndToEndWithTheRealNode(unittest.TestCase):
 
 
 class TrialRollbackWithTheRealNode(unittest.TestCase):
-    """A new image on trial that never gets to the Hub is rolled back by itself (node_config.trial_min_failures / trial_min_s), by a planned restart that goes through the trial boot log. The real node_core
-    (Linux build, deep mode: one round per `wake`); the restart is the `restart` event of the host build (the board's restart is where the trial log writes what is left, the Linux build does the same).
-    Each of these fails on a node without the rule: the trial image stayed on trial for ever as long as it neither crashed nor restarted (v0.2.32 sat for nearly an hour)."""
+    """A new image on trial is sent back by evidence (node_config.trial_windows), not by rounds and minutes (SDK 0-5, owner's decision 2026-11-27: the old rule sent a good image back an hour after it was pushed). A failed round is
+    evidence only when the network was there and the image could not use it (a join of a seen access point that was not the password, no IP, the session, the authentication, the announcement); a Hub that is not there at all,
+    nothing in range and a round of unknown step are not. The real node_core (Linux build, deep mode: one round per `wake`). The SDK's own tests of the rule are tests/test_node_trial_evidence.py; what is kept here is what the
+    platform's Hub and CLI rely on: a node that cannot reach the Hub is NOT restarted by this rule (the old three-rounds-and-minutes rule is gone), a valid image is never sent back, and no trial means nothing to send back."""
 
     def setUp(self):
         self.td = tmpdir(self)
@@ -677,8 +678,8 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
     def go(self, coro):
         return asyncio.run(asyncio.wait_for(coro, 60))
 
-    def node(self, port, failures=3, seconds=0, pending=1, flash=True, **kw):
-        extra = ["--trial-min-failures", str(failures), "--trial-min-s", str(seconds), "--trial-pending", str(pending)]
+    def node(self, port, windows=3, pending=1, flash=True, **kw):
+        extra = ["--trial-windows", str(windows), "--trial-pending", str(pending)]
         if flash:
             extra += ["--trial-file", str(self.flash)]
         return FwNode("tnode", port, deep=True, token="tok", wait_ms=300, state_dir=str(self.td / "state"), extra=tuple(extra), **kw)
@@ -698,39 +699,9 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
             if e["event"] == "cycle":
                 return events, e
 
-    def test_the_third_failed_round_restarts_it_once_and_the_trial_log_says_why(self):
-        state = self.td / "hub"
-
+    def test_a_hub_that_is_not_there_is_no_evidence_and_does_not_send_the_image_back(self):
         async def run_it():
-            n = self.node(1)                                   # a closed port: the Hub is not there
-            await n.start()
-            try:
-                seen = [(await self.round(n, first=True))[0]]
-                seen += [(await self.round(n))[0] for _ in range(3)]
-            finally:
-                await n.close()
-            self.assertEqual(seen, [["cycle"], ["cycle"], ["restart", "cycle"], ["restart", "cycle"]], "from the third failed round on, every failed round asks for a restart (a device does not come back from it)")
-            hub = Hub("tok")                                    # the old image is back and reaches the Hub: the log of the trial boot is read and stored
-            await hub.start()
-            nh = nodehealth.NodeHealth(hub, state)
-            old = FwNode("tnode", hub.port, token="tok", reset="software", boot=3, extra=("--trial-file", str(self.flash)))
-            await old.start()
-            try:
-                await old.wait_in_pool(hub)
-                self.assertTrue(await wait_for(lambda: triallog.read_trials(state, "tnode") and triallog.read_trials(state, "tnode")[0].get("acked") is True, 15))
-                await asyncio.wait_for(nh.idle(), 10)
-            finally:
-                await old.close()
-                await hub.stop()
-        self.go(run_it())
-        (row,) = triallog.read_trials(state, "tnode")
-        text = triallog.read_log(state, "tnode", row["key"])
-        self.assertTrue(any("trial: 3 rounds failed to connect" in l for l in text), text)
-        self.assertEqual(row["reset"], "software")
-
-    def test_failures_alone_do_not_roll_it_back_while_the_time_has_not_come(self):
-        async def run_it():
-            n = self.node(1, failures=3, seconds=3600)
+            n = self.node(1)                                   # a closed port: the Hub is not there (not evidence: the image may be fine, the host may be off)
             await n.start()
             try:
                 events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(5)]
@@ -759,7 +730,7 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
 
     def test_an_image_that_is_not_on_trial_and_a_node_without_the_setting_are_left_alone(self):
         async def run_it():
-            for args in ({"pending": 0}, {"failures": 0}):
+            for args in ({"pending": 0}, {"windows": 0}):
                 n = self.node(1, flash=False, **args)
                 await n.start()
                 try:
