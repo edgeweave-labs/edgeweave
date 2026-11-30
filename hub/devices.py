@@ -268,9 +268,9 @@ class Devices:
             return _reply(True, None, "%s is no longer served by the BLE bridge" % name, device=self._one(name))
         return _reply(True, None, "%s connects through the BLE bridge at %s" % (name, addr), device=self._one(name))
 
-    def _set_ble(self, name, raw, source):
+    def _set_ble(self, name, raw, source, record_problem=False):
         """The one place a device's Bluetooth address is written (typed by hand: source "manual", reported by the device: "device").
-        Returns (code, extra, addr): code None on success (addr None = cleared), else "bad_address" / "address_taken" (extra has other, address)."""
+        record_problem: also store a refusal as ble_problem when source is "manual" (a restore). Returns (code, extra, addr): code None on success (addr None = cleared), else "bad_address" / "address_taken" (extra has other, address)."""
         info = self.d.data["nodes"].setdefault(name, {})
         before = json.dumps(info, sort_keys=True, default=str)
         code, extra, addr = None, {}, None
@@ -290,7 +290,7 @@ class Devices:
                         code, extra = "address_taken", {"other": other, "address": addr}
                         break
             if code is not None:
-                if source == "device":
+                if source == "device" or record_problem:
                     info["ble_problem"] = dict({"code": code}, **extra)
                 addr = None
             else:
@@ -353,7 +353,12 @@ class Devices:
         if entry is None:
             return _reply(False, "not_removed", "%s was not removed, or its restore time is over" % name)
         current = self.d.data["nodes"].get(name) or {}
-        self.d.data["nodes"][name] = {**entry["record"], **current}       # what the device told us since wins; label and kind stay
+        old = {k: v for k, v in entry["record"].items() if k not in ("ble", "ble_source", "ble_manual", "ble_problem")}
+        self.d.data["nodes"][name] = {**old, **current}       # what the device told us since wins; label and kind stay
+        was = entry["record"]
+        if was.get("ble") and not current.get("ble") and not current.get("ble_problem"):
+            # the old address goes through the one writer: free -> put back (same source), held by another device -> not written, problem recorded
+            self._set_ble(name, was["ble"], was.get("ble_source", "manual"), record_problem=True)
         if entry.get("stash"):
             dst = node_dir(self.d.state.path, name)
             if not dst.exists():

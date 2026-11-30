@@ -187,7 +187,7 @@
  "dev.ble.nohint": "沒登記藍牙位址，主機不會去找它",
  "dev.ble.why.no_address": "裝置說它可以走藍牙，但目前沒有任何位址，也可能是被清掉了。",
  "dev.ble.why.bad_address": "裝置自報的藍牙位址格式不對。",
- "dev.ble.why.address_taken": "裝置自報的藍牙位址 {address} 已被 {other} 佔用。",
+ "dev.ble.why.address_taken": "藍牙位址 {address} 已被 {other} 佔用。",
  "dev.ble.device": "裝置自報",
  "dev.ble.manual_was": "原本手動登記：{address}",
  "launch.err.unreachable": "啟動器沒回應",

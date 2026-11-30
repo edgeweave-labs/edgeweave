@@ -187,7 +187,7 @@
  "dev.ble.nohint": "No Bluetooth address registered; the host will not look for it",
  "dev.ble.why.no_address": "The device says it can use Bluetooth but has no address now (it may have been cleared).",
  "dev.ble.why.bad_address": "The Bluetooth address the device reported is malformed.",
- "dev.ble.why.address_taken": "The Bluetooth address the device reported ({address}) is already used by {other}.",
+ "dev.ble.why.address_taken": "The Bluetooth address {address} is already used by {other}.",
  "dev.ble.device": "reported by device",
  "dev.ble.manual_was": "manually entered before: {address}",
  "launch.err.unreachable": "the launcher did not answer",
