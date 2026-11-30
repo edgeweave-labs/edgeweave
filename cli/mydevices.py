@@ -313,7 +313,7 @@ def _show(rep, d, now):
     rows = [(_t("dev.col.model"), board_name(d["board"])), (_t("dev.col.state"), state_text(d, now) + ("" if d["added"] else "  (%s)" % _t("dev.not_added"))),
             (_t("dev.col.battery"), battery_text(d)), (_t("dev.col.firmware"), (d.get("firmware") or {}).get("version", "—")),
             (_t("dev.col.apps"), ", ".join("%s %s" % (x["app"], x["short"] or "") for x in d["apps"]).strip() or "—"),
-            (_t("dev.col.ble"), (d.get("ble") or "—") + ("  (%s)" % _t("dev.ble.device") if d.get("ble") and d.get("ble_source") == "device" else "")
+            (_t("dev.col.ble"), (d.get("ble") or ("—  (%s)" % _t("dev.ble.unregistered", name=d["name"]) if not d.get("ble_problem") else "—")) + ("  (%s)" % _t("dev.ble.device") if d.get("ble") and d.get("ble_source") == "device" else "")
              + ("  (%s)" % _t("dev.ble.manual_was", address=d["ble_manual"]) if d.get("ble") and d.get("ble_source") == "device" and d.get("ble_manual") else "")),
             (_t("dev.col.removable"), _t("dev.yes") if d["removable"] else _t("dev.no") + "  (%s)" % "; ".join(reason_text(w, d) for w in d["why_not"]))]
     w = max(_width(k) for k, _ in rows)

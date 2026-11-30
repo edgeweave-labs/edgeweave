@@ -196,5 +196,6 @@
  "launch.err.not_found": "啟動器上沒有這個 app",
  "launch.err.refused": "啟動器拒絕了",
  "launch.err.other": "啟動器呼叫失敗",
- "launch.err.busy": "啟動器正在裝別的東西，稍後再試"
+ "launch.err.busy": "啟動器正在裝別的東西，稍後再試",
+ "dev.ble.unregistered": "裝置沒有自報藍牙位址；要經主機藍牙連線，就用 weave device ble {name} <位址> 登記"
 }

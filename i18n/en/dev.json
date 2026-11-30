@@ -196,5 +196,6 @@
  "launch.err.not_found": "no such app on the launcher",
  "launch.err.refused": "the launcher refused",
  "launch.err.other": "the launcher call failed",
- "launch.err.busy": "the launcher is busy installing something else"
+ "launch.err.busy": "the launcher is busy installing something else",
+ "dev.ble.unregistered": "The device did not report an address itself; to reach it through the host Bluetooth, register one with: weave device ble {name} <address>"
 }
