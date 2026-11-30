@@ -56,7 +56,10 @@ that does not have the lists (CI, a contributor's checkout) passes; with a list 
 invalid is an error. `--require-private` fails when no list was loaded; use it on a maintainer's machine.
 
 The public settings of the check itself are in `tools/check_clean.toml`: `allowed_emails` (author and committer addresses accepted besides
-no-reply addresses) and `public_submodule_urls` (the only repositories `.gitmodules` may point at).
+no-reply addresses), `public_submodule_urls` (the only repositories `.gitmodules` may point at), and `[[allowed_address]]`.
+Content has no allow-list; the only exception is a registered third-party protocol fixed address (the exact address, the files, and the reason).
+That entry silences only the "private network address" rule for that one address in those files. A path made only of wildcards (`*`, `**`, `**/*`)
+is rejected, an entry that matches nothing is a problem, and deny-list words and secret formats cannot be registered.
 
 ## My models
 

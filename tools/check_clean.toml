@@ -10,3 +10,16 @@ public_submodule_urls = [
   "github.com/edgeweave-labs/molt",
   "github.com/edgeweave-labs/edgeweave-sdk",
 ]
+
+# Content has no allow-list. The only exception is a third-party protocol's fixed address: one private
+# IPv4 (not a prefix) that the protocol hard-codes, the files it may appear in, and why. It silences only
+# the "private network address" rule, only for that exact address, only in those files. Deny-list words
+# and secret formats cannot be registered. A path of only wildcards (*, **, **/*) is rejected. An entry
+# that matches nothing is a problem and must be removed. This repository registers none. Do not write a
+# private address in this file, not even as an example; documentation uses an RFC 5737 address
+# (192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24).
+#
+# [[allowed_address]]
+# address = "<one private IPv4 address, not a prefix>"
+# paths = ["path/to/protocol.c", "tests/test_protocol.py"]
+# reason = "fixed address of the part's internal link (name the protocol constant)"

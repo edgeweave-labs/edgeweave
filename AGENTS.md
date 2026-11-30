@@ -23,7 +23,7 @@ app, working on device firmware, bringing up a board). Humans should read [CONTR
   ([docs/guides/write-a-plugin.md](docs/guides/write-a-plugin.md)); the platform never refers to a plugin and a plugin never ships apps.
   `make check-clean` (also part of `make test`) rejects private network addresses, secret formats, words on the deny lists kept outside the repository (`clean_deny`, see
   [docs/reference/configuration.md](docs/reference/configuration.md#deny-lists-for-make-check-clean)), non-no-reply commit addresses, submodule urls that are not public, and anything in `examples/`
-  that is not an example, and it has no allow-list for content: rewrite the text in a general way instead. Never write a private word anywhere in the repository, not even split into pieces.
+  that is not an example. Content has no allow-list; the only exception is a registered third-party protocol fixed address (the exact address, the files, and the reason). Rewrite other text in a general way. Never write a private word anywhere in the repository, not even split into pieces.
 - **Where apps live.** `examples/` holds deliberately maintained examples only (`example = true` in `app.toml`). A user's apps live in the workspace (`workspace` in `edgeweave.toml`, see `weave config`;
   the default is `~/.local/share/edgeweave/apps/`; never hard-code another location). The workspace is a plain folder in which every app is a git repository of its own (`app.toml` at the repository's root).
   `weave app new` creates the folder, runs `git init` and makes the first commit; vibe mode commits after every round; app tests live in the app's own `tests/` and run with `weave app test <app>`.
