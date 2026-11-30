@@ -3,6 +3,8 @@
 What the device's system layer does: when an app starts and the Hub is reachable it hands the app's `needs`, the app's identity (id, version, contract version), the permissions its owner chose
 for the app and the list of the providers the device has itself (`own`) to `hub.bind.bind`. The answer says, for every need, what it is bound to: the rule is hub/binding.py (the one the apps that
 run on the Hub use too) with one more line: the device's own providers come first. Then the device calls and subscribes directly (RPC with the app's identity, SUBSCRIBE); there is no second path.
+A need whose kind is not in this Hub's contract (newer firmware, older Hub) is `bad_need`, unless it is optional: then it is bound to nothing, the reply's reasons and message say so, and the bind
+is judged by the needs the Hub does know.
 
 What the Hub keeps, per node, in memory only: the app that is bound now (a device has one foreground app) and the permissions the device reported for it. They are facts the device reports, the way the
 record of installed apps is (hub/appinstall.py): the owner answers on the device (the question page, `設定` > `App`), the answer is stored there, and every bind carries the current answers. A restarted Hub
@@ -179,11 +181,22 @@ class DeviceBinder:
         app = a["app"]
         own_kinds = {c["id"]: c["kind"] for c in a["own"]}
         perms = {k: v for k, v in (a.get("perms") or {}).items() if k in CLASSES and v in MODES}
-        out = []
+        out, known, skipped = [], [], []
         for need in a["needs"]:
-            if need["count"] not in ("one", "all") or need["kind"] not in self.c["capabilities"]:
-                return {"ok": False, "code": "bad_need", "message": "need %s: count is one or all and the kind has to be in the contract" % need["name"], "reasons": [need["name"]],
+            if need["count"] not in ("one", "all"):
+                return {"ok": False, "code": "bad_need", "message": "need %s: count is one or all" % need["name"], "reasons": [need["name"]],
                         "rev": h.directory.rev, "bindings": []}
+            if need["kind"] not in self.c["capabilities"]:
+                if not need["optional"]:
+                    return {"ok": False, "code": "bad_need", "message": "need %s: the kind %s is not in this Hub's contract" % (need["name"], need["kind"]), "reasons": [need["name"]],
+                            "rev": h.directory.rev, "bindings": []}
+                # A kind from newer firmware that this Hub does not know yet: an optional need binds to nothing and the app still starts.
+                skipped.append("need %s: this Hub does not know the kind %s yet, so it is left unbound" % (need["name"], need["kind"]))
+                h.trace.emit("bind", node_id=ep.node_id, app="%s@%s" % (app["id"], ep.name), need=need["name"], kind=need["kind"], count=need["count"], optional=need["optional"],
+                             bound=[], unknown_kind=True)
+                out.append({"name": need["name"], "caps": []})
+                continue
+            known.append(need)
             try:
                 found = self._candidates(ep, own_kinds, need)
             except ValueError as e:
@@ -194,13 +207,14 @@ class DeviceBinder:
                          candidates=["%s/%s" % (c.node_name, c.id) for c in found] if multiple else None,
                          rule="own providers first, then the lowest node id" if multiple else None)
             out.append({"name": need["name"], "caps": [self._bound_cap(ep, c) for c in chosen]})
-        v = P.verdict({"needs": {n["name"]: n for n in a["needs"]}}, ep.name, self._world(ep, own_kinds))      # whether it binds is the rule's answer, the same one the store gave
-        if not v["fits"]:
-            return {"ok": False, "code": "unbound", "message": "the app cannot be bound here: %s" % "; ".join(v["reasons"]), "reasons": v["reasons"], "rev": h.directory.rev, "bindings": out}
+        if known:                                                       # only needs this Hub knows go to the rule; an unknown kind never reaches it (label, perm_of)
+            v = P.verdict({"needs": {n["name"]: n for n in known}}, ep.name, self._world(ep, own_kinds))      # whether it binds is the rule's answer, the same one the store gave
+            if not v["fits"]:
+                return {"ok": False, "code": "unbound", "message": "the app cannot be bound here: %s" % "; ".join(v["reasons"]), "reasons": v["reasons"] + skipped, "rev": h.directory.rev, "bindings": out}
         self._drop_subs(ep.node_id)                                  # the new app replaces whatever the node had bound
         self.bound[ep.node_id] = Bound(app, perms, ep.name)
         h.trace.emit("app_bound", node_id=ep.node_id, node=ep.name, app=app["id"], version=app["version"], contract_version=app["contract_version"], perms=perms)
-        return {"ok": True, "code": None, "message": "bound", "reasons": [], "rev": h.directory.rev, "bindings": out}
+        return {"ok": True, "code": None, "message": "bound" if not skipped else "bound; " + "; ".join(skipped), "reasons": skipped, "rev": h.directory.rev, "bindings": out}
 
     @staticmethod
     def _bound_cap(ep, c):
