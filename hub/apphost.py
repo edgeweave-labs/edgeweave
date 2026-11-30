@@ -31,7 +31,8 @@ class AppError(Exception):
 
 
 def load_app(app_dir):
-    """讀 app.toml 並檢查。回傳 {id, dir, needs:{name: {kind,count,optional,where}}}。"""
+    """讀 app.toml 並檢查。回傳 {id, dir, needs:{name: {kind,count,optional,where}}, unknown_optional:{need 名: kind}}。
+    契約裡沒有的 kind：optional 的不進 needs、記在 unknown_optional；非 optional 的是錯。"""
     app_dir = Path(app_dir)
     toml_path = app_dir / "app.toml"
     if not toml_path.exists():
@@ -44,13 +45,16 @@ def load_app(app_dir):
     app_id = raw.get("id")
     if not isinstance(app_id, str) or not app_id.replace("_", "").replace("-", "").isalnum():
         raise AppError("app.toml 的 id 要是英數字（可含 - _）")
-    needs = {}
+    needs, unknown_optional = {}, {}
     for name, n in raw.get("needs", {}).items():
         extra = set(n) - NEED_KEYS
         if extra:
             raise AppError("needs.%s 有不認得的欄位：%s" % (name, ", ".join(sorted(extra))))
         kind = n.get("kind")
         if kind not in c["capabilities"]:
+            if n.get("optional", False) is True:      # 契約向前演進：這台 Hub 還不認識的選用能力不算錯，記下來就好
+                unknown_optional[name] = kind
+                continue
             raise AppError("needs.%s 的 kind %r 不在契約裡" % (name, kind))
         count = n.get("count", "one")
         if count not in ("one", "all"):
@@ -75,7 +79,7 @@ def load_app(app_dir):
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "needs": needs, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
+    return {"id": app_id, "dir": app_dir, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
             "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
 
