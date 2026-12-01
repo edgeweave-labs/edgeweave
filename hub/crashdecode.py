@@ -9,6 +9,7 @@
 保留策略：映像（.bin）沒有清理策略（每版一個檔、不動）；ELF 大很多（metalio 約 17 MB，映像約 2.4 MB），所以每種板子只留最近 SYMBOLS_KEEP 個，公告新版時順便清掉更舊的。
 當機通常在公告後不久發生、Hub 當下就解碼並寫進紀錄，之後不再需要 ELF，所以只留最近幾版就夠。
 找不到 ELF 或解碼工具、sha256 對不上、工具跑失敗，都回「為什麼沒解」（decoded.state／reason），留下原始位址，不丟例外：證據不能因為解碼壞了而不見。
+序列埠上的 IDF 當機文字（parse_idf_panic／decode_idf_panic）先收成同一種摘要，再走 decode_panic：不另查 ELF、不另比 sha、不另跑 addr2line。
 """
 import hashlib
 import json
@@ -265,3 +266,104 @@ def decode_panic(firmware_dir, lines, tool=None, timeout=TOOL_TIMEOUT_S, runner=
     except Exception as e:  # noqa: BLE001 解碼壞了不能讓當機紀錄不見
         res.update(state=FAILED, reason="解碼失敗：%s" % str(e)[:200])
         return res
+
+
+# ---------------------------------------------------------------- IDF 序列埠當機文字（收成上面那種摘要，再走 decode_panic）
+
+# 這一整類不走 S3 的 addr2line。沒有在文字裡出現就照 S3，不為單一板子另開路。
+_UNSUPPORTED_CHIPS = ("esp32c3", "esp32c5", "esp32c6", "esp32c61", "esp32h2", "esp32h4", "esp32p4")
+_ELF_SHA_LINE = re.compile(r"ELF file SHA256:\s*([0-9a-fA-F]{64})\b")
+_REG_PC = re.compile(r"\bPC\s*:\s*(0x[0-9a-fA-F]+)")
+_ABORT_PC = re.compile(r"abort\(\) was called at PC\s+(0x[0-9a-fA-F]+)")
+_BT_PAIR = re.compile(r"(0x[0-9a-fA-F]+):(0x[0-9a-fA-F]+)")
+
+
+def _unsupported_chip(text):
+    low = str(text or "").lower()
+    return any(name in low for name in _UNSUPPORTED_CHIPS)
+
+
+def _idf_panic_span(lines):
+    """當機區塊：[起點, 終點)。起點是 Guru Meditation Error 或 abort()；終點是 Rebooting...，沒有則是下一條 ESP-ROM:。"""
+    start = None
+    for i, line in enumerate(lines):
+        if "Guru Meditation Error" in line or "abort()" in line:
+            start = i
+            break
+    if start is None:
+        return None, None
+    for j in range(start + 1, len(lines)):
+        if "Rebooting..." in lines[j]:
+            return start, j
+    for j in range(start + 1, len(lines)):
+        if "ESP-ROM:" in lines[j]:
+            return start, j
+    return start, len(lines)
+
+
+def parse_idf_panic(text):
+    """IDF 序列埠當機文字 → 與 parse_panic 相同的欄位。
+
+    app 是區塊結束前最後一筆「ELF file SHA256」的完整 64 字小寫 sha（結束之後的不算）。
+    pc 是暫存器列的 PC，沒有則用 abort() 那一行的 PC。回溯只留 Backtrace 裡 PC:SP 的 PC。
+    """
+    out = {"task": None, "cause": None, "cause_name": None, "pc": None, "vaddr": None, "reset": None, "app": None, "bt": [], "corrupted": False}
+    lines = str(text or "").splitlines()
+    start, end = _idf_panic_span(lines)
+    if start is None:
+        return out
+    for line in lines[:end]:
+        m = _ELF_SHA_LINE.search(line)
+        if m:
+            out["app"] = m.group(1).lower()
+    reg_pc = abort_pc = None
+    in_bt = False
+    for line in lines[start:end]:
+        if not in_bt and "Backtrace:" in line:
+            in_bt = True
+        if in_bt:
+            pairs = _BT_PAIR.findall(line)
+            if "Backtrace:" not in line and not pairs:
+                in_bt = False
+            else:
+                out["bt"].extend(pc.lower() for pc, _sp in pairs)
+                out["corrupted"] = out["corrupted"] or "CORRUPTED" in line.upper()
+                continue
+        if reg_pc is None:
+            m = _REG_PC.search(line)
+            if m:
+                reg_pc = m.group(1).lower()
+        if abort_pc is None:
+            m = _ABORT_PC.search(line)
+            if m:
+                abort_pc = m.group(1).lower()
+    out["pc"] = reg_pc or abort_pc
+    return out
+
+
+def _idf_summary_lines(parsed):
+    """收成 parse_panic 讀得懂的摘要行，好讓 decode_panic 走原來的查 ELF 與 addr2line。"""
+    parts = ["task=idf", "cause=0", "panic"]
+    if parsed.get("pc"):
+        parts.append("pc=%s" % parsed["pc"])
+    if parsed.get("app"):
+        parts.append("app=%s" % parsed["app"])
+    lines = [" ".join(parts)]
+    if parsed.get("bt"):
+        line = "bt " + " ".join(parsed["bt"])
+        if parsed.get("corrupted"):
+            line += " (corrupted)"
+        lines.append(line)
+    return lines
+
+
+def decode_idf_panic(firmware_dir, text, tool=None, timeout=TOOL_TIMEOUT_S, runner=None):
+    """序列埠上的 IDF 當機文字 → 與 decode_panic 相同的結果。解析後只呼叫 decode_panic。
+
+    文字裡出現不支援的那一類晶片就不解（frames 空、addrs 留著、不跑 addr2line）。沒寫晶片就照 S3。
+    """
+    parsed = parse_idf_panic(text)
+    if _unsupported_chip(text):
+        return {"state": FAILED, "reason": "不支援這種晶片，沒有對應的 addr2line（位址留著）",
+                "app": parsed.get("app"), "elf": None, "addrs": addresses(parsed), "frames": []}
+    return decode_panic(firmware_dir, _idf_summary_lines(parsed), tool=tool, timeout=timeout, runner=runner)
