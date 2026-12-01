@@ -1,0 +1,132 @@
+"""工作台把序列埠當機文字交給 Hub，Hub 只轉呼既有的 decode_idf_panic。
+
+能力 id 是 hub.serial，方法 decode，permission 是 read，參數 text。
+工作台路由是 POST /api/serial/decode，由 serialview.mount(srv, decode) 掛上；decode 吃一段文字。
+"""
+import asyncio
+import http.client
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.support import ROOT
+
+
+def post(port, body):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    raw = json.dumps(body).encode("utf-8")
+    conn.request("POST", "/api/serial/decode", raw, {"Content-Type": "application/json", "X-Weave-Wb": "1"})
+    resp = conn.getresponse()
+    data = resp.read()
+    status = resp.status
+    conn.close()
+    return status, data
+
+
+class SerialContract(unittest.TestCase):
+    def test_hub_serial_decode_is_a_read_method(self):
+        import hub  # noqa: F401  registers platform contract extras
+        import contract
+        contract.reset()
+        cap = contract.load()["capabilities"].get("hub.serial")
+        self.assertIsNotNone(cap)
+        self.assertEqual(cap.get("permission"), "read")
+        method = (cap.get("methods") or {}).get("decode")
+        self.assertIsNotNone(method)
+        self.assertEqual((method.get("args") or {}).get("text"), "text")
+        for key in ("state", "reason", "app", "elf", "addrs", "frames"):
+            self.assertIn(key, method.get("result") or {})
+        plugins = (ROOT / "plugins" / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn("set_extras", plugins)
+        self.assertIn("serialdecode", plugins)
+
+
+class SerialHandler(unittest.TestCase):
+    def test_decode_forwards_the_text_and_does_not_own_elf_lookup(self):
+        self.assertIsNotNone(importlib.util.find_spec("hub.serialdecode"))
+        src = (ROOT / "hub" / "serialdecode.py").read_text(encoding="utf-8")
+        self.assertRegex(src, r"crashdecode\.decode_idf_panic\s*\(")
+        self.assertNotIn("find_elf", src)
+        self.assertNotIn("run_addr2line", src)
+        self.assertNotIn("resets.jsonl", src)
+        from hub import crashdecode, serialdecode
+        fake = {"state": "ok", "reason": None, "app": "a" * 64, "elf": "a" * 64,
+                "addrs": ["0x42001234"],
+                "frames": [{"addr": "0x42001234", "func": "app_main", "file": "main.c", "line": 3, "inlined": False}]}
+        with mock.patch.object(crashdecode, "decode_idf_panic", return_value=fake) as caught:
+            out = serialdecode.decode("THE TEXT")
+            if asyncio.iscoroutine(out):
+                out = asyncio.run(out)
+        self.assertEqual(out["frames"][0]["func"], "app_main")
+        blob = " ".join(str(a) for a in caught.call_args.args)
+        blob += " " + " ".join(str(a) for a in caught.call_args.kwargs.values())
+        self.assertIn("THE TEXT", blob)
+
+
+class SerialRoute(unittest.TestCase):
+    def test_post_returns_frames_and_a_plain_failure(self):
+        self.assertIsNotNone(importlib.util.find_spec("workbench.serialview"))
+        self.assertIn("serialview", (ROOT / "workbench" / "server.py").read_text(encoding="utf-8"))
+        deploy = (ROOT / "cli" / "deploy.py").read_text(encoding="utf-8")
+        self.assertIn("serialdecode", deploy)
+        self.assertRegex(deploy, r"""extensions\[\s*['"]serial['"]\s*\]""")
+        self.assertIn("NightWash.from_env(", deploy)
+        from workbench import serialview
+        from workbench.httpd import Server
+
+        seen = []
+
+        async def decode(text):
+            seen.append(text)
+            if text == "boom":
+                raise RuntimeError("disk broke")
+            return {"state": "ok", "reason": None, "app": None, "elf": None, "addrs": ["0x42001234"],
+                    "frames": [{"addr": "0x42001234", "func": "app_main", "file": "main.c", "line": 10, "inlined": False}]}
+
+        async def go():
+            srv = Server("127.0.0.1", 0)
+            serialview.mount(srv, decode)
+            await srv.start()
+            try:
+                return srv.port, await asyncio.to_thread(post, srv.port, {"text": "Guru Meditation Error: x"})
+            finally:
+                await srv.stop()
+
+        _port, (status, raw) = asyncio.run(go())
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["frames"][0]["func"], "app_main")
+        self.assertEqual(seen, ["Guru Meditation Error: x"])
+
+        async def go_empty():
+            srv = Server("127.0.0.1", 0)
+            serialview.mount(srv, decode)
+            await srv.start()
+            try:
+                return await asyncio.to_thread(post, srv.port, {"text": ""})
+            finally:
+                await srv.stop()
+
+        status, raw = asyncio.run(go_empty())
+        self.assertEqual(status, 400)
+        self.assertNotIn(b"Traceback", raw)
+
+        async def go_boom():
+            srv = Server("127.0.0.1", 0)
+            serialview.mount(srv, decode)
+            await srv.start()
+            try:
+                return await asyncio.to_thread(post, srv.port, {"text": "boom"})
+            finally:
+                await srv.stop()
+
+        status, raw = asyncio.run(go_boom())
+        failed = json.loads(raw.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertFalse(failed["ok"])
+        self.assertNotIn("Traceback", raw.decode("utf-8"))
+        self.assertIsInstance(failed.get("error") or failed.get("reason"), str)
+        self.assertTrue(failed.get("error") or failed.get("reason"))
