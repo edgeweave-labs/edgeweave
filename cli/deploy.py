@@ -154,6 +154,8 @@ async def _serve(a):
         from hub.devices import Devices
         devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
         control.extensions["devices"] = devices
+        from hub.serialdecode import SerialDecode
+        control.extensions["serial"] = SerialDecode(hub, control, state.path / "firmware")   # 序列埠當機文字解碼（hub.serial，hub/serialdecode.py）
         devices.expire()
         from hub.appinstall import AppInstaller
         control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)

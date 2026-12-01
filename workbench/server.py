@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import i18n
-from workbench import addview, boardapi, deployview, design, devicesview
+from workbench import addview, boardapi, deployview, design, devicesview, serialview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -178,4 +178,10 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
     devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）
     boardapi.mount(wb, get, post)         # 型號庫：列表、單一型號、驗證、匯入、用 AI 產生
     addview.mount(wb, get, post)          # 加入裝置的三個步驟（cli/adddevice.py）
+    async def hub_decode(text):
+        """當機文字交給 Hub 的 hub.serial.decode；工作台不找 ELF。"""
+        c = wb.client
+        return await c.rpc(c.hub_id, "serial", "decode", {"text": text}, timeout=60.0)
+
+    serialview.mount(srv, hub_decode)     # 序列埠當機文字解碼（接的是 Live Hub 才有用）
     return srv
