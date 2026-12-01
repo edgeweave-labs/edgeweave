@@ -62,7 +62,7 @@ class NoPluginTests(PluginCase):
         d = plugins.discover()
         self.assertEqual((d.loaded, d.rejected), ([], []))
         caps = contract.load()["capabilities"]
-        self.assertEqual(caps.keys(), contract.base()["capabilities"].keys())
+        self.assertEqual(caps.keys(), contract.base()["capabilities"].keys() | {"hub.serial"})  # platform fragment hub.serial is always included
         registry.load_providers()
         for kind in ("display.scene", "raster.text", "photo.library", "host.actions", "host.status", "ha.entity", "ha.control"):
             self.assertIn(kind, caps)
