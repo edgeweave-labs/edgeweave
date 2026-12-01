@@ -63,6 +63,10 @@ Click a card to open the device page: a large picture, the **picture history** (
 earlier update), what the device offers, its controls and the events about it. On the Live Hub the list also supports rename, remove and restore
 (removed devices can be restored for 30 days).
 
+For a physical device, the device page also provides a **USB connection** panel (read-only at 115200 baud): it streams live serial output from the
+board without writing commands, and rebooting the device does not enter download mode. If a crash trace appears in the output, it can be decoded
+against the Hub's stored firmware symbols.
+
 When the Hub restarts, the workbench shows "Hub disconnected" and connects again by itself (it reads the Hub file again, because a restarted Hub has a
 new token), waiting longer between tries up to 30 seconds; the state is fetched again and the devices appear as they reconnect. There is no need to
 restart `weave ui`.

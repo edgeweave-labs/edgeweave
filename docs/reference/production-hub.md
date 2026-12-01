@@ -209,6 +209,13 @@ records of `state.json`.
   translate the `code` into plain words in the current language.
 - Permissions: `list` is read-only, the others pass the "control output" check point.
 
+## Serial crash decoding (`hub.serial`)
+
+`hub.serial` decodes firmware crash output captured from a device's USB serial port:
+
+- `decode`: takes raw ESP-IDF panic text and resolves the program counter and backtrace addresses against the firmware ELF symbols stored in `<state>/firmware/symbols/`, returning the decoded frames or why decoding could not run while keeping the raw addresses.
+- Permissions: `decode` is read-only.
+
 ## Running it as a service
 
 [`weave-hub.service.example`](weave-hub.service.example) is a systemd **user** unit for the live Hub. Copy it, replace the placeholders and enable it:
