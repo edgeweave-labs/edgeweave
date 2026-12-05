@@ -156,6 +156,8 @@ async def _serve(a):
         control.extensions["devices"] = devices
         from hub.serialdecode import SerialDecode
         control.extensions["serial"] = SerialDecode(hub, control, state.path / "firmware")   # 序列埠當機文字解碼（hub.serial，hub/serialdecode.py）
+        from hub.launcher import Launcher
+        control.extensions["launcher"] = Launcher(hub, control)   # 啟動器型裝置的 app 管理（hub.launcher，hub/launcher.py）
         devices.expire()
         from hub.appinstall import AppInstaller
         control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)

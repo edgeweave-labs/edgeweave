@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import i18n
-from workbench import addview, boardapi, deployview, design, devicesview, serialview
+from workbench import addview, boardapi, deployview, design, devicesview, launcherview, serialview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -176,6 +176,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
 
     deployview.mount(wb, get, post)       # 安裝到裝置（接的是 Live Hub 才有用）
     devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）
+    launcherview.mount(wb, get, post)     # 啟動器裝置的 app：列出、安裝、切換、刪除（接的是 Live Hub 才有用）
     boardapi.mount(wb, get, post)         # 型號庫：列表、單一型號、驗證、匯入、用 AI 產生
     addview.mount(wb, get, post)          # 加入裝置的三個步驟（cli/adddevice.py）
     async def hub_decode(text):

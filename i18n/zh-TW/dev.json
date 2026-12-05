@@ -189,5 +189,12 @@
  "dev.ble.why.bad_address": "裝置自報的藍牙位址格式不對。",
  "dev.ble.why.address_taken": "裝置自報的藍牙位址 {address} 已被 {other} 佔用。",
  "dev.ble.device": "裝置自報",
- "dev.ble.manual_was": "原本手動登記：{address}"
+ "dev.ble.manual_was": "原本手動登記：{address}",
+ "launch.err.unreachable": "啟動器沒回應",
+ "launch.err.bad_args": "呼叫缺參數",
+ "launch.err.no_space": "啟動器槽位滿了",
+ "launch.err.not_found": "啟動器上沒有這個 app",
+ "launch.err.refused": "啟動器拒絕了",
+ "launch.err.other": "啟動器呼叫失敗",
+ "launch.err.busy": "啟動器正在裝別的東西，稍後再試"
 }

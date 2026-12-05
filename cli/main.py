@@ -149,6 +149,8 @@ def parser():
     _mydevices.extend(sub.choices["device"])     # weave device list／show／rename／remove／restore（我的裝置，cli/mydevices.py）
     from cli import deploy as _deploy
     _deploy.add_parser(sub)                  # weave deploy：小專案上線到正式場
+    from cli import launch as _launch
+    _launch.add_parser(sub)                  # weave launch：啟動器型裝置的 app 管理（cli/launch.py）
     from cli import boards as _boards
     _boards.add_parser(sub)                  # weave board list／validate／import／verify：型號庫（板子設定檔）
     from cli import fetch as _fetch
@@ -646,6 +648,9 @@ def main(argv=None):
         if a.cmd == "deploy":
             from cli import deploy as _deploy
             return _deploy.run(a, die, Report)
+        if a.cmd == "launch":
+            from cli import launch as _launch
+            return _launch.run(a, die, Report)
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test, "pack": cmd_app_pack,
                     "install": cmd_app_device, "remove": cmd_app_device, "rollback": cmd_app_device, "on": cmd_app_device}[a.app_cmd](a)
