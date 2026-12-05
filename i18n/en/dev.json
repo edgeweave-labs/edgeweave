@@ -189,5 +189,12 @@
  "dev.ble.why.bad_address": "The Bluetooth address the device reported is malformed.",
  "dev.ble.why.address_taken": "The Bluetooth address the device reported ({address}) is already used by {other}.",
  "dev.ble.device": "reported by device",
- "dev.ble.manual_was": "manually entered before: {address}"
+ "dev.ble.manual_was": "manually entered before: {address}",
+ "launch.err.unreachable": "the launcher did not answer",
+ "launch.err.bad_args": "the call is missing something",
+ "launch.err.no_space": "the launcher has no slot space left",
+ "launch.err.not_found": "no such app on the launcher",
+ "launch.err.refused": "the launcher refused",
+ "launch.err.other": "the launcher call failed",
+ "launch.err.busy": "the launcher is busy installing something else"
 }

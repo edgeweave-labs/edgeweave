@@ -22,6 +22,7 @@ from sim.node import SimNode, load_board
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
+from workbench.launcherview import LauncherView
 from workbench.narrate import Ctx
 
 FRAMES_MAX = 80
@@ -115,6 +116,7 @@ class Workbench:
         self.board_names = {}
         self.deploy = DeployView(self)        # 接的是 Live Hub 才有用（hub.deploy）；見 workbench/deployview.py
         self.devices = DevicesView(self)      # 我的裝置（hub.devices）；見 workbench/devicesview.py
+        self.launcher = LauncherView(self)    # 啟動器裝置的 app 管理（hub.launcher）；見 workbench/launcherview.py
         for b in self._boards():
             self.board_names[b["id"]] = b["name"]
 

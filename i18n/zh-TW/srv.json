@@ -165,5 +165,6 @@
  "tl.where.stop": "停止時",
  "who.cli": "指令列",
  "who.workbench": "工作台",
- "tl.device_paired": "已替 {node} 做好配對金鑰"
+ "tl.device_paired": "已替 {node} 做好配對金鑰",
+ "srv.bad_launcher_args": "啟動器呼叫缺參數（launcher，以及 id 或 file/size/sha256）"
 }

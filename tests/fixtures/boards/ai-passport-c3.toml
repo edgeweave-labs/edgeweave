@@ -1,0 +1,29 @@
+# 測試用的假板子：tests/fixtures 的慣例是真實板子設定檔的複本（正本由板子包擁有）。
+# 對應 AI Passport 玩具（ESP32-C3，8MB flash，無 PSRAM）用的 EdgeWeave 修改版啟動器。
+# 韌體不是 EdgeWeave（啟動器＋FoloToy 玩法），所以沒有 [device]。
+id   = "ai-passport-c3"
+name = "AI Passport (ESP32-C3)"
+chip = "esp32c3"
+flash_mb = 8
+psram_mb = 0
+source = "FoloToy AI Passport（ESP32-C3 玩具）：ST7789 240×320 SPI 螢幕"
+status = "draft"
+todo = ["實機按鍵接線未確認", "上機量 Wi-Fi＋藍牙＋區網 API 同開的 heap"]
+
+[[capability]]
+id   = "screen"
+kind = "display.scene"
+  [capability.spec]
+  width = 240
+  height = 320
+  palette = ["white", "black", "red", "yellow", "green", "blue", "gray"]
+  font_tiers = ["small", "medium", "large"]
+  max_elements = 40
+  max_mask_bytes = 9600     # 滿版 240×320 的 1 bpp
+  refresh = "fast"
+  sleepy = false
+  emissive = true           # LCD 背光螢幕自己發光
+
+[[capability]]
+id   = "launcher"
+kind = "sys.launcher"

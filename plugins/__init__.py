@@ -22,9 +22,39 @@ _SERIAL_FRAGMENT = {"types": {}, "enums": {}, "capabilities": {"hub.serial": {
         "result": {"state": "text", "reason": "text?", "app": "text?", "elf": "text?", "addrs": "list<text>", "frames": "list<any>"}}}}}}
 
 
+# sys.launcher（板子端宣告）＋hub.launcher（hub/launcher.py）：啟動器型裝置。
+# 玩法和自家 app 共用同一套安裝／列出／切換，不為個別玩法寫特例；Hub 當用戶端呼叫啟動器的區網 JSON API。平台自己的片段，不動 SDK 的契約。
+_LAUNCHER_FRAGMENT = {"types": {}, "enums": {}, "capabilities": {
+    "sys.launcher": {
+        "summary": "啟動器型裝置：這塊板子跑啟動器（選單＋安裝核心），玩法和自家 app 走同一套安裝／列出／切換，經啟動器的區網 JSON API 管理。",
+        "label": "", "local": True, "permission": "read", "spec": {}, "data": {},
+        "methods": {}},
+    "hub.launcher": {
+        "summary": "啟動器型裝置的 app 管理：Hub 當用戶端，對指定的啟動器區網位址列出、安裝、切換、刪除 app。",
+        "label": "", "local": False, "permission": "control", "spec": {}, "data": {},
+        "methods": {
+            "list": {
+                "summary": "列出該啟動器上的 app（id、名稱、版本、大小、sha256、作用中）。唯讀。",
+                "args": {"launcher": "text"},
+                "result": {"ok": "bool", "code": "text?", "message": "text?", "apps": "list<any>?", "active": "text?", "free": "int?"}},
+            "install": {
+                "summary": "請啟動器下載安裝一個 app（file 是玩具抓得到的下載網址，size＋sha256 完整性把關；name／version／source 只拿來顯示）。",
+                "args": {"launcher": "text", "file": "text", "size": "int", "sha256": "text", "name": "text?", "version": "text?", "source": "text?"},
+                "result": {"ok": "bool", "code": "text?", "message": "text?", "id": "text?"}},
+            "switch": {
+                "summary": "切換到指定的 app（重寫分區表＋重啟）。",
+                "args": {"launcher": "text", "id": "text"},
+                "result": {"ok": "bool", "code": "text?", "message": "text?"}},
+            "remove": {
+                "summary": "刪除指定的 app 並回收空間。",
+                "args": {"launcher": "text", "id": "text"},
+                "result": {"ok": "bool", "code": "text?", "message": "text?", "free": "int?"}}}}}}
+
+
 def _contract_fragments():
     from hub import serialdecode  # noqa: F401  (the handler that serves this fragment)
-    return [plugin.fragment for plugin in discover().loaded] + [_SERIAL_FRAGMENT]
+    from hub import launcher  # noqa: F401  (the handler that serves this fragment)
+    return [plugin.fragment for plugin in discover().loaded] + [_SERIAL_FRAGMENT, _LAUNCHER_FRAGMENT]
 
 
 # The contract (SDK) knows nothing about plugins: the platform hands it the plugins' fragments. Importing this package is

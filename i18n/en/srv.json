@@ -165,5 +165,6 @@
  "tl.where.stop": "while stopping",
  "who.cli": "Command line",
  "who.workbench": "Workbench",
- "tl.device_paired": "A pairing key was made for {node}"
+ "tl.device_paired": "A pairing key was made for {node}",
+ "srv.bad_launcher_args": "the launcher call needs its arguments (launcher, and id or file/size/sha256)"
 }
