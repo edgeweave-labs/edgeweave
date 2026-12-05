@@ -4,106 +4,51 @@
 另驗板子包 board.toml（sys.launcher 種類）用平台契約驗得過。
 """
 import asyncio
-import json
+import io
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import HTTPServer
 
 import contract
 from contract import boardprofile
 from hub.launcher import Launcher
+from sim import launchersim
+from sim.node import SimNode
 from tests.paths import FIXTURE_BOARDS
 from tests.support_deploy import ProdEnv
 
-GRID = 3000
+GRID = 3 * 4096          # 註冊表和玩具一樣 4K 對齊：一個 1000 bytes 的 app 佔 4096
 
 
 class FakeToy:
-    """照 lan_api.c 合約的最小啟動器：8 格先到先得，記 id/name/version/source/size/sha。"""
+    """照 lan_api.c 合約的假啟動器：狀態機是 sim/launchersim 共用的註冊表。"""
 
     def __init__(self):
-        self.apps = {}
-        self.active = None
-        self.seq = 0
-        self.server = HTTPServer(("127.0.0.1", 0), self.handler())
+        self.registry = launchersim.LauncherRegistry(grid_size=GRID)
+        base = launchersim.make_handler(self.registry)
+
+        class H(base):
+            def do_POST(self):
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                # 測試專用：size 9999 模擬玩具下載中（busy），只在這裡有，產品碼沒有。
+                if 0 < length <= 4096 and self.path == "/api/install":
+                    raw = self.rfile.read(length)
+                    if b"9999" in raw:
+                        return self._json(500, {"code": "busy"})
+                    self.rfile = io.BytesIO(raw)
+                return base.do_POST(self)
+
+        self.handler_class = H
+        self.server = HTTPServer(("127.0.0.1", 0), H)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
     def url(self):
         host, port = self.server.server_address
         return "http://%s:%d" % (host, port)
-
-    def free(self):
-        return GRID - sum(a["size"] for a in self.apps.values())
-
-    def handler(self):
-        toy = self
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def _json(self, code, doc):
-                body = json.dumps(doc).encode()
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def _body(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                if length <= 0 or length > 4096:
-                    return None
-                try:
-                    return json.loads(self.rfile.read(length).decode())
-                except ValueError:
-                    return None
-
-            def do_GET(self):
-                if self.path != "/api/apps":
-                    return self._json(404, {})
-                self._json(200, {"active": toy.active or "",
-                                 "free": toy.free(),
-                                 "apps": [dict(a) for a in toy.apps.values()]})
-
-            def do_POST(self):
-                doc = self._body()
-                if doc is None:
-                    return self._json(400, {})
-                if self.path == "/api/install":
-                    size = doc.get("size")
-                    sha = doc.get("sha256", "")
-                    if (not isinstance(size, int) or size <= 0 or
-                            not isinstance(sha, str) or len(sha) != 64):
-                        return self._json(400, {})
-                    if size == 9999:
-                        return self._json(500, {"code": "busy"})
-                    if size > toy.free():
-                        return self._json(500, {"code": "no_space"})
-                    toy.seq += 1
-                    rid = "a%d" % toy.seq
-                    toy.apps[rid] = {"id": rid, "name": doc.get("name") or rid,
-                                     "version": doc.get("version") or "",
-                                     "source": doc.get("source") or "",
-                                     "size": size, "sha256": sha, "wifi_mode": 0}
-                    return self._json(202, {"id": rid})
-                rid = doc.get("id")
-                if self.path == "/api/switch":
-                    if rid not in toy.apps:
-                        return self._json(404, {})
-                    toy.active = rid
-                    return self._json(200, {"ok": True})
-                if self.path == "/api/delete":
-                    if rid not in toy.apps:
-                        return self._json(404, {})
-                    del toy.apps[rid]
-                    if toy.active == rid:
-                        toy.active = None
-                    return self._json(200, {"ok": True, "free": toy.free()})
-                return self._json(404, {})
-
-        return H
 
     def __enter__(self):
         self.thread.start()
@@ -169,7 +114,7 @@ class LauncherTests(unittest.TestCase):
                     rid = r["id"]
                     r = await env.launch("list", launcher=toy.url)
                     self.assertEqual([(a["id"], a["name"]) for a in r["apps"]], [(rid, "demo")])
-                    self.assertEqual(r["free"], GRID - 1000)
+                    self.assertEqual(r["free"], GRID - 4096)
                     r = await env.launch("switch", launcher=toy.url, id=rid)
                     conforms(self, "switch", r)
                     self.assertTrue(r["ok"])
@@ -204,3 +149,24 @@ class LauncherTests(unittest.TestCase):
                                          size=9999, sha256=SHA)
                     self.assertEqual((r["ok"], r["code"]), (False, "busy"))
         run(go())
+
+
+class SimTests(unittest.TestCase):
+    def test_sim_node_builds_and_runs_the_launcher_registry(self):
+        n = SimNode(str(PACK), "x", "t")
+        kinds = {c["kind"]: c for c in n.caps}
+        self.assertIn("sys.launcher", kinds)
+        self.assertEqual(kinds["sys.launcher"]["methods"], [])
+        prov = n.providers["launcher"]
+        r = prov.m_install({"size": 1000, "sha256": SHA, "name": "demo"})
+        self.assertTrue(r["ok"])
+        rid = r["id"]
+        r = prov.m_list({})
+        self.assertEqual([(a["id"], a["name"]) for a in r["apps"]], [(rid, "demo")])
+        self.assertEqual(r["active"], rid)
+        r = prov.m_switch({"id": "a9"})
+        self.assertEqual((r["ok"], r["code"]), (False, "not_found"))
+        r = prov.m_remove({"id": rid})
+        self.assertTrue(r["ok"])
+        r = prov.m_install({"size": 0, "sha256": SHA})
+        self.assertEqual((r["ok"], r["code"]), (False, "bad_args"))
