@@ -8,11 +8,11 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 import contract
 from contract import boardprofile
 from hub.launcher import Launcher
+from tests.paths import FIXTURE_BOARDS
 from tests.support_deploy import ProdEnv
 
 GRID = 3000
@@ -119,7 +119,7 @@ def run(coro):
     return asyncio.run(asyncio.wait_for(coro, 120))
 
 
-PACK = Path(__file__).resolve().parent.parent.parent / "edgeweave-board-aipassport"
+PACK = FIXTURE_BOARDS / "ai-passport-c3.toml"
 SHA = "ab" * 32
 
 
@@ -145,7 +145,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(sorted(c["hub.launcher"]["methods"]), ["install", "list", "remove", "switch"])
 
     def test_board_validates(self):
-        data, problems = boardprofile.load_and_validate(str(PACK / "board.toml"))
+        data, problems = boardprofile.load_and_validate(str(PACK))
         self.assertEqual(problems, [])
         self.assertEqual(data["id"], "ai-passport-c3")
         kinds = [c["kind"] for c in data["capability"]]

@@ -3,7 +3,7 @@
 不為個別玩法寫特例：玩法和自家 app 都是啟動器上的一格，用同一套列出／安裝／切換／刪除，
 經啟動器的區網 JSON API（Hub 當用戶端）。
 
-    weave launch list --launcher http://192.0.2.100 [--json]
+    weave launch list --launcher http://192.0.2.10 [--json]
     weave launch install --launcher URL --file URL --size BYTES --sha256 HEX [--name N --version V --source S]
     weave launch switch --launcher URL --id <app id>
     weave launch remove --launcher URL --id <app id>
