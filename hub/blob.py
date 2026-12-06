@@ -64,7 +64,8 @@ class Blobs:
             self.hub.trace.emit("blob_expired", node_id=k[0], blob=k[1])
 
     def held(self, node_id):
-        return sum(v["size"] for k, v in self.items.items() if k[0] == node_id)
+        return sum(v["size"] if v["size"] is not None else len(v["data"])
+                   for k, v in self.items.items() if k[0] == node_id)
 
     def node_down(self, ep):
         for k in [k for k in self.items if k[0] == ep.node_id]:
@@ -101,11 +102,14 @@ class Blobs:
     def m_begin(self, ep, a):
         key = (ep.node_id, a["id"])
         self.items.pop(key, None)
-        if a["size"] < 0 or a["size"] > MAX_BLOB:
+        if a["size"] > MAX_BLOB:
             return "too_large: a blob is at most %d bytes (this one is %d)" % (MAX_BLOB, a["size"]), None
-        if self.held(ep.node_id) + a["size"] > MAX_NODE:
+        if a["size"] >= 0 and self.held(ep.node_id) + a["size"] > MAX_NODE:
             return "busy: this node already holds %d bytes of blobs" % self.held(ep.node_id), None
-        self.items[key] = {"size": a["size"], "data": bytearray(), "type": a.get("type") or "", "done": False, "t": self._now()}
+        # Streaming open (size -1: the total is not known yet, e.g. a recording whose length is decided by stop).
+        # The blob grows with the chunks up to max_bytes; commit takes the bytes actually received.
+        self.items[key] = {"size": None if a["size"] < 0 else a["size"], "data": bytearray(),
+                            "type": a.get("type") or "", "done": False, "t": self._now()}
         return None, {"ok": True, "chunk_max": CHUNK_MAX, "max_bytes": MAX_BLOB}
 
     def m_chunk(self, ep, a):
@@ -114,9 +118,19 @@ class Blobs:
         if it is None or it["done"]:
             return "no_such_blob: begin first", None
         data = a["data"]
-        if a["offset"] != len(it["data"]) or len(it["data"]) + len(data) > it["size"]:
+        if a["offset"] != len(it["data"]):
             del self.items[key]
-            return "bad_chunk: offset %d does not match the %d bytes received (or the blob would be longer than begin said)" % (a["offset"], len(it["data"])), None
+            return "bad_chunk: offset %d does not match the %d bytes received" % (a["offset"], len(it["data"])), None
+        if it["size"] is None:
+            if len(it["data"]) + len(data) > MAX_BLOB:
+                del self.items[key]
+                return "too_large: a blob is at most %d bytes" % MAX_BLOB, None
+            if self.held(ep.node_id) + len(data) > MAX_NODE:
+                del self.items[key]
+                return "busy: this node already holds %d bytes of blobs" % self.held(ep.node_id), None
+        elif len(it["data"]) + len(data) > it["size"]:
+            del self.items[key]
+            return "bad_chunk: the blob would be longer than begin said", None
         it["data"] += data
         it["t"] = self._now()
         return None, {"ok": True, "received": len(it["data"])}
@@ -126,6 +140,8 @@ class Blobs:
         it = self.items.get(key)
         if it is None or it["done"]:
             return "no_such_blob: begin first", None
+        if it["size"] is None:
+            it["size"] = len(it["data"])   # streaming open: the committed size is what arrived
         if len(it["data"]) != it["size"]:
             del self.items[key]
             return "bad_blob: %d of %d bytes arrived" % (len(it["data"]), it["size"]), None
