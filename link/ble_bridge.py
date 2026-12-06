@@ -547,7 +547,8 @@ class Bridge:
         try:
             ad.StartDiscovery(dbus_interface="org.bluez.Adapter1")
         except Exception as e:  # noqa: BLE001 — 已經在掃描也沒關係
-            if "In Progress" not in str(e) and "Already" not in str(e):
+            msg = str(e).lower()
+            if not any(k in msg for k in ("inprogress", "in progress", "already")):
                 raise BridgeError("開始掃描失敗：%s" % e) from e
         try:
             dev = self._wait_advertising(time.monotonic() + self.scan_seconds)
