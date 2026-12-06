@@ -399,7 +399,8 @@ class Layout(StubPack):
         build = self.pack / "build"
         self.assertEqual(res["build_dir"], str(build / "fw" / "idf-metalio"))
         self.assertEqual(seen["cwd"], str(self.pack / "idf"))
-        self.assertEqual(seen["env_extra"], {"EDGEWEAVE_BUILD": str(build), "EDGEWEAVE_SDK": str(self.pack / "deps" / "edgeweave-sdk")})   # the platform's tools run on the pack's SDK
+        self.assertEqual(seen["env_extra"], {"EDGEWEAVE_BUILD": str(build), "EDGEWEAVE_SDK": str(self.pack / "deps" / "edgeweave-sdk"),
+                                                     "IDF_TARGET": "esp32s3"})   # the platform's tools run on the pack's SDK, target from the board's chip
         self.assertIn("-DEW_GEN_DIR=%s" % (build / "gen"), seen["args"])
         self.assertIn("-DEW_RT_EMBED_C=%s" % (build / "rt_embed.c"), seen["args"])
         self.assertIn("-DEW_PLATFORM=%s" % ROOT, seen["args"])

@@ -160,6 +160,76 @@ class Refusals(Case):
         self.assertEqual(store.items, {})
 
 
+class Streaming(Case):
+    """Streaming open (begin with size -1: the total is not known yet, e.g. a recording
+    whose length is decided by stop). The blob grows with the chunks; commit takes
+    what actually arrived."""
+
+    async def stream(self, bid, chunks, typ="audio/pcm16", sha=True):
+        data = b"".join(chunks)
+        r = await self.dev.rpc(self.hub_id, "blob", "begin", {"id": bid, "size": -1, "type": typ})
+        self.assertEqual((r["ok"], r["max_bytes"] >= B.MAX_BLOB), (True, True))
+        off = 0
+        for c in chunks:
+            r = await self.dev.rpc(self.hub_id, "blob", "chunk", {"id": bid, "offset": off, "data": c})
+            self.assertEqual(r["ok"], True)
+            off += len(c)
+        args = {"id": bid}
+        if sha:
+            args["sha256"] = hashlib.sha256(data).hexdigest()
+        await self.dev.rpc(self.hub_id, "blob", "commit", args)
+        return data
+
+    @asynctest
+    async def test_open_ended_stream_commits_what_arrived(self, env):
+        await self.world(env)
+        chunks = [bytes([i % 256]) * 1000 for i in range(5)]
+        data = await self.stream(7, chunks)
+        r = await self.call({"$blob": 7})
+        self.assertEqual(r["ok"], True)
+        (args,) = self.got
+        self.assertEqual(args["body"], data)
+
+    @asynctest
+    async def test_open_ended_stream_checks_the_hash(self, env):
+        await self.world(env)
+        data = await self.stream(7, [b"abc", b"def"])
+        self.assertEqual(data, b"abcdef")
+        await self.dev.rpc(self.hub_id, "blob", "begin", {"id": 8, "size": -1})
+        await self.dev.rpc(self.hub_id, "blob", "chunk", {"id": 8, "offset": 0, "data": b"abc"})
+        with self.assertRaises(RpcError) as cm:
+            await self.dev.rpc(self.hub_id, "blob", "commit", {"id": 8, "sha256": "0" * 64})
+        self.assertIn("bad_blob", str(cm.exception))
+
+    @asynctest
+    async def test_open_ended_out_of_order_chunk_drops(self, env):
+        await self.world(env)
+        await self.dev.rpc(self.hub_id, "blob", "begin", {"id": 9, "size": -1})
+        with self.assertRaises(RpcError) as cm:
+            await self.dev.rpc(self.hub_id, "blob", "chunk", {"id": 9, "offset": 4, "data": b"12345"})
+        self.assertIn("bad_chunk", str(cm.exception))
+        with self.assertRaises(RpcError):
+            await self.dev.rpc(self.hub_id, "blob", "commit", {"id": 9})
+
+    @asynctest
+    async def test_open_ended_stream_capped_at_max_blob(self, env):
+        await self.world(env)
+        store = env.hub.control.extensions["blob"]
+        old_max, B.MAX_BLOB = B.MAX_BLOB, 3000
+        try:
+            await self.dev.rpc(self.hub_id, "blob", "begin", {"id": 10, "size": -1})
+            for off in (0, 1000, 2000):
+                r = await self.dev.rpc(self.hub_id, "blob", "chunk",
+                                       {"id": 10, "offset": off, "data": b"x" * 1000})
+                self.assertEqual(r["ok"], True)
+            with self.assertRaises(RpcError) as cm:
+                await self.dev.rpc(self.hub_id, "blob", "chunk", {"id": 10, "offset": 3000, "data": b"y"})
+            self.assertIn("too_large", str(cm.exception))
+            self.assertNotIn((self.dev.node_id, 10), store.items)
+        finally:
+            B.MAX_BLOB = old_max
+
+
 class Contract(unittest.TestCase):
     def test_the_kind_is_the_hubs_and_the_reserved_key_is_in_the_contract(self):
         import contract
