@@ -130,7 +130,7 @@ def check_rescue_size(app_bytes):
 
 def idf_run(args, cwd, log, timeout=1800, env_extra=None):
     """在 ESP-IDF 環境裡跑指令（子行程；不改呼叫者的環境）。輸出全部寫進 log 檔，回傳結束碼。"""
-    script = 'export IDF_TARGET=esp32s3; source "$1/export.sh" >/dev/null 2>&1 || exit 97; shift; exec "$@"'
+    script = 'export IDF_TARGET=${IDF_TARGET:-esp32s3}; source "$1/export.sh" >/dev/null 2>&1 || exit 97; shift; exec "$@"'
     env = dict(os.environ, TMPDIR="/var/tmp", **(env_extra or {}))
     env.pop("IDF_PATH", None)
     with open(log, "ab") as f:
@@ -301,7 +301,10 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     r = subprocess.run(["make", "-s", "-C", str(sdk), "BUILD=%s" % root, "gen", str(rt_embed)], capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
         raise DeviceError("板子包的 SDK（%s）make gen rt_embed.c 失敗：%s%s" % (sdk, r.stdout[-300:], r.stderr[-300:]))
-    r = subprocess.run([sys.executable, str(sdk / "firmware" / "tools" / "gen_board.py"), str(pack / "board.toml"), str(gen / ("board_%s.h" % key))],
+    # 節點韌體的 profile：有 node.toml 的板子包用它產生韌體板子標頭（board.toml 含韌體做不到的種類，
+    # 例如啟動器板的 sys.launcher，gen_board.py 會拒絕）。verdict 閘門照舊看 board.toml。
+    profile = pack / "node.toml" if (pack / "node.toml").is_file() else pack / "board.toml"
+    r = subprocess.run([sys.executable, str(sdk / "firmware" / "tools" / "gen_board.py"), str(profile), str(gen / ("board_%s.h" % key))],
                        cwd=pack, capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
         raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
@@ -318,7 +321,8 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     # 一律明寫 SDKCONFIG_DEFAULTS（CMake 快取會記住上一次的值：上一次帶了覆蓋檔、這一次沒有時，不明寫會指向已經刪掉的檔案而配置失敗）
     args.append("-DSDKCONFIG_DEFAULTS=%s" % (project / "sdkconfig.defaults") + (";%s" % overlay if sdk_opts else ""))
     args.append("build")
-    rc = idf_run(args, project, log, env_extra={"EDGEWEAVE_BUILD": str(root), "EDGEWEAVE_SDK": str(sdk)})
+    rc = idf_run(args, project, log, env_extra={"EDGEWEAVE_BUILD": str(root), "EDGEWEAVE_SDK": str(sdk),
+                                              "IDF_TARGET": info["chip"] or "esp32s3"})
     text = log.read_text(errors="replace")
     res = {"ok": rc == 0, "board": info["board"], "build_dir": str(out), "log": str(log), "values": "test" if test_values else "real",
            "idf": IDF_VERSION, "fw_version": fw_version, "sdk_opts": sdk_opts, "role": "rescue" if rescue else "main",

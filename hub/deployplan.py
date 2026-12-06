@@ -6,7 +6,7 @@ Binding rules (the live Hub and the simulation check share this one copy, so "bi
 - A need with count = one prefers the install devices' own; only when they have none does it look in the pool for another provider
   (a host service, another device's thermometer).
 - `verdict` is the one rule for "can this app be put on this device" (the device store's `fit` and the launch of an app on a device ask it; the workbench's check asks its two parts, `node_fit` and `missing_needs`, which are all it is made of): the device's own
-  capabilities with `where`, what the pool can lend, what the device's system layer provides (a contract kind marked `local`, asked for without a condition) and the device's free room.
+  capabilities with `where`, what the pool can lend, what the device's system layer provides (a contract kind marked `local`, asked for without a condition; a compile-gated one only when the device declares it) and the device's free room.
 - An output ("control") capability of a device (screen, LED, buzzer, sleep control) belongs to one app at a time; readers do not take over.
 """
 import contract
@@ -16,6 +16,14 @@ from hub.directory import CapRef, match_where
 
 REAL_KINDS = {"device"}
 DEVICE_KINDS = ("sim", "fw-host", "device", "unknown")
+
+# Compile-gated kinds (the SDK's firmware/ew_system/CAPGATE.toml, docs/design/capability-gating.md):
+# a board that does not declare one does not compile its provider, so the device's system layer
+# cannot stand in for it. A board pack test pins this set to CAPGATE.toml's keys, so a new gated
+# kind added by the SDK cannot silently slip past this gate. Local kinds NOT listed here
+# (sys.apps and the rest) are always compiled: for them the old rule stands.
+GATED_KINDS = frozenset({"sys.overlay", "sys.inspect", "sys.capture", "sense.motion",
+                         "audio.mic", "audio.speaker", "camera.still"})
 
 
 def label(kind):
@@ -76,10 +84,18 @@ class Known:
         return ref
 
 
-def system_provides(need):
+def system_provides(need, have=()):
     """True when the device's own system layer can be counted on for this need: a contract kind marked `local` (not routed through the pool, not declared to the Hub)
-    asked for without a `where`. The Hub knows no spec of a system-layer provider, so a condition on one cannot be judged and is not met."""
-    return not need["where"] and bool(contract.load()["capabilities"].get(need["kind"], {}).get("local"))
+    asked for without a `where`. The Hub knows no spec of a system-layer provider, so a condition on one cannot be judged and is not met.
+    `have`: the kinds this device is known to provide (its declaration and what it reported); a compile-gated kind
+    the device does not declare was never compiled into it, so the system layer cannot stand in for it."""
+    if need["where"]:
+        return False
+    if not contract.load()["capabilities"].get(need["kind"], {}).get("local"):
+        return False
+    if need["kind"] not in GATED_KINDS:
+        return True
+    return need["kind"] in have
 
 
 def known_of(ref, online=True):
@@ -116,9 +132,10 @@ def plan(spec, targets, caps):
         chosen = select_caps(n, found, targets)
         if n["count"] == "one":
             chosen = chosen[:1]
+        have = {c.kind for c in caps if c.node_name in targets}
         out.append({"name": name, "kind": n["kind"], "count": n["count"], "optional": n["optional"], "bound": chosen,
                     "borrowed": [c for c in chosen if c.node_name not in targets],
-                    "missing": not chosen and not n["optional"] and not system_provides(n), "why": None})
+                    "missing": not chosen and not n["optional"] and not system_provides(n, have), "why": None})
     return out
 
 
@@ -146,6 +163,7 @@ def node_fit(spec, node, caps):
     A required need with count = one may be missing here: it is borrowed from the pool (not finding one is a problem of the whole Hub,
     reported by `missing`, not this device's fault)."""
     mine = [c for c in caps if c.node_name == node]
+    have = {c.kind for c in mine}
     reasons, useful = [], False
     for n in spec["needs"].values():
         try:
@@ -154,7 +172,7 @@ def node_fit(spec, node, caps):
             ok = []
         if ok:
             useful = True
-        elif system_provides(n):
+        elif system_provides(n, have):
             useful = True
         elif not n["optional"] and n["count"] == "all":
             reasons.append(lack_text(n, [c for c in mine if c.kind == n["kind"]]))
