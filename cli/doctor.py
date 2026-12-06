@@ -72,4 +72,11 @@ def checks():
     bt = shutil.which("bluetoothctl")
     out.append(("BlueZ", "ok" if bt else "warn", ("bluetoothctl " + (_ver(["bluetoothctl", "--version"]) or "")) if bt
                 else T("cli.doc.bt_missing"), T("cli.doc.bt_fix")))
+    try:
+        from vibe import agent as vibe_agent, config as vibe_config
+        for cmd, found in vibe_agent.preflight(vibe_config.load()):
+            out.append((cmd, "ok" if found else "missing", found or T("cli.doc.not_found", tool=cmd),
+                        T("cli.doc.vibe_agent_fix", tool=cmd)))
+    except Exception as e:  # noqa: BLE001
+        out.append(("vibe", "warn", T("cli.doc.vibe_cfg_bad", err=e), T("cli.doc.vibe_cfg_fix")))
     return out

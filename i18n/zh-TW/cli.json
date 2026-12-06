@@ -601,5 +601,9 @@
  "cli.launch.free": "槽位剩餘：{free} bytes",
  "cli.launch.installed": "已接受安裝：{id}",
  "cli.launch.switched": "已切換到 {id}（玩具會重啟進去）",
- "cli.launch.removed": "已刪除 {id}"
+ "cli.launch.removed": "已刪除 {id}",
+ "cli.doc.vibe_agent_fix": "把 {tool} 放進 PATH（systemd 使用者服務請在 Environment=PATH=... 加入 ~/.local/bin），或改 config/vibe.toml 的 agent.argv",
+ "cli.doc.vibe_cfg_bad": "讀不了 vibe 設定：{err}",
+ "cli.doc.vibe_cfg_fix": "修正 config/vibe.toml",
+ "cli.ui.vibe_agent_missing": "找不到 vibe agent 指令（不在 PATH）：{cmds}（請修 PATH 或 config/vibe.toml 的 agent.argv，或加 --no-vibe）"
 }

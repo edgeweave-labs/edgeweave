@@ -34,6 +34,11 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
     wrote_hubfile = False
     wb = srv = engine = None
     try:
+        if vibe and vibe_engine is None:
+            from vibe import agent as vibe_agent, config as vibe_config
+            lost = [c for c, found in vibe_agent.preflight(vibe_config.load()) if not found]
+            if lost:
+                raise RuntimeError(T("cli.ui.vibe_agent_missing", cmds=", ".join(lost)))
         try:
             info = hubfile.read(hub_file)
             mode = "attached"

@@ -601,5 +601,9 @@
  "cli.launch.free": "free slot space: {free} bytes",
  "cli.launch.installed": "install accepted: {id}",
  "cli.launch.switched": "switched to {id} (the toy reboots into it)",
- "cli.launch.removed": "removed {id}"
+ "cli.launch.removed": "removed {id}",
+ "cli.doc.vibe_agent_fix": "Put {tool} on PATH (for a systemd user service set Environment=PATH=... including ~/.local/bin), or edit agent.argv in config/vibe.toml",
+ "cli.doc.vibe_cfg_bad": "Cannot read vibe config: {err}",
+ "cli.doc.vibe_cfg_fix": "Fix config/vibe.toml",
+ "cli.ui.vibe_agent_missing": "vibe agent command not found on PATH: {cmds} (fix PATH or agent.argv in config/vibe.toml, or run with --no-vibe)"
 }

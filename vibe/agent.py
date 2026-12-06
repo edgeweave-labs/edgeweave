@@ -13,6 +13,7 @@ import os
 import signal
 import sys
 import time
+import shutil
 import uuid
 from pathlib import Path
 
@@ -73,6 +74,18 @@ def build_command(cfg, *, root, code_root, app, model=None, session=None, resume
     if a["prompt_via"] == "arg":
         return argv + [prompt], None
     return argv, prompt
+
+
+def preflight(cfg, env=None):
+    """檢查 agent.argv[0]（naming 啟用時再加 naming.argv[0]）在 PATH 上且可執行。
+    回傳 [(指令, 解析後路徑或 None)]；給啟動檢查與 doctor 共用，不要在別處重寫 PATH 解析。"""
+    path = (env if env is not None else os.environ).get("PATH")
+    cmds = []
+    for sec, on in (("agent", True), ("naming", bool(cfg.get("naming", {}).get("enabled")))):
+        argv = cfg.get(sec, {}).get("argv") or []
+        if on and argv and argv[0] not in cmds:
+            cmds.append(argv[0])
+    return [(c, shutil.which(c, path=path)) for c in cmds]
 
 
 def build_env(cfg, base=None, **extra):
