@@ -1,11 +1,13 @@
 """weave device timeline：用小的假 trace 檔驗時間線（檔名時間＋t、跨 Hub 重啟的檔、空窗、開機原因、電池、在線時間）。
 假檔的格式和 hub/trace.py 寫的一樣：一行一個 JSON，t 是從這個檔開始起算的秒數，檔名 trace-YYYYMMDD-HHMMSS.jsonl 是本地開始時間。"""
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from cli import timeline as tl
@@ -53,8 +55,16 @@ class Fixture:
         return start
 
 
-class TimelineTests(unittest.TestCase):
+class LangPinned(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.dict(os.environ, {"EDGEWEAVE_LANG": "zh-TW"})
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class TimelineTests(LangPinned):
+    def setUp(self):
+        super().setUp()
         self.fx = Fixture()
         self.addCleanup(self.fx.cleanup)
 
@@ -196,7 +206,7 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("touchbar-1", str(cm.exception))                    # 列出看得到的節點
 
 
-class ParseTime(unittest.TestCase):
+class ParseTime(LangPinned):
     def test_formats(self):
         now = at("12:00:00")
         self.assertEqual(tl.parse_time("2026-11-20 01:50", now), at("01:50:00"))
@@ -213,21 +223,22 @@ class ParseTime(unittest.TestCase):
         self.assertEqual([tl.fmt_span(x) for x in (4, 600, 3 * 3600 + 5 * 60, 3 * 86400 + 7200)], ["4 秒", "10 分鐘", "3 小時 5 分", "3 天 2 小時"])
 
 
-class CliTests(unittest.TestCase):
+class CliTests(LangPinned):
     def test_weave_device_timeline_prints_the_table_and_json(self):
         fx = Fixture()
         self.addCleanup(fx.cleanup)
         fx.trace("09:59:00", checkin(at("10:00:00"), "first_boot", reset="power_on", boot=1) + checkin(at("10:05:00")), hub_stop=False)
         base = [str(ROOT / "bin" / "weave"), "device", "timeline", NODE, "--state-dir", str(fx.dir), "--since", "2026-11-20 00:00",
                 "--until", "2026-11-20 23:00"]
-        r = subprocess.run(base, capture_output=True, text=True, timeout=60)
+        env = dict(os.environ, EDGEWEAVE_LANG="zh-TW")
+        r = subprocess.run(base, capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("2 次 check-in", r.stdout)
         self.assertIn("power_on（第 1 次）", r.stdout)
-        j = subprocess.run(base + ["--json"], capture_output=True, text=True, timeout=60)
+        j = subprocess.run(base + ["--json"], capture_output=True, text=True, timeout=60, env=env)
         data = json.loads(j.stdout)
         self.assertEqual([c["reset"] for c in data["checkins"]], ["power_on", None])
-        bad = subprocess.run(base[:3] + ["nobody"] + base[4:], capture_output=True, text=True, timeout=60)
+        bad = subprocess.run(base[:3] + ["nobody"] + base[4:], capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("touchbar-1", bad.stderr)
 
