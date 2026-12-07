@@ -21,8 +21,10 @@ Wire interface: contract capability `hub.apps` (RPC to the Hub, cap `apps`). Rep
 """
 import asyncio
 import json
+import re
 import time
 
+from sdk_path import SDK_ROOT
 from hub import apppack, deploysrc as SRC
 from hub import deployplan as P
 from hub.apphost import AppError
@@ -33,7 +35,19 @@ STATUS_TIMEOUT = 30.0           # seconds to wait for the device to swap the app
 STATUS_POLL = 0.2
 CALL_TIMEOUT = 20.0
 READ_ONLY = {"catalog", "installed", "progress"}
-PERMISSION_CLASSES = ("net", "notify", "control", "overlay", "mic")      # the classes of the device (firmware ew_sys_priv.h EW_PERM_*); overlay is the contract's `overlay`, mic is reserved
+
+
+def _device_permission_classes():
+    """The classes of the device, in the order of their numbers: read once from the pinned SDK's firmware/ew_system/ew_sys_priv.h (EW_PERM_*), the one owner."""
+    header = SDK_ROOT / "firmware" / "ew_system" / "ew_sys_priv.h"
+    found = re.findall(r"^#define\s+EW_PERM_([A-Z]+)\s+(\d+)", header.read_text(encoding="utf-8"), re.M)
+    classes = tuple(n.lower() for n, v in sorted(found, key=lambda x: int(x[1])) if n not in ("AUTO", "ASK", "DENY", "COUNT"))
+    if not classes:
+        raise ImportError("no EW_PERM_* permission class in %s" % header)
+    return classes
+
+
+PERMISSION_CLASSES = _device_permission_classes()
 CHOICES = ("auto", "ask", "deny")
 TARGETS = ("sd", "internal")
 
@@ -183,7 +197,9 @@ class AppInstaller:
             out.append("notify")
         if any(k not in own and k not in local and self.c["capabilities"].get(k, {}).get("permission") == "control" for k in kinds):
             out.append("control")
-        for cls in ("overlay", "mic"):               # a kind of the device's own system layer whose permission category is this class (sys.overlay, sys.inspect, sys.capture: overlay)
+        for cls in PERMISSION_CLASSES:               # every other device class: a kind whose contract permission is that class (firmware ew_perm_of_kind: network is net, else the same name)
+            if cls in ("net", "notify", "control"):
+                continue
             if any(self.c["capabilities"].get(k, {}).get("permission") == cls for k in kinds):
                 out.append(cls)
         return out
