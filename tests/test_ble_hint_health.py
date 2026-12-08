@@ -16,7 +16,7 @@ HINT = "沒登記藍牙位址，主機不會去找它"
 
 class HealthBleHintTests(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.dict(os.environ, {"EDGEWEAVE_LANG": "zh-TW"})  # the hint follows the language setting; pin it so the text does not depend on the caller's LANG
+        p = mock.patch.dict(os.environ, {"EDGEWEAVE_LANG": "zh-TW"})
         p.start()
         self.addCleanup(p.stop)
         self.fx = Fixture()
