@@ -12,7 +12,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 include $(SDKDIR)/mk/fw.mk
 SDKMAKE = $(MAKE) -s -C $(SDKDIR) BUILD=$(BUILD)
 
-.PHONY: all sdk gen test clean firmware check-clean check-docs FORCE
+.PHONY: all sdk gen test clean firmware check-clean check-publish check-docs FORCE
 
 # ---- Test nodes: the SDK's Linux node (firmware/host) for the board profiles of tests/fixtures/ (copies of real profiles; the board packs own the originals)
 FIX = $(CURDIR)/tests/fixtures
@@ -65,6 +65,10 @@ test: all
 # A maintainer's machine adds `CHECK_CLEAN_ARGS=--require-private` (fail when no deny list is configured)
 check-clean:
 	@$(PY) tools/check_clean.py $(CHECK_CLEAN_ARGS)
+
+# Pre-push check (needs the network and the private lists): submodule pins are on a public branch, unpublished commits pass check-clean's identity and deny rules
+check-publish:
+	@$(PY) tools/check_publish.py --require-private $(CHECK_PUBLISH_ARGS)
 
 # Documentation check: every relative link in the Markdown documents resolves
 check-docs:
