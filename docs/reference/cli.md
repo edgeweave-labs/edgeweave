@@ -148,6 +148,21 @@ bin/weave shot epaper -o out/epaper.png
 
 `--cap CAP` picks the screen when a device has several.
 
+### `weave show`
+
+Shows a scene file (JSON, the same format `weave mock` reads) on a device's screen through the running Hub (`display.scene.show`).
+
+```
+bin/weave show aipassport-1 scene.json --preview out/aipassport-1.png
+```
+
+**Host rendering.** A screen that draws only images declares no font tiers and a `max_image_bytes` (the AI Passport recovery node: its ESP32-C3 has no
+room for the renderer's framebuffer). For such a screen the host draws the scene with the same renderer the simulator uses, as if the screen had every font
+tier, and sends one image element: the box around everything that is not the background, with the fewest bits per pixel that hold the colors used. The
+device pastes it onto its panel band by band. That element must fit in `max_image_bytes`, the device's whole frame budget: a scene that needs more is
+refused before anything is sent (draw less, or use two colors: one bit per pixel). `--host-render` forces host rendering for any screen,
+`--no-host-render` sends the scene as it is; `--preview PNG` saves the host's drawing, to compare with a picture read back from the device.
+
 ### `weave mock`
 
 Design check without a Hub: validate a **scene file** (JSON) against the screen specification of a model and draw it. The output is a preview, not

@@ -339,6 +339,39 @@ class Check(Base):
         run(go())
 
 
+    def test_an_image_only_screen_gets_the_test_screen_drawn_on_the_host(self):
+        # The AI Passport recovery node: no fonts, images only, no snapshot. With snapshot (the simulator) the host's drawing is read back exactly.
+        from tests.test_hostrender import BOARD
+        async def go():
+            with tempfile.TemporaryDirectory() as d:
+                board = Path(d) / "test-image-only.toml"
+                board.write_text(BOARD)
+                async with DevEnv() as env:
+                    for name, keep_snapshot in (("ro", True), ("toy", False)):
+                        n = SimNode(str(board), name, TOKEN)
+                        n.caps = [c for c in n.caps if c["kind"] != "sim.control"]
+                        if not keep_snapshot:
+                            n.caps = [dict(c, methods=[m for m in c["methods"] if m != "snapshot"]) for c in n.caps]
+                        await n.connect("127.0.0.1", env.hub.port)
+                        env.nodes[name] = n
+                        await env.settle()
+                        events, tasks = [], []
+
+                        def emit(ev, n=n):
+                            events.append(ev["step"])
+                            if ev["step"] == "press":
+                                tasks.append(asyncio.ensure_future(n.inject("key_ok", "click")))
+                        res = await ad.check_device(env.tool, name, emit, online_s=5, show_s=20, button_s=5)
+                        await asyncio.gather(*tasks)
+                        self.assertEqual(events, ["online", "online_ok", "show", "show_ok", "press", "press_ok", "done"], name)
+                        self.assertEqual(res["screen"]["read_back"], keep_snapshot)
+                        self.assertEqual(res["screen"]["png"][:4], b"\x89PNG")
+                        self.assertEqual(res["button"]["cap"], "key_ok")
+                        said = ad.progress_text({"step": "show_ok", "read_back": res["screen"]["read_back"]}, "en")
+                        self.assertEqual("read back from the device" in said, keep_snapshot, said)
+        run(go())
+
+
 class Finish(Base):
     def test_a_device_nobody_added_becomes_one_of_my_devices_with_its_name(self):
         async def go():
@@ -420,12 +453,17 @@ class CliAdd(Base):
             async with DevEnv() as env:
                 n = await physical(env, "metal-1")
                 press = [c["id"] for c in n.caps if c["kind"] == "input.button"][0]
-                async def later():
-                    await asyncio.sleep(1.5)
-                    await n.inject(press, "click")
-                task = asyncio.ensure_future(later())
-                rep, out = await self.add(env, existing="metal-1", label="Desk frame")
-                await task
+                async def keep_pressing():
+                    # a person presses until the check takes it: a press before the check listens is dropped on purpose
+                    # (wait_press), so a single press after a fixed delay races the test screen on a loaded machine
+                    while True:
+                        await asyncio.sleep(0.3)
+                        await n.inject(press, "click")
+                task = asyncio.ensure_future(keep_pressing())
+                try:
+                    rep, out = await self.add(env, existing="metal-1", label="Desk frame")
+                finally:
+                    task.cancel()
                 self.assertTrue(rep.ok, rep.summary)
                 text = "\n".join(rep.summary)
                 for want in ("Step 1 of 3: Choose a model", "Step 2 of 3: Connect", "Step 3 of 3: Check", "metal-1 is connected.", "The test screen was read back",

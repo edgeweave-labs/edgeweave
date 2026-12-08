@@ -291,9 +291,10 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
     """Prove the device answers. Steps (each an event {"step": ...}): online, online_ok, show, show_ok, press, press_ok, done; skip_screen and
     skip_button when the board has neither. Returns {node, boot_id, screen: {cap, width, height, sha256, png} | None, button: {cap} | None}.
     The screen is checked the way the platform checks a drawing: what the device reports back must match its own sha256, come from this
-    device and this boot, and equal what the same renderer draws for the test scene."""
+    device and this boot, and equal what the same renderer draws for the test scene. A screen that draws only images gets the test screen drawn on the host
+    and sent as an image element (cli/hostrender.py); a screen without snapshot is not read back (screen.read_back is false): the press proves it."""
     from hub.client import RpcError
-    from cli import imaging
+    from cli import hostrender, imaging
     emit({"step": "online"})
     n = await wait_for_node(client, node, online_s)
     if expect_board and n.get("board") and n["board"] != expect_board:
@@ -310,31 +311,50 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
             spec = contract.checker().fields(cdef["spec"], cap["spec"], "spec")
         except ValueError as e:
             raise AddError("screen_rejected", detail=_short(e)) from None
-        scene = testscreen.build(spec, node)
+        host = hostrender.image_only(spec)                 # a screen that draws only images: the host draws the test screen (cli/hostrender.py)
+        scene = testscreen.build(hostrender.render_spec(spec) if host else spec, node, frame=not host)
         if scene is None:
             raise AddError("screen_rejected", detail="the screen is too small for the test screen")
+        sent, want = scene, None
+        if host:
+            try:
+                sent, want = hostrender.to_images(spec, scene)
+            except hostrender.HostRenderError as e:
+                raise AddError("screen_rejected", detail=_short("%s %s" % (e.code, e.params))) from None
         try:
-            r = await client.rpc(n["node_id"], cap["id"], "show", {"scene": scene}, timeout=show_s)
+            r = await client.rpc(n["node_id"], cap["id"], "show", {"scene": sent}, timeout=show_s)
         except RpcError as e:
             raise AddError("screen_rejected", detail=_short(e)) from None
         except (asyncio.TimeoutError, ConnectionError):
             raise AddError("screen_unreadable") from None
         if not r.get("ok"):
             raise AddError("screen_rejected", detail=_short(r.get("error")))
-        try:
-            s = await client.rpc(n["node_id"], cap["id"], "snapshot", {}, timeout=show_s)
-        except (RpcError, asyncio.TimeoutError, ConnectionError):
-            raise AddError("screen_unreadable") from None
-        pixels = bytes(s["pixels"])
-        if hashlib.sha256(pixels).hexdigest() != s["sha256"] or s["node_id"] != n["node_id"] or s["boot_id"] != n["boot_id"]:
-            raise AddError("screen_unreadable")
-        res, fb = lib().render(spec, scene)
-        if not res.ok or bytes(fb) != pixels:
-            raise AddError("screen_mismatch")
-        buf = io.BytesIO()
-        imaging.to_image(s["width"], s["height"], s["palette"], pixels).save(buf, "PNG")
-        out["screen"] = {"cap": cap["id"], "width": s["width"], "height": s["height"], "sha256": s["sha256"], "png": buf.getvalue()}
-        emit({"step": "show_ok"})
+        if want is None:
+            res, fb = lib().render(spec, scene)
+            if not res.ok:
+                raise AddError("screen_rejected", detail=_short(res.message))
+            want = bytes(fb)
+        if "snapshot" not in (cap.get("methods") or []):
+            # Nothing to read back (the AI Passport recovery node): the device accepted the screen, and the press below proves a person sees it.
+            buf = io.BytesIO()
+            imaging.to_image(spec["width"], spec["height"], spec["palette"], want).save(buf, "PNG")
+            out["screen"] = {"cap": cap["id"], "width": spec["width"], "height": spec["height"], "sha256": hashlib.sha256(want).hexdigest(),
+                             "png": buf.getvalue(), "read_back": False}
+            emit({"step": "show_ok", "read_back": False})
+        else:
+            try:
+                s = await client.rpc(n["node_id"], cap["id"], "snapshot", {}, timeout=show_s)
+            except (RpcError, asyncio.TimeoutError, ConnectionError):
+                raise AddError("screen_unreadable") from None
+            pixels = bytes(s["pixels"])
+            if hashlib.sha256(pixels).hexdigest() != s["sha256"] or s["node_id"] != n["node_id"] or s["boot_id"] != n["boot_id"]:
+                raise AddError("screen_unreadable")
+            if want != pixels:
+                raise AddError("screen_mismatch")
+            buf = io.BytesIO()
+            imaging.to_image(s["width"], s["height"], s["palette"], pixels).save(buf, "PNG")
+            out["screen"] = {"cap": cap["id"], "width": s["width"], "height": s["height"], "sha256": s["sha256"], "png": buf.getvalue(), "read_back": True}
+            emit({"step": "show_ok"})
     else:
         emit({"step": "skip_screen"})
     if presses:
@@ -379,7 +399,9 @@ def progress_text(ev, lang):
             "flash": "dev.add.progress.flash", "flash_ok": "dev.add.progress.flash_ok", "online": "dev.add.check.online", "online_ok": "dev.add.check.online_ok",
             "show": "dev.add.check.show", "show_ok": "dev.add.check.show_ok", "press": "dev.add.check.press", "press_ok": "dev.add.check.press_ok",
             "skip_screen": "dev.add.check.skip_screen", "skip_button": "dev.add.check.skip_button", "done": "dev.add.check.done"}
-    return i18n.t(keys[step], lang, **{k: v for k, v in ev.items() if k != "step"}) if step in keys else step
+    if step == "show_ok" and ev.get("read_back") is False:
+        return i18n.t("dev.add.check.show_sent", lang)
+    return i18n.t(keys[step], lang, **{k: v for k, v in ev.items() if k not in ("step", "read_back")}) if step in keys else step
 
 
 def plan_lines(lang=None):
@@ -449,7 +471,7 @@ async def cli_add(a, rep, connect, flasher=None, out_dir=None):
                 folder.mkdir(parents=True, exist_ok=True)
                 png = folder / ("add-%s-test-screen.png" % node)
                 png.write_bytes(res["screen"]["png"])
-                rep.say(_t("dev.cli.add.shot", path=png))
+                rep.say(_t("dev.cli.add.shot" if res["screen"].get("read_back", True) else "dev.cli.add.shot_host", path=png))
                 rep.data["screen"] = {k: v for k, v in res["screen"].items() if k != "png"} | {"png": str(png)}
         dev = await finish(hub, node, a.label)
         rep.say(_t("dev.cli.add.added", name=node))

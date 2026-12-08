@@ -37,7 +37,9 @@ state folder (`pairing.json`, mode 0600), so it is still known after a restart.
 
 The Hub waits for the device to connect, shows a **test screen** on it, reads the screen back (it must come from this device, this boot, match its own hash and
 equal what the renderer draws for that screen), then waits for you to press a button on the device. A device that sleeps between wake-ups needs a
-press (or its next wake) first. A press from before this step is ignored. A model without a screen or a button skips that part. Only after
+press (or its next wake) first. A press from before this step is ignored. A model without a screen or a button skips that part. A screen that
+draws only images gets the test screen by **host rendering**; a screen that cannot be read back (no `snapshot`) is not read back, and the press is the
+proof that a person sees it (the saved picture is then the Hub's drawing, and says so). Only after
 this the device is registered and appears in **my devices**; give it a friendlier name in the same step.
 
 ## When something does not work
