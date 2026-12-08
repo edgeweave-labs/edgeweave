@@ -29,3 +29,11 @@
   .dv-cell::before { content: attr(data-label); color: var(--faint); min-width: 68px; }
 }
 .hubstate { flex-wrap: wrap; row-gap: 6px; }
+
+/* USB log panel (read only) */
+.usb-panel { padding: 14px 16px; margin-bottom: 18px; }
+.usb-panel .usb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.usb-panel .usb-bar .title { font-weight: 600; margin-right: auto; }
+.usb-panel .usb-facts { color: var(--muted); font-size: 12.5px; margin-top: 8px; word-break: break-all; }
+.usb-panel .usb-log { margin: 10px 0 0; height: 240px; overflow: auto; background: var(--bg, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
+.usb-panel .usb-crash { margin-top: 8px; font-size: 12.5px; white-space: pre-wrap; }

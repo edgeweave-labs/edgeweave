@@ -184,12 +184,77 @@ function removedList() {
       h('button', { class: 'btn small', onclick: () => restore(x) }, icon('undo'), T('devices.restore'))))));
 }
 
+// ------------------------------------------------------------------ USB 紀錄面板（唯讀）：連接、重開機、存檔；純函式在 serial.js
+const usb = { lines: [], partial: '', paused: false, sess: null, saved: null, el: null };
+function usbPanel() {
+  const { h } = E();
+  const S = window.Serial;
+  const mode = S.panelMode(S.env());
+  const root = h('section', { class: 'card usb-panel' });
+  const log = h('pre', { class: 'usb-log' });
+  const facts = h('div', { class: 'usb-facts' });
+  const crash = h('pre', { class: 'usb-crash' });
+  const bar = h('div', { class: 'usb-bar' }, h('div', { class: 'title' }, T('usb.title')));
+  root.append(bar);
+  if (!S.showConnect(mode)) {
+    root.append(h('p', { class: 'muted' }, T('usb.' + mode)));
+    return root;
+  }
+  const paint = () => {
+    const text = usb.lines.join('\n');
+    log.textContent = text || T('usb.empty');
+    if (S.shouldFollow(usb.paused)) log.scrollTop = log.scrollHeight;
+    const sha = S.lastSha(text), mac = S.lastMac(text);
+    facts.textContent = [sha && T('usb.sha') + ': ' + sha, mac && T('usb.mac') + ': ' + mac].filter(Boolean).join('   ');
+    crash.textContent = S.crashPayload(text) || '';
+  };
+  const feed = chunk => {
+    const parts = (usb.partial + chunk).split(/\r?\n/);
+    usb.partial = parts.pop();
+    usb.lines = S.pushLines(usb.lines, parts);
+    paint();
+  };
+  const attach = async port => {
+    if (usb.sess) await usb.sess.close();
+    const i = port.getInfo ? port.getInfo() : {};
+    usb.saved = { usbVendorId: i.usbVendorId, usbProductId: i.usbProductId, serialNumber: i.serialNumber || null };
+    const sess = S.session(port, feed, () => { if (usb.sess === sess) { usb.sess = null; syncBtns(); } });
+    usb.sess = sess;
+    syncBtns();
+    sess.start().catch(() => { if (usb.sess === sess) { usb.sess = null; syncBtns(); } });
+  };
+  const connect = h('button', { class: 'btn primary', onclick: async () => {
+    try { await attach(await navigator.serial.requestPort()); } catch (e) { /* cancelled */ }
+  } }, T('usb.connect'));
+  const reboot = h('button', { class: 'btn small', onclick: () => usb.sess && usb.sess.reboot(S.resetSteps()).catch(() => {}) }, T('usb.reboot'));
+  const save = h('button', { class: 'btn small', onclick: () => {
+    const f = S.logDownload(usb.lines);
+    const a = h('a', { href: URL.createObjectURL(new Blob([f.body], { type: 'text/plain' })), download: f.name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 0);
+  } }, T('usb.save'));
+  const pause = h('button', { class: 'btn small', onclick: () => { usb.paused = !usb.paused; syncBtns(); paint(); } }, T('usb.pause'));
+  const note = h('span', { class: 'muted' });
+  function syncBtns() {
+    reboot.disabled = !usb.sess;
+    pause.textContent = usb.paused ? T('usb.resume') : T('usb.pause');
+    note.textContent = !usb.sess && usb.saved ? T('usb.reconnecting') : '';
+  }
+  S.watch(() => (usb.sess ? null : usb.saved), attach);
+  bar.append(note, connect, reboot, pause, save);
+  root.append(facts, log, crash);
+  syncBtns(); paint();
+  return root;
+}
+
 const Page = {
   render(main) {
     const { h, icon } = E();
     this.main = main;
     this.body = h('div', { class: 'sections' });
     main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
+    if (!usb.el) usb.el = usbPanel();
+    main.append(usb.el);
     this.draw();
   },
   draw() {
