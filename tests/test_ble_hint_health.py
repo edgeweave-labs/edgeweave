@@ -1,7 +1,9 @@
 """weave device health: a device that reported a Bluetooth address the Hub could not record (so the host's BLE bridge does not look for it) says so,
 read from the Hub's own state in the state directory, next to the check-ins in the trace."""
+import os
 import shutil
 import unittest
+from unittest import mock
 
 from cli import health
 from tests.support_deploy import C6, EPAPER
@@ -14,6 +16,9 @@ HINT = "沒登記藍牙位址，主機不會去找它"
 
 class HealthBleHintTests(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.dict(os.environ, {"EDGEWEAVE_LANG": "zh-TW"})  # the hint follows the language setting; pin it so the text does not depend on the caller's LANG
+        p.start()
+        self.addCleanup(p.stop)
         self.fx = Fixture()
         self.addCleanup(self.fx.cleanup)
 
