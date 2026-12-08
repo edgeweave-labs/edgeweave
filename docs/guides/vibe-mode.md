@@ -109,7 +109,7 @@ are all refused.
 Vibe mode is mounted by `weave ui` (see [workbench.md](workbench.md)); `weave ui --no-vibe` leaves it out. It needs a workspace folder and the agent
 command of `config/vibe.toml` (by default the `claude` command) on the machine. Without a usable workspace the workbench still runs and only "say
 one sentence" is off. Every agent call costs tokens or money of the account the agent runs on; the result of a round shows how long it took and how
-many output tokens it used. `weave vibe status --app <name>` prints the same state (round, queue, result of the last round) on the command line.
+many output tokens it used. When the workbench runs as a service, the agent command must be on the service's `PATH`: systemd's default `PATH` usually lacks its folder (often `~/.local/bin`) and a round then fails with "agent command not found"; [weave-ui.service.example](../reference/weave-ui.service.example) is a user unit that sets `Environment=PATH=` for it. `weave vibe status --app <name>` prints the same state (round, queue, result of the last round) on the command line.
 
 ## Not part of vibe mode
 

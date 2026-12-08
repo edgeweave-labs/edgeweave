@@ -40,6 +40,7 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | [ble-bridge.md](reference/ble-bridge.md) | Bluetooth LE devices through the host-side bridge |
 | [borrow-http.md](reference/borrow-http.md) | A device borrows the Hub's network (BorrowLink HTTP profile) |
 | [weave-hub.service.example](reference/weave-hub.service.example) | A systemd user unit for the Live Hub |
+| [weave-ui.service.example](reference/weave-ui.service.example) | A systemd user unit for the workbench with vibe mode (sets the agent's PATH) |
 
 ## Design notes: why it is this way
 

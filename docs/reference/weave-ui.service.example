@@ -1,0 +1,32 @@
+# Example systemd user unit for the workbench with vibe mode (`weave ui`).
+#
+# This is only an example: nothing in the repository installs or starts it.
+# The workbench is the process that starts the agent command of config/vibe.toml (by default `claude`), so this unit is where the agent's PATH
+# comes from. systemd gives a user service a short PATH that usually lacks the folder of the agent command (often ~/.local/bin); without the
+# Environment=PATH= line below every round fails with "agent command not found".
+# To use it:
+#   1. copy it to ~/.config/systemd/user/weave-ui.service
+#   2. replace every <...> placeholder below
+#   3. systemctl --user daemon-reload && systemctl --user enable --now weave-ui.service
+#   4. `weave doctor` reports a missing agent command
+# Details: docs/guides/vibe-mode.md ("Start it").
+
+[Unit]
+Description=EdgeWeave workbench with vibe mode (weave ui)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=<path to an EdgeWeave checkout>
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=EDGEWEAVE_STATE_DIR=%S/edgeweave
+# The folder that holds the agent command (run `command -v claude` to find it), then the system folders.
+Environment=PATH=<directory that holds the agent command>:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 <path to an EdgeWeave checkout>/bin/weave ui
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
