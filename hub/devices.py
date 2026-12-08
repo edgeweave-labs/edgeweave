@@ -276,7 +276,14 @@ class Devices:
         code, extra, addr = None, {}, None
         if source == "device":
             info["ble_reported"] = True
-        if not raw:
+        if not raw and source == "device":
+            # declared without an address: drop a device-reported address, leave a typed one alone
+            if info.get("ble_source", "manual") == "device":
+                for k in ("ble", "ble_source", "ble_problem"):
+                    info.pop(k, None)
+            elif not info.get("ble"):
+                info.pop("ble_problem", None)
+        elif not raw:
             for k in ("ble", "ble_source", "ble_manual", "ble_problem"):
                 info.pop(k, None)
         else:
@@ -315,7 +322,7 @@ class Devices:
         if raw is None:
             return
         name = ep.name
-        self._set_ble(name, raw.strip() if isinstance(raw, str) and raw.strip() else "\0", "device")
+        self._set_ble(name, (raw if isinstance(raw, str) else str(raw)).strip(), "device")
 
     async def m_remove(self, a):
         name = a["node"]
