@@ -453,12 +453,17 @@ class CliAdd(Base):
             async with DevEnv() as env:
                 n = await physical(env, "metal-1")
                 press = [c["id"] for c in n.caps if c["kind"] == "input.button"][0]
-                async def later():
-                    await asyncio.sleep(1.5)
-                    await n.inject(press, "click")
-                task = asyncio.ensure_future(later())
-                rep, out = await self.add(env, existing="metal-1", label="Desk frame")
-                await task
+                async def keep_pressing():
+                    # a person presses until the check takes it: a press before the check listens is dropped on purpose
+                    # (wait_press), so a single press after a fixed delay races the test screen on a loaded machine
+                    while True:
+                        await asyncio.sleep(0.3)
+                        await n.inject(press, "click")
+                task = asyncio.ensure_future(keep_pressing())
+                try:
+                    rep, out = await self.add(env, existing="metal-1", label="Desk frame")
+                finally:
+                    task.cancel()
                 self.assertTrue(rep.ok, rep.summary)
                 text = "\n".join(rep.summary)
                 for want in ("Step 1 of 3: Choose a model", "Step 2 of 3: Connect", "Step 3 of 3: Check", "metal-1 is connected.", "The test screen was read back",
