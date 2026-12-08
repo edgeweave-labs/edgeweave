@@ -19,6 +19,7 @@ from pathlib import Path
 
 from cli import timeline
 from cli.lang import T
+from cli.mydevices import ble_problem_text
 from hub import crashdecode, devices, nodehealth, triallog
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
@@ -439,9 +440,6 @@ def render_lat_why(rows):
     return out
 
 
-BLE_HINT = "沒登記藍牙位址，主機不會去找它"
-
-
 def ble_of(state_dir, node):
     """從狀態目錄的 state.json（唯讀）取該裝置的藍牙狀態（規則在 hub/devices.ble_state）；沒有檔、讀不到、沒有這台裝置就是 None。"""
     try:
@@ -456,16 +454,7 @@ def render_ble(ble):
     p = (ble or {}).get("ble_problem")
     if not p:
         return []
-    code = p.get("code")
-    if code == "address_taken":
-        why = "這個位址（%s）已經登記給 %s" % (p.get("address") or "?", p.get("other") or "別的裝置")
-    elif code == "bad_address":
-        why = "裝置回報的位址格式不對"
-    elif code == "no_address":
-        why = "裝置之前回報過位址，這次沒有回報"
-    else:
-        why = str(code)
-    return ["%s：%s" % (BLE_HINT, why)]
+    return ["%s（%s）" % (T("dev.ble.nohint"), ble_problem_text({"ble_problem": p}))]
 
 
 def render(r):
