@@ -351,7 +351,7 @@ class BoardTable(unittest.TestCase):
     """The facts about a real board are the `[device]` table of its board profile: this program has no table of its own."""
 
     def test_the_boards_are_read_from_the_profiles_not_written_in_the_program(self):
-        self.assertEqual(sorted(device.BOARDS), ["e1002", "epd154g", "lcd349", "metalio"])
+        self.assertEqual(sorted(device.BOARDS), ["aipassport", "e1002", "epd154g", "lcd349", "metalio"])
         src = (ROOT / "cli" / "device.py").read_text()
         for word in ("mac_prefix\": \"", "70:04:1d", "28:84:85", "68:9d:d2", "10:20:ba", "edgeweave-e1002-1.env", "usb-1a86_USB_Serial"):
             self.assertNotIn(word, src)

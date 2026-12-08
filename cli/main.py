@@ -159,6 +159,8 @@ def parser():
     _icon.add_parser(sub)                    # weave icon：真圖縮成 16x16 1-bit hex
     from cli import image as _image
     _image.add_parser(sub)                   # weave image：照片轉成螢幕的 image 元素（縮放、裁切、實拍色抖動）
+    from cli import show as _show
+    _show.add_parser(sub)                    # weave show：場景檔送上裝置螢幕；只收 image 的螢幕由主機算圖（cli/hostrender.py）
     return ap
 
 
@@ -296,26 +298,11 @@ def cmd_mock(a):
         return die(T("cli.mock.no_screen", id=board["id"], cap=T("cli.mock.no_screen_cap", cap=a.cap) if a.cap else ""), a.json)
     cdef = contract.load()["capabilities"]["display.scene"]
     spec = contract.checker().fields(cdef["spec"], caps[0]["spec"], "spec")
+    from cli import scenefile
     try:
-        raw = json.loads(Path(a.scene).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        return die(T("cli.mock.read_fail", path=a.scene, err=e), a.json)
-    import base64
-    for el in raw.get("elements", []) if isinstance(raw, dict) else []:
-        if isinstance(el, dict):
-            if "raster_text" in el:         # 設計稿的捷徑：{"kind":"mask","raster_text":"中文","px":16,"x":..,"y":..,"color":..}
-                from sim.raster import RasterError, RasterText
-                try:
-                    r = RasterText().render(el.pop("raster_text"), int(el.pop("px", 16)), int(el.pop("max_width", spec["width"])))
-                except RasterError as e:
-                    return die(T("cli.mock.raster_fail", err=e), a.json)
-                el.update(kind="mask", w=r["w"], h=r["h"], bits=r["bits"])
-                if "right" in el:           # 靠右對齊：右緣的 x 座標
-                    el["x"] = el.pop("right") - r["w"]
-            elif "bits_hex" in el:
-                el["bits"] = bytes.fromhex(el.pop("bits_hex"))
-            elif "bits_b64" in el:
-                el["bits"] = base64.b64decode(el.pop("bits_b64"))
+        raw = scenefile.load(a.scene, spec["width"])
+    except scenefile.SceneFileError as e:
+        return die(T("cli.mock." + e.code, **e.params), a.json)
     try:
         scene = contract.checker().check("Scene", raw)
     except ValueError as e:
@@ -642,6 +629,9 @@ def main(argv=None):
         if a.cmd == "image":
             from cli import image as _image
             return _image.run(a, die, Report)
+        if a.cmd == "show":
+            from cli import show as _show
+            return _show.run(a, die, Report)
         if a.cmd == "fetch":
             from cli import fetch as _fetch
             return _fetch.run(a)

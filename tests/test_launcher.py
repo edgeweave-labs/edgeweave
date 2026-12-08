@@ -96,7 +96,7 @@ class ContractTests(unittest.TestCase):
         kinds = [c["kind"] for c in data["capability"]]
         self.assertIn("sys.launcher", kinds)
         self.assertIn("display.scene", kinds)
-        self.assertNotIn("device", data)
+        self.assertEqual([c["id"] for c in data["capability"] if c["kind"] == "input.button"], ["key_up", "key_down", "key_ok"])
 
 
 class LauncherTests(unittest.TestCase):

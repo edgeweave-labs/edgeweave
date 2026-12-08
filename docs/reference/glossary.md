@@ -36,6 +36,7 @@ workbench and the CLI.
 | **Interaction latency** | **互動延遲** | How long a device takes to answer one input (**tap** / 輕點, **key** / 按鍵, **swipe** / 滑動, **unlock** / 解鎖), from the input to the end of the panel refresh, split into three phases: input to drawn, drawn to the panel starting, the panel refresh. Reported with the power record; see [sleep cycle](sleep-cycle.md#power-record-and-interaction-latency). |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |
 | **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
+| **Host rendering** | **主機算圖** | The Hub draws a scene for a screen that draws only images (no font tiers, a `max_image_bytes`) and sends the result as an image element; the device only pastes it onto its panel (`weave show`, the check of `weave device add`). |
 
 ## Apps
 

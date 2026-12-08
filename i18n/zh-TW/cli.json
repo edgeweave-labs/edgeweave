@@ -164,6 +164,7 @@
  "cli.describe.refresh_fast": "快速刷新",
  "cli.describe.refresh_slow": "整頁慢速刷新",
  "cli.describe.screen": "{w}×{h}，{n} 色（{palette}），字級 {tiers}，{refresh}{sleepy}{emissive}",
+ "cli.describe.images_only": "無：只收 image，最多 {n} bytes（主機算圖）",
  "cli.describe.sleep": "會記下「下次什麼時候再來」；{deep}",
  "cli.describe.sleep_deep": "收到提示後真的深度睡眠",
  "cli.describe.sleep_log": "只記錄，不真的睡",
@@ -605,5 +606,16 @@
  "cli.doc.vibe_agent_fix": "把 {tool} 放進 PATH（systemd 使用者服務請在 Environment=PATH=... 加入 ~/.local/bin），或改 config/vibe.toml 的 agent.argv",
  "cli.doc.vibe_cfg_bad": "讀不了 vibe 設定：{err}",
  "cli.doc.vibe_cfg_fix": "修正 config/vibe.toml",
- "cli.ui.vibe_agent_missing": "找不到 vibe agent 指令（不在 PATH）：{cmds}（請修 PATH 或 config/vibe.toml 的 agent.argv，或加 --no-vibe）"
+ "cli.ui.vibe_agent_missing": "找不到 vibe agent 指令（不在 PATH）：{cmds}（請修 PATH 或 config/vibe.toml 的 agent.argv，或加 --no-vibe）",
+ "cli.show.help": "經執行中的 Hub 把場景檔顯示到裝置螢幕；只收 image 的螢幕由主機算圖",
+ "cli.show.scene": "場景檔（JSON，格式同 weave mock）",
+ "cli.show.host_render": "不管螢幕宣告什麼，一律主機算圖、送一個 image 元素",
+ "cli.show.no_host_render": "場景照原樣送出，只收 image 的螢幕也一樣",
+ "cli.show.preview": "把螢幕將會顯示的畫面（主機畫的）存成 PNG",
+ "cli.show.preview_saved": "已存主機畫的畫面：{out}",
+ "cli.show.done": "{name} 已顯示場景",
+ "cli.show.done_host": "{name} 已顯示場景（主機算圖：{n} 個 image 元素，{bytes} bytes）",
+ "cli.show.refused": "{name} 拒絕這個場景：{err}",
+ "cli.show.err.too_big": "畫出來的範圍（{w}x{h}，每像素 {bpp} 位元）要 {need} bytes，這塊螢幕最多收 {limit}。請少畫一點，或只用兩個顏色",
+ "cli.show.err.rejected": "這個場景畫不出來（第 {element} 個元素，{rule}）：{message}"
 }

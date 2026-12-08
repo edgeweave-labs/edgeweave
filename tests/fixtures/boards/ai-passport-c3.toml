@@ -1,14 +1,28 @@
-# 測試用的假板子：tests/fixtures 的慣例是真實板子設定檔的複本（正本由板子包擁有）。
-# 對應 AI Passport 玩具（ESP32-C3，8MB flash，無 PSRAM）用的 EdgeWeave 修改版啟動器。
-# 韌體不是 EdgeWeave（啟動器＋FoloToy 玩法），所以沒有 [device]。
+# AI Passport 玩具（ESP32-C3，8MB flash，無 PSRAM）用的 EdgeWeave 修改版啟動器。
+# 板子包擁有原檔（EdgeWeave 平台 tests/fixtures/boards/ 的同名檔是它的逐字複本）。
+# C3 lite profile（規格 1-3）：自家 app 跑在 Hub 的 weave-rt，玩具只當節點（本包 idf/ 的節點映像，
+# 裝進啟動器格子）。下面 screen 以外的節點能力（按鍵、麥克風、喇叭）由節點映像提供；
+# 精簡版不包含的（camera.still、sys.capture、裝置端 blob 儲存、ew_runtime 等）一律不宣告，
+# app 用到時打包／安裝就被 verdict 擋下並指出缺哪個能力（見 tests/test_lite_profile.py）。
+# 啟動器 recovery 本身也能當精簡節點（P1，選裝 CONFIG_EDGEWEAVE_NODE，預設關；FoloToy/ai-passport-miniapp-installer 分支
+# aipassport-tls-heap）：Wi-Fi TCP 連 Hub 的 --listen-lan，金鑰走 `weave device add --pair`、用 USB `!U PAIR <64hex>` 寫進 netcfg NVS。
+# 它宣告同一組能力 id（screen、key_up／key_down／key_ok），但 recovery 的堆積放不下渲染器的畫面緩衝，screen 改宣告成只收 image
+# （font_tiers 空、max_image_bytes 9600、max_elements 8、只有 show）：場景由 Hub 端主機算圖（`weave show`，平台 cli/hostrender.py）。
 id   = "ai-passport-c3"
 name = "AI Passport (ESP32-C3)"
 chip = "esp32c3"
 flash_mb = 8
 psram_mb = 0
-source = "FoloToy AI Passport（ESP32-C3 玩具）：ST7789 240×320 SPI 螢幕"
+source = "FoloToy AI Passport（ESP32-C3 玩具）：ST7789 240×320 SPI 螢幕；啟動器見本 repo launcher/（FoloToy/ai-passport-miniapp-installer 127c56b 改）"
 status = "draft"
-todo = ["實機按鍵接線未確認", "上機量 Wi-Fi＋藍牙＋區網 API 同開的 heap"]
+todo = ["實機按鍵接線未確認（啟動器選單目前只走 BLE／區網切換，不走實體鍵）", "上機量 Wi-Fi＋藍牙＋區網 API 同開的 heap", "上機驗 1-1 四項（裝三個玩法互切、刪中間重裝、斷電回選單）"]
+
+# 節點映像用 `weave device build aipassport` 建（本包 idf/）。standalone 燒進 0x0 會蓋掉啟動器
+# （只在 bringup 用；回復靠整片備份），平常走啟動器格子安裝。flash 有 CLI 守門（真 secrets＋驗證過的備份）。
+[device]
+key        = "aipassport"
+mac_prefix = "98:33:77"   # 實機量測一台（owner 玩具 02:00:5e:00:01:02，2026-12-06 log）；同批 OUI 待補
+env        = "edgeweave-aipassport-1.env"
 
 [[capability]]
 id   = "screen"
@@ -27,3 +41,33 @@ kind = "display.scene"
 [[capability]]
 id   = "launcher"
 kind = "sys.launcher"
+
+# lite profile：三鍵共用 ADC GPIO0（上游 BSP bsp_pins.h：上 0Ω／下 1k／確定 2.2k，松開 3.3V）。
+# 由節點映像的按鍵驅動提供；啟動器選單本身不走實體鍵（見 todo 第一項）。
+[[capability]]
+id   = "key_up"
+kind = "input.button"
+  [capability.spec]
+  label = "上"
+
+[[capability]]
+id   = "key_down"
+kind = "input.button"
+  [capability.spec]
+  label = "下"
+
+[[capability]]
+id   = "key_ok"
+kind = "input.button"
+  [capability.spec]
+  label = "確定"
+
+# lite profile：ES8311 串流版（規格「聲音（串流版）」）。local kinds：只由節點提供，不向 Hub 宣告。
+# 由節點映像提供；精簡版沒有 camera.still／sys.capture／blob 儲存，故不宣告。
+[[capability]]
+id   = "mic"
+kind = "audio.mic"
+
+[[capability]]
+id   = "speaker"
+kind = "audio.speaker"

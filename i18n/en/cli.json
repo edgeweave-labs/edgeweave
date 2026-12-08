@@ -164,6 +164,7 @@
  "cli.describe.refresh_fast": "fast refresh",
  "cli.describe.refresh_slow": "full-page slow refresh",
  "cli.describe.screen": "{w}x{h}, {n} colors ({palette}), font tiers {tiers}, {refresh}{sleepy}{emissive}",
+ "cli.describe.images_only": "none: images only, up to {n} bytes (host rendering)",
  "cli.describe.sleep": "remembers \"when to come back next\"; {deep}",
  "cli.describe.sleep_deep": "really goes to deep sleep after the hint",
  "cli.describe.sleep_log": "only records it, does not really sleep",
@@ -605,5 +606,16 @@
  "cli.doc.vibe_agent_fix": "Put {tool} on PATH (for a systemd user service set Environment=PATH=... including ~/.local/bin), or edit agent.argv in config/vibe.toml",
  "cli.doc.vibe_cfg_bad": "Cannot read vibe config: {err}",
  "cli.doc.vibe_cfg_fix": "Fix config/vibe.toml",
- "cli.ui.vibe_agent_missing": "vibe agent command not found on PATH: {cmds} (fix PATH or agent.argv in config/vibe.toml, or run with --no-vibe)"
+ "cli.ui.vibe_agent_missing": "vibe agent command not found on PATH: {cmds} (fix PATH or agent.argv in config/vibe.toml, or run with --no-vibe)",
+ "cli.show.help": "Show a scene file on a device's screen through the running Hub; a screen that draws only images gets it drawn on the host",
+ "cli.show.scene": "Scene file (JSON, as weave mock reads it)",
+ "cli.show.host_render": "Draw on the host and send one image element, whatever the screen declares",
+ "cli.show.no_host_render": "Send the scene as it is, even to a screen that draws only images",
+ "cli.show.preview": "Save what the screen will show (the host's drawing) as PNG",
+ "cli.show.preview_saved": "Saved the host's drawing: {out}",
+ "cli.show.done": "{name} shows the scene",
+ "cli.show.done_host": "{name} shows the scene, drawn on the host ({n} image element(s), {bytes} bytes)",
+ "cli.show.refused": "{name} refused the scene: {err}",
+ "cli.show.err.too_big": "The drawn part ({w}x{h} at {bpp} bit(s) per pixel) needs {need} bytes; the screen takes at most {limit}. Draw less, or use two colors",
+ "cli.show.err.rejected": "The scene cannot be drawn (element {element}, {rule}): {message}"
 }

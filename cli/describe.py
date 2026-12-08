@@ -6,7 +6,7 @@ from cli.lang import T
 def spec_text(kind, spec):
     if kind == "display.scene":
         return T("cli.describe.screen", w=spec["width"], h=spec["height"], n=len(spec["palette"]), palette=T("cli.list_sep").join(spec["palette"]),
-                 tiers="/".join(spec["font_tiers"]), refresh=T("cli.describe.refresh_fast" if spec["refresh"] == "fast" else "cli.describe.refresh_slow"),
+                 tiers="/".join(spec["font_tiers"]) or T("cli.describe.images_only", n=spec.get("max_image_bytes") or 0), refresh=T("cli.describe.refresh_fast" if spec["refresh"] == "fast" else "cli.describe.refresh_slow"),
                  sleepy=T("cli.describe.sleepy") if spec["sleepy"] else "", emissive=T("cli.describe.emissive") if spec.get("emissive") else "")
     if kind == "display.backlight":
         return T("cli.describe.backlight", n=spec["min_level"])
