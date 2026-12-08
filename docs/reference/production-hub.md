@@ -86,6 +86,24 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 A damaged state file is **not** silently rebuilt, because that would make everything that is live disappear: the Hub stops with an error.
 Back the file up, then fix it.
 
+## Trace retention
+
+Sizes were measured on a real device trace, not synthetic data.
+
+- One check-in is about 2.5 KB per check-in.
+- A device that checks in every 15 minutes makes 288 check-ins in 72 hours.
+  For one device that is about 0.7 MB per 72 hours.
+- The whole Hub measured about 7.2 MB per 27 hours, so the whole Hub is about 19 MB per 72 hours.
+- Over the retention period that is about 45 MB per 7 days.
+
+Traces are kept for 7 days (`TRACE_KEEP_S` in `hub/deploystate.py`), judged by file age (mtime).
+Checking 72 hours back fits well inside that.
+
+The old rule, `LOG_KEEP = 7`, came with the first production Hub backend (`hub.deploy`) as
+"keep the last few" traces. The Hub writes one file per Hub start, so it counted Hub starts,
+not time. No reason was recorded for 7. A Hub restarted every few hours kept only about a day
+of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
+
 ## Versions
 
 - A version is a git commit. By default the latest commit that touched the app is installed (for a workspace app that is its own repository's
