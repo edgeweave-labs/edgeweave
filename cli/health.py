@@ -262,15 +262,19 @@ def power_summary(rows, since):
         if a.get("vbus") is False and b.get("vbus") is False and "pct" in a and "pct" in b and cur["at"] > prev["at"]:
             drain_pct += a["pct"] - b["pct"]
             drain_s += cur["at"] - prev["at"]
+    currents = []
     for r in rows:
         if r.get("power"):
             last = r["power"]
+            if isinstance(last.get("current_ma"), (int, float)):
+                currents.append(last["current_ma"])
     if pairs == 0 and last is None:
         return None
     total = sum(tier) + asleep
     return {"pairs": pairs, "tier_share": [x / total for x in tier] if total else None, "asleep_share": asleep / total if total else None,
             "awake_ms": tier, "asleep_ms": asleep,
-            "drain_pct_per_h": drain_pct / (drain_s / 3600.0) if drain_s >= 600 else None, "battery_hours": drain_s / 3600.0, "last": last}
+            "drain_pct_per_h": drain_pct / (drain_s / 3600.0) if drain_s >= 600 else None, "battery_hours": drain_s / 3600.0, "last": last,
+            "current_ma_avg": (sum(currents) / len(currents)) if currents else None}
 
 
 KIND_ZH = {"tap": "輕點", "key": "按鍵", "swipe": "滑動", "unlock": "解鎖"}
@@ -388,7 +392,11 @@ def render_power(p):
             bits.append("%d%%" % last["pct"])
         if "vbus" in last:
             bits.append("有外部供電" if last["vbus"] else "電池供電")
+        if "current_ma" in last:
+            bits.append("%d mA" % last["current_ma"])
         out.append("電源：最近一次 " + "、".join(bits))
+    if p.get("current_ma_avg") is not None:
+        out.append("  這段視窗電池電流平均 %.0f mA" % p["current_ma_avg"])
     if p["drain_pct_per_h"] is not None:
         out.append("  電池上每小時掉 %.1f%%（只算沒有外部供電的 %.1f 小時）" % (p["drain_pct_per_h"], p["battery_hours"]))
     elif p["pairs"]:

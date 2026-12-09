@@ -199,5 +199,9 @@
  "launch.err.refused": "啟動器拒絕了",
  "launch.err.other": "啟動器呼叫失敗",
  "launch.err.busy": "啟動器正在裝別的東西，稍後再試",
- "dev.ble.unregistered": "裝置沒有自報藍牙位址；要經主機藍牙連線，就用 weave device ble {name} <位址> 登記"
+ "dev.ble.unregistered": "裝置沒有自報藍牙位址；要經主機藍牙連線，就用 weave device ble {name} <位址> 登記",
+ "dev.debug.no_node": "裝置 {node} 現在不在能力池裡（睡著了？）",
+ "dev.debug.unsupported": "裝置 {node} 沒有除錯模式（sys.debug）",
+ "dev.debug.failed": "呼叫 {node} 失敗：{why}",
+ "dev.debug.bad_action": "未知的除錯動作"
 }

@@ -53,6 +53,10 @@ id   = "log"
 kind = "sys.log"
 
 [[capability]]
+id   = "debug"
+kind = "sys.debug"
+
+[[capability]]
 id   = "sleep"
 kind = "node.sleep"
   [capability.spec]

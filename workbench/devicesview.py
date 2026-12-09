@@ -124,3 +124,57 @@ def mount(wb, get, post):
         r = await dv.call("restore", node=node)
         dv.poke()
         return answer(req, r, node)
+
+    async def debug_rpc(req, node, method, args):
+        """對節點呼叫 sys.debug（工作台是入口之一；by 先記來源：轉發標頭有就用它，沒有記 workbench）。"""
+        c = wb.client
+        info = c.find_node(node) if c is not None else None
+        if info is None:
+            return json_response({"ok": False, "error": i18n.t("dev.debug.no_node", req.lang, node=node)}, 409)
+        caps = [x for x in info.get("caps", []) if x.get("kind") == "sys.debug"]
+        if not caps:
+            return json_response({"ok": False, "error": i18n.t("dev.debug.unsupported", req.lang, node=node)}, 409)
+        methods = caps[0].get("methods") or []
+        if methods and method not in methods:
+            return json_response({"ok": False, "error": i18n.t("dev.debug.unsupported", req.lang, node=node)}, 409)
+        try:
+            r = await c.rpc(info["node_id"], caps[0]["id"], method, args, timeout=20.0)
+        except Exception as e:  # noqa: BLE001 節點睡著／連不上：白話回絕，不讓工作台掛掉
+            return json_response({"ok": False, "error": i18n.t("dev.debug.failed", req.lang, node=node, why=str(e)[:120])}, 409)
+        return json_response({"ok": True, "result": r})
+
+    @post("/api/device/debug")
+    async def debug(req):
+        a, node = node_arg(req)
+        action = a.get("action")
+        who = (req.headers.get("x-forwarded-for") or "workbench").split(",")[0].strip()[:31]
+        if action == "status":
+            return await debug_rpc(req, node, "status", {})
+        if action == "on":
+            args = {"by": who, "from": "workbench"}
+            if isinstance(a.get("minutes"), (int, float)):
+                args["minutes"] = int(a["minutes"])
+            return await debug_rpc(req, node, "enable", args)
+        if action == "off":
+            return await debug_rpc(req, node, "disable", {"by": who, "from": "workbench"})
+        return json_response({"ok": False, "error": i18n.t("dev.debug.bad_action", req.lang)}, 400)
+
+    @get("/api/device/debug-log")
+    async def debug_log(req):
+        from hub import debuglog
+        node = (req.query.get("node") or [""])[0]
+        key = (req.query.get("key") or [None])[0]
+        state_dir = (wb.info or {}).get("state_dir")
+        if not state_dir:                       # 前景 Hub 的 hub.json 沒帶 state_dir 時用預設狀態目錄（和 CLI 同一個預設）
+            try:
+                from hub.deploystate import default_state_dir
+                state_dir = str(default_state_dir())
+            except Exception:  # noqa: BLE001 找不到就回空清單，面板會說還沒有
+                state_dir = None
+        if not node or not state_dir:
+            return json_response({"ok": False, "sessions": [], "lines": []})
+        rows = debuglog.read_sessions(state_dir, node)
+        sessions = [{"key": r["key"], "boot": r.get("boot"), "at": r.get("at"), "lines": r.get("lines")} for r in rows]
+        row = next((r for r in rows if r["key"] == key), rows[-1] if rows else None)
+        lines = debuglog.read_log(state_dir, node, row["key"]) if row else None
+        return json_response({"ok": True, "sessions": sessions, "key": row["key"] if row else None, "lines": lines or []})
