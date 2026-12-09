@@ -354,6 +354,39 @@ class RefusalTests(PluginCase):
             registry.load_providers()
         self.assertIn("rejected", str(cm.exception))
 
+    def _provider_module(self, mod, kinds):
+        body = "".join("    reg.add(%r, P)\n" % k for k in kinds)
+        return {"%s/__init__.py" % mod: "",
+                "%s/p.py" % mod: "from sim.node import Provider\nclass P(Provider):\n    pass\ndef register(reg):\n" + body}
+
+    def test_a_plugin_updated_after_discovery_loads_with_its_new_contract(self):
+        """A long-running Hub snapshots contract.toml at discover() time; when the plugin's files are
+        replaced before load_providers() runs, its providers must be checked against the new contract,
+        not rejected for kinds the old snapshot did not define (the home.host.health incident)."""
+        contract_v1 = '[capability."mine.ok"]\npermission = "read"\n'
+        contract_v2 = contract_v1 + '[capability."mine.extra"]\npermission = "read"\n'
+        files = self._provider_module("skewmod", ["mine.ok"])
+        d = self.make("skew", PLUGIN_TOML % ("mine", 0, 'providers = ["skewmod.p"]\n'), contract_v1, files)
+        plugins.configure(plugins=[d])
+        self.assertEqual([p.id for p in plugins.discover().loaded], ["mine"])
+        (d / "contract.toml").write_text(contract_v2, encoding="utf-8")
+        files2 = self._provider_module("skewmod", ["mine.ok", "mine.extra"])
+        (d / "skewmod" / "p.py").write_text(files2["skewmod/p.py"], encoding="utf-8")
+        registry.load_providers()
+        self.assertEqual(registry.origin("mine.extra"), "mine")
+        self.assertIn("mine.extra", contract.load()["capabilities"])
+
+    def test_a_provider_for_a_kind_the_current_contract_does_not_define_is_still_refused(self):
+        files = self._provider_module("skewmod2", ["mine.ok", "mine.undefined"])
+        d = self.make("skew2", PLUGIN_TOML % ("mine", 0, 'providers = ["skewmod2.p"]\n'),
+                      '[capability."mine.ok"]\npermission = "read"\n', files)
+        plugins.configure(plugins=[d])
+        self.assertEqual([p.id for p in plugins.discover().loaded], ["mine"])
+        with self.assertRaises(plugins.PluginError) as cm:
+            registry.load_providers()
+        self.assertIn("does not define that kind", str(cm.exception))
+        self.assertIsNone(registry.get("mine.ok"))                                      # all or nothing
+
     def test_the_registry_refuses_a_second_provider_for_the_same_kind(self):
         with self.assertRaises(registry.RegistryError):
             registry.register("display.scene", object)

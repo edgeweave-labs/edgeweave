@@ -44,6 +44,7 @@ def read_config():
 
 _override = {}          # set by configure(): {"plugins": [...], "workspace": path}
 _discovery = None
+_snapshot = None        # (plugin paths, {root: (plugin.toml stamp, contract.toml stamp)}) the cached discovery was read from
 
 DEFAULT_WORKSPACE = "~/.local/share/edgeweave/apps"
 DEFAULT_BOARDS = "~/.local/share/edgeweave/boards"
@@ -85,8 +86,9 @@ def configure(plugins=None, workspace=None):
 
 def reset():
     """Forget the discovery result and the merged contract (settings are read again on next use)."""
-    global _discovery
+    global _discovery, _snapshot
     _discovery = None
+    _snapshot = None
     import contract
     contract.reset()
     from plugins import registry
@@ -309,10 +311,34 @@ class Discovery:
         return next((p for p in self.loaded if p.id == plugin_id), None)
 
 
+def _file_stamp(path):
+    try:
+        s = path.stat()
+        return (s.st_mtime_ns, s.st_size)
+    except OSError:
+        return None
+
+
+def _plugins_snapshot(paths):
+    stamps = {}
+    for raw in paths:
+        root = Path(raw).expanduser()
+        stamps[str(root)] = (_file_stamp(root / "plugin.toml"), _file_stamp(root / "contract.toml"))
+    return (tuple(paths), stamps)
+
+
 def discover():
-    global _discovery
-    if _discovery is None:
-        _discovery = _discover(plugin_paths())
+    """The discovered plugins. Re-read from disk when a plugin's plugin.toml or contract.toml changed since
+    the last discovery: provider code is only imported later (registry.load_providers), so the contract it is
+    checked against must come from the same version of the plugin, not from a snapshot taken at process start."""
+    global _discovery, _snapshot
+    paths = plugin_paths()
+    snapshot = _plugins_snapshot(paths)
+    if _discovery is None or snapshot != _snapshot:
+        _discovery = _discover(paths)
+        _snapshot = snapshot
+        import contract
+        contract.reset()                    # the merged contract follows the plugins' fragments
         for r in _discovery.rejected:
             print("plugin rejected: %s (%s): %s" % (r["id"] or "?", r["path"], r["reason"]), file=sys.stderr, flush=True)
     return _discovery
