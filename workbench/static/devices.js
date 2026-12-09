@@ -194,6 +194,7 @@ function usbPanel() {
   const log = h('pre', { class: 'usb-log' });
   const facts = h('div', { class: 'usb-facts' });
   const crash = h('pre', { class: 'usb-crash' });
+  const decoded = h('pre', { class: 'usb-decoded' });
   const bar = h('div', { class: 'usb-bar' }, h('div', { class: 'title' }, T('usb.title')));
   root.append(bar);
   if (!S.showConnect(mode)) {
@@ -206,7 +207,22 @@ function usbPanel() {
     if (S.shouldFollow(usb.paused)) log.scrollTop = log.scrollHeight;
     const sha = S.lastSha(text), mac = S.lastMac(text);
     facts.textContent = [sha && T('usb.sha') + ': ' + sha, mac && T('usb.mac') + ': ' + mac].filter(Boolean).join('   ');
-    crash.textContent = S.crashPayload(text) || '';
+    const payload = S.crashPayload(text) || '';
+    crash.textContent = payload;
+    if (!payload) { decodeFor = null; decoded.textContent = ''; }
+    else if (payload !== decodeFor) { decodeFor = payload; askDecode(payload); }
+  };
+  let decodeFor = null;
+  const askDecode = async p => {
+    try {
+      const lang = typeof I18N !== 'undefined' && I18N.lang ? I18N.lang : 'en';
+      const r = await fetch('/api/serial/decode?lang=' + encodeURIComponent(lang), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Weave-Wb': '1' }, body: JSON.stringify({ text: p }),
+      });
+      const d = await r.json();
+      if (decodeFor !== p) return;
+      decoded.textContent = d && d.ok === false ? String(d.error || '') : S.formatDecode(d);
+    } catch (e) { if (decodeFor === p) { decodeFor = null; decoded.textContent = ''; } }
   };
   const feed = chunk => {
     const parts = (usb.partial + chunk).split(/\r?\n/);
@@ -242,7 +258,7 @@ function usbPanel() {
   }
   S.watch(() => (usb.sess ? null : usb.saved), attach);
   bar.append(note, connect, reboot, pause, save);
-  root.append(facts, log, crash);
+  root.append(facts, log, crash, decoded);
   syncBtns(); paint();
   return root;
 }

@@ -377,3 +377,46 @@ class DevicesPagePanel(NodeRun):
         self.assertEqual(got["href"], "blob:log")
         self.assertRegex(got["name"], r"\.log$")
         self.assertEqual(got["body"], "one\ntwo\n")
+
+    def test_a_crash_block_is_sent_for_decoding_and_the_frames_are_shown(self):
+        chunk = "\n".join(["base mac address: AA:BB:CC:DD:EE:FF", "ELF file SHA256: " + SHA, guru(), "Rebooting...", ""])
+        got = self.run_js("""
+            const calls = [];
+            globalThis.fetch = async (url, opt) => {
+              calls.push({ url, method: opt.method, wb: opt.headers['X-Weave-Wb'], text: JSON.parse(opt.body).text });
+              return { json: async () => ({ ok: true, state: 'ok', reason: null, addrs: [%s, %s],
+                frames: [{ addr: %s, func: 'app_main', file: 'main/main.c', line: 10 },
+                         { addr: %s, func: 'panic_abort', file: 'panic.c', line: 2 }] }) };
+            };
+            const port = fakePort([[%s]]);
+            const panel = openPage({ requestPort: async () => port, getPorts: async () => [], addEventListener: () => {} }, true);
+            await button(panel, 'usb.connect').on.click();
+            await settle();
+            const dec = byClass(panel, 'usb-decoded');
+            return { calls, decoded: dec ? dec.textContent : '(missing)', crash: byClass(panel, 'usb-crash').textContent };
+        """ % (json.dumps(PC), json.dumps(PC2), json.dumps(PC), json.dumps(PC2), json.dumps(chunk)))
+        self.assertEqual(len(got["calls"]), 1, got["calls"])
+        call = got["calls"][0]
+        self.assertTrue(call["url"].startswith("/api/serial/decode"), call)
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["wb"], "1")
+        self.assertIn("Guru Meditation Error", call["text"])
+        self.assertIn(SHA, call["text"])
+        self.assertIn("Guru Meditation Error", got["crash"])
+        lines = got["decoded"].splitlines()
+        self.assertTrue(lines and PC in lines[0] and "app_main" in lines[0] and "main.c" in lines[0] and "10" in lines[0], got["decoded"])
+        self.assertLess(got["decoded"].find("app_main"), got["decoded"].find("panic_abort"))
+
+    def test_when_decoding_has_no_symbols_the_plain_reason_and_the_raw_address_are_shown(self):
+        chunk = "\n".join(["ELF file SHA256: " + SHA, guru(), "Rebooting...", ""])
+        got = self.run_js("""
+            globalThis.fetch = async () => ({ json: async () => ({ ok: true, state: 'no_elf', reason: '這一版公告時沒有存符號檔', app: null, elf: null, addrs: [%s], frames: [] }) });
+            const port = fakePort([[%s]]);
+            const panel = openPage({ requestPort: async () => port, getPorts: async () => [], addEventListener: () => {} }, true);
+            await button(panel, 'usb.connect').on.click();
+            await settle();
+            const dec = byClass(panel, 'usb-decoded');
+            return { decoded: dec ? dec.textContent : '(missing)' };
+        """ % (json.dumps(PC), json.dumps(chunk)))
+        self.assertIn("這一版公告時沒有存符號檔", got["decoded"])
+        self.assertIn(PC, got["decoded"])
