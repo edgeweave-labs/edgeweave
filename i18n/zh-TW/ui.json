@@ -409,5 +409,18 @@
  "wake.overdue": "已超過預期時間還沒醒",
  "wake.sleepy_note": "會睡覺的裝置，醒來才更新畫面",
  "wake.updates_at": "裝置醒來後更新（約 {time}）",
- "wake.updates_unknown": "裝置醒來後更新（醒來時間還不知道）"
+ "wake.updates_unknown": "裝置醒來後更新（醒來時間還不知道）",
+ "devices.debug_title": "除錯模式",
+ "devices.debug_hint": "開著時裝置不深睡、log 等級調高，關鍵步驟寫進 flash 由 Hub 收存。",
+ "devices.debug_on": "打開（電池額度 30 分鐘）",
+ "devices.debug_off": "關閉",
+ "devices.debug_status_on_power": "開著（接電源，不限時）",
+ "devices.debug_status_on_batt": "開著（用電池，剩 {n} 分鐘）",
+ "devices.debug_status_off": "關閉中",
+ "devices.debug_by": "{by} 經 {from} 打開的",
+ "devices.debug_screen": "畫面（上次讀到的）",
+ "devices.debug_log": "除錯 log（來自 flash，Hub 已收存）",
+ "devices.debug_log_none": "還沒有收存下來的除錯 log（打開除錯模式、讓裝置重開機一次之後會出現在這裡）。",
+ "devices.debug_download": "下載",
+ "devices.debug_unsupported": "這台的韌體沒有除錯模式；新版韌體才有。"
 }

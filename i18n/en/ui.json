@@ -409,5 +409,18 @@
  "wake.overdue": "Past its expected wake time and still asleep",
  "wake.sleepy_note": "Sleeps between wake-ups: the screen updates when it wakes",
  "wake.updates_at": "Updates when the device wakes (about {time})",
- "wake.updates_unknown": "Updates when the device wakes (wake time not known yet)"
+ "wake.updates_unknown": "Updates when the device wakes (wake time not known yet)",
+ "devices.debug_title": "Debug Mode",
+ "devices.debug_hint": "While on, the device stays awake, logs at DEBUG level and writes key steps to flash for the Hub to collect.",
+ "devices.debug_on": "Turn on (30 min battery budget)",
+ "devices.debug_off": "Turn off",
+ "devices.debug_status_on_power": "On (external power, no time limit)",
+ "devices.debug_status_on_batt": "On, {n} min left on battery",
+ "devices.debug_status_off": "Off",
+ "devices.debug_by": "Opened by {by} via {from}",
+ "devices.debug_screen": "Screen (last read)",
+ "devices.debug_log": "Debug log (from flash, collected by the Hub)",
+ "devices.debug_log_none": "No collected debug log yet (turn Debug Mode on, let the device reboot once, then it appears here).",
+ "devices.debug_download": "Download",
+ "devices.debug_unsupported": "This device firmware has no Debug Mode; the newest firmware adds it."
 }

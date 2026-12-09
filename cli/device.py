@@ -1206,6 +1206,50 @@ async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECOND
             await c.close()
 
 
+async def call_debug(hub_file, node_ref, method, args, wait_s=0, hold_s=HOLD_SECONDS):
+    """經 Hub 呼叫節點的 sys.debug 方法（status、enable、disable）；回覆多帶 node、node_id、boot_id。
+    wait_s > 0：節點不在能力池就等它出現，一出現先 hold 住再呼叫（深睡節點一輪只醒一下）。"""
+    from cli import hubfile
+    from hub.client import RpcError
+    info = hubfile.read(hub_file)
+    c = await hubfile.tool_client(info)
+    holder = SleepHolder(c, hold_s, HOLD_REFRESH_S, lambda t: None) if wait_s > 0 else None
+    try:
+        node = await _wait_for_node(c, node_ref, wait_s, lambda t: print("# " + t, file=sys.stderr, flush=True)) \
+            if wait_s > 0 else c.find_node(node_ref)
+        if node is None:
+            raise DeviceError("能力池裡沒有節點 %s（深睡中？加 `--wait 秒` 等它下一次醒來）" % node_ref)
+        caps = [x for x in node.get("caps", []) if x["kind"] == "sys.debug"]
+        if not caps:
+            raise DeviceError("節點 %s 沒有 sys.debug 能力（韌體太舊或這塊板子沒有除錯模式）" % node_ref)
+        if holder is not None:
+            await holder.ensure(node)
+        try:
+            r = await c.rpc(node["node_id"], caps[0]["id"], method, args, timeout=15.0)
+        except RpcError as e:
+            raise DeviceError("節點 %s 的除錯方法 %s 失敗：%s" % (node_ref, method, e)) from None
+        r = dict(r)
+        r.update(node=node["name"], node_id=node["node_id"], boot_id=node.get("boot_id"))
+        return r
+    finally:
+        try:
+            if holder is not None:
+                await holder.release(node_ref)
+        finally:
+            await c.close()
+
+
+def format_debug_status(r):
+    if r.get("enabled"):
+        head = "除錯中（接電源，不限時）" if r.get("on_power") else "除錯中，剩 %d 分鐘（電池）" % (r.get("budget_left_min") or 0)
+    else:
+        head = "除錯模式關閉中（現在判定：%s）" % ("接電源" if r.get("on_power") else "用電池")
+    lines = ["%s：%s" % (r.get("node"), head)]
+    if r.get("by"):
+        lines.append("  誰打開的：%s（%s）" % (r["by"], r.get("from") or "?"))
+    return "\n".join(lines)
+
+
 async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
     """經 Hub 呼叫節點的 sys.firmware.status：目前在哪個槽、發行版號、映像自己的版本字串、有沒有待確認、有沒有被回滾過。"""
     return await call_firmware(hub_file, node_ref, "status", wait_s, hold_s)
@@ -1285,6 +1329,15 @@ def add_parser(sub):
     q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"),
                    help=T("cli.device.h32"))
     q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q.add_argument("--session", nargs="?", const="latest", default=None, metavar="KEY",
+                   help="印 Hub 存好的除錯 log（flash 那段）：不給 KEY 印最新一段，給 KEY（debug.jsonl 裡的 key）印那一段")
+    q.add_argument("--state-dir", default=None, help=T("cli.device.h22"))
+    q = mk("debug", T("cli.device.h_debug"))
+    q.add_argument("node", help=T("cli.device.h26"))
+    q.add_argument("action", choices=["on", "off", "status"], help=T("cli.device.h_debug_action"))
+    q.add_argument("--minutes", type=int, default=None, metavar="N", help=T("cli.device.h_debug_minutes"))
+    q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"), help=T("cli.device.h32"))
+    q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
     q = mk("timeline", T("cli.device.h34"))
     from cli import timeline as _timeline
     _timeline.add_arguments(q)
@@ -1333,6 +1386,23 @@ def run(a):
             rep.data.update(r)
             rep.say("節點 %s 已醒來上線：node_id 0x%016x，boot_id %s" % (r["node"], r["node_id"], r["boot_id"]))
             return rep.finish()
+        if a.dev_cmd == "log" and getattr(a, "session", None) is not None:
+            from hub import debuglog
+            state_dir = state_dir_for(getattr(a, "state_dir", None))
+            rows = debuglog.read_sessions(state_dir, a.node)
+            if not rows:
+                raise DeviceError("節點 %s 沒有存好的除錯 log（Debug Mode 要開著過一次開機、Hub 收存完才有；目錄：%s）" % (a.node, state_dir))
+            want = a.session
+            row = rows[-1] if want == "latest" else next((r for r in rows if r["key"] == want), None)
+            if row is None:
+                raise DeviceError("沒有這段除錯 log：%s（有：%s）" % (want, "、".join(r["key"] for r in rows)))
+            lines = debuglog.read_log(state_dir, a.node, row["key"])
+            if lines is None:
+                raise DeviceError("這段除錯 log 的檔案不在了：%s" % row["key"])
+            print("=== debug %s boot=%s lines=%d ===" % (row["key"], row.get("boot"), len(lines)), flush=True)
+            for t in lines:
+                print(t, flush=True)
+            return 0
         if a.dev_cmd == "log":
             import asyncio
             import sys as _sys
@@ -1354,6 +1424,35 @@ def run(a):
             if not a.follow:
                 note("%d 行" % n)
             return 0
+        if a.dev_cmd == "debug":
+            import asyncio
+            import getpass
+            who = getpass.getuser()
+            try:
+                if a.action == "on":
+                    args = {"by": who, "from": "cli"}
+                    if a.minutes is not None:
+                        args["minutes"] = a.minutes
+                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "enable", args, wait_s=a.wait))
+                    if not r.get("ok"):
+                        raise DeviceError("節點 %s 拒絕打開除錯模式：%s" % (a.node, r.get("error", "沒有說明")))
+                    rep.data.update(r)
+                    rep.say("節點 %s 的除錯模式已打開（電池額度 %d 分鐘，接電源不限時）：%s" % (r["node"], r.get("budget_left_min") or 0, who))
+                elif a.action == "off":
+                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "disable", {"by": who, "from": "cli"}, wait_s=a.wait))
+                    if not r.get("ok"):
+                        raise DeviceError("節點 %s 拒絕關閉除錯模式：%s" % (a.node, r.get("error", "沒有說明")))
+                    rep.data.update(r)
+                    rep.say("節點 %s 的除錯模式已關閉（%s 關的）" % (r["node"], who))
+                else:
+                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "status", {}, wait_s=a.wait))
+                    rep.data.update(r)
+                    rep.say(format_debug_status(r))
+            except Exception as e:  # noqa: BLE001 NoHub 之類
+                if isinstance(e, DeviceError):
+                    raise
+                raise DeviceError(str(e)) from None
+            return rep.finish()
         if a.dev_cmd == "fw":
             import asyncio
             try:

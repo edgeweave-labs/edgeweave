@@ -143,6 +143,65 @@ function factsCard(n, dev) {
     h('div', { class: 'speclist' }, rows.map(([k, v]) => h('div', { class: 'it' }, h('div', { class: 'k' }, k), h('div', {}, v)))));
   if (dev && !dev.removable) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.cannot_remove', { why: whyText(dev) })));
   if (!dev) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.sim_hub_note')));
+  return h('div', {}, card, debugPanel(n, dev));
+}
+
+/* 除錯模式面板（規格 kb 規格/EdgeWeave-裝置除錯模式 階段 2）：狀態與開關走 /api/device/debug，
+   畫面用工作台已存的最後一帧（/api/screen/<node>/<cap>.png，睡著時就是上次讀到的），
+   log 讀 Hub 收存的 flash 段（/api/device/debug-log）。按了才讀，不輪詢。 */
+function debugPanel(n, dev) {
+  const { h, icon, api, act, toast } = E();
+  const r = rowOf(dev, n);
+  const cap = (r.caps || []).find(c => c.kind === 'sys.debug');
+  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene');
+  const name = r.name;
+  const st = h('div', { class: 'muted' }, '…');
+  const by = h('div', { class: 'muted', style: { fontSize: '12.5px' } });
+  const onBtn = h('button', { class: 'btn small primary' }, T('devices.debug_on'));
+  const offBtn = h('button', { class: 'btn small' }, T('devices.debug_off'));
+  const img = screenCap ? h('img', { style: { maxWidth: '100%', border: '1px solid var(--line)' }, alt: T('devices.debug_screen') }) : null;
+  if (img) { img.src = '/api/screen/' + encodeURIComponent(name) + '/' + encodeURIComponent(screenCap.id) + '.png'; img.onerror = () => img.remove(); }
+  const logPre = h('pre', { class: 'usb-log', style: { maxHeight: '260px' } }, T('devices.debug_log_none'));
+  const dl = h('a', { class: 'btn small', href: '#', style: { display: 'none' } }, T('devices.debug_download'));
+  const paint = s => {
+    if (!s) { st.textContent = T('devices.debug_unsupported'); onBtn.disabled = true; offBtn.disabled = true; return; }
+    st.textContent = s.enabled ? (s.on_power ? T('devices.debug_status_on_power') : T('devices.debug_status_on_batt', { n: s.budget_left_min || 0 })) : T('devices.debug_status_off');
+    by.textContent = s.by ? T('devices.debug_by', { by: s.by, from: s.from || '?' }) : '';
+    onBtn.disabled = !!s.enabled; offBtn.disabled = !s.enabled;
+  };
+  const load = async () => {
+    let r = null;
+    try { r = await api('/api/device/debug', { node: name, action: 'status' }); } catch (e) { /* 睡著時讀不到：面板說還讀不到，不彈錯 */ }
+    paint(r && r.ok ? r.result : null);
+    let l = null;
+    try { l = await api('/api/device/debug-log?node=' + encodeURIComponent(name)); } catch (e) { /* 還沒有收存的段落 */ }
+    if (l && l.ok && l.lines && l.lines.length) {
+      logPre.textContent = l.lines.join('\n');
+      const blob = new Blob([l.lines.join('\n') + '\n'], { type: 'text/plain' });
+      dl.href = URL.createObjectURL(blob); dl.download = (l.key || 'debug') + '.log'; dl.style.display = '';
+    }
+  };
+  const go = async action => {
+    const r = await act(() => api('/api/device/debug', { node: name, action }));
+    if (!r) return;
+    if (action === 'on') toast(T('devices.debug_status_on_batt', { n: (r.result && r.result.budget_left_min) || 30 }));
+    load();
+  };
+  onBtn.addEventListener('click', () => go('on'));
+  offBtn.addEventListener('click', () => go('off'));
+  const card = h('div', { class: 'card panel', style: { marginTop: '12px' } },
+    h('h2', {}, T('devices.debug_title')),
+    h('p', { class: 'muted', style: { margin: '0 0 8px', fontSize: '13px' } }, T('devices.debug_hint')),
+    h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+      h('span', {}, st), onBtn, offBtn),
+    by,
+    img ? h('div', { style: { marginTop: '10px' } }, h('div', { class: 'muted', style: { fontSize: '12.5px' } }, T('devices.debug_screen')), img) : null,
+    h('div', { style: { marginTop: '10px' } },
+      h('div', { class: 'muted', style: { fontSize: '12.5px', marginBottom: '4px' } }, T('devices.debug_log')),
+      logPre,
+      h('div', { style: { marginTop: '6px' } }, dl)));
+  if (!cap) { st.textContent = T('devices.debug_unsupported'); onBtn.disabled = true; offBtn.disabled = true; }
+  else load();
   return card;
 }
 
@@ -278,5 +337,5 @@ const Page = {
 };
 setInterval(() => { const p = Page; if (p.body && p.body.isConnected) p.draw(); }, 30000);       // 「離線多久」每半分鐘更新一次
 
-window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText };
+window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, debugPanel };
 })();

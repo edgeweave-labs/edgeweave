@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 import contract
-from hub import crashdecode, triallog
+from hub import crashdecode, debuglog, triallog
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
@@ -105,6 +105,7 @@ class NodeHealth:
         hub.register_app(self._caller)
         hub.trace.listeners.append(self.on_event)
         self.triallogs = triallog.TrialLogs(hub, self.dir, self.rpc, self._declares)
+        self.debuglogs = debuglog.DebugLogs(hub, self.dir, self.rpc, self._declares)
         hooks = getattr(hub, "node_up_hooks", None)
         if hooks is not None:                                  # 試開機的 log 在節點連上時問（沒有這個 hook 的簡化 hub：只剩異常開機那個觸發）
             hooks.append(self._on_node_up)
@@ -141,6 +142,9 @@ class NodeHealth:
             t = loop.create_task(self.triallogs.capture(ep.name, ep.node_id, "node_up"))
             self._tasks.add(t)
             t.add_done_callback(self._tasks.discard)
+            t2 = loop.create_task(self.debuglogs.capture(ep.name, ep.node_id, "node_up"))
+            self._tasks.add(t2)
+            t2.add_done_callback(self._tasks.discard)
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
             try:
                 self.hub.trace.emit("nodehealth_error", error=str(e)[:200])
