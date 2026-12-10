@@ -72,7 +72,8 @@ function formatDecode(d) {
   if (d.state === 'ok' && d.frames && d.frames.length) {
     d.frames.forEach(f => out.push(f.addr + '  ' + (f.func || '?') + '  ' + (f.file || '?') + ':' + (f.line == null ? '?' : f.line)));
   } else {
-    if (d.reason) out.push(String(d.reason));
+    const msg = d.error || d.reason;
+    if (msg) out.push(String(msg));
     (d.addrs || []).forEach(a => out.push(a));
   }
   return out.join('\n');

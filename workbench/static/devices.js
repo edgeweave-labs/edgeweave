@@ -268,6 +268,17 @@ function usbPanel() {
      沒有 E().api 的環境看不到按鈕的解碼路徑，沿用原本自動 fetch 解碼的那條路（見 askDecode）。 */
   const decodeBtn = h('button', { class: 'btn small', onclick: () => runDecode() }, T('usb.decode'));
   const DECODE_STATES = ['ok', 'no_app', 'no_elf', 'no_tool', 'sha_mismatch', 'failed', 'no_addr'];
+  // A failed reply still lists every raw address it carries; an empty message still says failed.
+  const failureText = r => {
+    const msg = r && (r.error || r.reason) ? String(r.error || r.reason) : '';
+    const body = S.formatDecode(r || {});
+    const rest = body && body !== msg ? (msg && body.startsWith(msg + '\n') ? body.slice(msg.length + 1) : body) : '';
+    return [msg || T('usb.decode.failed'), rest].filter(Boolean).join('\n');
+  };
+  const errorText = e => {
+    const m = e && e.message ? String(e.message) : typeof e === 'string' ? e : '';
+    return m || T('usb.decode.failed');
+  };
   const runDecode = async () => {
     const p = S.crashPayload(usb.lines.join('\n')) || '';
     if (!p) return;
@@ -276,12 +287,12 @@ function usbPanel() {
     try {
       const r = await E().api('/api/serial/decode', { text: p });
       if (S.crashPayload(usb.lines.join('\n')) !== p) return;
-      if (r && r.ok === false) { decoded.textContent = String(r.error || r.reason || T('usb.decode.failed')); return; }
+      if (r && r.ok === false) { decoded.textContent = failureText(r); return; }
       const state = r && DECODE_STATES.includes(String(r.state)) ? String(r.state) : 'failed';
       const body = S.formatDecode(r);
       decoded.textContent = body ? T('usb.decode.' + state) + '\n' + body : T('usb.decode.' + state);
     } catch (e) {
-      if (S.crashPayload(usb.lines.join('\n')) === p) decoded.textContent = String((e && e.message) || e || T('usb.decode.failed'));
+      if (S.crashPayload(usb.lines.join('\n')) === p) decoded.textContent = errorText(e);
     } finally { decodeBtn.disabled = false; }
   };
   let decodeShown = false;
@@ -314,8 +325,8 @@ function usbPanel() {
       });
       const d = await r.json();
       if (decodeFor !== p) return;
-      decoded.textContent = d && d.ok === false ? String(d.error || '') : S.formatDecode(d);
-    } catch (e) { if (decodeFor === p) { decodeFor = null; decoded.textContent = ''; } }
+      decoded.textContent = d && d.ok === false ? failureText(d) : S.formatDecode(d);
+    } catch (e) { if (decodeFor === p) { decodeFor = null; decoded.textContent = errorText(e); } }
   };
   const feed = chunk => {
     const parts = (usb.partial + chunk).split(/\r?\n/);

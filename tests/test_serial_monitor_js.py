@@ -168,6 +168,11 @@ class SerialScript(unittest.TestCase):
         plain = self.js("S.formatDecode(D.d)", d=missing)
         self.assertIn("這一版公告時沒有存符號檔", plain)
         self.assertIn(PC, plain)
+        failed = {"ok": False, "error": "the hub is not connected", "addrs": [PC, PC2], "frames": []}
+        shown_failed = self.js("S.formatDecode(D.d)", d=failed)
+        self.assertIn("the hub is not connected", shown_failed)
+        self.assertIn(PC, shown_failed)
+        self.assertIn(PC2, shown_failed)
         saved = self.js("S.logDownload(D.lines)", lines=["a", "b"])
         self.assertTrue(str(saved["name"]).endswith(".log"))
         self.assertEqual(str(saved["body"]).strip().splitlines(), ["a", "b"])
