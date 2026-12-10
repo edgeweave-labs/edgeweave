@@ -257,7 +257,8 @@ function usbPanel() {
   const bar = h('div', { class: 'usb-bar' }, h('div', { class: 'title' }, T('usb.title')));
   root.append(bar);
   if (!S.showConnect(mode)) {
-    root.append(h('p', { class: 'muted' }, T('usb.' + mode)));
+    const unsupported = { need_chrome: () => T('usb.need_chrome'), need_https: () => T('usb.need_https') };
+    root.append(h('p', { class: 'muted' }, (unsupported[mode] || unsupported.need_chrome)()));
     return root;
   }
   const paint = () => {
