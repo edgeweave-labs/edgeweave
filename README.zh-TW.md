@@ -33,7 +33,7 @@ bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束�
 | 部分 | 位置 | 是什麼 |
 |---|---|---|
 | EdgeWeave 平台 | 這個 repo | Hub、工作台、模擬器、安裝與部署、vibe 模式、`weave` 指令 |
-| EdgeWeave SDK | `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（之後會拆成獨立的 `edgeweave-sdk` repo） |
+| EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) 內的 `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（以 submodule 釘版） |
 | BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink)（sibling repo） | 裝置與 Hub 之間的傳輸協定 |
 | Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt)（sibling repo） | 裝置的 OTA 更新與救援函式庫 |
 | 外掛 | 你自己的 repo | 額外的能力種類、提供者與型號（[指南](docs/guides/write-a-plugin.md)） |
