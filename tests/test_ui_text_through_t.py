@@ -1,7 +1,9 @@
 """Every word the USB panel shows comes from T(), and zh-TW never says 上線.
 
 - a key built at run time (T('prefix.' + x)) escapes the "every key exists" check of test_wording, so its prefix must be one
-  of the registered DYNAMIC prefixes; the USB panel itself names each of its keys literally, so the existence check covers them;
+  of the registered DYNAMIC prefixes; the USB panel names each of its keys literally, except the decode result, which it
+  builds as T('usb.decode.' + state) from the closed DECODE_STATES list in devices.js -- that list is read back here and
+  its expansion must match the catalog's usb.decode.* sentences exactly, so the existence check still covers them;
 - the zh-TW sentences of the panel are read from the real catalog (not from a copy in the test) and never say 上線;
 - the panel, drawn in node with a T() that marks its output, shows no bare word: every piece of visible text is a marked key
   that exists in both catalogs (the log, the facts values and the crash block are the board's own text and are left out).
@@ -20,21 +22,51 @@ RUNTIME_KEY = re.compile(r"""\bT\(\s*['"]([\w.]+\.)['"]\s*\+""")
 LITERAL_KEY = re.compile(r"""\bT\(\s*['"](usb\.[\w.]+)['"]\s*\)""")
 MARKED_PAGE = FAKE_PAGE.replace("globalThis.T = k => k;", "globalThis.T = k => '\\u27e6' + k + '\\u27e7';")
 
+# The one dynamic prefix the panel is allowed, registered here because test_wording's DYNAMIC is out of scope for this
+# change: devices.js validates the server state against DECODE_STATES before building T('usb.decode.' + state), and the
+# tests below read that list back and require its expansion to equal the catalog's usb.decode.* keys exactly.
+DECODE_PREFIX = "usb.decode."
+PANEL_DYNAMIC = DYNAMIC + (DECODE_PREFIX,)
+
+
+def decode_states(code):
+    """The closed list of decode states devices.js may turn into a usb.decode.* key."""
+    m = re.search(r"\bDECODE_STATES\s*=\s*\[([^\]]*)\]", code)
+    if not m:
+        return []
+    return re.findall(r"['\"]([\w-]+)['\"]", m.group(1))
+
 
 class RuntimeKeys(unittest.TestCase):
     def test_every_runtime_key_uses_a_registered_prefix(self):
         stray = []
         for js in sorted(STATIC.glob("*.js")):
             for m in RUNTIME_KEY.finditer(js_code(js.name)):
-                if not any(m.group(1).startswith(p) for p in DYNAMIC):
+                if not any(m.group(1).startswith(p) for p in PANEL_DYNAMIC):
                     stray.append("%s: T('%s' + ...)" % (js.name, m.group(1)))
         self.assertEqual(stray, [], "keys built at run time are never checked; name them literally or register the prefix")
+        # The panel's one dynamic prefix must be backed by a closed, non-empty state list whose expansion exists in
+        # every catalog; an unvalidated T('usb.decode.' + state) with a server-supplied state would escape this check.
+        code = js_code("devices.js")
+        states = decode_states(code)
+        self.assertTrue(states, "devices.js must declare DECODE_STATES for its T('usb.decode.' + state) keys")
+        self.assertIn("failed", states, "the decode fallback state must have a sentence")
+        built = {m.group(1) for m in RUNTIME_KEY.finditer(code) if m.group(1).startswith("usb.")}
+        self.assertEqual(sorted(built), [DECODE_PREFIX], "the panel may build only usb.decode.* keys at run time")
+        expanded = {DECODE_PREFIX + s for s in states}
+        for lang in i18n.LANGS:
+            cat = i18n.catalog(lang)
+            self.assertEqual(sorted(k for k in expanded if k not in cat), [], "usb.decode.* keys missing in %s" % lang)
 
     def test_the_usb_panel_names_every_key_literally(self):
         code = js_code("devices.js") + js_code("serial.js")
         built = re.search(r"""\bT\(\s*['"]usb\.['"]\s*\+[^)]*\)""", code)
-        self.assertIsNone(built, "the panel builds a usb key at run time: %s" % (built and built.group(0)))
-        used = set(LITERAL_KEY.findall(code))
+        self.assertIsNone(built, "the panel builds a bare usb key at run time: %s" % (built and built.group(0)))
+        states = decode_states(js_code("devices.js"))
+        self.assertTrue(states, "devices.js must declare DECODE_STATES for its T('usb.decode.' + state) keys")
+        # Every usb.* sentence is reached either by a literal T('usb.…') or by the closed DECODE_STATES expansion;
+        # the two together must equal the catalog exactly (nothing unreachable, nothing missing).
+        used = set(LITERAL_KEY.findall(code)) | {DECODE_PREFIX + s for s in states}
         for lang in i18n.LANGS:
             keys = {k for k in i18n.catalog(lang) if k.startswith("usb.")}
             self.assertEqual(sorted(keys - used), [], "usb.* sentences of %s the panel never asks for by name" % lang)
