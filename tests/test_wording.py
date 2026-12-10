@@ -16,7 +16,7 @@ RETIRED_ZH = ["正式場", "模擬場", "小專案", "節點", "真機", "未登
 RETIRED_ZH_RE = r"(?<!退回)上一版"
 RETIRED_EN = [r"production field", r"mini[- ]?project", r"real device", r"go live", r"unregistered", r"\bnodes?\b"]
 DYNAMIC = ("app.state.", "dstate.", "perm.", "vibe.status.", "vibe.node.", "color.", "ctrl.sensor.", "need.count.", "venue.", "kind.", "dev.err.",
-           "board.status.", "board.origin.", "board.conf.", "sensor.", "tl.", "rule.", "elem.", "who.", "srv.", "dev.", "board.", "usb.decode.", "cli.")
+           "board.status.", "board.origin.", "board.conf.", "sensor.", "tl.", "rule.", "elem.", "who.", "srv.", "dev.", "board.", "cli.")
 
 
 def js_code(name):

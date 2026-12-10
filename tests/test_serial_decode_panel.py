@@ -2,6 +2,9 @@
 
 When there is no ELF (or any other reason the addresses cannot be turned into functions) the page says why in plain
 words taken from T('usb.decode.<state>') and still lists every raw address, so the evidence is never lost.
+A reply that carries no usable message (ok:false with no error/reason, or a request that fails with an empty
+message) still says T('usb.decode.failed') instead of showing a blank panel or a bare "Error", and raw addresses
+the reply does carry are still listed under that message.
 The panel runs in node against the fake port and minimal DOM of tests/test_serial_monitor_js.py.
 """
 import json
@@ -69,9 +72,28 @@ class DecodePanel(NodeRun):
         self.assertIsNotNone(got["shown"])
         self.assertIn("the hub is not connected", got["shown"])
 
-    def test_an_empty_error_still_says_it_failed(self):
-        got = self.open_and_decode(CRASH, "return { ok: false };")
+    def test_an_empty_error_still_says_failed_and_lists_the_raw_addresses(self):
+        reply = {"ok": False, "addrs": [PC, PC2], "frames": []}
+        got = self.open_and_decode(CRASH, "return %s;" % json.dumps(reply))
         self.assertTrue(got["button"], "a caught crash offers the decode button")
+        self.assertIsNotNone(got["shown"])
+        self.assertIn("usb.decode.failed", got["shown"])
+        self.assertIn(PC, got["shown"])
+        self.assertIn(PC2, got["shown"])
+
+    def test_a_failed_reply_keeps_its_message_and_the_raw_addresses_it_carries(self):
+        reply = {"ok": False, "error": "the hub is not connected", "addrs": [PC, PC2], "frames": []}
+        got = self.open_and_decode(CRASH, "return %s;" % json.dumps(reply))
+        self.assertTrue(got["button"], "a caught crash offers the decode button")
+        self.assertIsNotNone(got["shown"])
+        self.assertIn("the hub is not connected", got["shown"])
+        self.assertIn(PC, got["shown"])
+        self.assertIn(PC2, got["shown"])
+
+    def test_a_request_failure_with_an_empty_message_says_failed(self):
+        got = self.open_and_decode(CRASH, "throw new Error('');")
+        self.assertTrue(got["button"], "a caught crash offers the decode button")
+        self.assertIsNotNone(got["shown"])
         self.assertIn("usb.decode.failed", got["shown"])
 
     def test_no_crash_no_decode_button(self):
