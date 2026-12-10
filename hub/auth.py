@@ -10,7 +10,6 @@ import os
 import stat
 from pathlib import Path
 
-import contract
 from contract import cbor
 from hub import ids
 from link import message as M

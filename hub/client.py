@@ -1,6 +1,5 @@
 """連到 Hub 的客戶端：假節點、CLI 工具都用它。走和真節點一樣的路（TCP＋stream binding＋BorrowLink session）。"""
 import asyncio
-import os
 import secrets
 
 import contract

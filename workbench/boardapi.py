@@ -24,7 +24,7 @@ from cli import modelfetch
 from contract import boardlib, boardprofile as bp
 from i18n import boardtext
 from plugins import library, sources
-from workbench.boardjobs import BoardJobs, result_view
+from workbench.boardjobs import BoardJobs
 from workbench.httpd import HttpError, json_response
 
 

@@ -29,7 +29,6 @@ import json
 import time
 from pathlib import Path
 
-import contract
 from contract import cbor
 from hub import ids, nodehealth, triallog
 from hub.hub import Endpoint

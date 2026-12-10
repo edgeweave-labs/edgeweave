@@ -25,11 +25,6 @@ _NUM = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 _ARGS = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7, "z": 0}
 
 
-def _tokens(d):
-    """Yields ('cmd', letter) or ('num', value); the flags of an arc can be glued together, so parse_path drives this by position."""
-    return d
-
-
 def _parse_path(d):
     """Returns the list of polygons (each a [(x, y), ...], all treated as closed)."""
     polys, cur = [], []

@@ -19,7 +19,7 @@ import i18n
 from cli import imaging
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
-from workbench import labels, narrate, outline
+from workbench import narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
 from workbench.launcherview import LauncherView

@@ -14,7 +14,6 @@ address changes or the device leaves the list; the other workers go on. Anything
 """
 import asyncio
 import threading
-import time
 import traceback
 
 from link import ble_bridge as bb

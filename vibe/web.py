@@ -3,7 +3,6 @@
 模擬場（vibe/field.py）有自己的工作台核心，路由和主工作台一模一樣；這裡只是把 /f/<名稱>/ 底下的請求
 交給它，所以前端用同一套畫面元件顯示它的裝置。
 """
-import asyncio
 import mimetypes
 
 from vibe.engine import Engine, EngineError

@@ -158,10 +158,6 @@ def write_with_retry(write_once, sleep=time.sleep, clock=time.monotonic, seconds
             sleep(pause)
 
 
-def norm_uuid(u):
-    return str(u).lower()
-
-
 def norm_addr(a):
     a = str(a).strip().upper()
     if not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", a):

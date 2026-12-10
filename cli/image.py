@@ -7,7 +7,6 @@ and a preview PNG (drawn in the panel's real colors, so it looks like the panel)
 """
 import base64
 import json
-import sys
 from pathlib import Path
 
 from cli.lang import T
