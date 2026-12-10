@@ -37,4 +37,7 @@
 .usb-panel .usb-facts { color: var(--muted); font-size: 12.5px; margin-top: 8px; word-break: break-all; }
 .usb-panel .usb-log { margin: 10px 0 0; height: 240px; overflow: auto; background: var(--bg, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
 .usb-panel .usb-crash { margin-top: 8px; font-size: 12.5px; white-space: pre-wrap; }
-.usb-panel .usb-decoded { margin-top: 8px; font-size: 12.5px; white-space: pre-wrap; }
+.usb-panel .usb-decode-bar { margin-top: 8px; }
+.usb-panel .usb-decode-bar:empty { display: none; }
+.usb-panel .usb-decode, .usb-panel .usb-decoded { margin-top: 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.usb-panel .usb-decode:empty { display: none; }

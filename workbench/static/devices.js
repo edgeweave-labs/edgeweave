@@ -253,7 +253,8 @@ function usbPanel() {
   const log = h('pre', { class: 'usb-log' });
   const facts = h('div', { class: 'usb-facts' });
   const crash = h('pre', { class: 'usb-crash' });
-  const decoded = h('pre', { class: 'usb-decoded' });
+  const decoded = h('div', { class: 'usb-decode usb-decoded' });
+  const decodeBar = h('div', { class: 'usb-decode-bar' });
   const bar = h('div', { class: 'usb-bar' }, h('div', { class: 'title' }, T('usb.title')));
   root.append(bar);
   if (!S.showConnect(mode)) {
@@ -261,6 +262,29 @@ function usbPanel() {
     root.append(h('p', { class: 'muted' }, (unsupported[mode] || unsupported.need_chrome)()));
     return root;
   }
+  /* 按了才解：把目前抓到的當機段落經 E().api 送到 /api/serial/decode，答案畫進 .usb-decode。
+     第一行是 T('usb.decode.<state>') 的白話句子，下面接 formatDecode 的函式與行號（或每一個原始位址）；
+     請求失敗時把錯誤訊息寫在同一個框裡，不只跳提示。
+     沒有 E().api 的環境看不到按鈕的解碼路徑，沿用原本自動 fetch 解碼的那條路（見 askDecode）。 */
+  const decodeBtn = h('button', { class: 'btn small', onclick: () => runDecode() }, T('usb.decode'));
+  const DECODE_STATES = ['ok', 'no_app', 'no_elf', 'no_tool', 'sha_mismatch', 'failed', 'no_addr'];
+  const runDecode = async () => {
+    const p = S.crashPayload(usb.lines.join('\n')) || '';
+    if (!p) return;
+    decoded.textContent = '';
+    decodeBtn.disabled = true;
+    try {
+      const r = await E().api('/api/serial/decode', { text: p });
+      if (S.crashPayload(usb.lines.join('\n')) !== p) return;
+      if (r && r.ok === false) { decoded.textContent = String(r.error || r.reason || ''); return; }
+      const state = r && DECODE_STATES.includes(String(r.state)) ? String(r.state) : 'failed';
+      const body = S.formatDecode(r);
+      decoded.textContent = body ? T('usb.decode.' + state) + '\n' + body : T('usb.decode.' + state);
+    } catch (e) {
+      if (S.crashPayload(usb.lines.join('\n')) === p) decoded.textContent = String((e && e.message) || e || '');
+    } finally { decodeBtn.disabled = false; }
+  };
+  let decodeShown = false;
   const paint = () => {
     const text = usb.lines.join('\n');
     log.textContent = text || T('usb.empty');
@@ -269,10 +293,19 @@ function usbPanel() {
     facts.textContent = [sha && T('usb.sha') + ': ' + sha, mac && T('usb.mac') + ': ' + mac].filter(Boolean).join('   ');
     const payload = S.crashPayload(text) || '';
     crash.textContent = payload;
+    if (!!payload !== decodeShown) {
+      decodeShown = !!payload;
+      if (payload) decodeBar.replaceChildren(decodeBtn); else decodeBar.replaceChildren();
+    }
     if (!payload) { decodeFor = null; decoded.textContent = ''; }
-    else if (payload !== decodeFor) { decodeFor = payload; askDecode(payload); }
+    else if (payload !== decodeFor) {
+      decodeFor = payload;
+      decoded.textContent = '';
+      if (typeof E().api !== 'function') askDecode(payload);
+    }
   };
   let decodeFor = null;
+  // 退回路徑：EW 沒有 api 的環境才自動解（正常頁面走上面的按鈕與 E().api）。
   const askDecode = async p => {
     try {
       const lang = typeof I18N !== 'undefined' && I18N.lang ? I18N.lang : 'en';
@@ -318,7 +351,7 @@ function usbPanel() {
   }
   S.watch(() => (usb.sess ? null : usb.saved), attach);
   bar.append(note, connect, reboot, pause, save);
-  root.append(facts, log, crash, decoded);
+  root.append(facts, log, crash, decodeBar, decoded);
   syncBtns(); paint();
   return root;
 }
