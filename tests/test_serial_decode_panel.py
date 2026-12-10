@@ -69,6 +69,11 @@ class DecodePanel(NodeRun):
         self.assertIsNotNone(got["shown"])
         self.assertIn("the hub is not connected", got["shown"])
 
+    def test_an_empty_error_still_says_it_failed(self):
+        got = self.open_and_decode(CRASH, "return { ok: false };")
+        self.assertTrue(got["button"], "a caught crash offers the decode button")
+        self.assertIn("usb.decode.failed", got["shown"])
+
     def test_no_crash_no_decode_button(self):
         got = self.open_and_decode("ESP-ROM:esp32s3-20210327\nELF file SHA256: %s\nI (300) main: ready\n" % SHA, "return {};")
         self.assertFalse(got["button"])

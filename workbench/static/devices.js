@@ -276,12 +276,12 @@ function usbPanel() {
     try {
       const r = await E().api('/api/serial/decode', { text: p });
       if (S.crashPayload(usb.lines.join('\n')) !== p) return;
-      if (r && r.ok === false) { decoded.textContent = String(r.error || r.reason || ''); return; }
+      if (r && r.ok === false) { decoded.textContent = String(r.error || r.reason || T('usb.decode.failed')); return; }
       const state = r && DECODE_STATES.includes(String(r.state)) ? String(r.state) : 'failed';
       const body = S.formatDecode(r);
       decoded.textContent = body ? T('usb.decode.' + state) + '\n' + body : T('usb.decode.' + state);
     } catch (e) {
-      if (S.crashPayload(usb.lines.join('\n')) === p) decoded.textContent = String((e && e.message) || e || '');
+      if (S.crashPayload(usb.lines.join('\n')) === p) decoded.textContent = String((e && e.message) || e || T('usb.decode.failed'));
     } finally { decodeBtn.disabled = false; }
   };
   let decodeShown = false;
