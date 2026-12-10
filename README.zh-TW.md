@@ -24,6 +24,8 @@ bin/weave demo          # 兩塊模擬板＋主機服務＋範例 App，輸出 o
 bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束）
 ```
 
+`--recurse-submodules` 只會帶進 EdgeWeave SDK（`deps/edgeweave-sdk`）；BorrowLink、Molt 是同層的 sibling repo（`~/Projects/edgeweave-borrowlink`、`~/Projects/edgeweave-molt`），需要時另外 clone。
+
 `bin/weave doctor` 檢查環境，`make test` 跑全部測試。所有操作都經過同一個指令 `weave`，見 [CLI 參考](docs/reference/cli.md)（英文）。
 
 ## 組成
@@ -32,8 +34,8 @@ bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束�
 |---|---|---|
 | EdgeWeave 平台 | 這個 repo | Hub、工作台、模擬器、安裝與部署、vibe 模式、`weave` 指令 |
 | EdgeWeave SDK | `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（之後會拆成獨立的 `edgeweave-sdk` repo） |
-| BorrowLink | [`deps/borrowlink`](https://github.com/edgeweave-labs/borrowlink) | 裝置與 Hub 之間的傳輸協定 |
-| Molt | [`deps/molt`](https://github.com/edgeweave-labs/molt) | 裝置的 OTA 更新與救援函式庫 |
+| BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink)（sibling repo） | 裝置與 Hub 之間的傳輸協定 |
+| Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt)（sibling repo） | 裝置的 OTA 更新與救援函式庫 |
 | 外掛 | 你自己的 repo | 額外的能力種類、提供者與型號（[指南](docs/guides/write-a-plugin.md)） |
 | App 工作區 | 你自己的資料夾 | 你的 App，每個 App 一個自己的 git repo（[設定](docs/reference/configuration.md)） |
 

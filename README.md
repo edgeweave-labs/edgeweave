@@ -23,6 +23,8 @@ bin/weave demo          # two simulated boards + host services + an example app;
 bin/weave ui            # opens the browser workbench on a local address (Ctrl-C stops it)
 ```
 
+`--recurse-submodules` only brings in the EdgeWeave SDK (`deps/edgeweave-sdk`). BorrowLink and Molt are sibling repositories next to this one (`~/Projects/edgeweave-borrowlink`, `~/Projects/edgeweave-molt`); clone them separately if you need them.
+
 `bin/weave doctor` checks the environment, `make test` runs the whole test suite. Everything you do goes through the one command `weave`; see the
 [CLI reference](docs/reference/cli.md).
 
@@ -71,8 +73,8 @@ flowchart TB
 | EdgeWeave platform | this repository | Hub, workbench, simulator, deployment, vibe mode, the `weave` command |
 | EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) | The capability contract, the device-side runtime and the node core that devices and third parties build against (pinned as a submodule) |
 | Board packs, device products | `edgeweave-board-<id>`, `edgeweave-metalio` | One repository per board or device (`board.toml` and its ESP-IDF layer); found through the `boards` setting. The platform never depends on them |
-| BorrowLink | [`deps/borrowlink`](https://github.com/edgeweave-labs/borrowlink) | The transport protocol between devices and the Hub |
-| Molt | [`deps/molt`](https://github.com/edgeweave-labs/molt) | OTA update and rescue library for devices |
+| BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink) (sibling repository) | The transport protocol between devices and the Hub |
+| Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt) (sibling repository) | OTA update and rescue library for devices |
 | Plugins | your own repositories | Extra capability kinds, providers and boards ([guide](docs/guides/write-a-plugin.md)) |
 | App workspace | a folder of yours | Your apps, each a git repository of its own ([configuration](docs/reference/configuration.md)) |
 
