@@ -326,7 +326,7 @@ function usbPanel() {
       const d = await r.json();
       if (decodeFor !== p) return;
       decoded.textContent = d && d.ok === false ? failureText(d) : S.formatDecode(d);
-    } catch (e) { if (decodeFor === p) { decodeFor = null; decoded.textContent = errorText(e); } }
+    } catch (e) { if (decodeFor === p) { decodeFor = null; decoded.textContent = T('usb.decode.failed'); } } // a browser network error is not catalog text
   };
   const feed = chunk => {
     const parts = (usb.partial + chunk).split(/\r?\n/);
