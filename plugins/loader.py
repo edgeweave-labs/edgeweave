@@ -292,11 +292,6 @@ class Plugin:
     def board_ids(self):
         return sorted(p.stem for p in self.boards_dir.glob("*.toml")) if self.boards_dir.is_dir() else []
 
-    def merge_into(self, contract):
-        contract["types"].update(self.fragment["types"])
-        contract["enums"].update(self.fragment["enums"])
-        contract["capabilities"].update(self.fragment["capabilities"])
-
     def describe(self):
         return {"id": self.id, "name": self.name, "version": self.version, "path": str(self.root),
                 "kinds": sorted(self.fragment["capabilities"]), "boards": self.board_ids(), "extensions": {p: sorted(items) for p, items in self.extensions.items()}}

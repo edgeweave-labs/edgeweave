@@ -9,10 +9,6 @@ class CapRef:
         self.id, self.kind = decl["id"], decl["kind"]
         self.spec, self.data, self.methods = decl["spec"], decl["data"], decl["methods"]
 
-    def to_dict(self):
-        return {"node_id": self.node_id, "node": self.node_name, "board": self.board, "id": self.id,
-                "kind": self.kind, "spec": self.spec, "data": self.data, "methods": self.methods}
-
 
 def match_where(spec, where):
     """where：欄位 → 值；值是 dict 時支援 min／max／has。全部符合才算。"""

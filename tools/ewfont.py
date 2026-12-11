@@ -114,19 +114,6 @@ def pack_ewf(px, ascent, descent, glyphs):
     return HEADER.pack(MAGIC, VERSION, px, ascent, descent, len(glyphs)) + bytes(table) + bytes(bitmaps)
 
 
-def parse_ewf(data):
-    """讀回來（測試與除錯用）：回傳 {px, ascent, descent, glyphs: {cp: dict}}。"""
-    magic, ver, px, asc, desc, n = HEADER.unpack_from(data, 0)
-    if magic != MAGIC or ver != VERSION:
-        raise FontError("不是 EWF1 檔")
-    base = HEADER.size + n * ENTRY.size
-    out = {}
-    for i in range(n):
-        cp, off, adv, w, h, xo, yo = ENTRY.unpack_from(data, HEADER.size + i * ENTRY.size)
-        out[cp] = {"adv": adv, "w": w, "h": h, "x_off": xo, "y_off": yo, "bits": bytes(data[base + off: base + off + ((w + 7) // 8) * h])}
-    return {"px": px, "ascent": asc, "descent": desc, "glyphs": out}
-
-
 # ------------------------------------------------------------------ 點陣化（Pillow）
 
 def find_bold_font(path=None):
