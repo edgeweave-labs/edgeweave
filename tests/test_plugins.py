@@ -362,7 +362,7 @@ class RefusalTests(PluginCase):
     def test_a_plugin_updated_after_discovery_loads_with_its_new_contract(self):
         """A long-running Hub snapshots contract.toml at discover() time; when the plugin's files are
         replaced before load_providers() runs, its providers must be checked against the new contract,
-        not rejected for kinds the old snapshot did not define (the home.host.health incident)."""
+        not rejected for kinds the old snapshot did not define (seen on a long-running host)."""
         contract_v1 = '[capability."mine.ok"]\npermission = "read"\n'
         contract_v2 = contract_v1 + '[capability."mine.extra"]\npermission = "read"\n'
         files = self._provider_module("skewmod", ["mine.ok"])

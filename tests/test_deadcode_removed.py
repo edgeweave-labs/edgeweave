@@ -1,8 +1,7 @@
 """Dead code removed 2026-12-12 stays removed: six uncalled definitions are gone.
 
 Re-verified against main @ 671e37e (2026-12-12 盤點員第二輪複查): each qualified
-name had zero references repo-wide (main + edgeweave-apps / edgeweave-sdk /
-own-plugin / edgeweave-checkout / edgeweave-borrowlink / edgeweave-molt +
+name had zero references repo-wide (main + the plugin and app repos +
 deps/edgeweave-sdk, incl. string literals and getattr dispatch) before removal.
 Excluded false positives must stay: SimNode.touch_provider is a test-double
 interface used cross-repo, workbench route handlers live by registration,
