@@ -114,6 +114,23 @@ def pack_ewf(px, ascent, descent, glyphs):
     return HEADER.pack(MAGIC, VERSION, px, ascent, descent, len(glyphs)) + bytes(table) + bytes(bitmaps)
 
 
+def parse_ewf(data):
+    """讀回來（測試與除錯用）：回傳 {px, ascent, descent, glyphs: {cp: dict}}。
+
+    跨倉使用中：相依的裝置產品倉庫的 tests/test_ew_font.py 用它驗證 generate() 的輸出。
+    刪它之前先跑 tools/check_deadcode_cross_repo.py（同一稽核曾在 7a59433 誤判零呼叫把它刪掉）。
+    """
+    magic, ver, px, asc, desc, n = HEADER.unpack_from(data, 0)
+    if magic != MAGIC or ver != VERSION:
+        raise FontError("不是 EWF1 檔")
+    base = HEADER.size + n * ENTRY.size
+    out = {}
+    for i in range(n):
+        cp, off, adv, w, h, xo, yo = ENTRY.unpack_from(data, HEADER.size + i * ENTRY.size)
+        out[cp] = {"adv": adv, "w": w, "h": h, "x_off": xo, "y_off": yo, "bits": bytes(data[base + off: base + off + ((w + 7) // 8) * h])}
+    return {"px": px, "ascent": asc, "descent": desc, "glyphs": out}
+
+
 # ------------------------------------------------------------------ 點陣化（Pillow）
 
 def find_bold_font(path=None):
