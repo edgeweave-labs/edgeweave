@@ -75,6 +75,29 @@ for _, c in ipairs(sleeps) do
 end
 '''
 
+# 會深睡的螢幕但醒來忙很久才畫：慢的那段是一條接一條在途的 rpc（模擬實機 home-panel 的照片處理：慢請求在途、答覆到齊才接著畫）
+BUSY_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local sleeps = weave.need("z") or {}
+for _, c in ipairs(sleeps) do
+  c:on("woke", function()
+    local t0 = weave.now()
+    while weave.now() - t0 < %(busy_for)s do
+      for _, h in ipairs(sleeps) do h:hold(30) end
+    end
+    for _, s in ipairs(screens) do
+      s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "%(word)s", tier = "small", color = "black" } } }, %(wake)d)
+    end
+  end)
+end
+-- 另外兩條獨立的在途迴圈：跟 woke 處理裡那條錯開，讓「手邊有在途 rpc」在任何檢查瞬間都成立
+for _ = 1, 2 do
+  weave.every(0.01, function()
+    for _, h in ipairs(sleeps) do h:hold(30) end
+  end)
+end
+'''
+
 # 會深睡的螢幕：醒了才畫（和 home-panel 一樣）；hint_after_first＝第一次畫過之後，內容沒變只回 hint
 WOKE_LUA = '''local weave = require "weave"
 local screens = weave.need("s")
@@ -123,6 +146,8 @@ class Base(unittest.TestCase):
                 lua = SILENT_LUA
             elif word.startswith("slow:"):
                 lua = SLOW_LUA % {"word": word[5:], "delay": "5.5", "wake": 1800}
+            elif word.startswith("busy:"):
+                lua = BUSY_LUA % {"word": word[5:], "busy_for": "9.5", "wake": 1800}
             elif word.startswith(("woke:", "hint:")):
                 kind, _, word = word.partition(":")
                 lua = WOKE_LUA % {"word": word, "wake": wake, "hint_only": "true" if kind == "hint" else "false"}
@@ -910,6 +935,87 @@ class UnansweredWakeTests(Base):
                 self.assertTrue(env.events("schedule_wake_extended", app="pa"))           # 寬限到時 app 還活著：先 hold 延一次
                 self.assertEqual(env.events("app_error"), [])
         run(go())
+
+    def test_a_busy_slow_page_still_answering_at_the_second_grace_is_not_preempted(self):
+        """當頁 app 慢超過兩次寬限（實機 home-panel 21:00 的形態：醒來 8 秒還沒答、慢的是在途的照片 rpc）：
+        平台在第二次寬限到時不能代送 sleep.hint 把節點睡死——app 手邊還有在途工作就要再 hold 續延，
+        直到它真的送到；代答只留給行程不在或已閒下來的 app。"""
+        async def go():
+            env = ProdEnv(wall=FakeWall(), tz_offset_minutes=0)
+            env.kw["virtual_clock"] = False
+            async with env:
+                self.pages(env, wake=7200, pa="busy:PA", pn="woke:PN")
+                await env.add_node("e1", BOARD, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)
+                r = await self.set_schedule(env, self.slots(["pa", "pn"]))
+                self.assertTrue(r["ok"], r)
+                w = await env.cycle("e1", "timer", wait=16.0)                   # 熱身
+                self.assertTrue(w["answered"], w)
+                from hub.deployschedule import fresh_health
+                env.deployer.data["schedules"]["e1/screen"]["health"] = fresh_health()
+                env.deployer.save()
+                h0 = env.deployer.sched.view("e1/screen")["wake_health"]
+                hints0 = len(env.events("schedule_sleep_hint"))
+                ext0 = len(env.events("schedule_wake_extended", app="pa"))
+                w = await env.cycle("e1", "timer", wait=16.0)
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(w["sleep_seconds"], 1800, w)                   # pa 自己的間隔，不是代答的 7200
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))         # 最新一張是 pa 這次醒來真的送到的
+                v = env.deployer.sched.view("e1/screen")
+                self.assertEqual(v["wake_health"]["missed"], h0["missed"])
+                self.assertEqual(len(env.events("schedule_sleep_hint")), hints0)      # 平台沒有搶先代答
+                self.assertGreaterEqual(len(env.events("schedule_wake_extended", app="pa")) - ext0, 2)  # 續延不只一次
+                self.assertEqual(env.events("app_error"), [])
+        run(go())
+
+    def test_extend_wake_bounds(self):
+        """續延的邊界（單元層）：行程在＋在途 rpc 在 → 續延到回答窗封頂；行程在但閒下 → 只延第一次；
+        行程不在 → 不延；已回答 → 不延。"""
+        import asyncio as _asyncio
+        from types import SimpleNamespace
+        from hub.deployschedule import Scheduler
+
+        def make(pending, host=True, answered=False, delay=1.0, window=3.0):
+            holds, emitted = [], []
+            async def call(nid, cap, method, args):
+                holds.append(args)
+            hub = SimpleNamespace(
+                directory=SimpleNamespace(nodes={"nid1": {"name": "e1", "boot_id": "b1"}}),
+                pending=pending,
+                trace=SimpleNamespace(emit=lambda ev, **kw: emitted.append((ev, kw))))
+            run = SimpleNamespace(host=SimpleNamespace(ep=SimpleNamespace(node_id="app-pa")) if host else None,
+                                  stopping=False)
+            deployer = SimpleNamespace(
+                hub=hub, runs={"pa": run}, clock=lambda: 0.0,
+                c={"capabilities": {"display.scene": {"methods": {"show": {"args": {"scene": "Scene"}}}}}},
+                data={"schedules": {"e1/screen": {"health": {}}}},
+                _cap_id=lambda node, kind: "sleepcap",
+                caller=SimpleNamespace(call=call))
+            sched = Scheduler(deployer, wake_replay_delay=delay, wake_answer_window=window)
+            if answered:
+                sched._wake_of("e1/screen", "b1")["answered"].add("pa")
+            return sched, holds, emitted
+
+        busy = {1: SimpleNamespace(caller_id="app-pa")}
+        # 一直忙：延到回答窗封頂（delay 1 秒、窗 3 秒 → 3 次），第四次不再延
+        sched, holds, emitted = make(busy)
+        got = [_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")) for _ in range(4)]
+        self.assertEqual(got, [True, True, True, False], got)
+        self.assertEqual(len(holds), 3)
+        self.assertEqual([e[1].get("extensions") for e in emitted], [1, 2, 3])
+        # 行程活著但手邊沒在途工作：只延第一次，第二次照舊代答路徑
+        sched, holds, _ = make({})
+        self.assertTrue(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
+        self.assertFalse(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
+        self.assertEqual(len(holds), 1)
+        # 行程不在：一次都不延
+        sched, holds, _ = make(busy, host=False)
+        self.assertFalse(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
+        self.assertEqual(holds, [])
+        # 已回答：不延
+        sched, holds, _ = make(busy, answered=True)
+        self.assertFalse(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
+        self.assertEqual(holds, [])
 
     def test_replaying_the_last_picture_does_not_reset_the_unanswered_streak(self):
         """當頁 app 行程還在但邏輯靜默、螢幕停在別頁時，平台把當頁最後一張重畫到屏上是「平台代答」不是 app 回答：

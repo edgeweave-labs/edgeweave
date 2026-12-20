@@ -22,8 +22,10 @@ the part that hangs on the Live Hub:
   silently add one to ``missed``. Every held answer records a queryable ``held_reason`` and the schedule keeps wake-health counters (answered /
   missed / consecutive missed / last successful show); consecutive missed at or over ``MISSED_WARN_N`` raises a warning naming the current page's app.
   The grace is the platform's patience, not the node's answer window (20 s in the contract): if the grace expires while the current app's process is
-  still alive, its answer may simply be slow, so the platform first asks the node to ``hold`` once and checks again instead of answering for it;
-  only a missing process is answered for at once. A replay of the last picture is a platform answer too: it never counts as the app answering, so a
+  still alive, its answer may simply be slow, so the platform first asks the node to ``hold`` and checks again instead of answering for it.
+  Further holds are granted only while the app still has work in flight (an rpc it sent is still awaiting its reply — e.g. a photo
+  decode on the Hub side), and only until the node's own answer window is used up; an app that is alive but idle is substituted for
+  at once, and a missing process never gets a hold. A replay of the last picture is a platform answer too: it never counts as the app answering, so a
   stale picture cannot reset the consecutive-missed streak and hide an app that has stopped answering.
 - **Page-change sound**: when a key changes the page (really to another page), a short tone goes to the same device's audio.tone first (lower for
   previous, higher for next) and then the new page's show, so even a 20-second refresh gives an immediate "I felt that". The schedule's
@@ -45,6 +47,7 @@ from link import message as M
 PREFIX = "schedule "             # the name of the owner (used_by of claims/conflicts): "schedule e1002-1/screen"
 WAKE_GRACE = 30                  # 會深睡的節點比交界早醒這麼多秒，仍算新時段（它的計時器不準）
 WAKE_REPLAY_DELAY = 4.0          # 節點醒來後等 app 自己畫這麼久；還是沒畫目前這頁，平台把記住的最後一張重畫
+WAKE_ANSWER_WINDOW = 20.0        # 節點自己的回答窗（契約 20 秒，sim 的 WAKE_WAIT_SECONDS）：平台 hold 續延的總上限，不越過它
 HOLD_ON_SWITCH = 40              # 會深睡的節點被按鍵換頁後，請它多醒這麼久讓新頁畫完
 # 換頁提示音（audio.tone.play 的 hz、ms；契約範圍 hz 20–20000、ms 1–2000）：上一頁低、下一頁高，短短一聲
 TONE_PREV_HZ, TONE_NEXT_HZ, TONE_MS = 1000, 1800, 70
@@ -91,11 +94,13 @@ def _text(v):
 
 class Scheduler:
     def __init__(self, deployer, tz_offset_minutes=None, wake_grace=WAKE_GRACE, wake_replay_delay=WAKE_REPLAY_DELAY,
-                 hold_on_switch=HOLD_ON_SWITCH, tone_prev_hz=TONE_PREV_HZ, tone_next_hz=TONE_NEXT_HZ, tone_ms=TONE_MS):
+                 hold_on_switch=HOLD_ON_SWITCH, tone_prev_hz=TONE_PREV_HZ, tone_next_hz=TONE_NEXT_HZ, tone_ms=TONE_MS,
+                 wake_answer_window=WAKE_ANSWER_WINDOW):
         self.d = deployer
         self.hub = deployer.hub
         self.tz = tz_offset_minutes
         self.wake_grace, self.wake_replay_delay, self.hold_on_switch = wake_grace, wake_replay_delay, hold_on_switch
+        self.wake_answer_window = wake_answer_window
         self.tone_prev_hz, self.tone_next_hz, self.tone_ms = tone_prev_hz, tone_next_hz, tone_ms
         # 換頁重畫的 show 一律要整頁刷新（新頁和舊頁幾乎全不同）：契約的 show 有 refresh 參數（電子紙局部刷新那條線）才帶，沒有就什麼都不加
         show_args = deployer.c["capabilities"]["display.scene"]["methods"]["show"]["args"]
@@ -108,7 +113,7 @@ class Scheduler:
         self._timer = None
         self._replay_timers = {}
         self._started = False
-        self._wake = {}              # 排程 key -> {"boot": 這次醒來的 boot_id, "answered": 本次醒來送達過回答的 app, "replayed": 平台重畫過最後一張的 app, "extended": 已 hold 延過一次, "substituted": 已代送過 hint, "pending_seconds": 被擋下那次的 next_wake_seconds}
+        self._wake = {}              # 排程 key -> {"boot": 這次醒來的 boot_id, "answered": 本次醒來送達過回答的 app, "replayed": 平台重畫過最後一張的 app, "extensions": 已 hold 續延的次數, "substituted": 已代送過 hint, "pending_seconds": 被擋下那次的 next_wake_seconds}
 
     # ================================================================ 資料
 
@@ -186,7 +191,7 @@ class Scheduler:
     def _wake_of(self, key, boot):
         w = self._wake.get(key)
         if w is None or w.get("boot") != boot:
-            w = self._wake[key] = {"boot": boot, "answered": set(), "replayed": None, "extended": False,
+            w = self._wake[key] = {"boot": boot, "answered": set(), "replayed": None, "extensions": 0,
                                    "substituted": False, "pending_seconds": None}
         return w
 
@@ -642,7 +647,7 @@ class Scheduler:
             return
         boot = self._boot_of(node)
         if why == "device online" and self._sleepy(node) and not self._settled_this_wake(key, app, boot):
-            if await self._extend_wake(key, node, nid, app):   # app 還活著又沒答：先 hold 延一次等它慢慢答完，別先代答把這次更新睡死
+            if await self._extend_wake(key, node, nid, app):   # app 還活著又沒答：先 hold 留住它慢慢答完，別先代答把這次更新睡死
                 return
         if mem is None or (self.owner.get(key) == app and not why.startswith("key")):
             # 沒有最後一張可重畫（或螢幕上已經是這頁的畫面）：這次醒來若當頁 app 仍沒回答、節點在等，就由平台代送明確的 sleep.hint，
@@ -670,20 +675,39 @@ class Scheduler:
                 except RuntimeError:
                     pass
 
+    def _app_busy(self, app):
+        """當頁 app 手邊還有在途的 rpc（請求已送出、答覆未到）：它不是「行程活著但已閒下」，是真的還在這輪醒來裡工作。
+        app 發出的請求 Hub 都記在 pending（caller 是它的 AppEndpoint）——只看行程在不在，分不出慢 app 和真靜默。"""
+        run = self.d.runs.get(app) if app else None
+        host = run.host if run else None
+        nid = getattr(getattr(host, "ep", None), "node_id", None)
+        if nid is None:
+            return False
+        pending = getattr(self.hub, "pending", None) or {}
+        return any(getattr(p, "caller_id", None) == nid for p in pending.values())
+
     async def _extend_wake(self, key, node, nid, app):
         """寬限（wake_replay_delay）到時當頁 app 還沒回答、但它的行程還活著：回答可能只是在路上（慢 app）。
 
-        不拉長任何逾時：改用既有契約的 node.sleep.hold——hold 期間節點不因回答窗到點收尾，請它多留一次
-        寬限的時間，屆時仍沒回答才由平台重畫／代答。行程已不在（沒有 host／正被停）就不要等：沒有人會回答，
-        立刻照舊處理。同一醒來只延一次；延過之後 _switch 直接走到重畫／代答分支。回傳 True＝已延、本次先不動。"""
+        用既有契約的 node.sleep.hold 留住節點；延幾次看 app 是不是真的還在工作，不看次數到沒到：
+        第一次行程活著就延（回答可能慢、也可能只是還沒開始，先不搶）；之後只有 app 手邊還有在途 rpc
+        （_app_busy，如照片解碼那種慢請求）才再延，行程活著但已閒下來（真靜默）立刻照舊重畫／代答，
+        不讓節點白等。一直忙也封頂：累計延遲不越過節點自己的回答窗（wake_answer_window），到頂就照舊處理。
+        行程已不在（沒有 host／正被停）不延：沒有人會回答。純本地計算、手邊沒有在途 rpc 的慢 app 平台
+        分不出來（和真靜默一樣），這種 app 要在計算途中保留 rpc 往來才等得到。回傳 True＝已延、本次先不動。"""
         boot = self._boot_of(node)
         wake = self._wake_of(key, boot)
-        if wake.get("extended") or wake.get("replayed") is not None or self._answered_this_wake(key, app, boot):
+        if wake.get("replayed") is not None or self._answered_this_wake(key, app, boot):
             return False
         run = self.d.runs.get(app) if app else None
         if run is None or run.host is None or run.stopping:
             return False
-        wake["extended"] = True
+        n = wake.get("extensions", 0)
+        if n and not self._app_busy(app):
+            return False          # 延過一次、app 手邊也沒在途工作了：真靜默，照舊代答
+        if n * self.wake_replay_delay >= self.wake_answer_window:
+            return False          # 回答窗用完：封頂，照舊重畫／代答
+        wake["extensions"] = n + 1
         seconds = max(1, int(self.wake_replay_delay) + 1)
         cap = self.d._cap_id(node, "node.sleep")
         if cap is not None:
@@ -691,7 +715,8 @@ class Scheduler:
                 await self.d.caller.call(nid, cap, "hold", {"seconds": seconds})
             except RuntimeError:
                 pass            # 節點已經走了：下面的重查會在 nid is None 時收手，不假裝延成了
-        self.hub.trace.emit("schedule_wake_extended", schedule=key, app=app, node=node, seconds=seconds)
+        self.hub.trace.emit("schedule_wake_extended", schedule=key, app=app, node=node, seconds=seconds,
+                            extensions=n + 1)
         self._arm_replay(key)
         return True
 
