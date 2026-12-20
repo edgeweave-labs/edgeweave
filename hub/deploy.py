@@ -167,6 +167,13 @@ class Deployer:
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
                 await self._launch(app)
+                # 恢復部署不算數：行程真的起來（app_start）才算在跑。起不來就明說「未運行」寫進狀態，
+                # 不是只留一筆 deploy_resume 紀錄讓人以為它在線上（深睡裝置醒來後 _reconcile 會把它啟動並清掉這筆）。
+                run = self.runs.get(app)
+                rec = self.data["deployments"].get(app)
+                if rec is not None and rec["state"] == "active" and (run is None or run.host is None) and not rec.get("not_running"):
+                    self._note_not_running(app, msg.T("fault.resume_not_started", app=app),
+                                           sorted(set(rec["targets"]) & set(self._online())) or sorted(rec["targets"]))
 
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
@@ -500,13 +507,28 @@ class Deployer:
                     return
                 try:
                     host = self._make_host(rec, run)
-                    if not host.needs_met():
-                        return
+                except AppError as e:
+                    await self._fault_locked(run, msg.T("fault.start_failed", err=e))
+                    return
+                except Exception as e:  # noqa: BLE001 綁定時的意外不能無聲消失（部署會看起來「在跑」卻沒有行程）
+                    await self._fault_locked(run, msg.T("fault.start_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
+                if not host.needs_met():
+                    # 裝置已經在線卻起不來：明說未運行（原因＋trace），不要默默等下一次目錄變化。
+                    # 名單要列「不在線上、害它起不來的」裝置（targets 減在線的），不是在線的那幾台。
+                    missing = sorted(set(run.targets) - present)
+                    self._note_not_running(run.app, msg.T("fault.needs_unmet", app=run.app, list=", ".join(missing)), missing)
+                    return
+                try:
                     await host.start()
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.start_failed", err=e))
                     return
+                except Exception as e:  # noqa: BLE001
+                    await self._fault_locked(run, msg.T("fault.start_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
                 run.host, run.seen = host, present
+                self._clear_not_running(rec)
                 self.hub.trace.emit("deploy_up", app=run.app, version=rec["short"], targets=run.targets)
             elif present - run.seen:
                 run.quiet = True
@@ -518,10 +540,32 @@ class Deployer:
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.rebind_failed", err=e))
                     return
+                except Exception as e:  # noqa: BLE001
+                    await self._fault_locked(run, msg.T("fault.rebind_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
                 finally:
                     run.quiet = False
                 run.host, run.seen = host, present
+                self._clear_not_running(rec)
                 self.hub.trace.emit("deploy_rebind", app=run.app, version=rec["short"], nodes=sorted(present))
+
+    def _note_not_running(self, app, reason, targets):
+        """部署明說「未運行」：原因（訊息碼，可翻譯）寫進部署紀錄、trace 一筆 deploy_not_running。
+        同理由＋同目標重複發生只記一次（目錄變化會反覆叫 _reconcile）。真的起來時 _clear_not_running 清掉。"""
+        rec = self.data["deployments"].get(app)
+        if rec is None or rec["state"] != "active":
+            return
+        entry = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "targets": sorted(targets)}
+        cur = rec.get("not_running")
+        if cur is not None and cur.get("reason") == entry["reason"] and cur.get("targets") == entry["targets"]:
+            return
+        rec["not_running"] = entry
+        self.save()
+        self.hub.trace.emit("deploy_not_running", app=app, reason=entry["reason"], targets=entry["targets"])
+
+    def _clear_not_running(self, rec):
+        if rec.pop("not_running", None) is not None:
+            self.save()
 
     async def _halt(self, run):
         """結束一個 Run（停止、被取代、Hub 關閉）：停掉行程，不動裝置上的畫面。"""
@@ -557,6 +601,7 @@ class Deployer:
             except Exception:  # noqa: BLE001
                 pass
         rec["state"] = "faulted"
+        rec.pop("not_running", None)               # 故障已是更強的狀態，未運行說明不再重複
         # the state keeps the reason as a message code (put into words when somebody asks), plus its English text for people who read the file
         rec["fault"] = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "consecutive": run.streak, "errors": list(run.errors)}
         self.save()
@@ -1090,12 +1135,16 @@ class Deployer:
             spec = self._spec(app, rec["version"])
         except (AppError, OSError):
             pass
+        host_running = run is not None and run.host is not None and not run.stopping
+        not_running = rec.get("not_running") if rec["state"] == "active" and not host_running else None
         targets = []
         for t in rec["targets"]:
             nv = self._node_view(t, caps, None, {})
             shown = run.last_show.get(t) if run else None
             if rec["state"] in ("faulted", "stopped"):
                 st = rec["state"]
+            elif not_running is not None and nv["online"]:
+                st = "not_running"            # 裝置在線卻沒有行程在跑：不是「等畫面」，是沒起來
             elif shown:
                 st = "running"
             elif t in online:
@@ -1112,6 +1161,8 @@ class Deployer:
         states = [t["state"] for t in targets]
         if rec["state"] in ("faulted", "stopped"):
             state = rec["state"]
+        elif not_running is not None:
+            state = "not_running"            # 裝置睡著時也不能用 waiting_wake 蓋掉「未運行」——標題要把原因說出來（每台的狀態仍各自誠實）
         elif states and all(s == "running" for s in states):
             state = "running"
         elif "waiting_wake" in states:
@@ -1130,6 +1181,8 @@ class Deployer:
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}
         if rec.get("fault"):
             out["fault"] = dict(rec["fault"], reason=self._fault_text(rec["fault"]))
+        out["host_running"] = host_running
+        out["not_running"] = dict(not_running, reason=self._fault_text(not_running)) if not_running else None
         return _clean(out)
 
     @staticmethod
@@ -1144,6 +1197,8 @@ class Deployer:
             return msg.M("headline.faulted", app=name, why=self._fault_text(rec["fault"]))
         if state == "stopped":
             return msg.M("headline.stopped", app=name)
+        if state == "not_running":
+            return msg.M("headline.not_running", app=name, why=self._fault_text(rec["not_running"]) if rec.get("not_running") else "")
         if state == "running":
             return msg.M("headline.running", app=name, n=len(targets), short=rec["short"])
         if state == "waiting_wake":

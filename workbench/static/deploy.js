@@ -279,6 +279,7 @@ function headline(dep) {
   const names = dep.targets.map(t => E().nameOf(t.node)).join(T('sep'));
   if (dep.state === 'faulted') return T('hl.faulted', { app: dep.app });
   if (dep.state === 'stopped') return T('hl.stopped', { app: dep.app });
+  if (dep.state === 'not_running') return T('hl.not_running', { app: dep.app });
   if (dep.state === 'running') return dep.targets.length === 1 ? T('hl.running_one', { app: dep.app }) : T('hl.running', { app: dep.app, n: dep.targets.length });
   if (dep.state === 'waiting_wake') return T('hl.waiting', { app: dep.app, names: dep.targets.filter(t => t.state === 'waiting_wake').map(t => E().nameOf(t.node)).join(T('sep')) });
   return T('hl.applying', { app: dep.app, names });
@@ -390,6 +391,8 @@ D.fillNode = function fillNode(el, n) {
     kids.push(h('div', { class: 'dp-line muted' }, icon('info'),
       h('span', {}, T('sched.page', { i: now.index + 1, n: now.pages, page: now.page || T('sched.no_page') }) +
         (now.keys_lent ? ' ' + T('sched.keys', { prev: sc.keys.prev, next: sc.keys.next }) : ' ' + T('sched.one_page')))));
+    if (sc.wake_warning) kids.push(h('div', { class: 'dp-line dp-bad' }, icon('alert'),
+      h('span', {}, T('sched.wake_warning', { app: sc.wake_warning.app || T('sched.no_page'), n: sc.wake_warning.consecutive_missed }))));
   }
   const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
   if (w) kids.push(w);

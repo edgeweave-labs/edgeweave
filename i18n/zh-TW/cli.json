@@ -137,6 +137,7 @@
  "cli.deploy.serving_apps": "狀態裡有 {n} 個已安裝的 App，會在對應的裝置連上之後自動接回。管理：bin/weave deploy status",
  "cli.deploy.state.applying": "啟動中（等第一張畫面）",
  "cli.deploy.state.faulted": "故障（已停掉）",
+ "cli.deploy.state.not_running": "未在運行",
  "cli.deploy.state.offline": "離線",
  "cli.deploy.state.running": "運作中",
  "cli.deploy.state.sleeping": "睡眠中",

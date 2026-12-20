@@ -20,7 +20,7 @@ from pathlib import Path
 from cli import timeline
 from cli.lang import T
 from cli.mydevices import ble_problem_text
-from hub import crashdecode, devices, nodehealth, triallog
+from hub import crashdecode, deployschedule, devices, nodehealth, triallog
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
 LOG_SHOWN = 10                   # 最近一次異常顯示幾行 log
@@ -332,6 +332,57 @@ def render_sync_failures(sf):
     return out
 
 
+def wake_health_of(state_dir, node):
+    """這個節點的螢幕排程醒來健康（狀態檔 schedules 裡的 health，由 Hub 的排程 gate 記）：answered／missed／連續 missed／
+    最後成功畫面時間，連續 missed 達門檻時附上警示（點名當頁 app，規則和 Hub 同一份 deployschedule.wake_warning）。沒有排程回 []。"""
+    try:
+        with open(Path(state_dir) / "state.json", encoding="utf-8") as f:
+            schedules = (json.load(f).get("schedules") or {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for key in sorted(schedules):
+        rec = schedules[key]
+        if not isinstance(rec, dict) or rec.get("node") != node:
+            continue
+        h = rec.get("health") or deployschedule.fresh_health()
+        out.append({"key": key, "cap": rec.get("cap"), "health": h, "warning": deployschedule.wake_warning(h),
+                    "current_app": h.get("streak_app") or (h.get("last_held_reason") or {}).get("current_app")})
+    return out
+
+
+def render_wake_health(wh):
+    """深睡螢幕排程的醒來健康幾行；連續 missed 達門檻時明確警示並點名當頁 app（裝置的面板凍在測試卡上就是這條）。"""
+    if not wh or not wh.get("schedules"):
+        return []
+    out = []
+    for s in wh["schedules"]:
+        h = s.get("health") or {}
+        if h.get("last_show_at"):
+            last = timeline.fmt_time(h["last_show_at"])
+            if h.get("last_show_text") or h.get("last_show_app"):
+                last += "（%s%s）" % (h.get("last_show_app") or "", ("「%s」" % h["last_show_text"]) if h.get("last_show_text") else "")
+        else:
+            last = "從未成功畫過"
+        out.append("深睡螢幕排程 %s：目前頁面 %s；已回答 %d 次、平台代送 sleep.hint（本來會 missed）%d 次、連續 missed %d 次；最後一次成功畫面：%s。"
+                   % (s["key"], s.get("current_app") or "？", h.get("answered") or 0, h.get("missed") or 0,
+                      h.get("consecutive_missed") or 0, last))
+        w = s.get("warning")
+        if w:
+            held = (w.get("held_reason") or {}).get("reason") or "？"
+            how = "平台已代送 sleep.hint" if held.startswith("sleep_hint") else "平台已重畫最後一張圖（舊圖不是它這次的回答）"
+            out.append("警告：%s 已連續 missed %d 次（門檻 %d 次）——它醒來時沒有回答、%s 並記下 held_reason=%s；"
+                       "面板停在最後一次成功畫面%s。"
+                       "請用 weave deploy status 看它是否真的在跑（host_running／not_running）。"
+                       % (w.get("app") or "當頁 app", w.get("consecutive_missed") or 0, deployschedule.MISSED_WARN_N, how, held,
+                          ("（%s「%s」）" % (w.get("last_show_app") or "", w["last_show_text"])) if w.get("last_show_text") else "（內容未知）"))
+    if wh.get("node_missed_last") is not None:
+        out.append("節點回報：最近一次 woke 的 missed=%d，這段時間最高 %d%s。"
+                   % (wh["node_missed_last"], wh.get("node_missed_max") or 0,
+                      "（平台代送 hint 後節點的 missed 會歸零，所以這裡看不到代答次數，要看上面的計數）" if wh.get("schedules") else ""))
+    return out
+
+
 def build(state_dir, node, since, now=None):
     """state_dir：Hub 的狀態目錄（trace 在底下的 logs/）；since：視窗開始的 epoch。"""
     from pathlib import Path
@@ -350,7 +401,10 @@ def build(state_dir, node, since, now=None):
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
            "abnormal": 0, "last_abnormal": None, "uptime_s": None, "uptime_online": False, "uptime_since": None,
            "last_seen": rows[-1]["at"], "power": power_summary(rows, since), "lat": lat_summary(rows, since), "lat_why": lat_why_summary(rows, since),
-           "sync_failures": sync_failures(rows, since), "ble": ble_of(state_dir, node)}
+           "sync_failures": sync_failures(rows, since), "ble": ble_of(state_dir, node),
+           "wake_health": {"schedules": wake_health_of(state_dir, node),
+                           "node_missed_last": rows[-1].get("missed"),
+                           "node_missed_max": max((r.get("missed") or 0) for r in inwin) if inwin else None}}
     if boot_reported:
         reboots = {"total": 0, "seen": 0, "missed": 0, "by_reason": {}}
         last_ab = None
@@ -481,6 +535,7 @@ def _render(r):
     out += render_lat(r.get("lat"))
     out += render_lat_why(r.get("lat_why"))
     out += render_sync_failures(r.get("sync_failures"))
+    out += render_wake_health(r.get("wake_health"))
     if not r["boot_reported"]:
         out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
         return out
@@ -553,7 +608,7 @@ def as_json(r):
             "last_abnormal": dict(la, at=iso(la["at"])) if la else None,
             "uptime_s": None if r["uptime_s"] is None else round(r["uptime_s"], 1), "uptime_online": r["uptime_online"],
             "uptime_since": iso(r["uptime_since"]), "power": r.get("power"), "lat": r.get("lat"), "lat_why": r.get("lat_why"),
-            "sync_failures": r.get("sync_failures"), "ble": r.get("ble")}
+            "sync_failures": r.get("sync_failures"), "ble": r.get("ble"), "wake_health": r.get("wake_health")}
 
 
 def add_arguments(q):

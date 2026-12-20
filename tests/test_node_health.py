@@ -145,11 +145,45 @@ class HealthCli(unittest.TestCase):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "task_wdt"))
         d = health.as_json(self.run_health(since="09:00:00"))
         self.assertEqual(set(d), {"node", "since", "until", "boot_reported", "checkins", "reboots", "abnormal", "last_abnormal",
-                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why", "sync_failures", "ble"})
+                                  "uptime_s", "uptime_online", "uptime_since", "power", "lat", "lat_why", "sync_failures", "ble",
+                                  "wake_health"})
         self.assertEqual(set(d["reboots"]), {"total", "seen", "missed", "by_reason"})
         self.assertEqual(set(d["last_abnormal"]), {"at", "reset", "boot", "version", "slot", "log_before_reboot", "log_note", "panic_record", "panic_same_image", "key", "decoded", "conclusion", "trial"})
         self.assertEqual(d["abnormal"], 1)
         json.dumps(d)
+
+    def test_wake_health_warning_names_the_current_page_app(self):
+        """深睡螢幕排程的醒來健康（狀態檔 schedules.health）：answered／missed／最後成功畫面，連續 missed 達門檻要警示並點名當頁 app。"""
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 5, missed=0))
+        h = {"answered": 2, "missed": 3, "consecutive_missed": 3, "streak_app": "photo-frame",
+             "last_show_at": at("08:00:00"), "last_show_app": "photo-frame", "last_show_text": "NO PHOTO NO DATA",
+             "last_answered_at": at("08:00:00"), "last_substitute_at": at("10:05:00"),
+             "last_held_reason": {"at": at("10:05:00"), "by": "platform", "method": "hint", "current_app": "photo-frame",
+                                  "reason": "sleep_hint_substituted", "next_wake_seconds": 7200, "error": None}}
+        (self.fx.dir / "state.json").write_text(json.dumps(
+            {"schedules": {"%s/screen" % NODE: {"node": NODE, "cap": "screen", "health": h}}}), encoding="utf-8")
+        r = self.run_health(since="09:00:00")
+        one = r["wake_health"]["schedules"][0]
+        self.assertEqual(one["warning"]["app"], "photo-frame")
+        self.assertEqual(one["warning"]["consecutive_missed"], 3)
+        text = "\n".join(health.render(r))
+        self.assertIn("警告：photo-frame 已連續 missed 3 次", text)
+        self.assertIn("平台代送 sleep.hint", text)
+        self.assertIn("已回答 2 次", text)
+        self.assertIn("「NO PHOTO NO DATA」", text)          # 最後成功畫面的內容（空狀態場景也算）
+        d = health.as_json(r)
+        self.assertEqual(d["wake_health"]["schedules"][0]["warning"]["app"], "photo-frame")
+        json.dumps(d)
+
+    def test_no_wake_warning_below_the_threshold(self):
+        self.fx.trace("09:59:00", wake(at("10:00:00"), 5))
+        h = {"answered": 5, "missed": 2, "consecutive_missed": 2, "streak_app": "photo-frame",
+             "last_show_at": at("09:00:00"), "last_answered_at": None, "last_substitute_at": None, "last_held_reason": None}
+        (self.fx.dir / "state.json").write_text(json.dumps(
+            {"schedules": {"%s/screen" % NODE: {"node": NODE, "cap": "screen", "health": h}}}), encoding="utf-8")
+        r = self.run_health(since="09:00:00")
+        self.assertIsNone(r["wake_health"]["schedules"][0]["warning"])
+        self.assertNotIn("警告：photo-frame", "\n".join(health.render(r)))
 
     def test_render_is_plain_chinese_without_ids_or_utc(self):
         self.fx.trace("09:59:00", wake(at("10:00:00"), 5) + wake(at("10:05:00"), 6, "panic"))

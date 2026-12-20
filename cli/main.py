@@ -371,7 +371,7 @@ async def _hub_main(apps, trace_path, port, as_json):
             await h.stop()
         await hub.stop()
         trace.close()
-        hubfile.remove(a_hubfile[0])
+        hubfile.remove_if(a_hubfile[0], os.getpid(), hub.port)   # never delete a file another owner has since written
     return 0
 
 

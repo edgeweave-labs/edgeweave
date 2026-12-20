@@ -51,6 +51,30 @@ end
 weave.every(60, draw)
 '''
 
+# 會深睡的螢幕但醒來什麼都不做（當頁 app 有行程、收到 woke 卻不回答：修好之前節點就這樣無聲 missed++）
+SILENT_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local sleeps = weave.need("z") or {}
+for _, c in ipairs(sleeps) do
+  c:on("woke", function() end)
+end
+weave.every(3600, function() end)
+'''
+
+# 會深睡的螢幕但醒來要慢半天才畫（woke 處理裡睡 5.5 秒再 show：正式寬限 4 秒到時它還沒答，正是代答搶先的那種 app）
+SLOW_LUA = '''local weave = require "weave"
+local screens = weave.need("s")
+local sleeps = weave.need("z") or {}
+for _, c in ipairs(sleeps) do
+  c:on("woke", function()
+    weave.sleep(%(delay)s)
+    for _, s in ipairs(screens) do
+      s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "%(word)s", tier = "small", color = "black" } } }, %(wake)d)
+    end
+  end)
+end
+'''
+
 # 會深睡的螢幕：醒了才畫（和 home-panel 一樣）；hint_after_first＝第一次畫過之後，內容沒變只回 hint
 WOKE_LUA = '''local weave = require "weave"
 local screens = weave.need("s")
@@ -93,9 +117,13 @@ class Base(unittest.TestCase):
 
     @staticmethod
     def pages(env, wake=1800, **words):
-        """寫進暫存 repo：words＝{app: 畫面上的字}。以 'woke:' 開頭的字＝會深睡的版本；'hint:' 開頭＝畫過一次之後只回 hint。"""
+        """寫進暫存 repo：words＝{app: 畫面上的字}。以 'woke:' 開頭的字＝會深睡的版本；'hint:' 開頭＝畫過一次之後只回 hint；'silent:' 開頭＝深睡但醒來不回答；'slow:' 開頭＝深睡但醒來慢 5.5 秒才回答（間隔固定 1800，和別頁的 7200 分得開）。"""
         for app, word in words.items():
-            if word.startswith(("woke:", "hint:")):
+            if word.startswith("silent:"):
+                lua = SILENT_LUA
+            elif word.startswith("slow:"):
+                lua = SLOW_LUA % {"word": word[5:], "delay": "5.5", "wake": 1800}
+            elif word.startswith(("woke:", "hint:")):
                 kind, _, word = word.partition(":")
                 lua = WOKE_LUA % {"word": word, "wake": wake, "hint_only": "true" if kind == "hint" else "false"}
             else:
@@ -695,6 +723,164 @@ class PageSoundTests(Base):
                 await env.nodes["e1"].inject("key2", "click")
                 await env.settle()
                 self.assertEqual(self.tones(env), [])
+        run(go())
+
+
+class UnansweredWakeTests(Base):
+    """當頁 app 醒來不回答（E1002 卡在測試卡的根因）：被擋的回答要留下 held_reason，平台要在寬限後代送 sleep.hint，
+    連續 missed 達門檻要在排程 view／trace 警示並點名當頁 app，而不是讓節點無聲 missed++。"""
+
+    def env1(self):
+        return ProdEnv(wall=FakeWall(), tz_offset_minutes=0, schedule_kw={"wake_replay_delay": 1.0})
+
+    async def sleepy(self, env, wake=7200, **words):
+        self.pages(env, wake=wake, pn="woke:PN", **words)
+        await env.add_node("e1", BOARD, deep=True)
+        await env.cycle("e1", "first_boot", wait=0.3)
+        r = await self.set_schedule(env, self.slots(["pa"]))
+        self.assertTrue(r["ok"], r)
+
+    async def silent_sleepy(self, env):
+        self.pages(env, wake=7200, pa="silent:PA", pn="woke:PN")
+        await env.add_node("e1", BOARD, deep=True)
+        await env.cycle("e1", "first_boot", wait=0.3)                          # 先醒一次記住能力
+        r = await self.set_schedule(env, self.slots(["pa"]))
+        self.assertTrue(r["ok"], r)
+        await env.cycle("e1", "timer", wait=6.0)                               # 熱身：行程在這次醒來才啟動、之後常駐
+        await env.settle()
+        from hub.deployschedule import fresh_health
+        env.deployer.data["schedules"]["e1/screen"]["health"] = fresh_health()  # 熱身那次的計數不算進下面的序列
+        env.deployer.save()
+        return env.deployer.sched.view("e1/screen")["wake_health"]
+
+    def test_a_silent_current_page_gets_a_platform_sleep_hint_and_warns_at_three_in_a_row(self):
+        async def go():
+            async with self.env1() as env:
+                base = await self.silent_sleepy(env)
+                for i in (1, 2, 3):
+                    w = await env.cycle("e1", "timer", wait=6.0)
+                    self.assertTrue(w["answered"], w)                          # 平台代答了，不是等滿逾時
+                    self.assertEqual(w["missed"], 0, w)                        # 節點端 missed 不再無聲累積
+                    self.assertEqual(w["sleep_seconds"], 7200, w)              # 用被擋下那次回答的間隔
+                    v = env.deployer.sched.view("e1/screen")
+                    h = v["wake_health"]
+                    self.assertEqual(h["missed"], base["missed"] + i)
+                    self.assertEqual(h["consecutive_missed"], base["consecutive_missed"] + i)
+                    self.assertEqual(h["answered"], base["answered"])
+                    self.assertIsNone(h["last_show_at"])
+                    if i < 3:
+                        self.assertIsNone(v["wake_warning"], v)
+                v = env.deployer.sched.view("e1/screen")
+                self.assertEqual(v["wake_warning"]["app"], "pa")               # 警示點名當頁 app
+                self.assertEqual(v["wake_warning"]["consecutive_missed"], 3)
+                held = [e for e in env.events("schedule_held") if e.get("held_reason") == "current_unanswered_no_replay"]
+                self.assertTrue(held, env.events("schedule_held"))
+                self.assertTrue(all(e.get("current_app") == "pa" for e in held))
+                subs = env.events("schedule_sleep_hint", app="pa")
+                self.assertGreaterEqual(len(subs), 3)
+                self.assertTrue(all(e["ok"] and e["held_reason"] == "sleep_hint_substituted" for e in subs))
+                warns = env.events("schedule_wake_warning", app="pa")
+                self.assertEqual(len(warns), 1, warns)
+                self.assertEqual(warns[0]["consecutive_missed"], 3)
+                saved = json.loads((env.state_path / "state.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["schedules"]["e1/screen"]["health"]["missed"], v["wake_health"]["missed"])
+                self.assertEqual(saved["schedules"]["e1/screen"]["health"]["last_held_reason"]["reason"],
+                                 "sleep_hint_substituted")
+                self.assertEqual(env.events("app_error"), [])
+        run(go())
+
+    def test_a_current_page_that_answers_counts_answered_and_is_never_substituted(self):
+        async def go():
+            async with self.env1() as env:
+                await self.sleepy(env, pa="woke:PA")
+                self.assertEqual(env.events("schedule_sleep_hint"), [])
+                w = await env.cycle("e1", "timer", wait=6.0)
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+                v = env.deployer.sched.view("e1/screen")
+                h = v["wake_health"]
+                self.assertGreaterEqual(h["answered"], 1)
+                self.assertEqual(h["missed"], 0)
+                self.assertEqual(h["consecutive_missed"], 0)
+                self.assertIsNotNone(h["last_show_at"])
+                self.assertEqual((h["last_show_app"], h["last_show_text"]), ("pa", "PA"))   # 面板凍在哪一張要指得出來
+                self.assertIsNone(v["wake_warning"])
+                self.assertEqual(env.events("schedule_sleep_hint"), [])
+        run(go())
+
+    def test_a_slow_current_page_answer_at_five_and_a_half_seconds_is_not_preempted(self):
+        """當頁 app 活著但回答慢（5.5 秒，正式寬限 4 秒、節點回答窗 20 秒）：別頁 pn 先醒先被 held（待答間隔 7200），
+        寬限到時不能由平台先代送 sleep.hint 把節點睡死一整段——要先請節點 hold 多留一次、等真的回答；app 真的送到了才算 answered。"""
+        async def go():
+            # 不縮寬限：用正式的 4 秒；app 時鐘用真的（virtual_clock 關掉，weave.sleep(5.5) 就是真實的 5.5 秒，和實機一樣）
+            env = ProdEnv(wall=FakeWall(), tz_offset_minutes=0)
+            env.kw["virtual_clock"] = False
+            async with env:
+                self.pages(env, wake=7200, pa="slow:PA", pn="woke:PN")
+                await env.add_node("e1", BOARD, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)
+                r = await self.set_schedule(env, self.slots(["pa", "pn"]))
+                self.assertTrue(r["ok"], r)
+                w = await env.cycle("e1", "timer", wait=12.0)                  # 熱身：行程起來、慢回一次（機制先跑通）
+                self.assertTrue(w["answered"], w)
+                from hub.deployschedule import fresh_health
+                env.deployer.data["schedules"]["e1/screen"]["health"] = fresh_health()   # 熱身的計數不算進量測那次
+                env.deployer.save()
+                h0 = env.deployer.sched.view("e1/screen")["wake_health"]
+                hints0 = len(env.events("schedule_sleep_hint"))
+                redraws0 = len(env.events("schedule_redraw", app="pa"))
+                w = await env.cycle("e1", "timer", wait=12.0)
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(w["sleep_seconds"], 1800, w)                  # pa 自己的間隔，不是代答用的 7200
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))        # 最新一張是 pa 這次醒來真的送到的
+                v = env.deployer.sched.view("e1/screen")
+                h = v["wake_health"]
+                self.assertEqual(h["missed"], h0["missed"])
+                self.assertEqual(h["consecutive_missed"], 0)
+                self.assertGreaterEqual(h["answered"], h0["answered"] + 1)
+                self.assertEqual(len(env.events("schedule_sleep_hint")), hints0)          # 平台沒有搶先代答
+                self.assertEqual(len(env.events("schedule_redraw", app="pa")), redraws0)  # 也不是重畫舊圖冒充新圖
+                self.assertTrue(env.events("schedule_wake_extended", app="pa"))           # 寬限到時 app 還活著：先 hold 延一次
+                self.assertEqual(env.events("app_error"), [])
+        run(go())
+
+    def test_replaying_the_last_picture_does_not_reset_the_unanswered_streak(self):
+        """當頁 app 行程還在但邏輯靜默、螢幕停在別頁時，平台把當頁最後一張重畫到屏上是「平台代答」不是 app 回答：
+        連續未答不能被重播歸零（否則陳舊畫面永遠不警示），重播交付要另外記 last_replay_at，不冒充 app 的成功 show。"""
+        async def go():
+            async with self.env1() as env:
+                self.pages(env, wake=7200, pa="woke:PA", pn="woke:PN")
+                await env.add_node("e1", BOARD, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)
+                r = await self.set_schedule(env, self.slots(["pa", "pn"]))
+                self.assertTrue(r["ok"], r)
+                w = await env.cycle("e1", "timer", wait=6.0)                   # pa 先畫一張（last 圖存在）
+                self.assertTrue(w["answered"], w)
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+                env.repo.commit("pa", "v2 靜默", toml=toml("pa"), lua=SILENT_LUA)   # pa 更新成醒來不回答（行程還在）
+                self.assertTrue((await env.deploy("pa", ["e1"]))["ok"])
+                await env.settle()
+                from hub.deployschedule import fresh_health
+                env.deployer.data["schedules"]["e1/screen"]["health"] = fresh_health()
+                env.deployer.save()
+                env.deployer.sched.owner["e1/screen"] = "pn"                   # 螢幕停在別頁 pn，現在輪到 pa
+                for i in (1, 2, 3):
+                    w = await env.cycle("e1", "timer", wait=6.0)
+                    self.assertTrue(w["answered"], w)                          # 節點被平台答到了（重畫或代送 hint，都不是等逾時）
+                    self.assertEqual(shows(env)[-1][1], "PA")                  # 螢幕上交付的是 pa 那頁的畫面（第一醒重畫上屏，之後不再送新圖）
+                    self.assertNotEqual(shows(env)[-1][0], "app:pa")           # 而且不是 pa 送的：是平台第一醒重畫的
+                    v = env.deployer.sched.view("e1/screen")
+                    h = v["wake_health"]
+                    self.assertEqual(h["consecutive_missed"], i, h)            # 平台代答不能把連續未答歸零（第一醒是重播、之後螢幕已是 pa 改走代送 hint，兩路都算）
+                    self.assertEqual(h["answered"], 0, h)
+                    self.assertIsNone(h["last_show_at"], h)                    # 平台代答不冒充 app 的新成功畫面
+                    self.assertTrue(h.get("last_replay_at") or h.get("last_substitute_at"), h)
+                v = env.deployer.sched.view("e1/screen")
+                self.assertEqual(v["wake_warning"]["app"], "pa")
+                self.assertEqual(v["wake_warning"]["consecutive_missed"], 3)
+                warns = env.events("schedule_wake_warning", app="pa")
+                self.assertEqual(len(warns), 1, warns)
+                self.assertEqual(env.events("app_error"), [])
         run(go())
 
 

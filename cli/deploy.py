@@ -41,7 +41,7 @@ def state_label(state, wake_at=None):
     """State code of an installed app on one device -> words of the glossary (waiting_wake: 'Updates when the device wakes (about 07:00)')."""
     if state == "waiting_wake":
         return T("cli.deploy.state.waiting_wake_at", time=_hhmm(wake_at)) if wake_at else T("cli.deploy.state.waiting_wake")
-    return T("cli.deploy.state." + state) if state in ("running", "applying", "faulted", "stopped", "offline", "sleeping") else state
+    return T("cli.deploy.state." + state) if state in ("running", "applying", "faulted", "stopped", "offline", "sleeping", "not_running") else state
 
 
 def link_label(link):
@@ -183,7 +183,7 @@ async def _serve(a):
         if trace is not None:
             trace.close()
         try:
-            hubfile.remove(state.hub_file)
+            hubfile.remove_if(state.hub_file, os.getpid(), hub.port if hub is not None else None)   # never delete a file another owner has since written
         except OSError:
             pass
         state.unlock()

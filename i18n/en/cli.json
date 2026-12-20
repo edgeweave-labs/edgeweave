@@ -137,6 +137,7 @@
  "cli.deploy.serving_apps": "The state holds {n} installed apps; they come back once their devices connect. Manage them: bin/weave deploy status",
  "cli.deploy.state.applying": "Starting (waiting for the first picture)",
  "cli.deploy.state.faulted": "Faulted (stopped)",
+ "cli.deploy.state.not_running": "Not running",
  "cli.deploy.state.offline": "Offline",
  "cli.deploy.state.running": "Running",
  "cli.deploy.state.sleeping": "Asleep",
