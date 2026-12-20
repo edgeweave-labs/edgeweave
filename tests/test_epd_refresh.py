@@ -721,5 +721,62 @@ class OfflineMarker(unittest.TestCase):
         run(go())
 
 
+def _e1002_old_spec():
+    """E1002 板子描述改成舊世代宣告（partial_max＝1、去掉 ghost_*），即已出貨舊韌體實際宣告的規格。"""
+    from sim.node import load_board
+    spec = next(c.get("spec", {}) for c in load_board(E1002)["capability"] if c["kind"] == "display.scene")
+    old = {k: v for k, v in spec.items() if k not in ("ghost_hard", "ghost_low")}
+    old["partial_max"] = 1
+    return old
+
+
+class CountRig(SimRig):
+    """模擬節點的螢幕規格來自裝置宣告（display_specs），不是板子描述。"""
+
+    def __init__(self, display_spec, **kw):
+        super().__init__(**kw)
+        self._display_spec = display_spec
+
+    async def open(self):
+        self.node = SimNode(E1002, "e1002", TOKEN, deep=True, display_specs=[self._display_spec])
+        self.first = True
+
+
+class CountGenerationTests(unittest.TestCase):
+    """count 世代（舊韌體 partial_max 連續次數制）：裝置宣告舊規格時，模擬照舊制的次數規則決策，
+    與 ghost 世代同一串 show 的結果不同——刷新的世代與門檻會真的改變結果，不能只看「支不支援局部」就放行。"""
+
+    def modes(self, rig):
+        log = [r for r in rig.node.display_provider().present_log if not r["marker"]]
+        return [(r["mode"], r["why"]) for r in log]
+
+    def test_count_scheme_follows_partial_n_not_ghost_debt(self):
+        async def go():
+            async with CountRig(_e1002_old_spec(), hub_port=free_port()) as rig:
+                for k in range(4):
+                    await rig.cycle(scene_k(k))
+                self.assertEqual(self.modes(rig), [("full", "no_baseline"), ("partial", "partial"),
+                                                   ("full", "cap"), ("partial", "partial")])
+                log = [r for r in rig.node.display_provider().present_log if not r["marker"]]
+                self.assertEqual([r["partial_n"] for r in log], [0, 1, 0, 1])
+        run(go())
+
+    def test_same_shows_under_the_ghost_scheme_decide_differently(self):
+        from sim.node import load_board
+        ghost_spec = next(c.get("spec", {}) for c in load_board(E1002)["capability"] if c["kind"] == "display.scene")
+        async def go():
+            async with CountRig(ghost_spec, hub_port=free_port()) as rig:
+                for k in range(4):
+                    await rig.cycle(scene_k(k))
+                self.assertEqual(self.modes(rig), [("full", "no_baseline"), ("partial", "partial"),
+                                                   ("partial", "partial"), ("partial", "partial")])
+        run(go())
+
+    def test_mixed_generation_spec_is_refused(self):
+        mixed = {**_e1002_old_spec(), "ghost_hard": 1}
+        with self.assertRaises(ValueError):
+            SimNode(E1002, "e1002", TOKEN, display_specs=[mixed])
+
+
 if __name__ == "__main__":
     unittest.main()
