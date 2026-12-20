@@ -177,6 +177,13 @@ def to_indices(im, palette, panel_rgb=None, size=None, fit="cover", dither=DEFAU
     pad = rgb[palette.index("white")] if "white" in palette else rgb[0]
     src = _fit(im, w, h, fit, pad)
     if dither == "photo":
+        if all(max(c) - min(c) <= 16 for c in rgb):
+            # 中性調色盤（只有黑白灰）：_photo_prep 的逐通道 autocontrast＋飽和度是為彩色墨水設計的，對
+            # 中性目標會把中間調推成飽和極值（裁切後沒有純黑白的圖，灰被推成青），Lab 最近色加上 RGB
+            # 誤差擴散夾住後整片剩純色（2026-12-20 Metalio 實機回報：方格有、內容純色）。改走亮度：只拉一點
+            # 對比、不拉飽和度，Atkinson 在灰階上擴散，色階由黑白點密度呈現。
+            gray = ImageEnhance.Contrast(src.convert("L")).enhance(PHOTO_CONTRAST)
+            return w, h, _photo_indices(gray.convert("RGB"), rgb)
         return w, h, _photo_indices(_photo_prep(src), rgb)
     pal = Image.new("P", (1, 1))
     flat = []

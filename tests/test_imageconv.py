@@ -182,6 +182,22 @@ class PhotoDitherTests(unittest.TestCase):
         self.assertTrue(set(got) <= {0, 1})
         self.assertEqual(len(got), 80 * 48)
 
+    def test_two_colour_photo_dithers_flat_grey_by_density(self):
+        # 中性調色盤（只有黑白）走 photo：中間灰要由黑白點密度呈現，不能整片純白
+        # （2026-12-20 Metalio 實機回報照片方格有、內容純色，根因在 _photo_prep 的逐通道拉伸）
+        got = self.idx(Image.new("RGB", (64, 64), (128, 128, 128)), palette=["white", "black"], panel=None)
+        share = got.count(1) / len(got)
+        self.assertTrue(0.35 < share < 0.65, "中間灰的黑色占比應近一半（實際 %.2f）" % share)
+        rows = [got[y * 64:(y + 1) * 64] for y in range(64)]
+        same = sum(1 for r in rows for a, b in zip(r, r[1:]) if a == b) / (64 * 63)
+        self.assertLess(same, 0.9, "相鄰像素應有抖色紋理，不是整片純色（實際 same=%.2f）" % same)
+
+    def test_two_colour_photo_saturated_colour_uses_luminance(self):
+        # 純紅的亮度偏暗，走 photo 到黑白調色盤應該多數為黑（用亮度算密度），不能因為飽和度高就全白
+        got = self.idx(Image.new("RGB", (64, 64), (255, 0, 0)), palette=["white", "black"], panel=None)
+        share = got.count(1) / len(got)
+        self.assertGreater(share, 0.5, "純紅在中性調色盤的黑色占比應過半（實際 %.2f）" % share)
+
     def test_serpentine_symmetry(self):
         # 蛇行掃描：左右鏡射的圖，結果不會逐像素鏡射（奇偶列方向不同），但整體各色占比要接近
         im = landscape(96, 64)
