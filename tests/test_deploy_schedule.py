@@ -703,7 +703,7 @@ class PageSoundTests(Base):
                 self.assertEqual(env.events("app_error"), [])
         run(go())
 
-    def test_a_single_page_slot_and_a_frozen_slot_never_beep(self):
+    def test_a_single_page_press_beeps_once_but_a_frozen_slot_never_does(self):
         async def go():
             async with env_of() as env:
                 self.pages(env, pa="PA", pb="PB", pn="PN")
@@ -712,16 +712,83 @@ class PageSoundTests(Base):
                 r = await self.set_schedule(env, slots)
                 self.assertTrue(r["ok"], r)
                 await env.tick(0)
-                await env.nodes["e1"].inject("key1", "click")                      # 只有一頁：鍵沒被借走，不換頁、不響
-                await env.nodes["e1"].inject("key2", "click")
+                await env.nodes["e1"].inject("key1", "click")                      # 只有一頁：不換頁，但按一次響一聲（下一頁的高音）
                 await env.settle()
-                self.assertEqual(self.tones(env), [])
+                self.assertEqual([e["args"] for e in self.tones(env)], [{"hz": 1800, "ms": 70}])
+                await env.nodes["e1"].inject("key2", "click")                      # 同一 boot 再按：只響第一次（down／up／click 與連續按鍵不重複觸發）
+                await env.settle()
+                self.assertEqual(len(self.tones(env)), 1)
                 env.wall.advance(16 * 3600)                                        # 00:00：凍結時段
                 env.deployer.sched.tick()
                 await env.settle()
                 await env.nodes["e1"].inject("key1", "click")
                 await env.nodes["e1"].inject("key2", "click")
                 await env.settle()
+                self.assertEqual(len(self.tones(env)), 1, "凍結時段不響（也不會因為先前響過而誤判）")
+        run(go())
+
+    def test_a_single_page_press_respects_the_off_setting(self):
+        async def go():
+            async with env_of() as env:
+                self.pages(env, pa="PA", pb="PB", pn="PN")
+                await env.add_node("e1", BOARD)
+                slots = [{"start": "07:00", "end": "22:00", "pages": ["pa"]}, {"start": "22:00", "end": "07:00", "pages": ["pn"]}]
+                r = await self.set_schedule(env, slots, page_sound=False)
+                self.assertTrue(r["ok"], r)
+                await env.tick(0)
+                await env.nodes["e1"].inject("key1", "click")
+                await env.settle()
+                self.assertEqual(self.tones(env), [], "page_sound=off 時單頁按壓也不響（靜音設定管全部的平台提示音）")
+        run(go())
+
+
+class SinglePageButtonWakeTests(Base):
+    """單頁時段按鍵喚醒（E1002 2026-12-20：三次按鍵喚醒只收到 hint、無聲無畫面）：hint 換成當頁最後一張全刷、每 boot 一次；
+    定時喚醒的 hint 照常放行（不重刷）；模擬器按鍵喚醒是 GREEN（key0），Hub 不出聲——那顆鍵的短音由裝置端連線前響。"""
+
+    FREEZE = [{"start": "07:00", "end": "22:00", "pages": ["pa"]}, {"start": "22:00", "end": "01:00", "pages": ["pn"]},
+              {"start": "01:00", "end": "07:00", "pages": [], "freeze": True}]
+
+    @staticmethod
+    def tones(env, node="e1"):
+        return [e for e in env.events("rpc_request", method="play", target=node, status="forwarded")]
+
+    async def sleepy(self, env, slots=None, **words):
+        self.pages(env, wake=7200, pn="woke:PN", **words)
+        await env.add_node("e1", BOARD, deep=True)
+        await env.cycle("e1", "first_boot", wait=0.3)
+        r = await self.set_schedule(env, slots or self.slots(("pa",)))
+        self.assertTrue(r["ok"], r)
+        return r
+
+    def test_button_wake_redraws_the_page_in_full_once_a_timer_wake_does_not(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, pa="hint:PA")
+                await env.cycle("e1", "timer", wait=6.0)                           # 第一次：pa 畫（owner＝pa、留底）
+                self.assertEqual(shows(env)[-1][:2], ("app:pa", "PA"))
+                n = len(shows(env))
+                await env.cycle("e1", "button", wait=6.0)                          # 按鍵喚醒：pa 只回 hint → 平台換成最後一張
+                new = shows(env)[n:]
+                self.assertEqual([(c, t) for c, t, _ in new], [("app:pa", "PA")], "hint 被換成當頁畫面送出恰一次")
+                if env.deployer.sched.page_change_args:                            # 板子有宣告 refresh 模式時是整頁刷
+                    last = [e for e in env.events("rpc_request", method="show", target="e1", status="forwarded")][-1]
+                    self.assertEqual(last["args"].get("refresh"), "full")
+                self.assertEqual(self.tones(env), [], "GREEN 喚醒由裝置端短音回應，Hub 不出聲（不會同一次按壓兩聲）")
+                n = len(shows(env))
+                await env.cycle("e1", "timer", wait=6.0)                           # 定時喚醒：hint 照常放行，不重刷、不響
+                self.assertEqual(len(shows(env)), n)
+                self.assertEqual(self.tones(env), [])
+        run(go())
+
+    def test_a_frozen_slot_button_wake_neither_tones_nor_redraws(self):
+        async def go():
+            async with env_of() as env:
+                await self.sleepy(env, slots=self.FREEZE, pa="woke:PA")
+                env.wall.advance(18 * 3600)                                        # 02:00：凍結中
+                n = len(shows(env))
+                await env.cycle("e1", "button", wait=6.0)
+                self.assertEqual(len(shows(env)), n, "凍結時段按鍵喚醒不重畫")
                 self.assertEqual(self.tones(env), [])
         run(go())
 

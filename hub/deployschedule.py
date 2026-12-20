@@ -10,6 +10,8 @@ the part that hangs on the Live Hub:
   with a hint (nothing changed) while the screen shows something else, the platform swaps the hint for that app's last show.
 - **Page keys** (deliver_filters): the platform subscribes to two keys of the device (by default the first LEFT/RIGHT pair the board declares) and a
   click changes page. A lent key is not delivered to the page apps; other keys only go to the app of the current page. A slot with one page lends nothing.
+  In a single-page slot a press is still felt: on a button wake (once per boot) the lent pair answers with the page sound and the current app's hint is
+  swapped for its last show in full, so the press visibly redraws the page — a timer wake stays a plain hint, and a frozen slot does neither.
 - **next_wake_seconds** is clamped to the next slot boundary (one slot = no boundary = no clamping).
 - **Freeze slots** (a slot with freeze = true has no pages): no app may show (all held, as above) and the screen stays on its last picture. When a
   sleeping device wakes, any show/hint of an app in the schedule is replaced by a "sleep until the end of this slot" hint (node.sleep.hint), so the
@@ -26,7 +28,9 @@ the part that hangs on the Live Hub:
 - **Page-change sound**: when a key changes the page (really to another page), a short tone goes to the same device's audio.tone first (lower for
   previous, higher for next) and then the new page's show, so even a 20-second refresh gives an immediate "I felt that". The schedule's
   page_sound (--page-sound on|off) decides; unset = the device sounds if it has audio.tone. A device without audio.tone skips it without an error;
-  single-page slots (no lent keys) and freeze slots never change page and so never sound.
+  freeze slots never change page and never sound. In a single-page slot the lent pair sounds the same way on a press (once per boot, page_sound
+  permitting) without changing page; keys the platform did not lend (e.g. GREEN) are answered by the device itself before it connects, so the platform
+  stays silent for them and nobody sounds twice for one press.
 - The **page number** is kept in the Live Hub's state (schedules[<device>/<capability>].page): it survives a restart and goes back to the first page on a slot change.
 
 Schedules are stored in state.json of the state folder (schedules) and edited with `weave deploy schedule`, never by hand.
@@ -414,6 +418,19 @@ class Scheduler:
             self.owner[key] = caller
             self._note_answered(key, caller, "show", boot, show)
             return {"forward": (cap_id, "show", show)}
+        # hint：螢幕上已經是這頁的畫面，但這次醒來是按鍵喚來的（單頁時段；記號來自 woke 的 reason=button 或這 boot 的 click——
+        # click 三連可能晚於 app 的 hint 到達，所以資格以 woke 為準、click 只決定提示音）→
+        # 換成當頁最後一張整頁刷一次，讓按的人看見回應（E1002 2026-12-20：三次按鍵喚醒只收到單頁 hint、無畫面變更）。
+        # 每 boot 只換一次；定時喚醒沒有記號，照常放行 hint；凍結時段沒有頁面，走不到這裡。
+        w = self._wake_of(key, boot)
+        if (w.get("button_key") is not None or w.get("button_wake")) and not w.get("button_swapped") and len(self.slots(key)[self.current(key)[0]]["pages"]) == 1 and mem is not None:
+            w["button_swapped"] = True
+            show = {**mem["args"], **self.page_change_args}
+            if out.get("next_wake_seconds") is not None:
+                show["next_wake_seconds"] = out["next_wake_seconds"]
+            self.owner[key] = caller
+            self._note_answered(key, caller, "show", boot, show)
+            return {"forward": (cap_id, "show", show)}
         self._note_answered(key, caller, "hint", boot)
         return {"forward": (decl["id"], method, out)} if out != args else None
 
@@ -461,10 +478,30 @@ class Scheduler:
                 return True
         return False
 
+    def _woke_node(self, source_id, topic):
+        """是 node.sleep 的 woke topic 就回（節點名）；不是回 None。"""
+        r = self.hub.registry.get(source_id)
+        if r is None or r.kind != "node":
+            return None
+        for d in r.caps:
+            if d["kind"] == "node.sleep" and d["data"].get("woke") == topic:
+                return r.name
+        return None
+
     def on_data(self, source_id, topic, payload):
-        """平台自己訂閱的借用鍵：click ＝換頁。"""
+        """平台自己訂閱的按鍵與 woke：click ＝換頁（借來的鍵）或單頁時段的一次按壓回饋；woke 的 reason=button ＝這次醒來是按鍵喚來的。"""
         hit = self._button_of(source_id, topic)
         if hit is None:
+            node = self._woke_node(source_id, topic)
+            if node is None:
+                return
+            try:
+                v = cbor.loads(payload)
+            except cbor.CborError:
+                return
+            if isinstance(v, dict) and v.get("reason") == "button":
+                for key in self.keys_for_node(node):
+                    self._wake_of(key, self._boot_of(node))["button_wake"] = True
             return
         node, cap = hit
         try:
@@ -475,12 +512,31 @@ class Scheduler:
             return
         for key in self.keys_for_node(node):
             rec = self.table[key]
-            if not self.lent(key):
+            if self.lent(key):
+                delta = {rec["keys"].get("prev"): -1, rec["keys"].get("next"): 1}.get(cap)
+                if delta is not None:
+                    self.turn(key, delta, "key %s" % cap)
                 continue
-            delta = {rec["keys"].get("prev"): -1, rec["keys"].get("next"): 1}.get(cap)
-            if delta is None:
-                continue
-            self.turn(key, delta, "key %s" % cap)
+            self._single_page_press(key, rec, node, cap)
+
+    def _single_page_press(self, key, rec, node, cap):
+        """單頁時段按了一次鍵（每 boot 一次）：記下「這次醒來是按鍵喚來的」（gate 收到 hint 時據此換全刷 show）；
+        若按的是借來的換頁鍵（prev／next），照 page_sound 先響一聲（不換頁）。沒借來的鍵（例如 GREEN）不由 Hub 響——
+        裝置端在連線前自己響過了，Hub 再響就是同一次按壓兩聲。凍結時段（沒有頁面）什麼都不做。"""
+        si, _, app = self.current(key)
+        if app is None or len(self.slots(key)[si]["pages"]) != 1:
+            return
+        w = self._wake_of(key, self._boot_of(node))
+        if w.get("button_key") is None:
+            w["button_key"] = cap
+        keys = rec.get("keys") or self.default_keys(node) or {}   # 單頁排程建立時不填借鍵（只有兩頁以上才填）：用板子宣告的第一組左右鍵當借鍵對
+        if cap in keys.values() and not w.get("button_tone_done"):
+            w["button_tone_done"] = True
+            if self.page_sound(key):
+                nid = self.d._online().get(node)
+                if nid is not None:
+                    hz = self.tone_prev_hz if cap == keys.get("prev") else self.tone_next_hz
+                    self.d._spawn(self._beep(node, nid, hz))
 
     def turn(self, key, delta, why):
         """換頁（上一頁／下一頁，頭尾相接；跳過沒在線上的頁），然後把新頁最後一張重畫。回傳新的 app。"""
@@ -513,16 +569,19 @@ class Scheduler:
             node_id, n = next(((i, x) for i, x in self.hub.directory.nodes.items() if x["name"] == rec["node"]), (None, None))
             if n is None:
                 continue
-            if rec.get("keys"):
-                for cap in rec["keys"].values():
-                    decl = next((c for c in n["caps"] if c["id"] == cap), None)
-                    if decl is None:
-                        continue
-                    topic = decl["data"]["event"]
-                    mark = (node_id, topic, n["boot_id"])
-                    if mark not in self.subscribed:
-                        self.subscribed.add(mark)
-                        self.hub.subscribe(self.d.caller, node_id, topic, 0, M.QUEUE_ONLINE_ONLY)
+            for decl in n["caps"]:                    # 訂閱這顆螢幕節點的全部按鍵（借來的鍵換頁、其餘鍵在單頁時段當按壓回饋）＋ woke（這次醒來是不是按鍵喚來的）
+                if decl["kind"] == "input.button":
+                    topic = (decl.get("data") or {}).get("event")
+                elif decl["kind"] == "node.sleep":
+                    topic = (decl.get("data") or {}).get("woke")
+                else:
+                    continue
+                if topic is None:
+                    continue
+                mark = (node_id, topic, n["boot_id"])
+                if mark not in self.subscribed:
+                    self.subscribed.add(mark)
+                    self.hub.subscribe(self.d.caller, node_id, topic, 0, M.QUEUE_ONLINE_ONLY)
             cur = self.current(key)[2]
             # 螢幕上不是當頁畫面、或當頁這次醒來還沒回答過：等 wake_replay_delay 後由 _switch 重畫／代送 hint
             if cur is not None and (self.owner.get(key) != cur or not self._settled_this_wake(key, cur, n["boot_id"])):
