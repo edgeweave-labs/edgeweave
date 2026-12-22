@@ -28,7 +28,6 @@ KIND = {
     ("POST", "/api/sim/remove"): PLAIN,
     ("POST", "/api/app"): PLAIN,
     ("POST", "/api/watch"): PLAIN,
-    ("POST", "/api/design"): PLAIN,
     # apps on devices (deployview.py)
     ("GET", "/api/deploy/state"): PLAIN,
     ("GET", "/api/deploy/schedules"): PLAIN,
