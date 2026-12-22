@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from hostnode import wsclient
+from plugins import offers
 
 MAX_ENTITIES = 64                  # 一次 get／subscribe 最多幾個
 MAX_WATCH = 256                    # 同時訂閱的實體上限
@@ -80,8 +81,7 @@ class HaError(Exception):
 # ---------------------------------------------------------------- 設定與憑證
 
 def default_config_path():
-    env = os.environ.get("EDGEWEAVE_HA_CONFIG")
-    return Path(env) if env else Path.home() / ".config" / "edgeweave" / "ha.toml"
+    return offers.own_path("EDGEWEAVE_HA_CONFIG", "~/.config/edgeweave/ha.toml", "ha.toml")
 
 
 def default_env_path():

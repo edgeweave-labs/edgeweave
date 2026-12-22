@@ -16,6 +16,7 @@ From then on, in this process:
 
 The setting belongs to the process, like plugins.configure(), and there is no way to widen it from a request.
 """
+import os
 from pathlib import Path
 
 PLAIN = "plain"                  # the workbench itself: always offered
@@ -64,6 +65,11 @@ def limited():
 def folder():
     """The folder that stands in for the ones of the person who runs this process, or None."""
     return _folder
+
+
+def own_path(env, default, name):
+    """A file or folder of the person who runs this process: the environment variable `env`, else `default`. When the process serves other people: <folder>/<name>, whatever the environment says."""
+    return _folder / name if _folder else Path(os.environ.get(env) or default).expanduser()
 
 
 def offered(kind):

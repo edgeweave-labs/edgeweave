@@ -8,7 +8,6 @@ hostnode/photoweb.py，預設 Wikimedia Commons；query 是搜尋關鍵字，空
 退回本機資料夾，結果的 source 寫實際用的來源、note 寫原因。
 """
 import logging
-import os
 import random
 import shutil
 import tempfile
@@ -18,6 +17,7 @@ from PIL import Image, UnidentifiedImageError
 
 from cli import imageconv
 from hostnode import photoweb, photoweb_source
+from plugins import offers
 
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
 DEFAULT_DIR = "~/Pictures/edgeweave-frame"
@@ -27,7 +27,7 @@ MAX_PIXELS = 100_000_000          # 比這個大的圖不開（解壓縮炸彈�
 
 
 def photos_dir():
-    return Path(os.environ.get("EDGEWEAVE_PHOTOS_DIR") or DEFAULT_DIR).expanduser()
+    return offers.own_path("EDGEWEAVE_PHOTOS_DIR", DEFAULT_DIR, "photos")
 
 
 def list_photos(folder):

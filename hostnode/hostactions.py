@@ -19,6 +19,8 @@ import time
 import tomllib
 from pathlib import Path
 
+from plugins import offers
+
 REFRESH_SECONDS = 30
 WAIT_SECONDS = 3.0
 TIMEOUT_SECONDS = 6.0
@@ -65,8 +67,7 @@ class OutputTooLong(OSError):
 # ---------------------------------------------------------------- 設定
 
 def default_config_path():
-    env = os.environ.get("EDGEWEAVE_HOST_ACTIONS_CONFIG")
-    return Path(env) if env else Path.home() / ".config" / "edgeweave" / "host-actions.toml"
+    return offers.own_path("EDGEWEAVE_HOST_ACTIONS_CONFIG", "~/.config/edgeweave/host-actions.toml", "host-actions.toml")
 
 
 def load_config_file(path=None):

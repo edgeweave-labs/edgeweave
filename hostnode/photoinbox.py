@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from hub.blob import MAX_BLOB
+from plugins import offers
 
 ENV = "EDGEWEAVE_PHOTO_INBOX_DIR"
 DEFAULT = "~/Pictures/edgeweave-inbox"
@@ -14,7 +15,7 @@ TYPE = "image/jpeg"
 
 
 def inbox_dir():
-    return Path(os.environ.get(ENV) or DEFAULT).expanduser()
+    return offers.own_path(ENV, DEFAULT, "photo-inbox")
 
 
 def _fail(error):
