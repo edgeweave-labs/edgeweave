@@ -163,7 +163,7 @@ async def _serve(a):
         from hub.appinstall import AppInstaller
         control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
-                "state_dir": str(state.path)}
+                "state_dir": str(state.path), "platform": hub.platform}
         if hub.lan_port:
             info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
         hubfile.write(info, state.hub_file)

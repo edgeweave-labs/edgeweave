@@ -18,9 +18,18 @@ def _ver(cmd):
         return None
 
 
+def platform_lines(p):
+    """hub/platformid.py's answer in words (also `weave --version`)."""
+    dirty = T("cli.doc.platform_dirty") if p["dirty"] else ""
+    sdk = p["sdk"][:12] + (T("cli.doc.sdk_other", commit=p["sdk_checkout"][:12]) if p["sdk_checkout"] else "")
+    return ["EdgeWeave %s%s" % (p["describe"], dirty), "SDK %s" % sdk, "contract_version %s" % p["contract_version"]]
+
+
 def checks():
     """回傳 [(名稱, 狀態 'ok'|'missing'|'warn', 說明, 怎麼修)]。"""
     out = []
+    from hub import platformid
+    out.append((T("cli.doc.platform"), "ok", ", ".join(platform_lines(platformid.identity())), ""))
     v = sys.version_info
     out.append(("Python", "ok" if v >= (3, 11) else "missing", T("cli.doc.python", v="%d.%d.%d" % v[:3]),
                 T("cli.doc.python_fix")))

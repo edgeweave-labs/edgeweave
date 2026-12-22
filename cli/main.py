@@ -35,7 +35,8 @@ def parser():
     common = argparse.ArgumentParser(add_help=False)          # 讓 --json 放在子指令後面也行
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=T("cli.help.json"))
     common.add_argument("--hub-file", default=argparse.SUPPRESS, help=T("cli.help.hub_file"))
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap.add_argument("--version", action="store_true", dest="show_version", help=T("cli.help.version"))
+    sub = ap.add_subparsers(dest="cmd", required=False)       # main() asks for it: `weave --version` has none
     _orig = sub.add_parser
     sub.add_parser = lambda *a, **k: _orig(*a, parents=[common], **k)
 
@@ -342,7 +343,7 @@ async def _hub_main(apps, trace_path, port, as_json):
         print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
     control = HubControl(hub, plugin_sources.app_sources())
-    info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
+    info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform}
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
     hubfile.write(info, a_hubfile[0])
@@ -610,8 +611,23 @@ def cmd_vibe(a):
     return vibe_cli.run(a)
 
 
+def cmd_version(a):
+    from hub import platformid
+    p = platformid.identity()
+    if a.json:
+        print(json.dumps(p, ensure_ascii=False, indent=2))
+    else:
+        print("\n".join(doctor.platform_lines(p)))
+    return 0
+
+
 def main(argv=None):
-    a = parser().parse_args(argv)
+    ap = parser()
+    a = ap.parse_args(argv)
+    if a.show_version:
+        return cmd_version(a)
+    if a.cmd is None:
+        ap.error("the following arguments are required: cmd")
     a_hubfile[0] = a.hub_file
     try:
         if a.cmd == "device":

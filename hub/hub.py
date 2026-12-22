@@ -18,6 +18,7 @@ from hub.borrowhttp import BorrowHttp
 from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
+from hub import platformid
 from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
 from hub.trace import Trace
@@ -168,6 +169,7 @@ class Hub:
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
+        self.platform = None               # hub.platformid.identity() of the start; hub.json carries it too
         self.ops = None                    # hub.opslog.OpsLog：主人的工具（CLI、工作台）對裝置做的每個操作（ops.jsonl）；有狀態目錄的 Live Hub 才掛上
         self.crash_hooks = []              # nodehealth 存好一筆異常重開機紀錄時的 callback（節點名, 紀錄）；韌體的 rejected 記錄用它連上當機證據
         self.trial_hooks = []              # hub/triallog.py 存好一次試開機的 log 時的 callback（節點名, 索引那一筆）；韌體的 rejected 記錄用它連上試開機 log
@@ -177,9 +179,10 @@ class Hub:
     # ================================================================ 網路
 
     async def start(self):
+        self.platform = platformid.identity()          # which platform this process runs, as it was at the start (hub/platformid.py)
         self._server = await asyncio.start_server(self._handle_conn, self.host, self.port)
         self.port = self._server.sockets[0].getsockname()[1]
-        self.trace.emit("hub_listen", host=self.host, port=self.port)
+        self.trace.emit("hub_listen", host=self.host, port=self.port, platform=self.platform)
         if self.lan is not None:
             self._lan_server = await asyncio.start_server(lambda r, w: self._handle_conn(r, w, "hmac"), self.lan[0], self.lan[1])
             self.lan_port = self._lan_server.sockets[0].getsockname()[1]

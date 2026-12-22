@@ -57,7 +57,8 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 ```
 <state>/state.json            the only state file (atomic writes): deployments, nodes, schedules
 <state>/hub.lock              single-instance lock (holds the process id)
-<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir
+<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir,
+                              platform (which commit, SDK and contract version it runs, as they were when it started: `weave --version`)
                               (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
 <state>/pairing.json          keys made by network pairing (mode 0600)
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit

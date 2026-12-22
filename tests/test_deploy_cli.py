@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+from hub import platformid
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_env import FakeClock
@@ -99,6 +100,7 @@ class CliTests(unittest.TestCase):
             try:
                 await prod.start()
                 self.assertEqual(prod.info["mode"], "production")
+                self.assertEqual(prod.info["platform"], platformid.identity())
                 self.assertEqual(oct((self.state / "hub.json").stat().st_mode & 0o777), "0o600")
                 nodes = await self.nodes(prod)
                 # 還沒有上線的：看得到未安裝區（有哪些小專案、能不能上線）
