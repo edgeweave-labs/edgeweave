@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -233,6 +234,90 @@ class ExecutionTests(TmpDir):
             self.assertTrue((await first)["ok"])
             self.assertTrue((await c.run("a"))["ok"])                    # 做完就能再按
         run(go())
+
+
+class RunnerOutputTests(TmpDir):
+    """What subprocess_runner does with stdout: a bounded text, or the bytes handed on as they arrive. Real processes."""
+
+    PRINT = "import sys\nw = sys.stdout.buffer.write\n"
+
+    def python(self, code):
+        return [sys.executable, "-c", self.PRINT + code]
+
+    def test_short_text_comes_back_whole(self):
+        self.assertEqual(run(H.subprocess_runner(self.python("w('字'.encode() * 9)"), 10, True)), (0, "字" * 9))
+        exact = self.python("w(b'x' * %d)" % H.MAX_CAPTURE)
+        self.assertEqual(run(H.subprocess_runner(exact, 10, True)), (0, "x" * H.MAX_CAPTURE))      # exactly the bound is not a cut
+
+    def test_a_cut_text_is_never_returned_as_if_it_were_whole(self):
+        with self.assertRaises(H.OutputTooLong) as cm:
+            run(H.subprocess_runner(self.python("w(b'x' * 300000); sys.exit(4)"), 10, True))
+        self.assertEqual((cm.exception.text, cm.exception.returncode), ("x" * H.MAX_CAPTURE, 4))
+        self.assertIsInstance(cm.exception, OSError)                    # callers that treat OSError as "cannot be read" stay right
+        self.assertNotIn("xxx", str(cm.exception))                      # the output does not leak through the message
+
+    def test_a_status_still_reads_only_the_first_64_kb(self):
+        c = H.Catalog(cfg(act("s", "S", status=self.python("w(b'Q5\\n' + b'x' * 300000)"), status_regex="Q(\\d)", timeout_seconds=5),
+                          act("f", "F", status=self.python("w(b'Q5\\n' + b'x' * 300000); sys.exit(1)"), timeout_seconds=5)))
+        got = {a["id"]: a for a in run(c.list())["actions"]}
+        self.assertEqual((got["s"]["ok"], got["s"].get("sub")), (True, "5"))
+        self.assertFalse(got["f"]["ok"])                                # a long output does not hide the exit code
+
+    def test_a_consumer_gets_every_byte_in_order(self):
+        chunks = []
+        rc, out = run(H.subprocess_runner(self.python("w(b''.join(b'%07d\\n' % i for i in range(100000))); sys.exit(3)"), 10, chunks.append))
+        self.assertEqual((rc, out), (3, ""))
+        self.assertEqual(b"".join(chunks), b"".join(b"%07d\n" % i for i in range(100000)))
+        self.assertGreater(len(chunks), 1)
+        self.assertLessEqual(max(map(len, chunks)), H.MAX_CAPTURE)
+
+    def test_a_consumer_sees_output_before_the_command_ends(self):
+        async def go():
+            seen = asyncio.Event()
+            task = asyncio.ensure_future(H.subprocess_runner(["/bin/sh", "-c", "echo one; exec sleep 60"], 30, lambda b: seen.set()))
+            await asyncio.wait_for(seen.wait(), 5)
+            self.assertFalse(task.done())
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(0.1)                                     # the killed command is reaped
+        run(go())
+
+    def assert_group_dies(self, code, timeout, consumer, error):
+        """The command leaves a child in the background; both are gone after the runner gives up."""
+        async def go():
+            pidfile = self.tmp / "pid"
+            script = "sleep 60 & echo $! > %s; %s" % (pidfile, code)
+            t0 = time.monotonic()
+            with self.assertRaises(error):
+                await H.subprocess_runner(["/bin/sh", "-c", script], timeout, consumer)
+            self.assertLess(time.monotonic() - t0, 5)
+            pid = int(pidfile.read_text())
+            for _ in range(40):
+                if is_dead(pid):
+                    break
+                await asyncio.sleep(0.05)
+            self.assertTrue(is_dead(pid), "the child is still alive")
+        run(go())
+
+    def test_timeout_with_a_consumer_kills_the_group(self):
+        self.assert_group_dies("echo x; wait", 0.6, lambda b: None, H.ActionTimeout)
+
+    def test_a_consumer_that_refuses_ends_the_command(self):
+        def refuse(data):
+            raise ValueError("not what I expected")
+        self.assert_group_dies("while :; do echo xxxxxxxxxxxxxxxx; done", 30, refuse, ValueError)
+
+    def test_the_fixture_runner_behaves_the_same(self):
+        r = H.FixtureRunner({("a",): (0, "字"), ("long",): (0, "x" * 70000)})
+        got = []
+        self.assertEqual(run(r(["a"], 1, got.append)), (0, ""))
+        self.assertEqual(b"".join(got), "字".encode())
+        self.assertEqual(run(r(["a"], 1, True)), (0, "字"))
+        with self.assertRaises(H.OutputTooLong):
+            run(r(["long"], 1, True))
+        self.assertEqual(run(r(["long"], 1, got.append)), (0, ""))
+        self.assertEqual(len(b"".join(got)), 70003)
 
 
 class StatusCacheTests(unittest.TestCase):

@@ -11,7 +11,8 @@ from hub import msg
 from tests.support import ROOT
 
 CODE_USE = re.compile(r"""(?:msg\.[MT]\(\s*|\b_m\(\s*)"([a-z_.0-9-]+)\"""")
-HUB_FILES = ("deploy.py", "deployplan.py", "deployschedule.py", "deploystate.py", "schedule.py", "simcheck.py", "../plugins/gitsource.py", "../plugins/appsource.py")
+HUB_FILES = ("deploy.py", "deployplan.py", "deployschedule.py", "deploystate.py", "schedule.py", "simcheck.py", "auth.py", "client.py", "molt_release.py", "settingsdecl.py", "apphost.py",
+             "apppack.py", "crashdecode.py", "../plugins/gitsource.py", "../plugins/appsource.py")
 
 
 def fields(text):

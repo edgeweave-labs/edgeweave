@@ -86,8 +86,8 @@ class Blobs:
                 args = self.ck.fields(mdef["args"], req["args"], "args")
             except ValueError as e:
                 err = "bad_args: %s" % e
-        if err is None and h.policy.decide("read")[0] != "allow":
-            err = "permission_denied: %s" % self.c["permissions"]["read"]
+        if err is None:
+            err = h.permission_error(ep, "read", "hub.blob", req["method"], app=req.get("app"), quiet=True)
         if err is None:
             self._expire()
             err, result = getattr(self, "m_" + req["method"])(ep, args)

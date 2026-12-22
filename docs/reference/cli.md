@@ -11,6 +11,9 @@ bin/weave <command> <verb> --help
 
 Words in the output follow the [glossary](glossary.md).
 
+`weave --version` says which platform this is: the git commit of the checkout (`-dirty` when files were changed since), the SDK commit it is pinned to and the contract version; "unknown" when git cannot tell.
+There is no version number yet. The Live Hub keeps the answer of its start in `hub.json` (`platform`), because the checkout may have been updated since.
+
 ## Conventions
 
 **`--json`.** Every command accepts `--json` (before or after the command name). The output is then one JSON document instead of a summary, for agents
@@ -158,9 +161,12 @@ bin/weave show aipassport-1 scene.json --preview out/aipassport-1.png
 
 **Host rendering.** A screen that draws only images declares no font tiers and a `max_image_bytes` (the AI Passport recovery node: its ESP32-C3 has no
 room for the renderer's framebuffer). For such a screen the host draws the scene with the same renderer the simulator uses, as if the screen had every font
-tier, and sends one image element: the box around everything that is not the background, with the fewest bits per pixel that hold the colors used. The
-device pastes it onto its panel band by band. That element must fit in `max_image_bytes`, the device's whole frame budget: a scene that needs more is
-refused before anything is sent (draw less, or use two colors: one bit per pixel). `--host-render` forces host rendering for any screen,
+tier, and sends image elements: the box around everything that is not the background, with the fewest bits per pixel that hold the colors used, or, when
+that is too big, the box in strips of rows (at most `max_elements`) with the bits each strip needs. The device pastes them onto its panel band by band.
+Together they must fit in `max_image_bytes`, the device's whole frame budget: a scene that needs more is refused before anything is sent (draw less, or
+use two colors: one bit per pixel). The Hub does the same for apps, on the Hub or on a device: `weave.need("display.scene")` offers such a screen with
+every font tier, and the app draws as on any other screen; a refused picture comes back as `{ok = false, error = "too_big: ..."}`. In `weave show`,
+`--host-render` forces host rendering for any screen,
 `--no-host-render` sends the scene as it is; `--preview PNG` saves the host's drawing, to compare with a picture read back from the device.
 
 ### `weave mock`
@@ -229,14 +235,15 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 | `weave deploy status [APP] [--readback]` | What runs where. `--readback` reads the online screens back as evidence. |
 | `weave deploy rollback APP [--version COMMIT]` | Go back to the previous (or a recently installed) version. |
 | `weave deploy stop APP`, `retry APP` | Stop an app (devices keep their last picture) / start the current version again after a fault or a stop. |
+| `weave deploy remove APP [--to DEVICE ...] [--delete-data]` | Take an app off these devices (no `--to`: all of them). Without a device left its install record, kept versions and pictures go; the devices keep their last picture and are free for another app, or to be removed. `--delete-data` also deletes what the app stored. Refused while the app is a page of a screen schedule. |
 | `weave deploy devices` | The devices the Live Hub knows: kind, online or not, which app uses them. |
 | `weave deploy versions APP [--limit N]` | Installable versions and recently installed ones. |
 | `weave deploy set APP KEY=VALUE ... [--reset KEY]` | Override an app's settings without a new version. |
 | `weave deploy device-kind DEVICE KIND` | Register what kind of device it is (`fw-host`, `device`, `unknown`). |
 | `weave deploy schedule DEVICE/CAPABILITY` | Change app by time of day on one screen: `--slot HH:MM-HH:MM=PAGE,PAGE` (repeatable; the slots must cover 24 hours; page `freeze` stops refreshing), `--prev-key`, `--next-key`, `--page-sound on\|off`; no `--slot` shows the schedule; `--clear [--keep APP]` goes back to one app. |
 
-Other options: `--replace` (take over a screen another app uses), `--confirm CLASS` (agree to a new permission class: `read`, `control`, `capture`,
-`network`), `--set KEY=VALUE` (override a setting while installing), `--state-dir DIR`.
+Other options: `--replace` (take over a screen another app uses), `--confirm CLASS` (agree to a permission class that needs your yes: a new one, or one whose
+mode is `ask`: `read`, `control`, `network`, ...), `--set KEY=VALUE` (override a setting while installing), `--state-dir DIR`.
 
 ```
 bin/weave deploy check photo-frame --to e1002-1
@@ -245,6 +252,23 @@ bin/weave deploy rollback photo-frame
 ```
 
 Exit `1` when a check fails or the Live Hub refuses (the reasons are printed); `1` also when no Live Hub is running.
+
+### `weave launch`
+
+Manages the apps of a **launcher** device: one that has its own launcher and offers it on the local network. The Live Hub talks to it (`hub.launcher`), so a Live Hub has to run. Every verb needs `--launcher URL`, the launcher's address.
+
+| Verb | What it does |
+| --- | --- |
+| `list` | The apps on the launcher (`*` = the active one) and the free space |
+| `install --file URL --size BYTES --sha256 HEX [--name N] [--version V] [--source S]` | Install an app; `--file` is an address the device itself can download from |
+| `switch --id ID` | Start this app |
+| `remove --id ID` | Take this app off the launcher |
+
+```
+bin/weave launch list --launcher http://192.0.2.10
+```
+
+Exit `1` when the launcher or the Hub refuses (the code and the reason are printed).
 
 ### `weave vibe`
 
@@ -272,9 +296,13 @@ current options. What it offers today:
 | `wake` | Wake a device over the cable and wait until it is online on the Hub |
 | `ota` | Firmware over-the-air announcements and status |
 | `log` | Read a device's remote log through the Hub (`sys.log`) |
+| `debug DEVICE on\|off\|status` | Turn Debug Mode of a device on or off, or show it |
 | `timeline` | Lay a device's comings and goings out as a timeline from the Hub's trace file |
 | `health` | Stability over a period: reboots, reasons, the log before the latest abnormal reboot |
+| `ops` | The operations record: what the command line and the workbench did to a device |
+| `diagnose` | Collect everything known about a device into one folder, with a one-sentence conclusion |
 | `fw` | Ask a device which firmware it runs (`sys.firmware.status`) |
+| `reboot` | Restart a device through the Hub and prove that it really rebooted |
 | `rescue` | Tell a device to go back to the factory rescue image |
 | `doctor` | Check the build environment (IDF version, toolchain, serial permissions, secrets file) |
 | `ports` | List serial ports |
@@ -299,16 +327,34 @@ shows one row for each kind of interaction: the count, then for each phase `p50/
 longest sample, so read it as "no more than"; the third number is the real maximum. A dash means the phase has no samples. Example:
 
 ```
-metalio-1：11-20 10:00:00 到 11-20 12:59:59，共 2 次 check-in
-互動延遲（毫秒；每格是 p50／p90／最長，p50 與 p90 取直方圖桶的上緣，所以是「不超過」）：
-  種類  次數  輸入→畫完      畫完→刷新開始  刷新開始→結束
-  輕點    42  50/100/130     50/50/790      800/800/1100
-  按鍵     5  100/3600/3600  70/70/70       800/870/870
-  滑動     2  40/40/40       50/400/400     800/850/850
-  解鎖     1  20/20/20       40/40/40       900/900/900
+metalio-1: 11-20 10:00:00 to 11-20 12:59:59, 2 check-ins
+Interaction latency (ms; each cell is p50/p90/max; p50 and p90 are the upper edge of a histogram bucket, so read them as "no more than"):
+  kind    count  input→drawn    drawn→refresh starts  refresh starts→ends
+  tap        42  50/100/130     50/50/790             800/800/1100
+  key         5  100/3600/3600  70/70/70              800/870/870
+  swipe       2  40/40/40       50/400/400            800/850/850
+  unlock      1  20/20/20       40/40/40              900/900/900
 ```
 
 `--json` prints the same data under `lat`: a list of `{"kind", "count", "phases": {"draw"|"queue"|"epd": {"p50", "p90", "max"}}}`, kinds and phases in the contract's order.
+
+`weave device debug DEVICE on|off|status [--minutes N] [--wait S]` switches **Debug Mode** (`sys.debug`): while it is on the device does not go into deep sleep, logs more, and keeps the log of its key moments for the Hub to
+fetch (`weave device log DEVICE --session` prints what the Hub has stored). On battery it switches itself off after `--minutes` (default 30, at most 240) or when the battery is low; with external power the time does not run.
+`--wait S` waits up to that many seconds for a sleeping device to appear.
+
+`weave device reboot DEVICE [--wait S] [--json]` asks the device to restart (`sys.firmware.restart`), waits for it to come back (default 120 seconds) and compares its boot count and the identity of its log buffer with the ones from
+before. Those are the evidence, not the new boot id, which every connection gets. Exit `0` = it rebooted (`proof` in `--json` says what shows it), `1` = it is not connected, cannot be restarted through the Hub, refused, did not
+come back in time or is still the same boot, `2` = no such device. `--wait 0` only sends the request and claims nothing.
+
+`weave device ops DEVICE [--limit N] [--json]` lists the latest calls (default 50) with which the command line or the workbench changed something on the device: time, tool, method, arguments, result. The Live Hub writes the record
+(`<state>/nodes/<device>/ops.jsonl`); the command only reads the file, so it also works for an offline or removed device. Of the arguments it has the names and a few harmless values; a value that is not shown appears as `name=…`.
+What apps do, and calls that only read, are not in it. Exit `2` = no such device.
+
+`weave device diagnose DEVICE [--since TIME] [--out DIR] [--json]` writes a bundle to look at or hand on: `summary.md` (its first line is the conclusion), timeline, stability, errors, the last crash, stored trial and debug logs, the part of
+the Hub's trace about the device, the end of the operations record, and, when the device is connected, its log and its screens. It goes to `<state>/nodes/<device>/diagnose/<time>-manual/`, or to `--out DIR`, which has to be new or empty.
+It only reads: nothing on the device is changed, and Debug Mode is not turned on. For a device that is offline it uses what the Hub has stored, and says what is missing. It waits at most 45 seconds for the device.
+Known secrets and anything that looks like one are replaced by `[redacted]`; **pictures of the screens are not checked**, so look at them before you pass the bundle on.
+The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle was written, whatever it says; `2` = no such device, or the folder is in use.
 
 ### `weave ble-bridge [DEVICE]`
 
@@ -372,7 +418,7 @@ bin/weave mock seeed-reterminal-e1002 out/frame.json -o out/check.png
 
 Shows every setting, its value in effect and where the value comes from (settings file, environment variable, default).
 `weave config set KEY VALUE...` writes one setting to `edgeweave.toml` and keeps the rest of the file; `weave config unset KEY` removes it. The keys
-(`plugins`, `boards`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`, `clean_deny`) are described in [configuration](configuration.md).
+(`plugins`, `boards`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`, `permissions`, `clean_deny`) are described in [configuration](configuration.md).
 
 ```
 bin/weave config set workspace ~/src/my-apps
@@ -388,7 +434,7 @@ See [write a plugin](../guides/write-a-plugin.md).
 
 ### `weave doctor`
 
-Checks the environment: Python version, Pillow, a C compiler, `make`, a CJK font, the vendored Lua and BorrowLink sources, the built libraries, whether the
+Checks the environment: which platform this is (as `weave --version`), Python version, Pillow, a C compiler, `make`, a CJK font, the vendored Lua and BorrowLink sources, the built libraries, whether the
 generated contract files are current, and the optional Bluetooth packages. Each line says what to do about a gap; exit `1` when something required is
 missing.
 

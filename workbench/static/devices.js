@@ -35,6 +35,26 @@ function stateText(r) {
   }
   return r.last_seen_at ? T('dev.state.offline_for', { dur: dur(now - r.last_seen_at) }) : T('dev.state.offline');
 }
+/* Hub 沒有接受的宣告（hub/refusals.py）：沒接受什麼、哪一邊要更新；和 cli/mydevices.py refused_text 同一組句子 */
+function refusedText(x) {
+  const which = (update, kinds = []) => T('dev.refused.' + (x.declared == null ? 'unreadable' : update), { declared: x.declared, hub: x.hub, kinds: kinds.join(T('sep')) });
+  if (x.what !== 'caps') return T('dev.refused.whole') + ' ' + which(x.update);
+  return [...new Set(x.caps.map(c => c.update))].map(up => {      // 依「哪一邊要改」分組：不認得的種類不是韌體的錯誤，旁邊有真的錯誤時也一樣
+    const cs = x.caps.filter(c => c.update === up);
+    return T('dev.refused.caps', { list: cs.map(c => c.id).join(T('sep')) }) + ' ' + which(up, [...new Set(cs.map(c => c.kind))]);
+  }).join('\n');
+}
+const refusedWhy = x => (x.what === 'caps' ? x.caps.map(c => c.id + ': ' + c.reason) : [x.reason]).map(reason => T('dev.refused.reason', { reason }));
+function refusedNote(x) {
+  const { h, icon } = E();
+  return h('div', { class: 'dv-refused' }, h('span', { class: 'pill bad' }, icon('warn'), T('dev.refused.badge')), h('span', {}, refusedText(x)),
+    refusedWhy(x).map(t => h('span', { class: 'why' }, t)));
+}
+/* 單一裝置頁：Hub 從來沒有接受過的裝置沒有畫面和能力可以看，只有名字、時間和原因 */
+function refusedCard(dev) {
+  const { h, agoEl } = E();
+  return h('div', { class: 'card panel', style: { marginTop: '16px' } }, h('h2', {}, dev.label || dev.name), h('div', { class: 'muted' }, agoEl(dev.refused.at)), refusedNote(dev.refused));
+}
 const dotClass = r => r.online ? 'on' : (r.sleepy && (r.link === 'sleeping') ? 'warn' : r.link === 'overdue' || r.link === 'lost' ? 'bad' : '');
 
 function batteryOf(n) {
@@ -47,7 +67,8 @@ function rowOf(dev, n) {
   const caps = dev ? dev.caps : (node ? node.caps : []);
   const hasScreen = caps.some(c => c.kind === 'display.scene');
   const kind = dev ? dev.kind : kindOfNode(node);
-  const cls = !hasScreen ? 'service' : kind === 'unknown' ? 'pending' : kind === 'device' ? 'physical' : 'simulated';
+  const refused = dev ? dev.refused || null : null;
+  const cls = refused && !dev.added && !caps.length ? 'refused' : !hasScreen ? 'service' : kind === 'unknown' ? 'pending' : kind === 'device' ? 'physical' : 'simulated';
   return {
     name: dev ? dev.name : node.name, label: dev ? dev.label : null,
     model: node ? node.board_name : (dev ? dev.board : ''), boardId: dev ? dev.board : (node ? node.board : ''),
@@ -55,7 +76,7 @@ function rowOf(dev, n) {
     online: dev ? dev.online : node.online, sleepy: dev ? dev.sleepy : false, asleep: dev ? dev.asleep : false, link: dev ? dev.link : (node.online ? 'online' : 'offline'),
     last_seen_at: dev ? dev.last_seen_at : null, next_wake_at: dev ? dev.next_wake_at : null,
     battery: (dev && dev.battery) || batteryOf(node), firmware: dev ? dev.firmware : null,
-    apps: dev ? dev.apps : [], removable: dev ? dev.removable : false, why_not: dev ? dev.why_not : [], live: !!dev,
+    apps: dev ? dev.apps : [], removable: dev ? dev.removable : false, why_not: dev ? dev.why_not : [], refused, live: !!dev,
   };
 }
 function allRows() {
@@ -117,9 +138,10 @@ const addGuide = r => { location.hash = '#/devices/add' + (r ? '/' + encodeURICo
 // ------------------------------------------------------------------ 單一裝置頁用的：標題列按鈕、基本資料卡
 function headerActions(n, dev) {
   const { h, icon } = E();
-  if (!dev) return [];
+  const launcher = (n.caps || []).some(c => c.kind === 'sys.launcher') ? [h('a', { class: 'btn small', href: '#/devices/launcher/' + encodeURIComponent(n.name) }, icon('grid'), T('launch.link_device'))] : [];
+  if (!dev) return launcher;
   const off = !dev.removable;
-  return [h('button', { class: 'btn small', onclick: () => renameDialog(dev) }, icon('pencil'), T('devices.rename')),
+  return [...launcher, h('button', { class: 'btn small', onclick: () => renameDialog(dev) }, icon('pencil'), T('devices.rename')),
     h('button', { class: 'btn small danger', disabled: off, title: off ? whyText(dev) : T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash'), T('devices.remove'))];
 }
 function appChip(a) {
@@ -141,9 +163,10 @@ function factsCard(n, dev) {
   ].filter(Boolean);
   const card = h('div', { class: 'card panel' }, h('h2', {}, T('devices.about')),
     h('div', { class: 'speclist' }, rows.map(([k, v]) => h('div', { class: 'it' }, h('div', { class: 'k' }, k), h('div', {}, v)))));
+  if (r.refused) card.append(refusedNote(r.refused));
   if (dev && !dev.removable) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.cannot_remove', { why: whyText(dev) })));
   if (!dev) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.sim_hub_note')));
-  return h('div', {}, card, debugPanel(n, dev));
+  return h('div', { style: { marginBottom: '16px' } }, card, debugPanel(n, dev));
 }
 
 /* 除錯模式面板（規格 kb 規格/EdgeWeave-裝置除錯模式 階段 2）：狀態與開關走 /api/device/debug，
@@ -153,7 +176,7 @@ function debugPanel(n, dev) {
   const { h, icon, api, act, toast } = E();
   const r = rowOf(dev, n);
   const cap = (r.caps || []).find(c => c.kind === 'sys.debug');
-  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene');
+  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene' && !(n.screens || []).some(s => s.cap === c.id && s.readable === false));
   const name = r.name;
   const st = h('div', { class: 'muted' }, '…');
   const by = h('div', { class: 'muted', style: { fontSize: '12.5px' } });
@@ -161,7 +184,7 @@ function debugPanel(n, dev) {
   const offBtn = h('button', { class: 'btn small' }, T('devices.debug_off'));
   const img = screenCap ? h('img', { style: { maxWidth: '100%', border: '1px solid var(--line)' }, alt: T('devices.debug_screen') }) : null;
   if (img) { img.src = '/api/screen/' + encodeURIComponent(name) + '/' + encodeURIComponent(screenCap.id) + '.png'; img.onerror = () => img.remove(); }
-  const logPre = h('pre', { class: 'usb-log', style: { maxHeight: '260px' } }, T('devices.debug_log_none'));
+  const logPre = h('pre', { class: 'usb-log debug-log' }, T('devices.debug_log_none'));
   const dl = h('a', { class: 'btn small', href: '#', style: { display: 'none' } }, T('devices.debug_download'));
   const paint = s => {
     if (!s) { st.textContent = T('devices.debug_unsupported'); onBtn.disabled = true; offBtn.disabled = true; return; }
@@ -220,7 +243,8 @@ function row(r) {
     h('div', { class: 'dv-cell dv-apps', 'data-label': T('dev.col.apps') }, apps),
     h('div', { class: 'dv-act' }, r.cls === 'pending'
       ? h('button', { class: 'btn small primary', onclick: () => addGuide(r) }, icon('plus'), T('devices.add'))
-      : (dev && dev.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: shown(r) }), title: T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash')) : null)));
+      : (dev && dev.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: shown(r) }), title: T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash')) : null)),
+    r.refused ? refusedNote(r.refused) : null);
 }
 function head() {
   const { h } = E();
@@ -231,6 +255,14 @@ function section(title, hint, rows, extra) {
   const { h } = E();
   return h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, title), hint ? h('p', { class: 'muted dv-hint' }, hint) : null,
     h('div', { class: 'card dv-table' }, head(), rows.map(row)), extra || null);
+}
+/* 從來沒有被接受過的裝置：只知道名字和原因，沒有自己的頁面可以打開 */
+function refusedList(rows) {
+  const { h, agoEl } = E();
+  return h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, T('dev.refused.title', { n: rows.length })),
+    h('p', { class: 'muted dv-hint' }, T('dev.refused.hint')),
+    h('div', { class: 'card dv-removed' }, rows.map(r => h('div', { class: 'dv-rem' },
+      h('div', {}, h('div', { class: 'title' }, shown(r)), h('div', { class: 'sub' }, agoEl(r.refused.at)), refusedNote(r.refused))))));
 }
 function removedList() {
   const { h, icon } = E();
@@ -372,7 +404,7 @@ const Page = {
     const { h, icon } = E();
     this.main = main;
     this.body = h('div', { class: 'sections' });
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
+    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('a', { class: 'btn', href: '#/devices/launcher' }, icon('grid'), T('launch.link')), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
     if (!usb.el) usb.el = usbPanel();
     main.append(usb.el);
     this.draw();
@@ -383,13 +415,15 @@ const Page = {
     const by = k => rows.filter(r => r.cls === k && r.added);
     const mine = rows.filter(r => r.added && r.cls !== 'service');
     const services = by('service');
-    const pending = rows.filter(r => r.cls === 'pending' || (!r.added && r.cls !== 'service'));
+    const pending = rows.filter(r => r.cls === 'pending' || (!r.added && r.cls !== 'service' && r.cls !== 'refused'));
+    const refused = rows.filter(r => r.cls === 'refused');
     const parts = [];
     if (!hubOn()) parts.push(h('div', { class: 'note-box' }, icon('info'), h('div', {}, T('devices.sim_hub_note'))));
     parts.push(mine.length ? section(T('devices.mine', { n: mine.length }), null, mine)
       : h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, T('devices.mine', { n: 0 })), h('div', { class: 'empty' }, h('h3', {}, T('devices.none_title')), T('devices.none_text'))));
     if (services.length) parts.push(section(T('home.sec.service') + ' (' + services.length + ')', T('devices.services_hint'), services));
     if (pending.length) parts.push(section(T('home.sec.pending') + ' (' + pending.length + ')', T('devices.pending_hint'), pending));
+    if (refused.length) parts.push(refusedList(refused));
     const rem = removedList();
     if (rem) parts.push(rem);
     this.body.replaceChildren(...parts);
@@ -398,5 +432,5 @@ const Page = {
 };
 setInterval(() => { const p = Page; if (p.body && p.body.isConnected) p.draw(); }, 30000);       // 「離線多久」每半分鐘更新一次
 
-window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, debugPanel };
+window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, refusedText, refusedCard, debugPanel };
 })();

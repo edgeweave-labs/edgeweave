@@ -12,13 +12,19 @@ import contract
 from contract import cbor
 from hub import auth as hub_auth
 from hub import borrowhttp
+from hub import hostrender
 from hub import ids
 from hub import nightwash
 from hub.borrowhttp import BorrowHttp
 from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
+from hub import perms
+from hub import platformid
+from hub.msg import NO_ANSWER, NOT_CONNECTED, WENT_AWAY
+from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
+from hub.refusals import Refusals
 from hub.trace import Trace
 from link import message as M
 from link import session, wire
@@ -40,6 +46,8 @@ SLOW_PANEL_RPC_TIMEOUT = 45.0
 class Endpoint:
     """Hub 眼中的一個通訊對象。"""
     kind = "node"
+    role = perms.DEVICE                 # who this is for the permission checkpoint (hub/perms.py). Set by the Hub from how the endpoint came to be, never from what the peer says; the least by default
+    approved = frozenset()              # the permission classes the owner approved for an installed app (role APP; hub/deploy.py sets it)
 
     def __init__(self, node_id, name):
         self.node_id, self.name = node_id, name
@@ -143,6 +151,7 @@ class Hub:
         self.broker = Broker()
         self.directory = Directory()
         self.registry = {}                 # node_id -> Rec
+        self.refusals = Refusals(contract.version())      # devices whose declaration was refused, and why (hub/refusals.py)
         self.pending = {}                  # hub rpc id -> Pending
         self._rpc_seq = 0
         self._mid = 0
@@ -161,12 +170,15 @@ class Hub:
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
+        self.rpc_done = {}                 # node id of a caller (an app, a device, a tool) -> when it last got the answer of a call to a device (self.clock); hub/deployschedule.py asks whether an app is still at work
         self.rpc_last = {}                 # 節點 id → 最近一次對它轉送請求、或它回覆完成的時間（self.clock）；hub/settle.py 用它判斷「沒有更多東西要送」
         self.night_wash = night_wash
         self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
+        self.platform = None               # hub.platformid.identity() of the start; hub.json carries it too
+        self.ops = None                    # hub.opslog.OpsLog：主人的工具（CLI、工作台）對裝置做的每個操作（ops.jsonl）；有狀態目錄的 Live Hub 才掛上
         self.crash_hooks = []              # nodehealth 存好一筆異常重開機紀錄時的 callback（節點名, 紀錄）；韌體的 rejected 記錄用它連上當機證據
         self.trial_hooks = []              # hub/triallog.py 存好一次試開機的 log 時的 callback（節點名, 索引那一筆）；韌體的 rejected 記錄用它連上試開機 log
         self.node_down_hooks = []          # 節點下線時的 callback（ep）；devbind 忘掉它綁著的 app
@@ -175,9 +187,10 @@ class Hub:
     # ================================================================ 網路
 
     async def start(self):
+        self.platform = platformid.identity()          # which platform this process runs, as it was at the start (hub/platformid.py)
         self._server = await asyncio.start_server(self._handle_conn, self.host, self.port)
         self.port = self._server.sockets[0].getsockname()[1]
-        self.trace.emit("hub_listen", host=self.host, port=self.port)
+        self.trace.emit("hub_listen", host=self.host, port=self.port, platform=self.platform)
         if self.lan is not None:
             self._lan_server = await asyncio.start_server(lambda r, w: self._handle_conn(r, w, "hmac"), self.lan[0], self.lan[1])
             self.lan_port = self._lan_server.sockets[0].getsockname()[1]
@@ -198,6 +211,8 @@ class Hub:
         for p in list(self.pending.values()):
             p.timer.cancel()
         self.pending.clear()
+        if self.ops is not None:
+            self.ops.close()
         for t in list(self._tasks):
             t.cancel()
         if self._server:
@@ -269,11 +284,12 @@ class Hub:
         try:
             manifest, declared = self._check_manifest_payload(cmd["payload"])
         except (cbor.CborError, ValueError) as e:
+            self._note_refused(cmd["payload"], e, authed)
             return await deny(wire.RESET_REJECTED, "宣告不合契約：%s" % e)
         if mode == "hmac":
             if manifest["name"] != authed:
                 return await deny(wire.RESET_SECURITY_ERROR, "宣告的名稱和認證通過的節點不同")
-        elif not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
+        elif not self._is_token(manifest["auth"]):
             return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
         if manifest["node_id"] != sess.peer_node_id:
             return await deny(wire.RESET_SECURITY_ERROR, "宣告的 node_id 和 HELLO 不同")
@@ -283,6 +299,8 @@ class Hub:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.contract_version = declared
+        ep.owner_tool = mode == "token"                  # proved the Hub's token on the local listener; node_up takes it back when it declares a capability
+        ep.tool = manifest["board"] if mode == "token" and manifest["board"] in TOOL_BOARDS and not manifest["caps"] else None      # the owner's own tool (hub/opslog.py)
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
             old = rec.ep
@@ -356,6 +374,22 @@ class Hub:
         peer = raw.get("name") if isinstance(raw, dict) and isinstance(raw.get("name"), str) else None
         return self.ck.for_peer(peer, declared).check("Manifest", raw), declared
 
+    def _is_token(self, auth):
+        return isinstance(auth, str) and hmac.compare_digest(auth.encode("utf-8", "replace"), self.token.encode())
+
+    def _note_refused(self, payload, why, name=None):
+        """Remember a refused declaration under the device's name, only for a peer that has authenticated: `name` is the one its key (or its accepted connection) proves;
+        without it the declaration itself must carry the Hub's token, else nothing is written."""
+        try:
+            raw = cbor.loads(payload)
+        except (cbor.CborError, ValueError):
+            raw = None
+        if name is None:
+            if not isinstance(raw, dict) or not self._is_token(raw.get("auth")):
+                return
+            name = raw.get("name")
+        self.refusals.device(name, raw, why)
+
     def _peer_ck(self, ep):
         """The checker for what this node sends (its declared contract_version decides whether unknown fields are tolerated)."""
         return self.ck.for_peer(ep.name, getattr(ep, "contract_version", None))
@@ -367,16 +401,16 @@ class Hub:
         return r.name if r else ids.fmt_id(node_id)
 
     def check_manifest(self, manifest):
-        """逐項檢查能力宣告；回傳 (通過的 caps, [(cap id, 原因)])。"""
+        """逐項檢查能力宣告；回傳 (通過的 caps, [{"id", "kind", "reason", "unknown"}])；unknown＝契約裡沒有這種能力（不是規格寫錯）。"""
         good, bad, seen, topics = [], [], set(), set()
         for d in manifest["caps"]:
             cid = d["id"]
-            why = None
+            why, unknown = None, False
             cdef = self.c["capabilities"].get(d["kind"])
             if cid in seen:
                 why = "能力 id 重複"
             elif cdef is None:
-                why = "契約裡沒有這種能力 %s" % d["kind"]
+                why, unknown = "契約裡沒有這種能力 %s" % d["kind"], True
             else:
                 try:
                     spec = self.ck.fields(cdef["spec"], d["spec"], "spec")
@@ -400,15 +434,21 @@ class Hub:
                             break
             seen.add(cid)
             if why:
-                bad.append((cid, why))
+                bad.append({"id": cid, "kind": d["kind"], "reason": why, "unknown": unknown})
             else:
                 good.append({"id": cid, "kind": d["kind"], "spec": spec, "data": d["data"], "methods": d["methods"]})
         return good, bad
 
     def node_up(self, ep, manifest):
         good, bad = self.check_manifest(manifest)
-        for cid, why in bad:
-            self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=cid, reason=why)
+        if manifest["caps"]:
+            ep.owner_tool = False                    # something that offers capabilities is a device, also after it takes them back
+        ep.role = perms.OWNER if getattr(ep, "owner_tool", False) else perms.DEVICE
+        for x in bad:
+            self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=x["id"], reason=x["reason"])
+        self.refusals.clear(ep.name)                 # this declaration passed; what is left to say is about single capabilities
+        if bad:
+            self.refusals.caps(ep.name, manifest, bad)
         rec = self.registry.get(ep.node_id) or Rec(ep.node_id, ep.name, manifest["board"])
         rec.name, rec.board, rec.boot_id, rec.caps, rec.ep = ep.name, manifest["board"], manifest["boot_id"], good, ep
         self.registry[ep.node_id] = rec
@@ -435,6 +475,7 @@ class Hub:
 
     def unregister_app(self, ep):
         self.broker.link_down(ep.node_id)
+        self.rpc_done.pop(ep.node_id, None)
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
             self.pending.pop(hid).timer.cancel()
         r = self.registry.get(ep.node_id)
@@ -460,9 +501,13 @@ class Hub:
             self._after_directory_change()
         # 還在等這個節點回覆的 RPC：回報「離線」
         for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
-            self._finish_pending(hid, ok=False, error="offline: 節點在回覆前離線了")
+            self._finish_pending(hid, ok=False, error="offline: " + WENT_AWAY)
+        self.rpc_done.pop(ep.node_id, None)
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
-            self.pending.pop(hid).timer.cancel()
+            p = self.pending.pop(hid)
+            p.timer.cancel()
+            if self.ops is not None:                     # the device got the call, but nobody hears the answer any more
+                self.ops.finish(p.caller_id, p.caller_rpc, None, error="the caller left before the answer")
 
     def _after_directory_change(self):
         snap = self.directory.snapshot()
@@ -489,11 +534,15 @@ class Hub:
                     return d, dn
         return None
 
-    def _permit(self, subject, category, cap, action, target):
-        decision, mode = self.policy.decide(category)
-        self.trace.emit("perm", subject=subject, category=category, cap=cap, action=action, target=target,
-                        mode=mode, decision=decision)
-        return decision == "allow"
+    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None):
+        """The permission checkpoint of everything an endpoint asks for: None when allowed, else the error of the reply. The decision is hub/perms.py `Policy.decide`; this says who is asking.
+        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll)."""
+        if subject is None:
+            subject = perms.device_app("app:%s@%s" % (app["id"], ep.name), category) if app is not None else perms.Subject(ep.role, ep.name, ep.approved)
+        ok, mode = self.policy.decide(category, subject)
+        if not quiet:
+            self.trace.emit("perm", subject=subject.name, category=category, cap=cap, action=action, target=target, mode=mode, decision="allow" if ok else "deny")
+        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject)
 
     def subscribe(self, ep, source_id, topic, lease, policy):
         src = self._name_of(source_id)
@@ -502,8 +551,8 @@ class Hub:
         if source_id == self.hub_id:
             if topic != self.T["directory"]:
                 status, why = M.ACK_REJECTED, "Hub 只發布目錄"
-            elif not self._permit(ep.name, "read", "directory", "subscribe", "hub"):
-                status, why = M.ACK_NOT_AUTHORIZED, "權限"
+            elif (err := self.permission_error(ep, "read", "directory", "subscribe")) is not None:
+                status, why = M.ACK_NOT_AUTHORIZED, err
         elif source_id not in self.registry:
             status, why = M.ACK_UNKNOWN_SOURCE, "沒有這個節點"
         else:
@@ -513,10 +562,12 @@ class Hub:
             else:
                 decl, dn = info
                 cat = self.c["capabilities"][decl["kind"]]["permission"]
-                if self.devbind is not None and ep.node_id in self.devbind.bound and self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn) is not None:
-                    status, why = M.ACK_NOT_AUTHORIZED, "app 的權限"        # 裝置上綁著的 app 沒有這一類的權限（hub/devbind.py）
-                elif not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
-                    status, why = M.ACK_NOT_AUTHORIZED, "權限"
+                if self.devbind is not None and ep.node_id in self.devbind.bound:      # the app the device has bound is the one asking (hub/devbind.py; the class's mode is part of that decision)
+                    err = self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn)
+                else:
+                    err = self.permission_error(ep, cat, decl["kind"], "subscribe:" + dn, src)
+                if err is not None:
+                    status, why = M.ACK_NOT_AUTHORIZED, err
         first = []
         if status == M.ACK_ACCEPTED:
             status, first = self.broker.subscribe(ep.node_id, source_id, topic, lease, policy, self.clock())
@@ -585,6 +636,7 @@ class Hub:
         try:
             manifest, ep.contract_version = self._check_manifest_payload(payload)
         except (cbor.CborError, ValueError) as e:
+            self._note_refused(payload, e, ep.name)
             self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
         if manifest["node_id"] != ep.node_id or manifest["name"] != ep.name:
@@ -596,6 +648,8 @@ class Hub:
     # ================================================================ RPC
 
     def _send_reply(self, caller_id, caller_rpc, source_id, ok, result=None, error=None):
+        if self.ops is not None:                         # every answer to every request passes here, whether a device or the Hub itself gives it
+            self.ops.finish(caller_id, caller_rpc, ok, result, error)
         rec = self.registry.get(caller_id)
         if rec is None or rec.ep is None or not rec.ep.online:
             return
@@ -612,6 +666,8 @@ class Hub:
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
+        if self.ops is not None and getattr(ep, "tool", None) and req.get("app") is None:
+            self.ops.begin(ep, req)
         if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control、hub.apps、hub.bind…）
             if req.get("app") is not None and self.devbind is not None:
                 kind = self.devbind.kind_of(req["to"], req["cap"])
@@ -631,7 +687,7 @@ class Hub:
 
         rec = self.registry.get(req["to"])
         if rec is None or rec.kind != "node" or rec.ep is None or not rec.ep.online:
-            return fail("offline: 沒有這個節點，或它目前離線")
+            return fail("offline: " + NOT_CONNECTED)
         decl = next((d for d in rec.caps if d["id"] == req["cap"]), None)
         if decl is None:
             return fail("no_such_capability: 節點 %s 沒有能力 %s" % (rec.name, req["cap"]))
@@ -649,12 +705,12 @@ class Hub:
         except ValueError as e:
             return fail("bad_args: %s" % e)
         cat = self.c["capabilities"][decl["kind"]]["permission"]
-        if req.get("app") is not None and self.devbind is not None:     # 裝置上的 app 發的：先過這個 app 自己的權限（hub/devbind.py），再過節點的
+        if req.get("app") is not None and self.devbind is not None:     # an app on a device: the class's mode, then the owner's answer for this app (both in hub/devbind.py)
             bad = self.devbind.check(ep, req["app"], cat, decl["kind"], req["method"])
-            if bad is not None:
-                return fail(bad)
-        if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
-            return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
+        else:
+            bad = self.permission_error(ep, cat, decl["kind"], req["method"], rec.name)
+        if bad is not None:
+            return fail(bad)
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)
         if gated is not None and "reply" in gated:
             self.trace.emit("rpc_request", status="held", **base)
@@ -672,7 +728,20 @@ class Hub:
                     return fail("bad_args: %s" % e)
                 req = {**req, "cap": cap_id, "method": method}
                 base = {**base, "cap": cap_id, "method": method}
+        sent, drawn = args, {}
+        if decl["kind"] == "display.scene" and req["method"] == "show" and self._draws_for(ep, req):
+            try:
+                sent, drawn = self._host_render(decl["spec"], args)
+            except hostrender.HostRenderError as e:                     # the answer a screen gives to a picture it refuses, given before anything is sent
+                res = {"ok": False, "error": e.reason()}
+                self.trace.emit("rpc_request", status="refused", args=args, **base)
+                self.trace.emit("rpc_reply", node_id=rec.node_id, caller=ep.name, target=rec.name, cap=req["cap"], method=req["method"], rpc=req["id"],
+                                hub_rpc=None, ok=True, result=res, error=None)
+                self._send_reply(ep.node_id, req["id"], self.hub_id, True, res)
+                return M.ACK_ACCEPTED
         args, wash = self._night_wash(rec, decl, req["method"], args)
+        if "refresh" in args:
+            sent = dict(sent, refresh=args["refresh"])
         self._rpc_seq += 1
         hid = self._rpc_seq
         loop = asyncio.get_event_loop()
@@ -680,10 +749,23 @@ class Hub:
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
         self.rpc_last[rec.node_id] = self.clock()
-        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **({"night_wash": True} if wash else {}))
-        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
+        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **drawn, **({"night_wash": True} if wash else {}))
+        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": sent}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
         return M.ACK_ACCEPTED
+
+    @staticmethod
+    def _draws_for(ep, req):
+        """Apps (on the Hub or on a device) do not know which screens draw only images: the Hub draws for them. A tool on its own connection sends what it means to send."""
+        return req.get("app") is not None or not isinstance(ep, ConnEndpoint)
+
+    @staticmethod
+    def _host_render(spec, args):
+        """(the args to send, the note for the trace) for a scene to a screen with this declared spec; the args as they are when the device draws them itself."""
+        if not hostrender.image_only(spec) or hostrender.draws_itself(spec, args["scene"]):
+            return args, {}
+        scene, _ = hostrender.to_images(spec, args["scene"])
+        return dict(args, scene=scene), {"host_render": {"bytes": sum(len(e["bits"]) for e in scene["elements"])}}
 
     def rpc_timeout_for(self, rec, kind):
         """對節點 rec 的 kind 能力的請求，Hub 等多久：能力種類自己的值（rpc_timeouts）或預設；會睡的慢面板再提高到不低於 SLOW_PANEL_RPC_TIMEOUT。"""
@@ -724,14 +806,14 @@ class Hub:
 
     def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:
-            self._finish_pending(hid, ok=False, error="timeout: 節點在 %.1f 秒內沒有回覆" % seconds)
+            self._finish_pending(hid, ok=False, error="timeout: " + NO_ANSWER % seconds)
 
     def _finish_pending(self, hid, ok, result=None, error=None):
         p = self.pending.pop(hid, None)
         if p is None:
             return
         p.timer.cancel()
-        self.rpc_last[p.target_id] = self.clock()
+        self.rpc_last[p.target_id] = self.rpc_done[p.caller_id] = self.clock()
         self.trace.emit("rpc_reply", node_id=p.target_id, caller=self._name_of(p.caller_id),
                         target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
                         hub_rpc=hid, ok=ok, result=result if ok else None, error=error)

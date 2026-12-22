@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import msg
 from hub import settingsdecl as SD
 from hub.apphost import AppError, load_app
 from tests.support import ROOT
@@ -101,6 +102,7 @@ default = "我的"
             self.assertIsInstance(load_app(d)["settings"], dict)
 
     def test_bad_declarations_are_refused_with_a_reason(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         bad = [
             ('[settings.a]\nkind = "choice"\noptions = ["x"]\ndefault = "x"\n', "至少 2"),
             ('[settings.a]\nkind = "choice"\noptions = ["x", "y"]\ndefault = "z"\n', "預設值"),
@@ -147,6 +149,13 @@ class Validate(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("a", why)                                          # 原因要說出有哪些選項
         self.assertIn("b", why)
+
+    def test_the_update_interval_stays_a_positive_number(self):
+        """app.toml refuses an interval_minutes of 0 or less; a change from outside must not bring one in."""
+        spec = {"settings": {"interval_minutes": 15}, "decls": {}}
+        self.assertEqual(SD.check_values(spec, {"interval_minutes": 0.5}), [])
+        for v in (0, -5, float("nan"), float("inf")):
+            self.assertEqual(len(SD.check_values(spec, {"interval_minutes": v})), 1, v)
 
     def test_check_values_uses_declarations_and_falls_back_to_plain_types(self):
         spec = load_app(make_app('plain = 3\n[settings]\nname = "x"\n[settings.mode]\nkind = "choice"\noptions = ["a", "b"]\ndefault = "a"\n'))

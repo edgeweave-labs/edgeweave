@@ -26,15 +26,25 @@ workbench and the CLI.
 | **Add** | **加入** | Make a device one of *my devices* through the three steps: choose a model, connect, check (`docs/guides/add-a-device.md`). |
 | **Pairing key** | **配對金鑰** | The secret that lets one device connect to the Hub over the network; made when a device is added by network pairing or USB. |
 | **Test screen** | **測試畫面** | The small picture the Hub shows on a device and reads back, to prove the device answers. |
+| **Cannot be read back** | **無法讀回** | The screen does not declare `snapshot` (an image-only screen), so the workbench shows this sentence instead of a live picture. |
+| **Launcher device** | **啟動器裝置** | A device that keeps several apps and starts one of them; its **launcher** (啟動器) installs, switches and removes them. The app it starts is **In use** / 使用中. |
 | **Rename** | **改名** | Changes the name shown to people; the device's own id never changes. |
 | **Remove** | **移除** | Takes a device out of *my devices* together with its connection history. It can be **restored** for 30 days. |
 | **Restore** | **復原** | Undo a removal. |
 | **Online** | **線上** | The device is connected right now. (Also the word for *Live*; the context tells which: a device is online, a Hub is live.) |
 | **Asleep** | **睡眠中** | A device that sleeps between wake-ups; shown with its **next wake** / 下次醒來. |
 | **Offline** | **離線** | Not connected; shown with how long ago it was last seen. |
+| **Refused** | **未接受** | The device reached the Hub, but what it declares (or one of its capabilities) does not fit the contract; shown with the reason and which side needs an update. |
 | **Battery** | **電量** | Last reported charge. |
 | **Interaction latency** | **互動延遲** | How long a device takes to answer one input (**tap** / 輕點, **key** / 按鍵, **swipe** / 滑動, **unlock** / 解鎖), from the input to the end of the panel refresh, split into three phases: input to drawn, drawn to the panel starting, the panel refresh. Reported with the power record; see [sleep cycle](sleep-cycle.md#power-record-and-interaction-latency). |
+| **Reboot** | **重開機** | The device restarts its firmware (`weave device reboot`). Apps are *restarted* / 重新啟動, devices are *rebooted*. |
+| **Boot count** | **開機序號** | The number a device gives each of its boots; it starts again at 1 after a power loss. Together with the **log epoch** (the identity of the device's log buffer, new at every boot) it is the evidence that a device really rebooted; a new boot id is not, because every connection makes one. |
+| **Operations record** | **操作紀錄** | What the owner's tools (command line, workbench) did to a device, kept by the Hub (`weave device ops`). What apps do is not in it. |
+| **Debug Mode** | **除錯模式** | A state of the device, switched by the owner: it stays awake, logs more and keeps the log of its key moments; it ends by itself (`weave device debug`). |
+| **Diagnosis bundle** | **診斷包** | The folder `weave device diagnose` makes: what is known about a device in one place, without secrets, with a one-sentence conclusion at the top. |
+| **Trial boot** | **試開機** | The first boots of a new firmware version, before the device accepts it; if it does not come up properly, the device goes back to the old version. |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |
+| **Contract version** | **契約版本** | The number of the capability contract a Hub, a device's firmware or an app was made for. When two do not match, the text names both numbers and says which side needs an update. |
 | **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
 | **Host rendering** | **主機算圖** | The Hub draws a scene for a screen that draws only images (no font tiers, a `max_image_bytes`) and sends the result as an image element; the device only pastes it onto its panel (`weave show`, the check of `weave device add`). |
 
@@ -48,6 +58,9 @@ workbench and the CLI.
 | **Update** | **更新** | Install a newer version of the app that is already installed. |
 | **Roll back** | **退回上一版** | Go back to the version that was installed before. |
 | **Updates when the device wakes (about 07:00)** | **裝置醒來後更新（約 07:00）** | The device is asleep; the new version arrives at its next wake. |
+| **Permission class** | **權限類別** | What kind of thing an app may do (read data, control outputs, use the network…). The owner sets each to **automatic** / 自動, **ask** / 先問我 or **deny** / 不允許. |
+| **Remove app** | **移除 App** | Take an app off one device or off all of them. The device keeps its last picture; to use the app there again it has to be installed again. The app's own data stays unless you ask to delete it too. (**Remove** alone is for devices.) |
+| **Settings** | **設定** | The values an app lets people change without a new version (`[settings]` in `app.toml`). A setting that differs from its default is **Changed** / 已更改; **Reset to default** / 恢復預設值 takes it back. |
 | **Version** | **版本** | Shown as the app's own version (`version` in `app.toml`) with the **updated** date: "v1.3 · updated 11/24". Commit message and SHA only on the detail page. |
 
 ## Model library

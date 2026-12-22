@@ -28,11 +28,12 @@ import signal
 import time
 from pathlib import Path
 
+import plugins
 from cli.lang import T
 from i18n import cli_lang
 
 ROOT = Path(__file__).resolve().parent.parent
-SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
+SUBCOMMANDS = {"check", "status", "rollback", "stop", "remove", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
 ALIASES = {"devices": "nodes", "device-kind": "node-kind"}      # the old names keep working; help and output use the glossary words
 SUBCOMMANDS |= set(ALIASES)
 
@@ -41,17 +42,11 @@ def state_label(state, wake_at=None):
     """State code of an installed app on one device -> words of the glossary (waiting_wake: 'Updates when the device wakes (about 07:00)')."""
     if state == "waiting_wake":
         return T("cli.deploy.state.waiting_wake_at", time=_hhmm(wake_at)) if wake_at else T("cli.deploy.state.waiting_wake")
-    return T("cli.deploy.state." + state) if state in ("running", "applying", "faulted", "stopped", "offline", "sleeping") else state
+    return T("cli.deploy.state." + state) if state in ("running", "applying", "faulted", "stopped", "offline", "sleeping", "not_running") else state
 
 
 def link_label(link):
     return T("cli.deploy.link." + link) if link in ("online", "sleeping", "overdue", "lost", "offline") else link
-
-
-def cap_label(c):
-    """Capability label from the kind (so it follows the language); a plugin's own kind keeps the label the Hub sent."""
-    v = T("cli.cap." + c["kind"]) if c.get("kind") else None
-    return c.get("label") or c.get("kind") if v is None or v == "cli.cap." + c["kind"] else v
 
 
 def cap_label(c):
@@ -84,6 +79,7 @@ def add_parser(sub):
     p.add_argument("--next-key", default=None, metavar=T("cli.deploy.meta.key"), help=T("cli.deploy.help.next_key"))
     p.add_argument("--page-sound", choices=("on", "off"), default=None, help=T("cli.deploy.help.page_sound"))
     p.add_argument("--clear", action="store_true", help=T("cli.deploy.help.clear"))
+    p.add_argument("--delete-data", action="store_true", help=T("cli.deploy.help.delete_data"))
     p.add_argument("--keep", default=None, metavar="app", help=T("cli.deploy.help.keep"))
     p.add_argument("--limit", type=int, default=None, help=T("cli.deploy.help.limit"))
     p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.deploy.help.state_dir"))
@@ -104,7 +100,7 @@ def serve(a, die):
         return die(str(e), a.json, 1)
     except StateError as e:
         return die(str(e), a.json, 1)
-    except (ValueError, ConnectionError, OSError) as e:
+    except (ValueError, ConnectionError, OSError, plugins.PluginError) as e:
         return die(str(e), a.json, 1)
 
 
@@ -115,7 +111,9 @@ async def _serve(a):
     from hub.deploy import Deployer
     from hub.deploystate import StateDir
     from hub.hub import Hub
+    from hub.perms import Policy
     from hub.trace import Trace
+    modes = plugins.permission_modes()                   # a mistake in the setting stops the start: it must not turn into "auto"
     state = StateDir(state_dir_of(a))
     state.lock()
     trace = None
@@ -132,7 +130,7 @@ async def _serve(a):
         tpath = state.new_trace_path()
         trace = Trace(tpath, max_events=5000)
         from hub.nightwash import NightWash
-        hub = Hub(token, trace=trace, port=a.port, night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
+        hub = Hub(token, trace=trace, port=a.port, policy=Policy(modes, modes), night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
         await hub.start()
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
         from plugins import sources as plugin_sources
@@ -149,6 +147,8 @@ async def _serve(a):
         HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
         from hub.nodehealth import NodeHealth
         NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
+        from hub.opslog import OpsLog
+        OpsLog(hub, state.path)                          # what the owner's tools did to each device: <state>/nodes/<device>/ops.jsonl (weave device ops reads it)
         await deployer.start()
         from hub.devices import Devices
         devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
@@ -161,7 +161,7 @@ async def _serve(a):
         from hub.appinstall import AppInstaller
         control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
-                "state_dir": str(state.path)}
+                "state_dir": str(state.path), "platform": hub.platform}
         if hub.lan_port:
             info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
         hubfile.write(info, state.hub_file)
@@ -183,7 +183,7 @@ async def _serve(a):
         if trace is not None:
             trace.close()
         try:
-            hubfile.remove(state.hub_file)
+            hubfile.remove_if(state.hub_file, os.getpid(), hub.port if hub is not None else None)   # never delete a file another owner has since written
         except OSError:
             pass
         state.unlock()
@@ -334,8 +334,6 @@ def lines_nodes(nodes, now):
 
 
 def run(a, die, Report):
-    from hub import msg
-    msg.use(cli_lang())                           # sentences of errors raised in this process (a bad --slot, a locked state folder)
     words = list(a.words)
     sub = words[0] if words and words[0] in SUBCOMMANDS else None
     if sub is None and words:
@@ -472,6 +470,13 @@ async def _dispatch(a, sub, rest, rep):
         if a.wait is not None:
             args["wait"] = a.wait
         return _show_reply(rep, await rpc(a, "rollback", args), now)
+    if sub == "remove":
+        args = {"app": _need(rest, T("cli.deploy.need.app"))}
+        if a.to:
+            args["nodes"] = a.to
+        if a.delete_data:
+            args["delete_data"] = True
+        return _show_reply(rep, await rpc(a, "remove", args), now)
     if sub in ("stop", "retry"):
         args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if sub == "retry" and a.wait is not None:

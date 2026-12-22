@@ -1,4 +1,4 @@
-"""Host rendering (cli/hostrender.py) and `weave show` (cli/show.py).
+"""Host rendering (hub/hostrender.py) and `weave show` (cli/show.py).
 
 The image element the host sends must make an image-only screen show exactly what the full renderer draws: checked by drawing the result again with the
 image-only spec (the same C renderer the simulator and the devices use) and comparing framebuffers. End to end: a Hub, a simulated image-only screen,
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 import contract
-from cli import hostrender
+from hub import hostrender
 from scene.binding import lib
 from tests.support import ROOT, build
 

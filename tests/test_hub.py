@@ -285,9 +285,9 @@ class PermissionTests(unittest.TestCase):
         self.assertTrue(env.trace.find("perm", subject="caller", category="control", decision="deny"))
 
     @asynctest
-    async def test_ask_is_not_approval_in_p1(self, env):
+    async def test_ask_is_not_approval_for_a_device(self, env):              # the owner's tool and approved apps: tests/test_permission_modes.py
         dev = await env.client("dev", [screen_decl()])
-        caller = await env.client("caller")
+        caller = await env.client("caller", [temp_decl()])
         env.hub.policy.set("control", "ask")
         with self.assertRaises(RpcError) as cm:
             await caller.rpc(dev.node_id, "screen", "show", {"scene": {"background": "white", "elements": []}})

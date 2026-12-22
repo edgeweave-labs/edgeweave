@@ -16,10 +16,10 @@ the answer, so the next bind carries it). A request of a node that has no bound 
 """
 from hub import binding
 from hub import deployplan as P
+from hub import perms
 from hub.directory import CapRef, match_where
 from link import message as M
 
-CLASS_OF_CATEGORY = {"control": "control", "network": "net", "overlay": "overlay", "mic": "mic"}
 CLASSES = ("net", "notify", "control", "overlay", "mic")
 MODES = ("auto", "ask", "deny")
 
@@ -38,9 +38,9 @@ def app_permission_error(contract, mode, app_id, category):
 
 def lend_decision(hub, subject, category, kind, action, mode, app_id):
     """The ONE filter point of what the Hub lends to an app of a device: every use of a lent capability (an RPC of a bound app, a borrowed-network request) is decided here, so the rule of the lender
-    (the next stage: which capability is lent, to whom, to how many at once) is added in one place for all of them. Today: the Hub's own policy for the category, then the answer of the borrowing
-    device's owner for the app (`mode`, see app_permission_error). Returns None, or the reason as the error of a reply. Leaves one `perm` trace event."""
-    allowed = hub.policy.decide(category)[0] == "allow"
+    (the next stage: which capability is lent, to whom, to how many at once) is added in one place for all of them. Today: the Hub's own policy for the category (hub/perms.py; in its mode
+    `ask` the answer on the device is the owner's yes, and a class the device never asks about is not lent), then the answer of the borrowing device's owner for the app (`mode`, see app_permission_error). Returns None, or the reason as the error of a reply. Leaves one `perm` trace event."""
+    allowed, _ = hub.policy.decide(category, perms.device_app(subject, category))
     err = app_permission_error(hub.c, mode, app_id, category) if allowed else "denied: the Hub does not lend \"%s\"" % hub.c["permissions"][category]
     hub.trace.emit("perm", subject=subject, category=category, cap=kind, action=action, target="hub", mode=mode, decision="allow" if err is None else "deny")
     return err
@@ -67,6 +67,7 @@ class DeviceBinder:
         self.c = hub.c
         self.ck = hub.ck
         self.bound = {}                    # node_id -> Bound
+        self.own_hooks = []                # called with (node name, [{id, kind}]) when a device tells what its system layer provides
         hub.devbind = self
         hub.node_down_hooks.append(self.node_down)
 
@@ -104,7 +105,7 @@ class DeviceBinder:
         if b is None or (app is not None and app["id"] != b.id):
             self.hub.trace.emit("perm", subject="app:%s@%s" % (app["id"] if app else "?", ep.name), category=category, cap=kind, action=method, target="hub", mode="unbound", decision="deny")
             return "not_bound: %s has not bound this app (hub.bind first)" % ep.name
-        cls = CLASS_OF_CATEGORY.get(category)
+        cls = perms.DEVICE_CLASS.get(category)
         mode = b.perms.get(cls, "ask") if cls else "auto"
         return lend_decision(self.hub, b.subject(), category, kind, method, mode, b.id)
 
@@ -133,8 +134,8 @@ class DeviceBinder:
                 args = self.ck.fields(mdef["args"], req["args"], "args")
             except ValueError as e:
                 err = "bad_args: %s" % e
-        if err is None and not h.policy.decide("read")[0] == "allow":
-            err = "permission_denied: %s" % self.c["permissions"]["read"]
+        if err is None:                    # presenting an app is how the owner's answers reach the Hub, so mode ask does not stop it: every use of what is bound is checked by itself
+            err = h.permission_error(ep, "read", "hub.bind", req["method"], quiet=True, subject=perms.Subject(perms.DEVICE_APP, ep.name, answered=True))
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
@@ -180,6 +181,8 @@ class DeviceBinder:
         h = self.hub
         app = a["app"]
         own_kinds = {c["id"]: c["kind"] for c in a["own"]}
+        for hook in self.own_hooks:
+            hook(ep.name, [{"id": k, "kind": v} for k, v in own_kinds.items()])
         perms = {k: v for k, v in (a.get("perms") or {}).items() if k in CLASSES and v in MODES}
         out, known, skipped = [], [], []
         for need in a["needs"]:

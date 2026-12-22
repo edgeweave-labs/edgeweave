@@ -2,16 +2,21 @@
 
 一行一個 JSON 物件：{"n": 序號, "t": 秒（從 trace 建立起算）, "ev": 事件名, "node_id": 0x…, ...欄位}。
 bytes 一律不原樣寫入（太大、不可讀），改寫成 {"bytes": 長度}；token 永遠不進 trace。
+A text under a secret-looking name (password, api_token: hub/settingsdecl.py `looks_secret`) is written as [hidden].
 """
 import json
 import time
+
+from hub.settingsdecl import looks_secret
+
+HIDDEN = "[hidden]"
 
 
 def _clean(v):
     if isinstance(v, (bytes, bytearray)):
         return {"bytes": len(v)}
     if isinstance(v, dict):
-        return {str(k): _clean(x) for k, x in v.items()}
+        return {str(k): HIDDEN if x and looks_secret(str(k), x) else _clean(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [_clean(x) for x in v]
     if isinstance(v, float) and v != v:

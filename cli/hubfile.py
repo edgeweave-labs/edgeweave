@@ -30,6 +30,45 @@ def remove(path=DEFAULT):
         pass
 
 
+def read_raw(path=DEFAULT):
+    """Parse the file without the pid-alive check (None when missing or unparsable).
+
+    Ownership decisions need the raw claim: a production Hub that is momentarily down still owns
+    its file, and a workbench's own Hub must never overwrite or delete it."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def is_production(info):
+    return bool(info) and info.get("mode") == "production"
+
+
+def alive(info):
+    if not info or not isinstance(info.get("pid"), int):
+        return False
+    try:
+        os.kill(info["pid"], 0)
+        return True
+    except PermissionError:
+        return True                      # exists, just not ours to signal
+    except OSError:
+        return False
+
+
+def remove_if(path, pid, port):
+    """Unlink only when the file still describes exactly this (pid, port).
+
+    A Hub restarting or a workbench exiting must not delete a file another owner
+    has since written (the production hubfile above all)."""
+    info = read_raw(path)
+    if info is not None and info.get("pid") == pid and info.get("port") == port and port is not None:
+        remove(path)
+        return True
+    return False
+
+
 def read(path=DEFAULT):
     p = Path(path)
     if not p.exists():

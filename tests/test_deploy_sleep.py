@@ -9,8 +9,10 @@ from hub import ids
 from sim.hoststatus import FixedHostStatus
 from tests.support import ROOT, build
 from tests.support_env import FakeClock
-from tests.support_deploy import HOST, EPAPER, SHOW_TOML, TOKEN, FakeWall, ProdEnv, commit_ticker, photos_for
+from tests.support_deploy import HOST, EPAPER, MONO, SHOW_TOML, TOKEN, FakeWall, ProdEnv, commit_ticker, photos_for
 from tests.support_fw import FwNode
+
+BOARD_E1002 = "seeed-reterminal-e1002"          # 有按鍵的板子（key0/key1/key2）
 
 
 def run(coro):
@@ -151,6 +153,74 @@ class SleepyPythonNodeTests(Base):
                 st = await env.status("wake-ticker")
                 self.assertEqual({t["node"]: t["state"] for t in st["targets"]}, {"e1": "running", "e2": "running"})
                 self.assertEqual(st["state"], "running")
+        run(go())
+
+    def test_resume_without_a_host_says_not_running_until_the_wake_really_starts_it(self):
+        async def go():
+            async with ProdEnv() as env:
+                env.repo.commit("napper", "v1", toml=WOKE_TOML, lua=WOKE_LUA % "v1")
+                await env.add_node("e1", EPAPER, deep=True)
+                await env.cycle("e1", "first_boot", wait=0.3)                   # 記住能力，睡著
+                self.assertTrue((await env.deploy("napper", ["e1"], wait=0))["ok"])
+                await env.cycle("e1", "timer", wait=6.0)                        # 醒來：行程起來、畫好、睡回去
+                await env.wait_for(lambda: env.deployer.data["deployments"]["napper"]["last_update"].get("e1"))
+                self.assertEqual((await env.status("napper"))["state"], "running")
+
+                await env.restart()                                             # Hub 重啟：只有 deploy_resume 紀錄不算「在跑」
+                self.assertEqual(len(env.events("deploy_resume", app="napper")), 1)
+                self.assertEqual(env.events("app_start", app="napper"), [])
+                st = await env.status("napper")
+                self.assertFalse(st["host_running"], st)
+                self.assertIsNotNone(st["not_running"], st)                     # 狀態明說未運行，不是只有紀錄
+                self.assertIn("napper", st["not_running"]["reason"])
+                self.assertEqual(st["state"], "not_running", st)                # 裝置還在睡也不能用 waiting_wake 蓋掉「未運行」：整體狀態與標題都明說
+                self.assertIn("napper", st["headline"], st)
+                self.assertTrue(env.events("deploy_not_running", app="napper"))
+
+                await env.add_node("e1", EPAPER, deep=True)                     # 醒來連上：必須真的 app_start
+                await env.wait_for(lambda: env.deployer.runs["napper"].host is not None, 10)
+                self.assertTrue(env.events("app_start", app="napper"))
+                st = await env.status("napper")
+                self.assertTrue(st["host_running"], st)
+                self.assertIsNone(st["not_running"], st)                        # 起來了就清掉未運行
+                w = await env.cycle("e1", "timer", wait=6.0)                    # woke 後真的回答
+                self.assertTrue(w["answered"], w)
+                await env.wait_for(lambda: env.deployer.data["deployments"]["napper"]["last_update"].get("e1"))
+                self.assertEqual((await env.status("napper"))["state"], "running")
+        run(go())
+
+    def test_an_online_target_whose_needs_are_unmet_is_loudly_not_running(self):
+        async def go():
+            async with ProdEnv() as env:
+                toml = ('id = "needy"\nsummary = "needs a buzzer"\n[needs.s]\nkind = "display.scene"\ncount = "all"\n'
+                        '[needs.a]\nkind = "audio.tone"\ncount = "one"\n')
+                lua = ('local weave = require "weave"\nlocal screens = weave.need("s")\n'
+                       'for _, s in ipairs(screens) do s:show({ background = "white", elements = { { kind = "text", x = 4, y = 4, text = "NEEDY", tier = "small", color = "black" } } }) end\n'
+                       'weave.every(60, function() end)\n')
+                env.repo.commit("needy", "v1", toml=toml, lua=lua)
+                await env.add_node("e1", MONO)                                  # 螢幕、沒有蜂鳴器（mono 板有按鍵、沒有 audio.tone）
+                await env.add_node("e2", BOARD_E1002)                           # 蜂鳴器在這台
+                self.assertTrue((await env.deploy("needy", ["e1", "e2"]))["ok"])
+                self.assertEqual((await env.status("needy"))["state"], "running")
+
+                await env.restart()
+                await env.add_node("e1", MONO)                                  # 只回來一台：蜂鳴器不在線上
+                await env.settle()
+                st = await env.status("needy")
+                self.assertFalse(st["host_running"], st)
+                self.assertEqual(st["state"], "not_running", st)                # 在線卻起不來：大聲失敗，不是「等第一張」
+                self.assertIsNotNone(st["not_running"], st)
+                self.assertEqual(st["not_running"]["targets"], ["e2"], st)       # 名單要列「不在線上」的（蜂鳴器在 e2），不是在線的 e1
+                self.assertIn("e2", st["not_running"]["reason"], st)
+                self.assertTrue(env.events("deploy_not_running", app="needy"))
+
+                await env.add_node("e2", BOARD_E1002)                           # 蜂鳴器回來了：真的啟動
+                await env.wait_for(lambda: env.deployer.runs["needy"].host is not None, 10)
+                self.assertTrue(env.events("app_start", app="needy"))
+                await env.settle()
+                st = await env.status("needy")
+                self.assertIsNone(st["not_running"], st)
+                self.assertNotEqual(st["state"], "not_running", st)
         run(go())
 
 

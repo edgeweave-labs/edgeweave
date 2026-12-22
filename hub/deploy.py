@@ -32,8 +32,8 @@ from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources
-from hub import ids, msg, settingsdecl, simcheck
-from hub.apphost import RT_PATH, AppError, AppHost, load_app
+from hub import ids, msg, perms, settingsdecl, simcheck
+from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
@@ -60,6 +60,7 @@ def _clean(v):
 class _Caller(Endpoint):
     """An endpoint inside the Hub: sends RPCs to devices for the Deployer (read back a picture, ask a device to stay awake) through the same checkpoints as an app."""
     kind = "app"
+    role = perms.HUB
 
     def __init__(self, hub):
         super().__init__(ids.node_id_for("hub-deploy"), "hub-deploy")
@@ -167,6 +168,13 @@ class Deployer:
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
                 await self._launch(app)
+                # 恢復部署不算數：行程真的起來（app_start）才算在跑。起不來就明說「未運行」寫進狀態，
+                # 不是只留一筆 deploy_resume 紀錄讓人以為它在線上（深睡裝置醒來後 _reconcile 會把它啟動並清掉這筆）。
+                run = self.runs.get(app)
+                rec = self.data["deployments"].get(app)
+                if rec is not None and rec["state"] == "active" and (run is None or run.host is None) and not rec.get("not_running"):
+                    self._note_not_running(app, msg.T("fault.resume_not_started", app=app),
+                                           sorted(set(rec["targets"]) & set(self._online())) or sorted(rec["targets"]))
 
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
@@ -196,6 +204,15 @@ class Deployer:
 
     def _online(self):
         return {n["name"]: nid for nid, n in self.hub.directory.nodes.items()}
+
+    def _declared_contract(self, nid):
+        rec = self.hub.registry.get(nid)
+        return (getattr(rec.ep, "contract_version", None) if rec is not None else None) or 0
+
+    def contract_of(self, name):
+        """The contract_version this device declared (its last connection when it is asleep or offline). A device that declared nothing is version 0: firmware of version 0 omits the field."""
+        nid = self._online().get(name)
+        return self._declared_contract(nid) if nid is not None else self.data["nodes"].get(name, {}).get("contract_version") or 0
 
     def _known(self):
         """所有已知能力：在線的用目錄裡的，離線（睡覺中）的用狀態檔記住的上一次宣告。"""
@@ -234,6 +251,7 @@ class Deployer:
                 if not n["caps"]:
                     continue
                 info = self.data["nodes"].setdefault(n["name"], {})
+                info["contract_version"] = self._declared_contract(nid)
                 if info.get("board") != n["board"] or info.get("caps") != n["caps"]:
                     info["board"], info["caps"] = n["board"], _clean(n["caps"])
                 prev = info.get("boot_id")
@@ -265,9 +283,13 @@ class Deployer:
         except RuntimeError:
             pass
 
-    def _cap_id(self, name, kind):
+    def _cap(self, name, kind):
+        """What an online device declares for its first capability of this kind (None: offline, or it has none)."""
         n = next((x for x in self.hub.directory.nodes.values() if x["name"] == name), None)
-        d = next((d for d in (n["caps"] if n else []) if d["kind"] == kind), None)
+        return next((d for d in (n["caps"] if n else []) if d["kind"] == kind), None)
+
+    def _cap_id(self, name, kind):
+        d = self._cap(name, kind)
         return d["id"] if d else None
 
     def _note_hint(self, name, seconds):
@@ -361,11 +383,11 @@ class Deployer:
         def live():
             rec = self.data["deployments"].get(run.app)
             return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run and rec["state"] == "active" else None
-        nid, cap = self._online().get(node), self._cap_id(node, "display.scene")
-        if live() is None or nid is None or cap is None:
+        nid, screen = self._online().get(node), self._cap(node, "display.scene")
+        if live() is None or nid is None or screen is None or "snapshot" not in screen["methods"]:        # not readable: _capture has noted it
             return
         try:
-            s = await asyncio.wait_for(self.caller.call(nid, cap, "snapshot", {}), self.wake_read_seconds)
+            s = await asyncio.wait_for(self.caller.call(nid, screen["id"], "snapshot", {}), self.wake_read_seconds)
         except (RuntimeError, asyncio.TimeoutError):
             return
         rec = live()
@@ -384,16 +406,21 @@ class Deployer:
         ev, last, code = None, "", None
         for i in range(attempts):
             nid = self._online().get(node)
-            cap = self._cap_id(node, "display.scene")
-            if nid is None or cap is None:
+            screen = self._cap(node, "display.scene")
+            if nid is None or screen is None:
                 last, code = msg.T("evidence.offline"), "offline"
                 break
+            if "snapshot" not in screen["methods"]:
+                last, code = msg.T("evidence.no_snapshot"), "no_snapshot"
+                break
             try:
-                s = await self.caller.call(nid, cap, "snapshot", {})
+                s = await self.caller.call(nid, screen["id"], "snapshot", {})
             except RuntimeError as e:
                 last, code = str(e), None
                 await asyncio.sleep(0.2)
                 continue
+            if self.data["deployments"].get(run.app) is not rec:       # taken off the devices while the screen was read: nothing of it is written any more
+                return None
             ev = self._evidence(rec, node, nid, s)
             break
         if ev is None:
@@ -425,7 +452,7 @@ class Deployer:
             return ev
         out = dict(ev)
         if ev.get("readback") == "unavailable":
-            if ev.get("reason_code") in ("offline", "none"):
+            if ev.get("reason_code") in ("offline", "none", "no_snapshot"):
                 out["reason"] = msg.say(msg.T("evidence." + ev["reason_code"]), lang)
             return out
         out["source"] = msg.say(msg.T("evidence.source"), lang)
@@ -466,6 +493,7 @@ class Deployer:
                        virtual_clock=self.virtual_clock, store_dir=self.state.path / "appdata",
                        select=lambda name, need, found: P.select_caps(need, found, targets))
         host.spec["settings"] = self._effective_settings(rec, spec)
+        host.ep.approved = frozenset(rec["approved_permissions"])       # what the owner said yes to goes with this installed copy, not with the app's id
         return host
 
     async def _launch(self, app):
@@ -500,13 +528,28 @@ class Deployer:
                     return
                 try:
                     host = self._make_host(rec, run)
-                    if not host.needs_met():
-                        return
+                except AppError as e:
+                    await self._fault_locked(run, msg.T("fault.start_failed", err=e))
+                    return
+                except Exception as e:  # noqa: BLE001 綁定時的意外不能無聲消失（部署會看起來「在跑」卻沒有行程）
+                    await self._fault_locked(run, msg.T("fault.start_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
+                if not host.needs_met():
+                    # 裝置已經在線卻起不來：明說未運行（原因＋trace），不要默默等下一次目錄變化。
+                    # 名單要列「不在線上、害它起不來的」裝置（targets 減在線的），不是在線的那幾台。
+                    missing = sorted(set(run.targets) - present)
+                    self._note_not_running(run.app, msg.T("fault.needs_unmet", app=run.app, list=", ".join(missing)), missing)
+                    return
+                try:
                     await host.start()
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.start_failed", err=e))
                     return
+                except Exception as e:  # noqa: BLE001
+                    await self._fault_locked(run, msg.T("fault.start_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
                 run.host, run.seen = host, present
+                self._clear_not_running(rec)
                 self.hub.trace.emit("deploy_up", app=run.app, version=rec["short"], targets=run.targets)
             elif present - run.seen:
                 run.quiet = True
@@ -518,10 +561,32 @@ class Deployer:
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.rebind_failed", err=e))
                     return
+                except Exception as e:  # noqa: BLE001
+                    await self._fault_locked(run, msg.T("fault.rebind_failed", err="%s: %s" % (type(e).__name__, e)))
+                    return
                 finally:
                     run.quiet = False
                 run.host, run.seen = host, present
+                self._clear_not_running(rec)
                 self.hub.trace.emit("deploy_rebind", app=run.app, version=rec["short"], nodes=sorted(present))
+
+    def _note_not_running(self, app, reason, targets):
+        """部署明說「未運行」：原因（訊息碼，可翻譯）寫進部署紀錄、trace 一筆 deploy_not_running。
+        同理由＋同目標重複發生只記一次（目錄變化會反覆叫 _reconcile）。真的起來時 _clear_not_running 清掉。"""
+        rec = self.data["deployments"].get(app)
+        if rec is None or rec["state"] != "active":
+            return
+        entry = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "targets": sorted(targets)}
+        cur = rec.get("not_running")
+        if cur is not None and cur.get("reason") == entry["reason"] and cur.get("targets") == entry["targets"]:
+            return
+        rec["not_running"] = entry
+        self.save()
+        self.hub.trace.emit("deploy_not_running", app=app, reason=entry["reason"], targets=entry["targets"])
+
+    def _clear_not_running(self, rec):
+        if rec.pop("not_running", None) is not None:
+            self.save()
 
     async def _halt(self, run):
         """結束一個 Run（停止、被取代、Hub 關閉）：停掉行程，不動裝置上的畫面。"""
@@ -557,6 +622,7 @@ class Deployer:
             except Exception:  # noqa: BLE001
                 pass
         rec["state"] = "faulted"
+        rec.pop("not_running", None)               # 故障已是更強的狀態，未運行說明不再重複
         # the state keeps the reason as a message code (put into words when somebody asks), plus its English text for people who read the file
         rec["fault"] = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "consecutive": run.streak, "errors": list(run.errors)}
         self.save()
@@ -642,7 +708,7 @@ class Deployer:
             return out
         except AppError as e:
             out["code"], out["_hard"] = "blocked", True
-            hard.append(msg.M("check.bad_app_toml", err=e))
+            hard.append(str(e) if isinstance(e, ContractTooOld) else msg.M("check.bad_app_toml", err=e))
             out["message"] = hard[-1]
             return out
         if spec["id"] != app:
@@ -698,7 +764,8 @@ class Deployer:
         uses = P.perms_used(spec)
         approved = list((rec or {}).get("approved_permissions", []))
         new = [u for u in uses if u not in approved] if rec else []
-        out["needs_confirm"] = new
+        waiting = self.hub.policy.needs_yes(uses, approved)             # classes in mode ask (hub/perms.py), on a first install too
+        out["needs_confirm"] = [u for u in uses if u in new or u in waiting]
         out["permissions"] = {"uses": uses, "approved": approved, "new": new, "labels": P.perm_labels(),
                               "first_time": rec is None}
         # ---- 模擬檢查
@@ -747,7 +814,7 @@ class Deployer:
         for t in targets:
             mine = [c for c in caps if c.node_name == t]
             profiles.append(simcheck.profile_of(mine[0].board, self._sleepy(t, caps),
-                                                [c.spec for c in mine if c.kind == "display.scene"]))
+                                                [c.device_spec for c in mine if c.kind == "display.scene"]))
         uniq = [dict(p) for p in {json.dumps(p, sort_keys=True): p for p in profiles}.values()]
         borrowed = sorted({c.kind for item in pl for c in item["borrowed"]})
         key = simcheck.cache_key(app, sha, uniq, settings)
@@ -839,21 +906,29 @@ class Deployer:
         rec = self.data["deployments"].get(app)
         if rec is None:
             return
+        await self._take_off(app, nodes, "displaced", msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"), keep_empty=True)
+        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+
+    async def _take_off(self, app, nodes, action, subject, keep_empty):
+        """These devices leave the app's install list. With devices left an active app starts again on them; without any it is stopped (`keep_empty`) or its record goes."""
+        rec = self.data["deployments"][app]
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
-        note = {"version": rec["version"], "short": rec["short"], "subject": msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"),
-                "at": self.clock(), "action": "displaced", "targets": list(rec["targets"])}
-        rec["history"].insert(0, note)
+        rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": subject, "at": self.clock(), "action": action, "targets": list(rec["targets"])})
+        del rec["history"][HISTORY_MAX:]
         old = self.runs.pop(app, None)
         if old is not None:
             await self._halt(old)
         if rec["targets"]:
             rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
             self.save()
-            await self._launch(app)
-        else:
+            if rec["state"] == "active":
+                await self._launch(app)
+        elif keep_empty:
             rec["state"] = "stopped"
             self.save()
-        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+        else:
+            del self.data["deployments"][app]
+            self.save()
 
     def _prune(self, app, rec):
         """只留最近 keep_versions 個上線過的版本；其他的版本資料夾刪掉（剛取出、還沒用的也一起；prune_min_age 秒內才取出的不動）。"""
@@ -944,6 +1019,36 @@ class Deployer:
             return {"ok": True, "message": msg.M("stop.done", app=app), "reasons": [],
                     "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
 
+    async def m_remove(self, a):
+        """Take an app off devices. When no device is left, nothing of the install stays (record, versions, evidence; the app's data only when asked)."""
+        async with self._mut:
+            app = a["app"]
+            rec = self.data["deployments"].get(app)
+            if rec is None:
+                return self._fail("not_deployed", msg.M("not_installed", app=app))
+            nodes = list(rec["targets"]) if a.get("nodes") is None else list(dict.fromkeys(a["nodes"]))
+            strange = [n for n in nodes if n not in rec["targets"]]
+            if strange or (not nodes and rec["targets"]):
+                return self._fail("bad_node", msg.M("remove.not_there", app=app, nodes=strange) if strange else msg.M("remove.no_nodes"))
+            keys = [k for k in self.sched.keys_for_app(app) if self.sched.table[k]["node"] in nodes]
+            if keys:
+                return self._fail("scheduled", msg.M("remove.scheduled", app=app, screens=keys))
+            left = [t for t in rec["targets"] if t not in nodes]
+            if left and a.get("delete_data"):
+                return self._fail("data_in_use", msg.M("remove.data_in_use", app=app, nodes=left))
+            await self._take_off(app, nodes, "removed", rec["subject"], keep_empty=False)
+            if not left:
+                store = self.state.path / "appdata" / (app + ".json")
+                for d in (self.state.path / "versions" / app, self.state.evidence_dir(app)):
+                    await asyncio.to_thread(shutil.rmtree, d, ignore_errors=True)
+                for key in [k for k in self._specs if k[0] == app]:
+                    del self._specs[key]
+                if a.get("delete_data"):
+                    store.unlink(missing_ok=True)
+            self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("delete_data")))
+            return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
+                    "deployment": self._describe(app) if left else None}
+
     async def m_retry(self, a):
         async with self._mut:
             app = a["app"]
@@ -991,7 +1096,7 @@ class Deployer:
                 if old is not None:
                     await self._halt(old)
                 await self._launch(app)
-            self.hub.trace.emit("deploy_settings", app=app, settings=rec["settings"])
+            self.hub.trace.emit("deploy_settings", app=app, settings=settingsdecl.masked(rec["settings"]))
             return {"ok": True, "message": msg.M("settings.done", app=app), "reasons": [], "conflicts": [],
                     "needs_confirm": [], "deployment": self._describe(app)}
 
@@ -1090,12 +1195,16 @@ class Deployer:
             spec = self._spec(app, rec["version"])
         except (AppError, OSError):
             pass
+        host_running = run is not None and run.host is not None and not run.stopping
+        not_running = rec.get("not_running") if rec["state"] == "active" and not host_running else None
         targets = []
         for t in rec["targets"]:
             nv = self._node_view(t, caps, None, {})
             shown = run.last_show.get(t) if run else None
             if rec["state"] in ("faulted", "stopped"):
                 st = rec["state"]
+            elif not_running is not None and nv["online"]:
+                st = "not_running"            # 裝置在線卻沒有行程在跑：不是「等畫面」，是沒起來
             elif shown:
                 st = "running"
             elif t in online:
@@ -1112,6 +1221,8 @@ class Deployer:
         states = [t["state"] for t in targets]
         if rec["state"] in ("faulted", "stopped"):
             state = rec["state"]
+        elif not_running is not None:
+            state = "not_running"            # 裝置睡著時也不能用 waiting_wake 蓋掉「未運行」——標題要把原因說出來（每台的狀態仍各自誠實）
         elif states and all(s == "running" for s in states):
             state = "running"
         elif "waiting_wake" in states:
@@ -1124,12 +1235,14 @@ class Deployer:
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},
                "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
-                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
+                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}
         if rec.get("fault"):
             out["fault"] = dict(rec["fault"], reason=self._fault_text(rec["fault"]))
+        out["host_running"] = host_running
+        out["not_running"] = dict(not_running, reason=self._fault_text(not_running)) if not_running else None
         return _clean(out)
 
     @staticmethod
@@ -1144,6 +1257,8 @@ class Deployer:
             return msg.M("headline.faulted", app=name, why=self._fault_text(rec["fault"]))
         if state == "stopped":
             return msg.M("headline.stopped", app=name)
+        if state == "not_running":
+            return msg.M("headline.not_running", app=name, why=self._fault_text(rec["not_running"]) if rec.get("not_running") else "")
         if state == "running":
             return msg.M("headline.running", app=name, n=len(targets), short=rec["short"])
         if state == "waiting_wake":
@@ -1160,6 +1275,11 @@ class Deployer:
 
     # ================================================================ RPC 入口（hub.control 的 extensions 轉進來）
 
+    def devices_of(self, app):
+        """The devices an app is installed on: what a call that names only the app (stop, rollback, retry, set_settings) acts on (hub/opslog.py)."""
+        rec = self.data["deployments"].get(app) if self.data is not None and isinstance(app, str) else None
+        return list(rec["targets"]) if rec else []
+
     def handle_rpc(self, ep, req):
         h = self.hub
         mdef = self.c["capabilities"]["hub.deploy"]["methods"].get(req["method"])
@@ -1174,12 +1294,8 @@ class Deployer:
             except ValueError as e:
                 err = "bad_args: %s" % e
         if err is None:
-            if req["method"] in READ_ONLY:
-                allowed = h.policy.decide("control")[0] == "allow"
-            else:
-                allowed = h._permit(ep.name, "control", "hub.deploy", req["method"], "hub")
-            if not allowed:
-                err = "permission_denied: the permission category \"%s\" is not allowed right now" % self.c["permissions"]["control"]
+            read = req["method"] in READ_ONLY
+            err = h.permission_error(ep, "control", "hub.deploy", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

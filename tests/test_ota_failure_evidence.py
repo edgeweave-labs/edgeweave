@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hub import crashdecode, nodehealth
+from hub import crashdecode, msg, nodehealth
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from sim.node import SimNode
@@ -50,6 +50,7 @@ def store(fwdir, elf=ELF, board=EPD_BOARD, version="v0.2.31", at=1000.0):
 
 class PublishKeepsTheSymbols(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         fake_board_packs(self)
         self.td = tmpdir(self)
         self.build = self.td / "build"
@@ -135,6 +136,7 @@ class GithubReleaseSymbols(unittest.TestCase):
         return run_
 
     def test_an_elf_asset_of_the_release_is_fetched_and_kept_and_a_release_without_one_only_says_so(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         from hub.molt_release import publish_from_github
         image = fake_app_image("edgeweave_epd154g", "v0.2.31", 3000, elf_sha=SHA)
         files = {"edgeweave_epd154g.bin": image, "edgeweave_epd154g.elf": ELF}
@@ -452,10 +454,10 @@ class PlainWords(unittest.TestCase):
         self.assertNotIn("證據：", out)
 
     def test_an_undecoded_record_still_names_the_task_and_the_reason(self):
-        row = dict(self.row, decoded={"state": "no_elf", "reason": "沒有 app=%s 的 ELF" % APP, "frames": [], "addrs": []})
+        row = dict(self.row, decoded={"state": "no_elf", "reason": "沒有 app=%s 的 ELF（那一版公告時沒有存符號檔，或已被清掉）" % APP, "frames": [], "addrs": []})
         self.write([row])
         code, out, err = self.weave("device", "ota", "status", "--state-dir", str(self.td))
-        self.assertIn("v0.2.31 開機失敗：nimble_host 當機（執行了不合法的指令，IllegalInstruction），pc=0x40383871（沒有解碼：沒有 app=%s 的 ELF）" % APP, out)
+        self.assertIn("v0.2.31 開機失敗：nimble_host 當機（執行了不合法的指令，IllegalInstruction），pc=0x40383871（沒有解碼：沒有 app=%s 的 ELF（那一版公告時沒有存符號檔，或已被清掉））" % APP, out)
 
     def test_an_abort_is_called_an_abort_and_its_handler_frames_are_not_the_story(self):
         """metalio-1 v0.2.31（真的 ELF 解出來的）：panic_abort ← esp_system_abort ← __assert_func ← bt_osi_mem_malloc ← ble_gatts_start …；原因在 assert 的呼叫者。"""

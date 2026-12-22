@@ -57,7 +57,8 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 ```
 <state>/state.json            the only state file (atomic writes): deployments, nodes, schedules
 <state>/hub.lock              single-instance lock (holds the process id)
-<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir
+<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir,
+                              platform (which commit, SDK and contract version it runs, as they were when it started: `weave --version`)
                               (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
 <state>/pairing.json          keys made by network pairing (mode 0600)
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
@@ -67,6 +68,9 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/logs/trace-*.jsonl    trace of each run (kept for 7 days)
 <state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`; one record per boot, keyed by the boot number plus the epoch of the device's log buffer, because the boot number restarts at 1 after a power loss;
                               logs of trial boots that never became valid: trials.jsonl and trials/<key>.log, referenced from resets.jsonl and from the firmware's `rejected` record)
+                              the operations record: ops.jsonl, read by `weave device ops`: every call with which the command line or the workbench changed something on the device (time, tool, method,
+                              names of the arguments and a few harmless values, result; never a key, a password or the content that was sent); over 256 KB the older half is dropped
+                              diagnosis bundles: diagnose/<time>-manual/, one folder per `weave device diagnose`; they are not deleted by themselves (they go with the device when it is removed)
 <state>/nodes-removed/        devices removed in the last 30 days, restorable
 <state>/firmware/latest.json  the firmware announcement for OTA
 <state>/nightwash.json        which screen had its nightly full refresh on which day
@@ -79,7 +83,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
   (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
   first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
-  `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
+  `contract_version` (what the device declared), `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
 - `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
@@ -118,7 +122,7 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 
 `weave deploy check <app> --to <device>` (`weave deploy <app> ...` runs the same checks first):
 
-1. The version exists, `app.toml` is valid and its `id` equals the folder name.
+1. The version exists, `app.toml` is valid, its `id` equals the folder name, and the Hub's contract version is not lower than the app's `requires_contract` (when it is, that is the reason given, with both numbers).
 2. **Does the device fit.** Each device reports `fits` and `reasons`. Every required `count = "all"` need (a screen, for example) must be provided by the
    device itself, and at least one need must be something it can supply. A `count = "one"` need (usage, a thermometer) prefers this device and borrows from
    another device in the capability pool when it has none.
@@ -126,8 +130,9 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
    one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
    devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
-5. **Permission classes** (`read`, `control`, `capture`, `network`). The first install lists and records the classes used; a later version that uses one more
-   gets `needs_confirm` and needs `--confirm <class>`.
+5. **Permission classes** (`read`, `control`, `capture`, `network`, ...). The first install lists and records the classes used; a later version that uses one more
+   gets `needs_confirm` and needs `--confirm <class>`. A class whose mode is `ask` (the `permissions` setting, see [configuration](configuration.md#permission-classes)) is in `needs_confirm` on the first install too,
+   until it is in the app's `approved_permissions`.
 6. **Simulated check.** On a Hub that exists for a few seconds, simulated devices with the same model and screen spec (a sleeping target gets a sleeping
    simulated device, woken once) run this version on a virtual clock. Borrowed capabilities (usage, Chinese text layout) come from stand-in providers
    (usage uses built-in sample data). An `app_error`, an abnormal exit or a rejected picture blocks the install; no picture at all is only a warning, because
@@ -146,14 +151,17 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 - **Evidence.** After the first picture the Hub reads the screen back from the device (`display.scene.snapshot`): device id, `boot_id`, the pixel
   sha256 (checked against the capability pool), saved as a PNG. For a sleeping device the Hub asks it to stay awake a few seconds on its first wake
   (`node.sleep.hold`, 30 s) so it can read back; when that is not possible the status says `readback: unavailable` and why.
-  `weave deploy status --readback` reads back the screens that are online right now.
+  `weave deploy status --readback` reads back the screens that are online right now. A screen whose declaration does not list `snapshot` is never asked
+  for it: its evidence is `readback: unavailable` with `reason_code` `no_snapshot`.
   A device that sleeps is also read back on **every later wake-up** in which its app sent a picture the device accepted: right after the
   picture is accepted, while the device is still awake, the Hub reads the screen once and replaces the evidence (same PNG name, new time; the status
   shows "screen read back (N ago)"). This read does not hold the device (it sleeps on its own time), is tried once and within a few seconds, and is
   skipped without an error when it cannot be done. With a screen schedule only the app whose page is on the screen is credited; an app whose show was
   held back by the schedule writes no new picture.
 - **Settings.** `weave deploy set <app> key=value` overrides a setting that exists in this version, with the same type. It creates no new version, and
-  the override survives a version change.
+  the override survives a version change. In the workbench the same is the Settings section of the app's installed-state panel. `status` describes each
+  app's `settings`: `defaults`, `overrides`, `effective` and `decls` (the declarations). A text setting whose name ends in a word such as `token` or
+  `password` is masked in the trace and in everything the workbench sends to a browser.
 
 ## The RPC interface
 
@@ -165,14 +173,36 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 | `versions` | installable versions of an app; each has `same_content` (the content to install equals what is live, e.g. a new commit made by "go back to this version") |
 | `check` | the checks above, installs nothing |
 | `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop, restart, override settings |
+| `remove` | take an app off some or all of its devices; with none left the install record, the kept versions and the read-back pictures are deleted, the app's stored data only with `delete_data = true`. A stopped app still counts as installed: its device can be removed from "my devices" only after this |
 | `register_node` | mark a device as `fw-host`, `device` or `unknown` (simulated devices are recognised automatically); a label only, so screens and evidence tell simulated from physical |
 | `status`, `evidence` | live state; the last read-back picture of an app on a device (PNG, base64) |
 | `schedule_get`, `schedule_set`, `schedule_clear` | screen schedules: time slots, each with one or more app pages and keys to change page |
 
 `weave deploy` and the workbench's "install on device" call the same methods. A refusal is not an RPC error: it is `ok = false` with a `code`
-(`no_such_app`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
+(`no_such_app`, `scheduled`, `data_in_use`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
 a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
 check point.
+
+## The permission checkpoint
+
+Every RPC and every subscription passes one function (`Hub.permission_error`; the decision is `Policy.decide` in `hub/perms.py`), by the permission class of the capability and the class's mode
+([setting](configuration.md#permission-classes)). In mode `auto` everybody passes, in mode `deny` nobody. In mode `ask` it depends on who asks, and that is decided by how the connection came to be, never
+by the name or anything else a peer says about itself:
+
+| Who | How the Hub knows | In mode `ask` |
+| --- | --- | --- |
+| The owner's tool (command line, workbench) | it connected on the local listener with the Hub's token and has never declared a capability on that connection | allowed: the owner is the one acting |
+| The Hub itself (reading a picture back, screen schedules, firmware) | an endpoint inside the Hub | allowed |
+| An app that runs on the Hub | an endpoint inside the Hub; its approvals are attached to the installed copy the Hub started, not to the app's id | allowed when its install approved the class, else `ask: ...` with the command |
+| An app on a device | the request names the app the device has bound (`hub.bind`) | the owner's answer on the device is the yes, for the classes a device asks about (`control`, `network`, `overlay`, `mic`); the other classes are refused |
+| A device, a provider or a simulated device for itself | anything else, also a device that declares nothing but came in with its key | refused: nobody can approve a device, so set the class to `auto` |
+
+The per-app answer of a device app is checked on top in every mode. `hub.bind` itself works in mode `ask`, because it is how those answers reach the Hub; everything the app then uses is checked by itself.
+Why a device or an app cannot pose as the owner's tool: a physical device comes in through the network listener, which takes a device key and never the token; an app has no connection of its own, its
+process only has a pipe to the Hub. The token is new at every start and stands in `hub.json` (mode 0600). A program that runs under your account and reads that file **is** you for the Hub; the modes do not
+protect against it.
+
+A device app never gets `ask: ...` because of the Hub's mode: the device would open its question page, and the answer there could not change it. It gets `denied: ...`.
 
 ## Apps on devices (`hub.apps`)
 
@@ -180,7 +210,8 @@ check point.
 [apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the command line is `weave app install|remove|rollback|on`.
 
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
-  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
+  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out, and so are
+  apps whose `requires_contract` is above the Hub's contract version or the one this device declared (none declared: 0; `nodes.<device>.contract_version` keeps the last one); `install` says which of the two is too old;
   the device's built-in apps are not offered. Sorted with `update` first, then by name; each row also has `at` (when that version was made) and `bytes` (the package size).
   Whether a device can take an app is the one rule of `hub/deployplan.py` (`verdict`), the same answer the workbench's check and the launch (`hub.bind`) give: `where` conditions are honoured, and the
   system layer's kinds count as provided only when asked for without a condition. When the device has reported its free room (`sys.status.storage`, if it declares `sys.status` to the Hub), each row has
@@ -214,6 +245,13 @@ records of `state.json`.
   firmware version (asked from `sys.firmware.status` while online, then remembered), apps installed on it (`app_version` is the `version` of
   `app.toml`, or null; `deployed_at` is when it was installed), whether it can be removed and why not; plus the recently removed devices that can still be
   restored.
+  `refused` is null, or what the Hub refused of the device's declaration (`hub/refusals.py`): `what` (`device`: the whole declaration; `caps`: single capabilities, listed in `caps` with `id`, `kind`,
+  `reason` and their own `update`), `declared` (its contract version, 0 when it declared none, null when it cannot be read), `sdk_version`, `hub` (the Hub's contract version), `reason`, `at`, and `update`, the side that has
+  to be updated: `device` (declared < Hub's: a firmware update), `hub` (declared > Hub's: update this Hub), `mistake` (equal: a mistake in the firmware),
+  `kind` (equal, but the kind of the capability is not in this Hub's contract: it needs a newer Hub, or the plugin that defines the kind is not loaded; for the whole record only when every refused
+  capability is such a one). The Hub accepts nothing more because of it. A
+  device that was never accepted has a row too (`added = false`, not removable, `why_not = ["refused"]`). Only a peer that has authenticated leaves a record (the name its key proves, or a declaration
+  with the Hub's token); it is kept in memory for at most 64 devices and goes when the device next connects properly or is removed. `weave device list|show` and the Devices page show it.
 - `rename`: changes only the name people see (1 to 40 characters, not equal to another device's name or id; empty = restore). The device's own
   id never changes, because bindings, schedules and install records use it.
 - `remove`: moves the device's records (announcement, last seen, sleep hint, stability records in `<state>/nodes/<id>/`) to `removed_nodes` in
@@ -225,6 +263,20 @@ records of `state.json`.
   is shown once and kept in `pairing.json`. See [add a device](../guides/add-a-device.md).
 - Replies carry a stable `code` (`no_such_device`, `bad_name`, `name_taken`, `not_removed`, ...) and an English `message`; the workbench and the command line
   translate the `code` into plain words in the current language.
+- Permissions: `list` is read-only, the others pass the "control output" check point.
+
+## Launcher devices (`hub.launcher`)
+
+`hub.launcher` (`hub/launcher.py`; declared in `plugins/__init__.py`, mounted by the live Hub) manages the apps of a device that keeps several and starts
+one of them (its board declares `sys.launcher`). The Hub is only a client of the launcher's JSON API on your network: every call names the launcher's address
+(`launcher`, an `http://` or `https://` URL), and the Hub stores neither the address nor the list. `weave launch` and the workbench's "Launcher devices"
+page call the same methods.
+
+- `list`: `apps` (`id`, `name`, `version`, `size`, `source`), `active` (the id of the app in use) and `free` (bytes).
+- `install`: `file` (a URL the **device** can reach; it downloads the file itself), `size` (bytes) and `sha256`, optionally `name`, `version`, `source`. The answer
+  `ok` with an `id` means that the launcher accepted it, not that the download is done: the app is there when `list` shows it.
+- `switch` (`id`): the device restarts into that app. `remove` (`id`): deletes it and answers the new `free`.
+- A refusal is `ok = false` with a `code`: `unreachable`, `bad_args`, `no_space`, `busy`, `not_found` or `refused`; the workbench words it (`launch.err.*`).
 - Permissions: `list` is read-only, the others pass the "control output" check point.
 
 ## Serial crash decoding (`hub.serial`)
@@ -260,12 +312,12 @@ Notes:
 
 ## The workbench "install on device"
 
-`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. The workbench only calls `hub.deploy`. It offers:
+`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);
 - the live state: whether it equals the vibe's current version, last update and read-back per device, faulted apps in red with retry, go back to the previous
-  version, stop;
+  version, stop, remove from one device or from all (optionally with the app's data); the app's settings (value, default, changed or not; save, reset to default);
 - on the home page: for every device the app and version it runs and the next wake time;
 - a shortcut on every version card in vibe.
 

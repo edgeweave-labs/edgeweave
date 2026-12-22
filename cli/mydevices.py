@@ -273,11 +273,29 @@ def ble_problem_text(d):
     return why if why != key else _t("dev.ble.why.no_address")
 
 
+def refused_text(d):
+    """What the Hub refused of this device and which side needs an update, in plain words; None when nothing was refused (the same sentences as the workbench's refusedText)."""
+    x = d.get("refused")
+    if not x:
+        return None
+    sep = _t("cli.list_sep")
+
+    def which(update, kinds=()):
+        return _t("dev.refused." + ("unreadable" if x["declared"] is None else update), declared=x["declared"], hub=x["hub"], kinds=sep.join(kinds))
+    if x["what"] != "caps":
+        return _t("dev.refused.whole") + " " + which(x["update"])
+    groups = {}                                      # which side has to change -> its capabilities: an unknown kind is not a mistake, also when it stands next to one
+    for c in x["caps"]:
+        groups.setdefault(c["update"], []).append(c)
+    return "\n".join(_t("dev.refused.caps", list=sep.join(c["id"] for c in cs)) + " " + which(up, dict.fromkeys(c["kind"] for c in cs)) for up, cs in groups.items())
+
+
 def _list(rep, listing, now):
     devs = listing["devices"]
     services = [d for d in devs if d["added"] and is_service(d)]
     added = [d for d in devs if d["added"] and not is_service(d)]
     todo = [d for d in devs if not d["added"] and not is_service(d)]
+    refused = [d for d in devs if d.get("refused")]
     rep.data.update(devices=devs, removed=listing["removed"])
     if not devs:
         rep.say(_t("dev.cli.none"))
@@ -291,7 +309,7 @@ def _list(rep, listing, now):
             rep.say("  " + line)
         for d in added:
             if d.get("ble_problem"):
-                rep.say("  %s: %s（%s）" % (shown_name(d), _t("dev.ble.nohint"), ble_problem_text(d)))
+                rep.say("  %s: %s%s" % (shown_name(d), _t("dev.ble.nohint"), _t("cli.device.paren", text=ble_problem_text(d))))
     if services:
         rep.say(_t("dev.cli.services", n=len(services)))
         for d in services:
@@ -300,6 +318,10 @@ def _list(rep, listing, now):
         rep.say(_t("dev.cli.not_added", n=len(todo)))
         for d in todo:
             rep.say("  %s  (%s, %s)" % (shown_name(d), board_name(d["board"]), state_text(d, now)))
+    if refused:
+        rep.say(_t("dev.refused.title", n=len(refused)))
+        for d in refused:
+            rep.say("  %s: %s" % (shown_name(d), refused_text(d).replace("\n", "\n    ")))
     if listing["removed"]:
         rep.say(_t("dev.cli.removed_list", n=len(listing["removed"])))
         for x in listing["removed"]:
@@ -320,5 +342,10 @@ def _show(rep, d, now):
     for k, v in rows:
         rep.say("  %s  %s" % (_pad(k, w), v))
     if d.get("ble_problem"):
-        rep.say("  %s（%s）" % (_t("dev.ble.nohint"), ble_problem_text(d)))
+        rep.say("  %s%s" % (_t("dev.ble.nohint"), _t("cli.device.paren", text=ble_problem_text(d))))
+    if d.get("refused"):
+        x = d["refused"]
+        rep.say("  " + refused_text(d).replace("\n", "\n  "))
+        for line in [x["reason"]] if x["what"] == "device" else ["%s: %s" % (c["id"], c["reason"]) for c in x["caps"]]:
+            rep.say("  " + _t("dev.refused.reason", reason=line))
     return rep.finish()

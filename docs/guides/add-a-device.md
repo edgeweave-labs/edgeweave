@@ -31,7 +31,8 @@ Without `--execute` the command only prints this plan and changes nothing (no ke
 The guide and the command run the existing `weave device ...` commands; they never call `esptool` themselves.
 
 The network ways need a Hub that listens on your network (`weave hub --production --listen-lan <address>:<port>`). The key is also kept in the Hub's
-state folder (`pairing.json`, mode 0600), so it is still known after a restart.
+state folder (`pairing.json`, mode 0600), so it is still known after a restart. In the workbench, leaving the guide (Cancel, another page, a reload,
+closing the tab) before the device has connected withdraws the key; a device that has connected keeps it.
 
 ## 3. Check
 

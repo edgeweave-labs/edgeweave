@@ -10,14 +10,29 @@ the part that hangs on the Live Hub:
   with a hint (nothing changed) while the screen shows something else, the platform swaps the hint for that app's last show.
 - **Page keys** (deliver_filters): the platform subscribes to two keys of the device (by default the first LEFT/RIGHT pair the board declares) and a
   click changes page. A lent key is not delivered to the page apps; other keys only go to the app of the current page. A slot with one page lends nothing.
+  In a single-page slot a press is still felt: on a button wake (once per boot) the lent pair answers with the page sound and the current app's hint is
+  swapped for its last show in full, so the press visibly redraws the page — a timer wake stays a plain hint, and a frozen slot does neither.
 - **next_wake_seconds** is clamped to the next slot boundary (one slot = no boundary = no clamping).
 - **Freeze slots** (a slot with freeze = true has no pages): no app may show (all held, as above) and the screen stays on its last picture. When a
   sleeping device wakes, any show/hint of an app in the schedule is replaced by a "sleep until the end of this slot" hint (node.sleep.hint), so the
   device sleeps straight to the boundary instead of waking every interval for nothing. A device that does not sleep needs nothing.
+- **No silent missed wakes**: when a sleeping screen wakes and a non-current page's show/hint is held while the current page's app has not answered
+  during this wake and there is no last picture of the current page to replay (or the screen already shows that page), then after the wake grace
+  (``wake_replay_delay``) the platform answers the node itself with an explicit ``node.sleep.hint`` instead of letting it wait out its timeout and
+  silently add one to ``missed``. Every held answer records a queryable ``held_reason`` and the schedule keeps wake-health counters (answered /
+  missed / consecutive missed / last successful show); consecutive missed at or over ``MISSED_WARN_N`` raises a warning naming the current page's app.
+  The grace is the platform's patience, not the node's answer window (20 s in the contract): if the grace expires while the current app's process is
+  still alive, its answer may simply be slow, so the platform first asks the node to ``hold`` and checks again instead of answering for it.
+  Further holds are granted only while the app still has work in flight (an rpc it sent is still awaiting its reply — e.g. a photo
+  decode on the Hub side), and only until the node's own answer window is used up; an app that is alive but idle is substituted for
+  at once, and a missing process never gets a hold. A replay of the last picture is a platform answer too: it never counts as the app answering, so a
+  stale picture cannot reset the consecutive-missed streak and hide an app that has stopped answering.
 - **Page-change sound**: when a key changes the page (really to another page), a short tone goes to the same device's audio.tone first (lower for
   previous, higher for next) and then the new page's show, so even a 20-second refresh gives an immediate "I felt that". The schedule's
   page_sound (--page-sound on|off) decides; unset = the device sounds if it has audio.tone. A device without audio.tone skips it without an error;
-  single-page slots (no lent keys) and freeze slots never change page and so never sound.
+  freeze slots never change page and never sound. In a single-page slot the lent pair sounds the same way on a press (once per boot, page_sound
+  permitting) without changing page; keys the platform did not lend (e.g. GREEN) are answered by the device itself before it connects, so the platform
+  stays silent for them and nobody sounds twice for one press.
 - The **page number** is kept in the Live Hub's state (schedules[<device>/<capability>].page): it survives a restart and goes back to the first page on a slot change.
 
 Schedules are stored in state.json of the state folder (schedules) and edited with `weave deploy schedule`, never by hand.
@@ -32,9 +47,42 @@ from link import message as M
 PREFIX = "schedule "             # the name of the owner (used_by of claims/conflicts): "schedule e1002-1/screen"
 WAKE_GRACE = 30                  # 會深睡的節點比交界早醒這麼多秒，仍算新時段（它的計時器不準）
 WAKE_REPLAY_DELAY = 4.0          # 節點醒來後等 app 自己畫這麼久；還是沒畫目前這頁，平台把記住的最後一張重畫
+APP_QUIET_SECONDS = 1.0          # an app whose last call was answered less than this ago is still at work: between two calls there is a moment without one
+WAKE_ANSWER_WINDOW = 20.0        # 節點自己的回答窗（契約 20 秒，sim 的 WAKE_WAIT_SECONDS）：平台 hold 續延的總上限，不越過它
 HOLD_ON_SWITCH = 40              # 會深睡的節點被按鍵換頁後，請它多醒這麼久讓新頁畫完
 # 換頁提示音（audio.tone.play 的 hz、ms；契約範圍 hz 20–20000、ms 1–2000）：上一頁低、下一頁高，短短一聲
 TONE_PREV_HZ, TONE_NEXT_HZ, TONE_MS = 1000, 1800, 70
+MISSED_WARN_N = 3                # 連續 missed（當頁 app 沒回答、平台代送 sleep.hint）達這個次數就警示，點名當頁 app
+DEFAULT_HINT_SECONDS = 900       # 代替回答時手邊沒有任何間隔可用時的最後退路（和 node_core／sim 的預設喚醒間隔相同）
+
+
+def fresh_health():
+    """一個排程的醒來健康計數（存在排程紀錄的 health 裡，給 schedule view 與 `weave device health` 讀）。"""
+    return {"answered": 0, "missed": 0, "consecutive_missed": 0, "streak_app": None,
+            "last_show_at": None, "last_show_app": None, "last_show_text": None,
+            "last_answered_at": None, "last_replay_at": None, "last_substitute_at": None, "last_held_reason": None}
+
+
+def scene_text(args):
+    """一次 show 的畫面內容摘要（給健康紀錄指出面板凍在哪一張）：scene 的文字元素接起來、截短；沒有文字回 None。"""
+    scene = (args or {}).get("scene") if isinstance(args, dict) else None
+    if not isinstance(scene, dict):
+        return None
+    texts = [str(e["text"]) for e in scene.get("elements") or [] if isinstance(e, dict) and e.get("kind") == "text" and e.get("text")]
+    text = " ".join(texts).strip()
+    return text[:80] if text else None
+
+
+def wake_warning(health):
+    """連續 missed 超過門檻 → 警示 dict（點名當頁 app）；沒超過回 None。純函式：schedule view 與 cli/health 用同一份。"""
+    h = health or {}
+    if int(h.get("consecutive_missed") or 0) < MISSED_WARN_N:
+        return None
+    return {"app": h.get("streak_app"), "consecutive_missed": h.get("consecutive_missed"), "missed": h.get("missed", 0),
+            "answered": h.get("answered", 0), "last_show_at": h.get("last_show_at"), "last_show_app": h.get("last_show_app"),
+            "last_show_text": h.get("last_show_text"),
+            "last_substitute_at": h.get("last_substitute_at"), "last_replay_at": h.get("last_replay_at"),
+            "held_reason": h.get("last_held_reason")}
 
 
 def key_of(node, cap):
@@ -47,11 +95,13 @@ def _text(v):
 
 class Scheduler:
     def __init__(self, deployer, tz_offset_minutes=None, wake_grace=WAKE_GRACE, wake_replay_delay=WAKE_REPLAY_DELAY,
-                 hold_on_switch=HOLD_ON_SWITCH, tone_prev_hz=TONE_PREV_HZ, tone_next_hz=TONE_NEXT_HZ, tone_ms=TONE_MS):
+                 hold_on_switch=HOLD_ON_SWITCH, tone_prev_hz=TONE_PREV_HZ, tone_next_hz=TONE_NEXT_HZ, tone_ms=TONE_MS,
+                 wake_answer_window=WAKE_ANSWER_WINDOW):
         self.d = deployer
         self.hub = deployer.hub
         self.tz = tz_offset_minutes
         self.wake_grace, self.wake_replay_delay, self.hold_on_switch = wake_grace, wake_replay_delay, hold_on_switch
+        self.wake_answer_window = wake_answer_window
         self.tone_prev_hz, self.tone_next_hz, self.tone_ms = tone_prev_hz, tone_next_hz, tone_ms
         # 換頁重畫的 show 一律要整頁刷新（新頁和舊頁幾乎全不同）：契約的 show 有 refresh 參數（電子紙局部刷新那條線）才帶，沒有就什麼都不加
         show_args = deployer.c["capabilities"]["display.scene"]["methods"]["show"]["args"]
@@ -64,6 +114,7 @@ class Scheduler:
         self._timer = None
         self._replay_timers = {}
         self._started = False
+        self._wake = {}              # 排程 key -> {"boot": 這次醒來的 boot_id, "answered": 本次醒來送達過回答的 app, "replayed": 平台重畫過最後一張的 app, "extensions": 已 hold 續延的次數, "substituted": 已代送過 hint, "pending_seconds": 被擋下那次的 next_wake_seconds}
 
     # ================================================================ 資料
 
@@ -132,6 +183,106 @@ class Scheduler:
 
     def _sleepy(self, node):
         return self.d._sleepy(node)
+
+    # ---- 醒來回答追蹤與健康計數（gate 與重畫共用；boot_id 每醒一次換一個，換了就重新開始數這一次醒來）
+
+    def _health(self, key):
+        return self.table[key].setdefault("health", fresh_health())
+
+    def _wake_of(self, key, boot):
+        w = self._wake.get(key)
+        if w is None or w.get("boot") != boot:
+            w = self._wake[key] = {"boot": boot, "answered": set(), "replayed": None, "extensions": 0,
+                                   "substituted": False, "pending_seconds": None}
+        return w
+
+    def _answered_this_wake(self, key, app, boot):
+        """當頁 app 本人在這次醒來送達過回答（show／hint 通過 gate）。平台重畫舊圖不算。"""
+        w = self._wake.get(key)
+        return bool(w is not None and w.get("boot") == boot and app in w["answered"])
+
+    def _replayed_this_wake(self, key, app, boot):
+        """平台在這次醒來已把這頁的最後一張重畫上屏（節點已被答到，本次醒來不用再代答）。"""
+        w = self._wake.get(key)
+        return bool(w is not None and w.get("boot") == boot and w.get("replayed") == app)
+
+    def _settled_this_wake(self, key, app, boot):
+        """這次醒來已經有回答落地（app 自己答的，或平台重畫的）——不用再排檢查、不用再代答。"""
+        return self._answered_this_wake(key, app, boot) or self._replayed_this_wake(key, app, boot)
+
+    def _boot_of(self, node):
+        n = next((x for x in self.hub.directory.nodes.values() if x["name"] == node), None)
+        return n.get("boot_id") if n else None
+
+    def _note_answered(self, key, app, method, boot, args=None):
+        """當頁 app 在這次醒來真的送達了回答（show／hint 通過 gate）：計一筆 answered、連續 missed 歸零，
+        並記下最後一次成功 show 的時間與內容（面板之後凍在哪一張，健康畫面要能指出來）。"""
+        if app is None or key not in self.table:
+            return
+        w = self._wake_of(key, boot)
+        now = self.d.clock()
+        h = self._health(key)
+        changed = False
+
+        def note_show():
+            nonlocal changed
+            text = scene_text(args)
+            if h.get("last_show_at") != now or h.get("last_show_app") != app or (text is not None and h.get("last_show_text") != text):
+                h["last_show_at"], h["last_show_app"] = now, app
+                if text is not None:
+                    h["last_show_text"] = text
+                changed = True
+
+        if app in w["answered"]:
+            if method == "show":
+                note_show()
+        else:
+            w["answered"].add(app)
+            h["answered"] = int(h.get("answered") or 0) + 1
+            h["last_answered_at"] = now
+            if method == "show":
+                note_show()
+            h["consecutive_missed"], h["streak_app"] = 0, app
+            changed = True
+        if changed:
+            self.d.save()
+
+    def _note_replay(self, key, app, boot, node):
+        """醒來時是平台把當頁最後一張重畫上屏（app 本人沒回答）：這是平台代答不是 app 回答——
+        記 last_replay_at、連續未答 +1（達門檻點名警示），但不計 answered、不歸零連續計數、不冒充新的成功 show。
+        陳舊圖只要存在就永遠「有回答」的假象，正是這條要拆掉的。"""
+        if app is None or key not in self.table:
+            return
+        w = self._wake_of(key, boot)
+        if w.get("replayed") is not None:
+            return
+        w["replayed"] = app
+        h = self._health(key)
+        if h.get("streak_app") != app:
+            h["consecutive_missed"] = 0
+        h["streak_app"] = app
+        h["consecutive_missed"] = int(h.get("consecutive_missed") or 0) + 1
+        h["last_replay_at"] = self.d.clock()
+        self.d.save()
+        self._maybe_warn(key, app, node, "last_picture_replayed")
+
+    def _maybe_warn(self, key, app, node, reason):
+        """連續未答恰達門檻的那一次發一筆 schedule_wake_warning（view／CLI 在 ≥ 門檻時持續顯示，不重複發 trace）。"""
+        h = self._health(key)
+        warn = wake_warning(h)
+        if warn is not None and h["consecutive_missed"] == MISSED_WARN_N:
+            self.hub.trace.emit("schedule_wake_warning", schedule=key, app=app, node=node,
+                                consecutive_missed=h["consecutive_missed"], missed=h["missed"], answered=h.get("answered", 0),
+                                last_show_at=h.get("last_show_at"), last_show_app=h.get("last_show_app"),
+                                last_show_text=h.get("last_show_text"), held_reason=reason)
+
+    def _arm_replay(self, key):
+        if self._started and key in self.table and key not in self._replay_timers:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            self._replay_timers[key] = loop.call_later(self.wake_replay_delay, lambda k=key: self._replay_due(k))
 
     # ================================================================ 現在是誰
 
@@ -207,6 +358,7 @@ class Scheduler:
             return None
         if not keys:
             return None
+        boot = getattr(rec, "boot_id", None)
         caller = ep.name[4:] if ep.name.startswith("app:") else None
         mine = [k for k in keys if caller in self.pages_of(k)] if caller else []
         if method == "show" and mine:
@@ -215,8 +367,36 @@ class Scheduler:
             si, _, app = self.current(key)
             if app != caller:
                 self._note_held(caller, rec.name)
-                self.hub.trace.emit("schedule_held", app=caller, node=rec.name, method=method, schedule=key)
-                if self.slots(key)[si].get("freeze"):         # 凍結：不讓任何 app 畫，但會睡的節點要睡到時段結束
+                freeze = bool(self.slots(key)[si].get("freeze"))
+                wake = self._wake_of(key, boot)
+                if freeze:
+                    reason = "freeze_slot"
+                elif app is None:
+                    reason = "no_live_current_page"
+                elif self._answered_this_wake(key, app, boot):
+                    reason = "current_already_answered"
+                elif (app, rec.name, self.table[key]["cap"]) in self.last:
+                    reason = "current_last_picture_replayable"
+                else:
+                    reason = "current_unanswered_no_replay"
+                held = {"at": self.d.clock(), "by": caller, "method": method, "current_app": app, "reason": reason,
+                        "next_wake_seconds": args.get("next_wake_seconds") if isinstance(args, dict) else None}
+                h = self._health(key)
+                prev = h.get("last_held_reason") or {}
+                h["last_held_reason"] = held
+                if isinstance(held["next_wake_seconds"], int) and not isinstance(held["next_wake_seconds"], bool):
+                    wake["pending_seconds"] = held["next_wake_seconds"]
+                # 當頁這次醒來還沒回答：排一個 wake_replay_delay 後的決定——屆時仍沒回答就由平台代送 sleep.hint（見 _switch），
+                # 不讓節點等滿逾時、無聲 missed++。深睡節點才需要這步；不會睡的節點還醒著，沒有逾時這回事。
+                if not freeze and self._sleepy(rec.name) and app is not None and not self._settled_this_wake(key, app, boot):
+                    self._arm_replay(key)
+                elif not freeze and self._sleepy(rec.name) and app is None:
+                    self._arm_replay(key)
+                if prev.get("reason") != reason:
+                    self.d.save()
+                self.hub.trace.emit("schedule_held", app=caller, node=rec.name, method=method, schedule=key,
+                                    held_reason=reason, current_app=app)
+                if freeze:                            # 凍結：不讓任何 app 畫，但會睡的節點要睡到時段結束
                     nap = self._freeze_hint(key, rec)
                     if nap is not None:
                         return {"forward": (nap[0], "hint", {"next_wake_seconds": nap[1]})}
@@ -233,6 +413,7 @@ class Scheduler:
         cap_id = self.table[key]["cap"]
         if method == "show":
             self.owner[key] = caller
+            self._note_answered(key, caller, "show", boot, out)
             return {"forward": (decl["id"], "show", out)} if out != args else None
         # hint：目前這頁的 app 說「沒變」，但螢幕上不是它的畫面 → 換成它最後一張 show
         mem = self.last.get((caller, rec.name, cap_id))
@@ -241,7 +422,22 @@ class Scheduler:
             if out.get("next_wake_seconds") is not None:
                 show["next_wake_seconds"] = out["next_wake_seconds"]
             self.owner[key] = caller
+            self._note_answered(key, caller, "show", boot, show)
             return {"forward": (cap_id, "show", show)}
+        # hint：螢幕上已經是這頁的畫面，但這次醒來是按鍵喚來的（單頁時段；記號來自 woke 的 reason=button 或這 boot 的 click——
+        # click 三連可能晚於 app 的 hint 到達，所以資格以 woke 為準、click 只決定提示音）→
+        # 換成當頁最後一張整頁刷一次，讓按的人看見回應（E1002 2026-12-20：三次按鍵喚醒只收到單頁 hint、無畫面變更）。
+        # 每 boot 只換一次；定時喚醒沒有記號，照常放行 hint；凍結時段沒有頁面，走不到這裡。
+        w = self._wake_of(key, boot)
+        if (w.get("button_key") is not None or w.get("button_wake")) and not w.get("button_swapped") and len(self.slots(key)[self.current(key)[0]]["pages"]) == 1 and mem is not None:
+            w["button_swapped"] = True
+            show = {**mem["args"], **self.page_change_args}
+            if out.get("next_wake_seconds") is not None:
+                show["next_wake_seconds"] = out["next_wake_seconds"]
+            self.owner[key] = caller
+            self._note_answered(key, caller, "show", boot, show)
+            return {"forward": (cap_id, "show", show)}
+        self._note_answered(key, caller, "hint", boot)
         return {"forward": (decl["id"], method, out)} if out != args else None
 
     def _note_held(self, app, node):
@@ -288,10 +484,30 @@ class Scheduler:
                 return True
         return False
 
+    def _woke_node(self, source_id, topic):
+        """是 node.sleep 的 woke topic 就回（節點名）；不是回 None。"""
+        r = self.hub.registry.get(source_id)
+        if r is None or r.kind != "node":
+            return None
+        for d in r.caps:
+            if d["kind"] == "node.sleep" and d["data"].get("woke") == topic:
+                return r.name
+        return None
+
     def on_data(self, source_id, topic, payload):
-        """平台自己訂閱的借用鍵：click ＝換頁。"""
+        """平台自己訂閱的按鍵與 woke：click ＝換頁（借來的鍵）或單頁時段的一次按壓回饋；woke 的 reason=button ＝這次醒來是按鍵喚來的。"""
         hit = self._button_of(source_id, topic)
         if hit is None:
+            node = self._woke_node(source_id, topic)
+            if node is None:
+                return
+            try:
+                v = cbor.loads(payload)
+            except cbor.CborError:
+                return
+            if isinstance(v, dict) and v.get("reason") == "button":
+                for key in self.keys_for_node(node):
+                    self._wake_of(key, self._boot_of(node))["button_wake"] = True
             return
         node, cap = hit
         try:
@@ -302,12 +518,31 @@ class Scheduler:
             return
         for key in self.keys_for_node(node):
             rec = self.table[key]
-            if not self.lent(key):
+            if self.lent(key):
+                delta = {rec["keys"].get("prev"): -1, rec["keys"].get("next"): 1}.get(cap)
+                if delta is not None:
+                    self.turn(key, delta, "key %s" % cap)
                 continue
-            delta = {rec["keys"].get("prev"): -1, rec["keys"].get("next"): 1}.get(cap)
-            if delta is None:
-                continue
-            self.turn(key, delta, "key %s" % cap)
+            self._single_page_press(key, rec, node, cap)
+
+    def _single_page_press(self, key, rec, node, cap):
+        """單頁時段按了一次鍵（每 boot 一次）：記下「這次醒來是按鍵喚來的」（gate 收到 hint 時據此換全刷 show）；
+        若按的是借來的換頁鍵（prev／next），照 page_sound 先響一聲（不換頁）。沒借來的鍵（例如 GREEN）不由 Hub 響——
+        裝置端在連線前自己響過了，Hub 再響就是同一次按壓兩聲。凍結時段（沒有頁面）什麼都不做。"""
+        si, _, app = self.current(key)
+        if app is None or len(self.slots(key)[si]["pages"]) != 1:
+            return
+        w = self._wake_of(key, self._boot_of(node))
+        if w.get("button_key") is None:
+            w["button_key"] = cap
+        keys = rec.get("keys") or self.default_keys(node) or {}   # 單頁排程建立時不填借鍵（只有兩頁以上才填）：用板子宣告的第一組左右鍵當借鍵對
+        if cap in keys.values() and not w.get("button_tone_done"):
+            w["button_tone_done"] = True
+            if self.page_sound(key):
+                nid = self.d._online().get(node)
+                if nid is not None:
+                    hz = self.tone_prev_hz if cap == keys.get("prev") else self.tone_next_hz
+                    self.d._spawn(self._beep(node, nid, hz))
 
     def turn(self, key, delta, why):
         """換頁（上一頁／下一頁，頭尾相接；跳過沒在線上的頁），然後把新頁最後一張重畫。回傳新的 app。"""
@@ -340,24 +575,30 @@ class Scheduler:
             node_id, n = next(((i, x) for i, x in self.hub.directory.nodes.items() if x["name"] == rec["node"]), (None, None))
             if n is None:
                 continue
-            if rec.get("keys"):
-                for cap in rec["keys"].values():
-                    decl = next((c for c in n["caps"] if c["id"] == cap), None)
-                    if decl is None:
-                        continue
-                    topic = decl["data"]["event"]
-                    mark = (node_id, topic, n["boot_id"])
-                    if mark not in self.subscribed:
-                        self.subscribed.add(mark)
-                        self.hub.subscribe(self.d.caller, node_id, topic, 0, M.QUEUE_ONLINE_ONLY)
+            for decl in n["caps"]:                    # 訂閱這顆螢幕節點的全部按鍵（借來的鍵換頁、其餘鍵在單頁時段當按壓回饋）＋ woke（這次醒來是不是按鍵喚來的）
+                if decl["kind"] == "input.button":
+                    topic = (decl.get("data") or {}).get("event")
+                elif decl["kind"] == "node.sleep":
+                    topic = (decl.get("data") or {}).get("woke")
+                else:
+                    continue
+                if topic is None:
+                    continue
+                mark = (node_id, topic, n["boot_id"])
+                if mark not in self.subscribed:
+                    self.subscribed.add(mark)
+                    self.hub.subscribe(self.d.caller, node_id, topic, 0, M.QUEUE_ONLINE_ONLY)
             cur = self.current(key)[2]
-            if cur is not None and self.owner.get(key) != cur and key not in self._replay_timers:
-                self._replay_timers[key] = asyncio.get_running_loop().call_later(
-                    self.wake_replay_delay, lambda k=key: self._replay_due(k))
+            # 螢幕上不是當頁畫面、或當頁這次醒來還沒回答過：等 wake_replay_delay 後由 _switch 重畫／代送 hint
+            if cur is not None and (self.owner.get(key) != cur or not self._settled_this_wake(key, cur, n["boot_id"])):
+                self._arm_replay(key)
 
     def _replay_due(self, key):
         self._replay_timers.pop(key, None)
-        if self._started and key in self.table and self.owner.get(key) != self.current(key)[2]:
+        if not self._started or key not in self.table:
+            return
+        cur = self.current(key)[2]
+        if self.owner.get(key) != cur or (cur is not None and not self._settled_this_wake(key, cur, self._boot_of(self.table[key]["node"]))):
             self.d._spawn(self._switch(key, "device online"))
 
     def tick(self):
@@ -393,14 +634,28 @@ class Scheduler:
         si, _, app = self.current(key)
         self.applied[key] = (si, app)
         if app is None:
+            if why == "device online":              # 這個時段的頁面全都不在線上：醒著的深睡節點一樣要有人答它
+                nid0 = self.d._online().get(rec["node"])
+                if nid0 is not None and self._sleepy(rec["node"]):
+                    await self._substitute_hint(key, rec["node"], nid0, None)
             return
         node, cap = rec["node"], rec["cap"]
         nid = self.d._online().get(node)
         if tone is not None and nid is not None:
             await self._beep(node, nid, tone)
         mem = self.last.get((app, node, cap))
-        if nid is None or mem is None or (self.owner.get(key) == app and not why.startswith("key")):
-            return                                  # 螢幕上已經是這頁的畫面（按鍵換頁才一定重畫）
+        if nid is None:
+            return
+        boot = self._boot_of(node)
+        if why == "device online" and self._sleepy(node) and not self._settled_this_wake(key, app, boot):
+            if await self._extend_wake(key, node, nid, app):   # app 還活著又沒答：先 hold 留住它慢慢答完，別先代答把這次更新睡死
+                return
+        if mem is None or (self.owner.get(key) == app and not why.startswith("key")):
+            # 沒有最後一張可重畫（或螢幕上已經是這頁的畫面）：這次醒來若當頁 app 仍沒回答、節點在等，就由平台代送明確的 sleep.hint，
+            # 不讓它等滿逾時無聲 missed++。只在「醒來」這條路（why="device online"）做，換時段／換頁不偷送。
+            if why == "device online" and self._sleepy(node):
+                await self._substitute_hint(key, node, nid, app)
+            return
         args = {**mem["args"], **self.page_change_args}
         try:
             await self.d.caller.call(nid, cap, "show", args)
@@ -408,6 +663,10 @@ class Scheduler:
             self.hub.trace.emit("schedule_error", schedule=key, app=app, msg=str(e))
             return
         self.owner[key] = app
+        if why == "device online":
+            self._note_replay(key, app, boot, node)   # 醒來路徑的重畫是平台代答：不冒充 app 的回答（見 _note_replay）
+        else:
+            self._note_answered(key, app, "show", boot, args)
         self.hub.trace.emit("schedule_redraw", schedule=key, app=app, why=why)
         if self._sleepy(node) and why.startswith("key"):
             nid_cap = self.d._cap_id(node, "node.sleep")
@@ -416,6 +675,96 @@ class Scheduler:
                     await self.d.caller.call(nid, nid_cap, "hold", {"seconds": self.hold_on_switch})
                 except RuntimeError:
                     pass
+
+    def _app_busy(self, app):
+        """當頁 app 手邊還有在途的 rpc（請求已送出、答覆未到），或上一個答覆才剛到（APP_QUIET_SECONDS 內，兩個請求之間的空檔）：它不是「行程活著但已閒下」，是真的還在這輪醒來裡工作。
+        app 發出的請求 Hub 都記在 pending（caller 是它的 AppEndpoint）——只看行程在不在，分不出慢 app 和真靜默。"""
+        run = self.d.runs.get(app) if app else None
+        host = run.host if run else None
+        nid = getattr(getattr(host, "ep", None), "node_id", None)
+        if nid is None:
+            return False
+        pending = getattr(self.hub, "pending", None) or {}
+        if any(getattr(p, "caller_id", None) == nid for p in pending.values()):
+            return True
+        done = self.hub.rpc_done.get(nid)
+        return done is not None and self.hub.clock() - done < APP_QUIET_SECONDS
+
+    async def _extend_wake(self, key, node, nid, app):
+        """寬限（wake_replay_delay）到時當頁 app 還沒回答、但它的行程還活著：回答可能只是在路上（慢 app）。
+
+        用既有契約的 node.sleep.hold 留住節點；延幾次看 app 是不是真的還在工作，不看次數到沒到：
+        第一次行程活著就延（回答可能慢、也可能只是還沒開始，先不搶）；之後只有 app 手邊還有在途 rpc
+        （_app_busy，如照片解碼那種慢請求）才再延，行程活著但已閒下來（真靜默）立刻照舊重畫／代答，
+        不讓節點白等。一直忙也封頂：累計延遲不越過節點自己的回答窗（wake_answer_window），到頂就照舊處理。
+        行程已不在（沒有 host／正被停）不延：沒有人會回答。純本地計算、手邊沒有在途 rpc 的慢 app 平台
+        分不出來（和真靜默一樣），這種 app 要在計算途中保留 rpc 往來才等得到。回傳 True＝已延、本次先不動。"""
+        boot = self._boot_of(node)
+        wake = self._wake_of(key, boot)
+        if wake.get("replayed") is not None or self._answered_this_wake(key, app, boot):
+            return False
+        run = self.d.runs.get(app) if app else None
+        if run is None or run.host is None or run.stopping:
+            return False
+        n = wake.get("extensions", 0)
+        if n and not self._app_busy(app):
+            return False          # 延過一次、app 手邊也沒在途工作了：真靜默，照舊代答
+        if n * self.wake_replay_delay >= self.wake_answer_window:
+            return False          # 回答窗用完：封頂，照舊重畫／代答
+        wake["extensions"] = n + 1
+        seconds = max(1, int(self.wake_replay_delay) + 1)
+        cap = self.d._cap_id(node, "node.sleep")
+        if cap is not None:
+            try:
+                await self.d.caller.call(nid, cap, "hold", {"seconds": seconds})
+            except RuntimeError:
+                pass            # 節點已經走了：下面的重查會在 nid is None 時收手，不假裝延成了
+        self.hub.trace.emit("schedule_wake_extended", schedule=key, app=app, node=node, seconds=seconds,
+                            extensions=n + 1)
+        self._arm_replay(key)
+        return True
+
+    async def _substitute_hint(self, key, node, nid, app):
+        """平台代答：節點這次醒來等不到當頁 app 的回答（也沒有最後一張可重畫），替它送一個明確的 node.sleep.hint，
+        讓它照間隔睡回去（missed 不累積），並把這次代答記進健康計數：missed +1、連續 missed +1，達門檻就發警示 trace。
+        間隔取被擋下那次回答帶的 next_wake_seconds（夾到時段交界），沒有就用節點上次的提示間隔，再沒有就用預設值。同一醒來只代答一次。"""
+        boot = self._boot_of(node)
+        wake = self._wake_of(key, boot)
+        if wake["substituted"] or (app is not None and self._settled_this_wake(key, app, boot)):
+            return
+        wake["substituted"] = True
+        now = self.d.clock()
+        h = self._health(key)
+        cap = self.d._cap_id(node, "node.sleep")
+        seconds = wake.get("pending_seconds")
+        if not (isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0):
+            last_hint = (self.d.data["nodes"].get(node) or {}).get("hint_seconds")
+            seconds = last_hint if isinstance(last_hint, int) and last_hint > 0 else DEFAULT_HINT_SECONDS
+        bound = self.to_boundary(key)
+        if bound is not None:
+            seconds = S.clamp_wake(seconds, bound)
+        ok, err = False, None
+        if cap is None:
+            err = "node declares no node.sleep capability"
+        else:
+            try:
+                await self.d.caller.call(nid, cap, "hint", {"next_wake_seconds": seconds})
+                ok = True
+            except RuntimeError as e:
+                err = str(e)
+        if h.get("streak_app") != app:
+            h["consecutive_missed"] = 0
+        h["streak_app"] = app
+        h["missed"] = int(h.get("missed") or 0) + 1
+        h["consecutive_missed"] = int(h.get("consecutive_missed") or 0) + 1
+        h["last_substitute_at"] = now
+        reason = "sleep_hint_substituted" if ok else "sleep_hint_failed"
+        h["last_held_reason"] = {"at": now, "by": "platform", "method": "hint", "current_app": app, "reason": reason,
+                                 "next_wake_seconds": seconds, "error": err}
+        self.d.save()
+        self.hub.trace.emit("schedule_sleep_hint", schedule=key, app=app, node=node, seconds=seconds, ok=ok,
+                            error=err, held_reason=reason, consecutive_missed=h["consecutive_missed"])
+        self._maybe_warn(key, app, node, reason)
 
     async def _beep(self, node, nid, hz):
         cap = self.d._cap_id(node, "audio.tone")
@@ -452,6 +801,7 @@ class Scheduler:
                        "keys_lent": self.lent(key)},
                "page_sound": {"setting": {None: "auto", True: "on", False: "off"}[rec.get("page_sound")], "active": self.page_sound(key)},
                "on_screen": self.owner.get(key), "to_boundary_seconds": self.to_boundary(key),
+               "wake_health": dict(self._health(key)), "wake_warning": wake_warning(self._health(key)),
                "pages": [{"app": p, "live": self._live(p)} for p in self.pages_of(key)]}
         return out
 
@@ -470,6 +820,7 @@ class Scheduler:
         self._norm.pop(key, None)
         self.owner.pop(key, None)
         self.applied.pop(key, None)
+        self._wake.pop(key, None)
         for app in self._pages_of_rec(rec):
             if app != by and app in self.d.data["deployments"]:
                 await self.d._displace(app, {rec["node"]}, by or "schedule cleared")

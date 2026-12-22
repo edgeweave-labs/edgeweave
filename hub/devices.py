@@ -16,6 +16,8 @@ on top of that record and nothing else:
 - pairing     `pair` makes the key of a device that is about to be connected over the network (HMAC, docs/reference/auth.md) and lets the running
               Hub accept it at once; the key is also written to `<state>/pairing.json` (mode 0600) so a restart still knows it
               (cli/deploy.py adds those keys to the Hub's key table when it starts). `unpair` withdraws a key that was never used.
+- refused     a device whose declaration (or one capability of it) the Hub refused: its row has `refused` (hub/refusals.py: both contract versions, which side needs an update, the reason, when);
+              one the Hub has never accepted has a row too, not added and not removable.
 - the view    one list for the workbench and `weave device list|show`: id, label, board, kind, online / asleep / offline, next wake,
               battery (the last `sense.battery` value the device published), firmware version (read from `sys.firmware.status`
               of online devices and remembered), the apps installed on it.
@@ -159,6 +161,8 @@ class Devices:
 
     def _why_not(self, name, online):
         why = []
+        if not self._exists(name):           # only its refusal is known (a row of `list`): there is no record to remove
+            why.append("refused")
         if online:
             why.append("online")
         if self._used_by(name):
@@ -202,7 +206,7 @@ class Devices:
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
                 **ble_state(info), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
-                "apps": apps, "removable": not why, "why_not": why}
+                "apps": apps, "removable": not why, "why_not": why, "refused": self.hub.refusals.get(name)}
 
     async def m_list(self, a):
         self.expire()
@@ -213,7 +217,7 @@ class Devices:
                                          for n in names if n in online])
         if any(changed):
             self.d.save()
-        devices = [self._device(n, caps, claims) for n in names]
+        devices = [self._device(n, caps, claims) for n in sorted({*names, *self.hub.refusals.by_name})]
         removed = [{"name": n, "label": r["record"].get("label") or None, "board": r["record"].get("board", ""),
                     "removed_at": r["removed_at"], "restorable_until": r["restorable_until"]}
                    for n, r in sorted(self.removed.items(), key=lambda x: -x[1]["removed_at"])]
@@ -338,15 +342,16 @@ class Devices:
                           [texts[w] for w in why], device=self._one(name))
         now = self.now()
         record = self.d.data["nodes"].pop(name, {})
-        entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": False}
-        src = node_dir(self.d.state.path, name)
+        entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": True}
+        src, dst = node_dir(self.d.state.path, name), self._stash(name)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(dst, ignore_errors=True)
         if src.is_dir():
-            dst = self._stash(name)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.rmtree(dst, ignore_errors=True)
             shutil.move(str(src), str(dst))
-            entry["stash"] = True
+        else:
+            dst.mkdir()                               # a device without records yet: this removal is its first one (hub/opslog.py)
         self.removed[name] = entry
+        self.hub.refusals.clear(name)
         self.d.save()
         self.hub.trace.emit("device_removed", node=name)
         return _reply(True, None, "%s was removed; it can be restored for %d days" % (name, self.retention // 86400),
@@ -434,12 +439,8 @@ class Devices:
             except ValueError as e:
                 err = "bad_args: %s" % e
         if err is None:
-            if req["method"] in READ_ONLY:
-                allowed = h.policy.decide("control")[0] == "allow"
-            else:
-                allowed = h._permit(ep.name, "control", "hub.devices", req["method"], "hub")
-            if not allowed:
-                err = "permission_denied: %s" % self.c["permissions"]["control"]
+            read = req["method"] in READ_ONLY
+            err = h.permission_error(ep, "control", "hub.devices", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

@@ -5,12 +5,14 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import plugins
+from hub.devices import load_pairing
 from hub.hub import Hub
 from tests import support_deploy as sd
 from tests.support import ROOT, build
@@ -226,6 +228,23 @@ class Pairing(Base):
                 self.assertEqual(st, 200)
         run(go())
 
+    def test_unpair_says_whether_the_key_was_withdrawn_and_keeps_it_for_a_device_that_has_connected(self):
+        async def go():
+            async with Wb() as t:
+                def keys():
+                    return sorted(load_pairing(t.env.state_path))
+                await t.http.post("/api/add/pair", {"name": "frame-7"})
+                self.assertEqual(keys(), ["frame-7"])
+                st, u = await t.http.post("/api/add/unpair", {"name": "frame-7"})
+                self.assertEqual((st, u, keys()), (200, {"ok": True, "withdrawn": True}, []))
+                st, u = await t.http.post("/api/add/unpair", {"name": "frame-7"})             # nothing left to withdraw
+                self.assertEqual((st, u), (200, {"ok": True, "withdrawn": False}))
+                await t.http.post("/api/add/pair", {"name": "frame-8"})
+                await t.env.add_node("frame-8", EPAPER)                                        # it connects while the guide is open
+                st, u = await t.http.post("/api/add/unpair", {"name": "frame-8"})
+                self.assertEqual((st, u, keys()), (200, {"ok": True, "withdrawn": False}, ["frame-8"]))
+        run(go())
+
     def test_a_sim_hub_without_my_devices_says_so(self):
         async def go():
             from tests.support_async import TOKEN as SIM_TOKEN, HubEnv
@@ -297,6 +316,45 @@ class UsbWrite(Base):
                     self.assertEqual((v["status"], v["result"]["code"]), ("failed", code))
                 self.assertEqual(t.wb.flasher.calls, [])
         run(go())
+
+
+GUIDE = """
+const calls = [], listeners = {};
+globalThis.window = globalThis;
+globalThis.addEventListener = (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); };
+globalThis.T = k => k;
+globalThis.location = { hash: '' };
+let release = null;
+globalThis.EW = { api: async (path, body, keepalive) => {
+    calls.push([path, body && body.name, !!keepalive]);
+    if (path === '/api/add/pair') { if (globalThis.SLOW) await new Promise(ok => { release = ok; }); return { node: body.name, key: 'k' }; }
+    return { ok: true, withdrawn: true, message: 'm' }; },
+  act: async fn => fn(), toast: () => {} };
+require(%s);
+const P = window.AddDevice.Page;
+const open = () => { P.s = { step: 2, mode: 'network', name: 'frame-1', label: '', pair: null }; P.body = { isConnected: true, replaceChildren() {} }; P.draw = () => {}; };
+const unpairs = () => calls.filter(c => c[0] === '/api/add/unpair');
+(async () => {
+  const out = {};
+  open(); await P.leave(); out.no_key = unpairs().length;
+  open(); await P.makeKey(); await P.leave(); await P.leave(); out.cancel = unpairs().slice(); calls.length = 0;
+  open(); await P.makeKey(); listeners.pagehide.forEach(f => f({})); out.pagehide = unpairs().slice(); calls.length = 0;
+  open(); globalThis.SLOW = true; const p = P.makeKey(); await P.leave(); out.before_answer = unpairs().length; release(); await p; out.late_answer = unpairs().slice(); calls.length = 0;
+  globalThis.SLOW = false; open(); await P.makeKey(); P.s.node = 'frame-1'; P.s.step = 3; await P.finish(); await P.leave(); out.finished = unpairs().length;
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipIf(shutil.which("node") is None, "no node on this computer")
+class LeavingTheGuide(unittest.TestCase):
+    def test_a_key_nobody_used_is_withdrawn_when_the_guide_is_left(self):
+        static = ROOT / "workbench" / "static"
+        r = subprocess.run(["node", "-e", GUIDE % json.dumps(str(static / "add.js"))], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        call = ["/api/add/unpair", "frame-1", True]
+        self.assertEqual(json.loads(r.stdout), {"no_key": 0, "cancel": [call], "pagehide": [call], "before_answer": 0, "late_answer": [call], "finished": 0})
+        self.assertRegex((static / "app.js").read_text(encoding="utf-8"), r"view\.leave\(\)")          # the router tells the page that it is left
 
 
 class Pages(unittest.TestCase):

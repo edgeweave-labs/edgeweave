@@ -3,7 +3,7 @@ what it is told to. Used by `weave device add`, the workbench's add-a-device gui
 
 Text in a scene is plain ASCII, so the same screen works for every language; the words around it (what to do) come from the catalogs.
 `build(spec, name)` returns a scene the renderer of this screen accepts, or None when even the smallest layout does not fit. `frame=False` leaves out the
-outline around the screen: a screen that draws only images gets the test screen drawn on the host (cli/hostrender.py), and only the drawn part is sent.
+outline around the screen: a screen that draws only images gets the test screen drawn on the host (hub/hostrender.py), and only the drawn part is sent.
 """
 import re
 

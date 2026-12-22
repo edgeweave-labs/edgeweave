@@ -17,6 +17,7 @@ from collections import OrderedDict, deque
 import contract
 import i18n
 from cli import imaging
+from hub import platformid
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import narrate, outline
@@ -85,7 +86,8 @@ class Workbench:
     RECONNECT_MAX = 30.0                      # the wait doubles after each failed attempt, up to this
 
     def __init__(self, info, boards_dir, hub_label="own"):
-        self.info = info                      # {host, port, token}
+        self.info = info                      # {host, port, token, platform}
+        self.platform = platformid.identity()  # what this workbench runs (the Hub says its own: they are two processes, one may be older)
         self.reload_info = None               # optional fn() -> info: a restarted Hub has a new token (and maybe port), so read where it wrote them
         self.boards_dir = boards_dir
         self.mode = hub_label                 # own＝自己起的 Hub；attached＝接上現有的
@@ -374,7 +376,8 @@ class Workbench:
                                 "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
                                 "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
-                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True})
+                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True,
+                                "readable": self.readable(name, c["id"])})
             elif kind == "input.button":
                 buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
             elif kind == "input.touch":
@@ -416,6 +419,7 @@ class Workbench:
 
     def state_payload(self, lang=i18n.DEFAULT):
         return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
+                "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
                 "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}
 
     # ------------------------------------------------------------------ 廣播
@@ -445,8 +449,15 @@ class Workbench:
 
     # ------------------------------------------------------------------ 畫面讀回
 
+    def readable(self, node, cap):
+        """Whether this screen can be read back: its declaration lists `snapshot` (an image-only screen has just `show`)."""
+        info = self.nodes.get(node)
+        return any(c["id"] == cap and "snapshot" in c["methods"] for c in (info or {}).get("caps", []))
+
     async def snapshot(self, node, cap, app=None, wall=None, show=None):
-        """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。"""
+        """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。沒宣告 snapshot 的螢幕不問。"""
+        if not self.readable(node, cap):
+            return None
         lock = self._snap_locks.setdefault((node, cap), asyncio.Lock())
         async with lock:
             info = self.nodes.get(node)

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import binding, ids
+from contract.types import is_version
+from hub import binding, deployplan, ids, msg, perms
 from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
@@ -26,8 +27,12 @@ REPLAY_FREE_KINDS = ("input.",)       # 輸入裝置（觸控、實體鍵）的 
 STORE_MAX_BYTES = 256 * 1024          # 一個 app 的 weave.store 整份 JSON 最大這麼多
 
 
-class AppError(Exception):
-    pass
+class AppError(msg.Said):
+    """Raised with a T() message: the words come when somebody reads it, also from the state file."""
+
+
+class ContractTooOld(AppError):
+    """The app says it needs a newer contract than this Hub's (`requires_contract`); its text is the whole sentence for the user (hub/deployplan.py `contract_gap`)."""
 
 
 def load_app(app_dir):
@@ -36,50 +41,59 @@ def load_app(app_dir):
     app_dir = Path(app_dir)
     toml_path = app_dir / "app.toml"
     if not toml_path.exists():
-        raise AppError("%s 不存在" % toml_path)
+        raise AppError(msg.T("app.no_toml", path=toml_path))
     if not (app_dir / "main.lua").exists():
-        raise AppError("%s 沒有 main.lua" % app_dir)
+        raise AppError(msg.T("app.no_main", path=app_dir))
     with open(toml_path, "rb") as f:
-        raw = tomllib.load(f)
+        try:
+            raw = tomllib.load(f)
+        except ValueError as e:                       # not TOML, or not UTF-8
+            raise AppError(msg.T("app.bad_toml", path=toml_path, err=e)) from None
     c = contract.load()
     app_id = raw.get("id")
     if not isinstance(app_id, str) or not app_id.replace("_", "").replace("-", "").isalnum():
-        raise AppError("app.toml 的 id 要是英數字（可含 - _）")
+        raise AppError(msg.T("app.id"))
+    requires = raw.get("requires_contract", 0)      # the lowest contract_version the app works with; judged before the needs: a kind this Hub does not know is then explained by the version
+    if not is_version(requires):
+        raise AppError(msg.T("app.requires_contract"))
+    gap = deployplan.contract_gap(requires, contract.version())
+    if gap:
+        raise ContractTooOld(gap)
     needs, unknown_optional = {}, {}
     for name, n in raw.get("needs", {}).items():
         extra = set(n) - NEED_KEYS
         if extra:
-            raise AppError("needs.%s 有不認得的欄位：%s" % (name, ", ".join(sorted(extra))))
+            raise AppError(msg.T("app.need_fields", name=name, extra=sorted(extra)))
         kind = n.get("kind")
         if kind not in c["capabilities"]:
             if n.get("optional", False) is True:      # 契約向前演進：這台 Hub 還不認識的選用能力不算錯，記下來就好
                 unknown_optional[name] = kind
                 continue
-            raise AppError("needs.%s 的 kind %r 不在契約裡" % (name, kind))
+            raise AppError(msg.T("app.need_kind", name=name, kind=repr(kind)))
         count = n.get("count", "one")
         if count not in ("one", "all"):
-            raise AppError("needs.%s 的 count 只能是 one 或 all" % name)
+            raise AppError(msg.T("app.need_count", name=name))
         needs[name] = {"kind": kind, "count": count, "optional": bool(n.get("optional", False)),
                        "where": n.get("where", {})}
     summary, tags = raw.get("summary", ""), raw.get("tags", [])
     if not isinstance(summary, str) or not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
-        raise AppError("app.toml 的 summary 要是文字、tags 要是文字清單")
+        raise AppError(msg.T("app.summary"))
     version = raw.get("version")                 # optional: the app's own version for people ("1.3"); not the commit
     if version is not None and (not isinstance(version, str) or not version.strip() or len(version) > 24):
-        raise AppError("app.toml 的 version 要是 1–24 字的文字（例如 \"1.3\"）")
+        raise AppError(msg.T("app.version"))
     raw_settings = raw.get("settings", {})
     if not isinstance(raw_settings, dict):
-        raise AppError("app.toml 的 settings 要是一張表")
+        raise AppError(msg.T("app.table", what="settings"))
     try:
         settings, decls = settingsdecl.split_settings(raw_settings)   # 宣告式（[settings.<鍵>] 有 kind）與舊的 key = value 寫法混著寫
-    except ValueError as e:
-        raise AppError(str(e)) from None
+    except settingsdecl.DeclError as e:
+        raise AppError(e.args[0]) from None
     if "interval_minutes" in raw:
         iv = raw["interval_minutes"]
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
-            raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
+            raise AppError(msg.T("app.interval"))
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
+    return {"id": app_id, "dir": app_dir, "requires_contract": requires, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
             "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
 
@@ -89,9 +103,9 @@ def load_icon(app_dir, icon):
     if icon is None:
         return None
     if not isinstance(icon, str) or not icon or Path(icon).is_absolute() or ".." in Path(icon).parts:
-        raise AppError("app.toml 的 icon 要是 app 資料夾裡的相對路徑（例如 \"icon.png\"）")
+        raise AppError(msg.T("app.icon"))
     if not (Path(app_dir) / icon).is_file():
-        raise AppError("app.toml 的 icon %s 不存在" % icon)
+        raise AppError(msg.T("app.icon_missing", icon=icon))
     return icon
 
 
@@ -104,13 +118,13 @@ def load_ui(u):
     if u is None:
         return {"chrome": "full"}
     if not isinstance(u, dict):
-        raise AppError("app.toml 的 [ui] 要是一個表")
+        raise AppError(msg.T("app.table", what="[ui]"))
     extra = set(u) - {"chrome"}
     if extra:
-        raise AppError("[ui] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+        raise AppError(msg.T("app.fields", table="ui", extra=sorted(extra)))
     chrome = u.get("chrome", "full")
     if chrome not in CHROME_MODES:
-        raise AppError("[ui] 的 chrome 要是 %s 其中之一" % "、".join(CHROME_MODES))
+        raise AppError(msg.T("app.chrome", modes=list(CHROME_MODES)))
     return {"chrome": chrome}
 
 
@@ -123,21 +137,21 @@ def load_refresh(r):
     if r is None:
         return None
     if not isinstance(r, dict):
-        raise AppError("app.toml 的 [refresh] 要是一個表")
+        raise AppError(msg.T("app.table", what="[refresh]"))
     extra = set(r) - {"min_seconds", "max_seconds"}
     if extra:
-        raise AppError("[refresh] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+        raise AppError(msg.T("app.fields", table="refresh", extra=sorted(extra)))
     out = {}
     for k in ("min_seconds", "max_seconds"):
         if k in r:
             v = r[k]
             if isinstance(v, bool) or not isinstance(v, int) or v < 1 or v > REFRESH_MAX_SECONDS:
-                raise AppError("[refresh] 的 %s 要是 1 到 %d 的整數（秒）" % (k, REFRESH_MAX_SECONDS))
+                raise AppError(msg.T("app.refresh_seconds", name=k, max=REFRESH_MAX_SECONDS))
             out[k] = v
     if not out:
-        raise AppError("[refresh] 至少要有 min_seconds 或 max_seconds")
+        raise AppError(msg.T("app.refresh_empty"))
     if "min_seconds" in out and "max_seconds" in out and out["min_seconds"] > out["max_seconds"]:
-        raise AppError("[refresh] 的 min_seconds 不能比 max_seconds 大")
+        raise AppError(msg.T("app.refresh_order"))
     return out
 
 
@@ -150,20 +164,21 @@ def load_widget(w):
     if w is None:
         return None
     if not isinstance(w, dict):
-        raise AppError("app.toml 的 [widget] 要是一個表")
+        raise AppError(msg.T("app.table", what="[widget]"))
     extra = set(w) - {"sizes", "pass"}
     if extra:
-        raise AppError("[widget] 有不認得的欄位：%s" % ", ".join(sorted(extra)))
+        raise AppError(msg.T("app.fields", table="widget", extra=sorted(extra)))
     sizes = w.get("sizes", [])
     if not isinstance(sizes, list) or not sizes or not all(isinstance(x, str) and x in WIDGET_SIZES for x in sizes) or len(set(sizes)) != len(sizes):
-        raise AppError("[widget] 的 sizes 要是 small、wide 組成的清單（不重複、至少一個）")
+        raise AppError(msg.T("app.widget_sizes"))
     if not isinstance(w.get("pass", False), bool):
-        raise AppError("[widget] 的 pass 要是 true 或 false")
+        raise AppError(msg.T("app.widget_pass"))
     return {"sizes": list(sizes), "pass": w.get("pass", False)}
 
 
 class AppEndpoint(Endpoint):
     kind = "app"
+    role = perms.APP
 
     def __init__(self, host, app_id):
         super().__init__(ids.node_id_for("app:" + app_id), "app:" + app_id)
@@ -207,14 +222,14 @@ class AppHost:
             try:
                 found = self.hub.directory.query(n["kind"], n["where"])
             except ValueError as e:
-                raise AppError("needs.%s 的 where 不合法：%s" % (name, e)) from None
+                raise AppError(msg.T("app.need_where", name=name, err=e)) from None
             found = binding.order(found)
             if self.select is not None:
                 found = self.select(name, n, found)
             if not found and not n["optional"]:
                 t.emit("bind_failed", node_id=self.ep.node_id, app=self.spec["id"], need=name, kind=n["kind"],
                        reason="能力池裡沒有符合的能力")
-                raise AppError("需要 %s（%s），但能力池裡沒有符合的" % (name, n["kind"]))
+                raise AppError(msg.T("app.need_none", name=name, kind=n["kind"]))
             chosen, multiple = binding.pick(found, n)
             caps = []
             for c in chosen:
@@ -283,7 +298,7 @@ class AppHost:
 
     async def start(self):
         if not self.rt_path.exists():
-            raise AppError("找不到 %s（先 make build/weave-rt）" % self.rt_path)
+            raise AppError(msg.T("app.no_runtime", path=self.rt_path))
         bound = self.bind()
         self._load_store()
         self.hub.register_app(self.ep)
@@ -304,7 +319,7 @@ class AppHost:
         """把 app 的虛擬時鐘撥快 seconds 秒（只有 virtual_clock=True 時有用；測試用，不等真的時間）。
         回呼的後續（RPC 回覆之類）是非同步的，呼叫端要自己等 trace 靜下來。"""
         if not self.virtual_clock:
-            raise AppError("advance 只能用在 virtual_clock=True 的 AppHost")
+            raise AppError(msg.T("app.advance"))
         self._send({"op": "advance", "seconds": seconds})
 
     async def stop(self):

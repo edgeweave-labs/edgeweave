@@ -57,7 +57,7 @@ weave deploy <app> --to <device> [--to <device> ...]
 | `--to DEVICE` | A device to install on; repeat it. It is the full list: devices not named are taken off. Without `--to`, an app that is already installed keeps its devices. |
 | `--version COMMIT` | The version (a git commit). Default: the latest commit that touched the app. `weave deploy versions <app>` lists the installable and the recently installed versions (`--limit N`). |
 | `--replace` | Allow replacing another app that uses the same screen (or other exclusive output). |
-| `--confirm CLASS` | Agree to a new permission class: `read`, `control`, `capture`, `network` (repeat, or separate with commas). |
+| `--confirm CLASS` | Agree to a permission class that needs your yes (a new one, or one whose mode is `ask`, see [configuration](../reference/configuration.md#permission-classes)): `read`, `control`, `network`, ... (repeat, or separate with commas). |
 | `--set KEY=VALUE` | Override a setting of the app for this installation (repeatable); see "Settings". |
 | `--recheck` | Run the simulated check again instead of reusing the result for the same version and screen (`check` and install). |
 | `--no-sim` | `check` only: skip the simulated check. |
@@ -75,7 +75,7 @@ All of these must pass; nothing is installed "and then found out":
 2. each chosen device fits: it has the screen the app requires, with the right spec (a need such as usage readers can be borrowed from a host service);
 3. every required capability exists somewhere on the Live Hub (for example a host service);
 4. no other app is using the same screen, unless you replace it;
-5. no new permission class is used without your confirmation;
+5. no new permission class, and none whose mode is `ask`, is used without your confirmation;
 6. the **simulated check**: this version runs on a simulated device of the same model (a sleeping one wakes once) with a virtual clock, with no app
    error and no rejected picture. It is a simulation, not a result from the physical device.
 
@@ -183,6 +183,7 @@ If a device ends up in a bad state, `weave device rescue` (over the network) swi
 | List versions | `weave deploy versions <app>` |
 | Roll back | `weave deploy rollback <app> [--version <commit>]` |
 | Stop, start again | `weave deploy stop <app>`, `weave deploy retry <app>` |
+| Take it off a device, or off all | `weave deploy remove <app> --to <device>`, `weave deploy remove <app>` |
 | Change a setting | `weave deploy set <app> KEY=VALUE [--reset KEY]` |
 | Schedule a screen | `weave deploy schedule <device>/<screen> --slot ...` |
 | List devices the Live Hub knows | `weave deploy devices` |

@@ -64,6 +64,16 @@ def perms_used(spec):
     return [p for p in c["permissions"] if p in used]
 
 
+def contract_gap(need, have, device=None):
+    """The one rule for `requires_contract` in app.toml (the lowest contract_version the app works with, as in plugin.toml): None when `have` is enough, else the sentence that
+    names both versions and says what has to be updated (a msg.T message). `have` is the Hub's version, or with `device` (its name) the version that device declared."""
+    if need <= have:
+        return None
+    if device is None:
+        return msg.T("plan.contract_hub", need=need, have=have)
+    return msg.T("plan.contract_device", need=need, have=have, node=device)
+
+
 def describe_where(where):
     parts = []
     for field, cond in (where or {}).items():
@@ -100,7 +110,7 @@ def system_provides(need, have=()):
 
 def known_of(ref, online=True):
     """A Known from a directory.CapRef (what the Hub lends to apps and what the device reports as its own are CapRefs)."""
-    return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.spec, "data": ref.data, "methods": ref.methods}, online)
+    return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.device_spec, "data": ref.data, "methods": ref.methods}, online)
 
 
 def query(caps, kind, where):
@@ -204,14 +214,16 @@ def storage_room(storage, package_bytes):
     return out
 
 
-def verdict(spec, node, caps, extra=(), storage=None, package_bytes=None):
+def verdict(spec, node, caps, extra=(), storage=None, package_bytes=None, device_contract=0):
     """The one rule: can this app be put on this device, and why not. Pure. The device store (`hub/appinstall.py`) and the launch (`hub/devbind.py`) ask it; the workbench's check (`hub/deploy.py`) calls `node_fit` and `missing_needs`, the two parts it is made of.
     `caps`: every capability the Hub knows (Known); `extra`: more of the pool that only this question has (what the Hub itself lends, what the device reports as its own);
     `storage`, `package_bytes`: the device's report and the package's size, for the room check (see storage_room).
+    `device_contract`: the contract_version the device declared (0 when it declared nothing), for an app that says `requires_contract`: the app's code runs there, so the device's version counts.
     Returns {"fits", "reasons" (all of them), "lacks" (the reasons that are not about room: what the device or the pool does not have), "room"}."""
     world = list(caps) + list(extra)
     _, lacks = node_fit(spec, node, world)
-    lacks = list(lacks)
+    gap = contract_gap(spec.get("requires_contract", 0), device_contract, node)
+    lacks = ([msg.say(gap)] if gap else []) + list(lacks)                  # first: an older contract is usually why the rest is missing
     for m in missing_needs(plan(spec, [node], world)):
         lacks.append(msg.M("check.missing", what=m["label"], why=m["reason"]))
     room = storage_room(storage, package_bytes)

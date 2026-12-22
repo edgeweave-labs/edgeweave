@@ -23,9 +23,31 @@ file > default. `weave config set` edits the file only; an environment variable 
 | `secrets` | LAN node keys of the Hub (`weave hub --listen-lan`, see [auth.md](auth.md)) | | `<secrets_dir>/secrets.env` |
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
 | `addr2line` | the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to decode a device crash against the saved ELF of that firmware version (see [firmware](../design/deploy-and-ota.md#firmware)) | `EDGEWEAVE_ADDR2LINE` | searched on `PATH`, then in the ESP-IDF tools folder (`$IDF_TOOLS_PATH` or `~/.espressif/tools/xtensa-esp-elf`) |
+| `permissions` | how the Live Hub treats each permission class: `auto`, `ask` or `deny`, see [Permission classes](#permission-classes) | | `auto` for every class |
 | `clean_deny` | list of deny list files for `make check-clean` (see [Deny lists](#deny-lists-for-make-check-clean)) | `EDGEWEAVE_CLEAN_DENY` (files separated by `:`) | none |
 
 The platform's code contains no other location of the workspace or of my models: the defaults above are the only ones. `~` in a value is expanded when it is read.
+
+## Permission classes
+
+Every capability belongs to one permission class of the contract (`read`, `control`, `capture`, `network`, `overlay`, `mic`, `speaker`, `camera`). `permissions` gives a class a mode; a class that is not named is `auto`.
+
+```
+bin/weave config set permissions control=ask network=deny      # writes: permissions = { control = "ask", network = "deny" }
+bin/weave config unset permissions                             # every class is auto again
+```
+
+| mode | what the Live Hub does |
+| --- | --- |
+| `auto` | Allows it. The default. |
+| `ask` | An app needs your yes for the class. Installing one, the first time too, stops until you agree (`weave deploy <app> --to <device> --confirm control`, or the question in the workbench); the yes is recorded with the install and holds for its later versions. Without it the call is refused with `ask: ...` and the command that approves it. |
+| `deny` | Refuses it, whoever asks. That includes your own tools: with `control=deny` the workbench and `weave deploy` cannot change (or list) anything on the Live Hub until you change the setting and restart it. |
+
+- `weave config set permissions` replaces the whole list. The value may also be written by hand as a `[permissions]` table; `weave config` then shows it but leaves changing it to you.
+- The setting is read when the Live Hub starts (`weave hub --production`): restart it after a change. An unknown class or mode stops the start with the reason; it never counts as `auto`.
+- The simulated Hub (`weave ui`, `weave hub`) does not use it: apps are tried there from the working folder, without an install that could hold a yes.
+- An app that was installed while the class was `auto` had its classes listed and recorded at install, so it counts as approved when you change the class to `ask`. `deny` stops it.
+- Who counts as you, as an app and as a device: [the permission checkpoint](production-hub.md#the-permission-checkpoint).
 
 ## Deny lists for `make check-clean`
 

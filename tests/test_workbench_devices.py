@@ -5,7 +5,8 @@ import unittest
 
 from tests.support import ROOT, build
 from tests.support_async import HubEnv
-from tests.support_deploy import C6, EPAPER, FakeWall
+from tests.support_deploy import C6, EPAPER, TOKEN, FakeWall
+from tests.test_device_refused import attempt
 from tests.test_hub_devices import DevEnv
 from tests.test_workbench import Http
 from tests.test_workbench_deploy import WbProd
@@ -88,6 +89,16 @@ class LiveHubTests(Base):
                 st, r = await t.http.post("/api/device/restore?lang=zh-TW", {"node": "old"})
                 self.assertEqual((st, r["code"]), (409, "not_removed"))
                 self.assertEqual(r["error"], "這台裝置沒有被移除，或是 30 天已經過了。")
+        run(go())
+
+    def test_a_refused_device_is_on_the_page_but_not_offered_to_be_added(self):
+        async def go():
+            async with WbDev() as t:
+                self.assertIsNone(await attempt(t.env.hub.port, "never", {"contract_version": 1, "made_up": 1}, token=TOKEN))
+                await t.env.add_node("e1", EPAPER)
+                rows = {d["name"]: d for d in (await t.http.gj("/api/devices"))[1]["devices"]}
+                self.assertEqual((rows["never"]["refused"]["update"], rows["e1"]["refused"]), ("device", None))
+                self.assertEqual([p["name"] for p in (await t.http.gj("/api/add/options"))[1]["pending"]], [])
         run(go())
 
     def test_state_has_no_words_in_the_device_data(self):
