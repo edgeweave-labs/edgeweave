@@ -20,6 +20,7 @@
  "hub.evidence.last": "The last picture read back from {node} for {app}",
  "hub.evidence.never": "No picture has been read back from this device yet",
  "hub.evidence.none": "could not read",
+ "hub.evidence.no_snapshot": "This screen cannot be read back",
  "hub.evidence.not_physical": "This picture was read back from a {kind}; it is not a result from a physical device",
  "hub.evidence.offline": "The device is not online right now (asleep or offline), so no picture can be read back",
  "hub.evidence.source": "read back from the device right now (display.scene.snapshot)",

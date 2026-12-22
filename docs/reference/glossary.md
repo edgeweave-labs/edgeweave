@@ -26,6 +26,8 @@ workbench and the CLI.
 | **Add** | **加入** | Make a device one of *my devices* through the three steps: choose a model, connect, check (`docs/guides/add-a-device.md`). |
 | **Pairing key** | **配對金鑰** | The secret that lets one device connect to the Hub over the network; made when a device is added by network pairing or USB. |
 | **Test screen** | **測試畫面** | The small picture the Hub shows on a device and reads back, to prove the device answers. |
+| **Cannot be read back** | **無法讀回** | The screen does not declare `snapshot` (an image-only screen), so the workbench shows this sentence instead of a live picture. |
+| **Launcher device** | **啟動器裝置** | A device that keeps several apps and starts one of them; its **launcher** (啟動器) installs, switches and removes them. The app it starts is **In use** / 使用中. |
 | **Rename** | **改名** | Changes the name shown to people; the device's own id never changes. |
 | **Remove** | **移除** | Takes a device out of *my devices* together with its connection history. It can be **restored** for 30 days. |
 | **Restore** | **復原** | Undo a removal. |
@@ -51,6 +53,8 @@ workbench and the CLI.
 | **Roll back** | **退回上一版** | Go back to the version that was installed before. |
 | **Updates when the device wakes (about 07:00)** | **裝置醒來後更新（約 07:00）** | The device is asleep; the new version arrives at its next wake. |
 | **Permission class** | **權限類別** | What kind of thing an app may do (read data, control outputs, use the network…). The owner sets each to **automatic** / 自動, **ask** / 先問我 or **deny** / 不允許. |
+| **Remove app** | **移除 App** | Take an app off one device or off all of them. The device keeps its last picture; to use the app there again it has to be installed again. The app's own data stays unless you ask to delete it too. (**Remove** alone is for devices.) |
+| **Settings** | **設定** | The values an app lets people change without a new version (`[settings]` in `app.toml`). A setting that differs from its default is **Changed** / 已更改; **Reset to default** / 恢復預設值 takes it back. |
 | **Version** | **版本** | Shown as the app's own version (`version` in `app.toml`) with the **updated** date: "v1.3 · updated 11/24". Commit message and SHA only on the detail page. |
 
 ## Model library

@@ -283,9 +283,13 @@ class Deployer:
         except RuntimeError:
             pass
 
-    def _cap_id(self, name, kind):
+    def _cap(self, name, kind):
+        """What an online device declares for its first capability of this kind (None: offline, or it has none)."""
         n = next((x for x in self.hub.directory.nodes.values() if x["name"] == name), None)
-        d = next((d for d in (n["caps"] if n else []) if d["kind"] == kind), None)
+        return next((d for d in (n["caps"] if n else []) if d["kind"] == kind), None)
+
+    def _cap_id(self, name, kind):
+        d = self._cap(name, kind)
         return d["id"] if d else None
 
     def _note_hint(self, name, seconds):
@@ -379,11 +383,11 @@ class Deployer:
         def live():
             rec = self.data["deployments"].get(run.app)
             return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run and rec["state"] == "active" else None
-        nid, cap = self._online().get(node), self._cap_id(node, "display.scene")
-        if live() is None or nid is None or cap is None:
+        nid, screen = self._online().get(node), self._cap(node, "display.scene")
+        if live() is None or nid is None or screen is None or "snapshot" not in screen["methods"]:        # not readable: _capture has noted it
             return
         try:
-            s = await asyncio.wait_for(self.caller.call(nid, cap, "snapshot", {}), self.wake_read_seconds)
+            s = await asyncio.wait_for(self.caller.call(nid, screen["id"], "snapshot", {}), self.wake_read_seconds)
         except (RuntimeError, asyncio.TimeoutError):
             return
         rec = live()
@@ -402,12 +406,15 @@ class Deployer:
         ev, last, code = None, "", None
         for i in range(attempts):
             nid = self._online().get(node)
-            cap = self._cap_id(node, "display.scene")
-            if nid is None or cap is None:
+            screen = self._cap(node, "display.scene")
+            if nid is None or screen is None:
                 last, code = msg.T("evidence.offline"), "offline"
                 break
+            if "snapshot" not in screen["methods"]:
+                last, code = msg.T("evidence.no_snapshot"), "no_snapshot"
+                break
             try:
-                s = await self.caller.call(nid, cap, "snapshot", {})
+                s = await self.caller.call(nid, screen["id"], "snapshot", {})
             except RuntimeError as e:
                 last, code = str(e), None
                 await asyncio.sleep(0.2)
@@ -445,7 +452,7 @@ class Deployer:
             return ev
         out = dict(ev)
         if ev.get("readback") == "unavailable":
-            if ev.get("reason_code") in ("offline", "none"):
+            if ev.get("reason_code") in ("offline", "none", "no_snapshot"):
                 out["reason"] = msg.say(msg.T("evidence." + ev["reason_code"]), lang)
             return out
         out["source"] = msg.say(msg.T("evidence.source"), lang)
@@ -1089,7 +1096,7 @@ class Deployer:
                 if old is not None:
                     await self._halt(old)
                 await self._launch(app)
-            self.hub.trace.emit("deploy_settings", app=app, settings=rec["settings"])
+            self.hub.trace.emit("deploy_settings", app=app, settings=settingsdecl.masked(rec["settings"]))
             return {"ok": True, "message": msg.M("settings.done", app=app), "reasons": [], "conflicts": [],
                     "needs_confirm": [], "deployment": self._describe(app)}
 
@@ -1228,7 +1235,7 @@ class Deployer:
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},
                "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
-                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
+                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}

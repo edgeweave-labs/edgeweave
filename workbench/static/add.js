@@ -30,6 +30,25 @@ const Page = {
       h('p', { class: 'muted', style: { margin: '-8px 0 14px' } }, T('dev.add.subtitle')), this.body);
     this.load();
   },
+  /* The guide is being left (another page, Cancel, a reload, the tab closed). A pairing key that no device has used is withdrawn, so it does not stay
+     valid; when the device has connected already the Hub keeps the key and says so. */
+  async leave() {
+    if (!this.s) return;
+    this.s.left = true;
+    await this.withdraw(this.s);
+  },
+  async withdraw(s) {
+    const p = s.pair;
+    if (!p) return;
+    s.pair = null;
+    const r = await E().act(() => E().api('/api/add/unpair', { name: p.node }, true));
+    if (r && r.withdrawn) E().toast(T('dev.add.pair.withdrawn', { name: p.node }));
+  },
+  async makeKey() {
+    const s = this.s;
+    s.pair = await E().api('/api/add/pair', { name: s.name.trim() });
+    if (s.left) await this.withdraw(s);             // the guide was left while the Hub was making the key
+  },
   async load() {
     try { this.s.models = (await E().api('/api/models')).models.filter(m => !m.shadowed && m.valid); } catch (e) { this.s.models = []; }
     // a device the Hub already sees: its model is fixed by what it declared
@@ -97,7 +116,7 @@ const Page = {
       mode('sim', 'monitor', false));
     const form = s.mode ? this['form_' + s.mode]() : null;
     return h('div', { class: 'card ad-panel' }, h('h2', {}, T('dev.add.step2')), h('p', { class: 'ad-help' }, T('dev.add.step2.help')), modes, form, this.fail(s.error),
-      h('div', { class: 'ad-actions' }, s.locked ? h('a', { class: 'btn', href: '#/devices' }, T('dev.add.cancel')) : h('button', { class: 'btn', onclick: () => { s.step = 1; s.error = null; this.draw(); } }, icon('left'), T('dev.add.back'))));
+      h('div', { class: 'ad-actions' }, h('a', { class: 'btn', href: '#/devices' }, T('dev.add.cancel')), s.locked ? null : h('button', { class: 'btn', onclick: () => { s.step = 1; s.error = null; this.draw(); } }, icon('left'), T('dev.add.back'))));
   },
   field(label, input, hint) {
     const { h } = E();
@@ -152,6 +171,7 @@ const Page = {
           h('div', { class: 'k' }, T('dev.add.pair.hub')), h('div', { class: 'mono' }, p.listening ? p.hub_host + ':' + p.hub_port : '—')),
         p.listening ? null : h('div', { class: 'hint' }, icon('warn'), T('dev.add.err.no_lan')),
         h('div', { class: 'hint' }, icon('info'), T('dev.add.pair.key_once')),
+        h('div', { class: 'hint' }, icon('warn'), T('dev.add.pair.leaving')),
         h('div', { class: 'hint' }, E().icon('info'), T('dev.add.pair.waiting', { name: p.node })),
         this.go(T('dev.add.next'), 'right', async () => { this.toCheck(p.node); }));
     }
@@ -159,7 +179,7 @@ const Page = {
       this.field(T('dev.add.label'), this.input('label', { maxlength: 40 })),
       this.go(T('dev.add.pair.go'), 'zap', async () => {
         if (!NAME_RE.test(s.name.trim())) throw new Error(T('dev.add.err.bad_node_name'));
-        s.pair = await E().api('/api/add/pair', { name: s.name.trim() });
+        await this.makeKey();
       }));
   },
   form_usb() {
@@ -216,7 +236,7 @@ const Page = {
       end = [h('div', { class: 'ad-ok' }, icon('check'), T('dev.add.check.done', { name: s.node })),
         h('div', { class: 'ad-actions' }, h('button', { class: 'btn primary', disabled: s.busy, onclick: () => this.finish() }, icon('plus'), T('dev.add.check.add')))];
     } else if (s.result && !s.result.ok) {
-      end = [this.fail(s.result.error), h('div', { class: 'ad-actions' }, h('button', { class: 'btn', onclick: () => { s.step = 2; s.error = null; s.pair = s.mode === 'network' ? s.pair : null; s.usbDone = false; s.checkStarted = false; this.draw(); } }, icon('left'), T('dev.add.back')),
+      end = [this.fail(s.result.error), h('div', { class: 'ad-actions' }, h('button', { class: 'btn', onclick: () => { s.step = 2; s.error = null; s.usbDone = false; s.checkStarted = false; this.draw(); } }, icon('left'), T('dev.add.back')),
         h('button', { class: 'btn primary', onclick: () => { s.checkJob = null; s.job = null; s.checkStarted = false; this.draw(); } }, T('dev.add.check.retry')))];
     }
     return h('div', { class: 'card ad-panel' }, h('h2', {}, T('dev.add.step3')), h('p', { class: 'ad-help' }, T('dev.add.step3.help')), log, shot, press, this.fail(s.error), end);
@@ -255,6 +275,7 @@ const Page = {
     s.busy = true; this.draw();
     try {
       const r = await E().api('/api/add/finish', { node: s.node, label: s.label.trim() || undefined });
+      if (s.pair && s.pair.node === s.node) s.pair = null;          // the device uses its key now
       E().toast(r.message);
       location.hash = '#/devices';
     } catch (e) { s.error = e.message; s.busy = false; this.draw(); }
@@ -262,4 +283,7 @@ const Page = {
   onData(kind) { if (kind === 'nodes' && this.s && this.s.step === 3 && this.s.sim) this.draw(); },
 };
 window.AddDevice = { Page };
+const shown = () => !!(Page.body && Page.body.isConnected);
+window.addEventListener('pagehide', () => { if (shown()) Page.leave(); });
+window.addEventListener('pageshow', e => { if (e.persisted && shown()) { Page.main.replaceChildren(); Page.render(Page.main, Page.preselect); } });      // back from the browser's page cache: the key is gone, start again
 })();

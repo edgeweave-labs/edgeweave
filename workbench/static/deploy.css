@@ -8,6 +8,8 @@
 .dp-bad { color: var(--bad); }
 .dp-notes { display: flex; flex-direction: column; gap: 6px; }
 .dp-note { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; color: var(--muted); }
+.dp-note.dp-bad { color: var(--bad); }
+.dp-note.dp-warn { color: var(--warn); }
 .dp-note svg { margin-top: 4px; }
 .dp-offnote { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; color: var(--muted); margin-top: -6px; }
 .dp-offnote svg { margin-top: 4px; }
@@ -48,6 +50,16 @@
 .dp-shot { image-rendering: pixelated; max-width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 4px; background: #fff; cursor: zoom-in; }
 .dp-cap { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .dp-panel { display: flex; flex-direction: column; gap: 10px; }
+.dp-main { display: contents; }
+.dp-settings { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.dp-settings[inert] { opacity: .5; }
+.dp-settings[hidden] { display: none; }
+.dp-settings h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.dp-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.dp-setname { display: flex; gap: 6px 8px; flex-wrap: wrap; align-items: center; overflow-wrap: anywhere; }
+.dp-setin { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.dp-setin input[type=text], .dp-setin input[type=password], .dp-setin input[type=number], .dp-setin select { flex: 1 1 120px; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel-2); }
+.dp-sethint { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
 .dp-phead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .dp-phead h2 { margin: 0; display: flex; gap: 8px; align-items: center; }
 .dp-phead .grow { flex: 1; }

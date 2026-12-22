@@ -40,6 +40,7 @@ UNIT_MAX_CHARS = 6
 TEXT_MAX_DEFAULT = 64
 TEXT_MAX_LIMIT = 96
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}$")      # 底線開頭的名字是系統保留（例如放在首頁的 _home）
+SECRET_RE = re.compile(r"(password|passwd|passphrase|secret|token|api_?key|credentials?)$", re.IGNORECASE)
 _COMMON = {"kind", "label", "default"}
 _ALLOWED = {
     "choice": _COMMON | {"options"},
@@ -56,6 +57,17 @@ class DeclError(Exception):
 def is_decl(raw):
     """設定表裡的一個值是不是宣告（是 map、而且有 kind 且是四種之一）；其他一律是舊寫法的值。"""
     return isinstance(raw, dict) and raw.get("kind") in KINDS
+
+
+def looks_secret(key, value):
+    """A text setting whose name says it is a secret (api_token, wifi_password). No declaration kind says so: such a value is
+    used by the app but is never written into a trace or shown on a page."""
+    return isinstance(value, str) and SECRET_RE.search(key) is not None
+
+
+def masked(values):
+    """`values` with None in place of every secret-looking value."""
+    return {k: None if looks_secret(k, v) else v for k, v in values.items()}
 
 
 def _is_int(v):
@@ -176,5 +188,5 @@ def check_values(spec, values):
                  (isinstance(d, (int, float)) and not isinstance(d, bool) and isinstance(v, (int, float)) and not isinstance(v, bool)) or \
                  (isinstance(d, str) and isinstance(v, str))
             if not ok:
-                bad.append(msg.M("settings.bad_type", key=k, default=repr(d)))
+                bad.append(msg.M("settings.bad_type", key=k, default="***" if looks_secret(k, d) else repr(d)))
     return bad

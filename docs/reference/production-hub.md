@@ -147,14 +147,17 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 - **Evidence.** After the first picture the Hub reads the screen back from the device (`display.scene.snapshot`): device id, `boot_id`, the pixel
   sha256 (checked against the capability pool), saved as a PNG. For a sleeping device the Hub asks it to stay awake a few seconds on its first wake
   (`node.sleep.hold`, 30 s) so it can read back; when that is not possible the status says `readback: unavailable` and why.
-  `weave deploy status --readback` reads back the screens that are online right now.
+  `weave deploy status --readback` reads back the screens that are online right now. A screen whose declaration does not list `snapshot` is never asked
+  for it: its evidence is `readback: unavailable` with `reason_code` `no_snapshot`.
   A device that sleeps is also read back on **every later wake-up** in which its app sent a picture the device accepted: right after the
   picture is accepted, while the device is still awake, the Hub reads the screen once and replaces the evidence (same PNG name, new time; the status
   shows "screen read back (N ago)"). This read does not hold the device (it sleeps on its own time), is tried once and within a few seconds, and is
   skipped without an error when it cannot be done. With a screen schedule only the app whose page is on the screen is credited; an app whose show was
   held back by the schedule writes no new picture.
 - **Settings.** `weave deploy set <app> key=value` overrides a setting that exists in this version, with the same type. It creates no new version, and
-  the override survives a version change.
+  the override survives a version change. In the workbench the same is the Settings section of the app's installed-state panel. `status` describes each
+  app's `settings`: `defaults`, `overrides`, `effective` and `decls` (the declarations). A text setting whose name ends in a word such as `token` or
+  `password` is masked in the trace and in everything the workbench sends to a browser.
 
 ## The RPC interface
 
@@ -256,6 +259,20 @@ records of `state.json`.
   translate the `code` into plain words in the current language.
 - Permissions: `list` is read-only, the others pass the "control output" check point.
 
+## Launcher devices (`hub.launcher`)
+
+`hub.launcher` (`hub/launcher.py`; declared in `plugins/__init__.py`, mounted by the live Hub) manages the apps of a device that keeps several and starts
+one of them (its board declares `sys.launcher`). The Hub is only a client of the launcher's JSON API on your network: every call names the launcher's address
+(`launcher`, an `http://` or `https://` URL), and the Hub stores neither the address nor the list. `weave launch` and the workbench's "Launcher devices"
+page call the same methods.
+
+- `list`: `apps` (`id`, `name`, `version`, `size`, `source`), `active` (the id of the app in use) and `free` (bytes).
+- `install`: `file` (a URL the **device** can reach; it downloads the file itself), `size` (bytes) and `sha256`, optionally `name`, `version`, `source`. The answer
+  `ok` with an `id` means that the launcher accepted it, not that the download is done: the app is there when `list` shows it.
+- `switch` (`id`): the device restarts into that app. `remove` (`id`): deletes it and answers the new `free`.
+- A refusal is `ok = false` with a `code`: `unreachable`, `bad_args`, `no_space`, `busy`, `not_found` or `refused`; the workbench words it (`launch.err.*`).
+- Permissions: `list` is read-only, the others pass the "control output" check point.
+
 ## Serial crash decoding (`hub.serial`)
 
 `hub.serial` decodes firmware crash output captured from a device's USB serial port:
@@ -289,12 +306,12 @@ Notes:
 
 ## The workbench "install on device"
 
-`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. The workbench only calls `hub.deploy`. It offers:
+`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);
 - the live state: whether it equals the vibe's current version, last update and read-back per device, faulted apps in red with retry, go back to the previous
-  version, stop;
+  version, stop, remove from one device or from all (optionally with the app's data); the app's settings (value, default, changed or not; save, reset to default);
 - on the home page: for every device the app and version it runs and the next wake time;
 - a shortcut on every version card in vibe.
 

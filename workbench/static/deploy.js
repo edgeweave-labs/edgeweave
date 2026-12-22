@@ -67,6 +67,7 @@ function shot(app, t) {                   // 讀回的畫面（正式場從節�
   const { h, icon, lightbox, ago } = E();
   const ev = t.evidence;
   if (!ev) return h('div', { class: 'dp-line muted' }, t.state === 'waiting_wake' ? T('shot.after_wake') : T('shot.none'));
+  if (ev.reason_code === 'no_snapshot') return h('div', { class: 'dp-line muted' }, icon('info'), h('span', {}, T('screen.no_readback')));
   if (!ev.sha256) return h('div', { class: 'dp-line dp-warn' }, icon('warn'), T('shot.unreadable', { why: ev.reason || T('shot.unknown') }));
   const url = evUrl(app, t.node, ev.sha256);
   const k = Math.max(1, Math.floor(220 / (ev.width || 200)));
@@ -107,6 +108,48 @@ function confirmDialog(title, text, okLabel, fn, danger) {
   d.body.append(h('p', { style: { margin: '0 0 6px' } }, text));
   d.foot.append(h('button', { class: 'btn', onclick: d.close }, T('common.not_now')),
     h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: async () => { d.close(); await fn(); } }, okLabel));
+}
+
+/* Take an app off one device or off all of them. The dialog stays open when the Hub refuses (for example: the app is a page of a screen schedule). */
+function removeDialog(dep) {
+  const { h, icon, api, toast } = E();
+  const d = dialog(T('remove.title', { app: dep.app }), 520);
+  const targets = dep.targets.map(t => t.node), one = targets.length < 2;
+  let pick = one ? 'all' : null;
+  const err = h('div', { role: 'alert' });
+  const data = h('input', { type: 'checkbox' });
+  const dataNote = h('div', { class: 'dp-fine', style: { marginTop: 0 } }, T('remove.data_kept'));
+  const go = h('button', { class: 'btn danger', disabled: !pick }, icon('trash'), T('remove.go'));
+  const sync = () => {                          // the data belongs to the app, not to one device: it can only go with the last device
+    data.disabled = pick !== 'all';
+    if (data.disabled) data.checked = false;
+    dataNote.hidden = pick === 'all' || pick === null;
+    go.disabled = !pick;
+  };
+  const option = (value, label) => {
+    const r = h('input', { type: 'radio', name: 'dp-remove' });
+    r.addEventListener('change', () => { pick = value; sync(); });
+    return h('label', { class: 'dp-node' }, r, h('div', { class: 'dp-ninfo' }, label));
+  };
+  put(d.body, one ? (targets.length ? h('div', {}, T('remove.from_one', { name: E().nameOf(targets[0]) })) : null)
+    : [h('div', { class: 'dp-sub' }, T('remove.which')), h('div', { class: 'dp-nodes' }, option('all', T('remove.all', { n: targets.length })), targets.map(t => option(t, E().nameOf(t))))],
+    h('p', { style: { margin: '6px 0 0' } }, T('remove.text')),
+    h('label', { class: 'dp-node' }, data, h('div', { class: 'dp-ninfo' }, h('div', {}, T('remove.data')), h('div', { class: 'dp-fine', style: { marginTop: 0 } }, T('remove.data_text')))), dataNote, err);
+  put(d.foot, h('button', { class: 'btn', onclick: d.close }, T('common.not_now')), go);
+  sync();
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    put(err);
+    const body = { app: dep.app };
+    if (pick !== 'all') body.nodes = [pick];
+    if (data.checked) body.data = true;
+    try {
+      const r = await api('/api/deploy/remove', body);
+      if (!r.ok) throw new Error(r.message);
+      d.close();
+      toast(r.message);
+    } catch (e) { put(err, h('div', { class: 'dp-note dp-bad' }, icon('alert'), e.message)); go.disabled = false; }
+  });
 }
 
 // ------------------------------------------------------------------ 裝到裝置（對話框）
@@ -285,12 +328,87 @@ function headline(dep) {
   return T('hl.applying', { app: dep.app, names });
 }
 
+// ------------------------------------------------------------------ settings of the installed version (part of the install panel)
+/* The values, defaults and declarations come from the Hub (deployment.settings); the Hub's check is the only check: a refused value comes back as a
+   sentence. What was typed but not saved is kept per app, so a page that is drawn again does not lose it. */
+const drafts = new Map();
+function settingsSection(app) {
+  const { h, icon, api } = E();
+  const S = { el: h('div', { class: 'dp-settings' }), sig: null };
+  const mine = drafts.get(app) || new Map();
+  drafts.set(app, mine);
+  const errBox = h('div', { role: 'alert' });
+  const saveBtn = h('button', { class: 'btn small primary', onclick: () => send({ values: Object.fromEntries(mine) }) }, icon('check'), T('settings.save'));
+  const say = lines => put(errBox, lines.map(x => h('div', { class: 'dp-note dp-bad' }, icon('alert'), x)));
+  const touched = () => { saveBtn.disabled = !mine.size; };
+  const send = async body => {
+    S.el.inert = true;                            // one change at a time: the Hub restarts the app for each
+    say([]);
+    try {
+      const r = await api('/api/deploy/set_settings', Object.assign({ app }, body));
+      if (!r.ok) say(r.reasons && r.reasons.length ? r.reasons : [r.message]);
+      else {
+        for (const k of [...Object.keys(body.values || {}), ...(body.reset || [])]) mine.delete(k);
+        S.sig = null;
+        if (r.deployment) S.update(r.deployment);
+        E().toast(r.message);
+      }
+    } catch (e) { say([e.message]); }
+    S.el.inert = false;
+    touched();
+  };
+  const show = (v, d) => typeof v === 'boolean' ? T(v ? 'settings.on' : 'settings.off') : v === '' ? T('settings.empty_text') : typeof v === 'object' ? JSON.stringify(v) : String(v) + (d && d.unit ? ' ' + d.unit : '');
+  const limits = d => !d ? null : d.kind === 'number' ? T(d.step > 1 ? 'settings.range_step' : 'settings.range', { min: d.min, max: d.max, step: d.step }) : d.kind === 'text' ? T('settings.max_len', { n: d.max_len }) : null;
+  const item = (k, s) => {
+    const d = (s.decls || {})[k], secret = (s.secret || []).includes(k);
+    const def = s.defaults[k], eff = mine.has(k) ? mine.get(k) : s.effective[k], over = k in s.overrides;
+    const kind = d ? d.kind : secret ? 'text' : { boolean: 'toggle', number: 'number', string: 'text' }[typeof def];
+    const label = d ? d.label : k === 'interval_minutes' ? T('settings.interval') : k;
+    const set = v => { if (!secret && v === s.effective[k]) mine.delete(k); else mine.set(k, v); touched(); };
+    let input;
+    if (kind === 'toggle') {
+      const c = h('input', { type: 'checkbox', 'aria-label': label });
+      const word = h('span', {}, show(!!eff));
+      c.checked = !!eff;
+      c.addEventListener('change', () => { word.textContent = show(c.checked); set(c.checked); });
+      input = h('label', { class: 'switch' }, c, h('span', { class: 'track' }), word);
+    } else if (kind === 'choice') {
+      input = h('select', { 'aria-label': label }, [...new Set([...d.options, eff])].map(o => h('option', { value: o, selected: o === eff }, o)));
+      input.addEventListener('change', () => set(input.value));
+    } else if (kind === 'number') {
+      input = h('input', { type: 'number', 'aria-label': label, min: d && d.min, max: d && d.max, step: d ? d.step : 'any', value: eff });
+      input.addEventListener('input', () => set(input.value === '' ? null : Number(input.value)));        // an empty field is not 0: the Hub says what is wrong
+    } else if (kind === 'text') {
+      input = h('input', { type: secret ? 'password' : 'text', autocomplete: secret ? 'new-password' : 'off', 'aria-label': label, value: secret ? mine.get(k) || '' : eff, placeholder: secret ? T('settings.secret_ph') : '' });
+      input.addEventListener('input', () => { if (secret && !input.value) { mine.delete(k); touched(); } else set(input.value); });
+    } else input = h('div', { class: 'mono muted' }, show(def));                                        // a table or a list: only app.toml can change it
+    return h('div', { class: 'dp-set' },
+      h('div', { class: 'dp-setname' }, h('span', { title: k }, label), over ? h('span', { class: 'pill warn' }, T('settings.changed')) : null),
+      h('div', { class: 'dp-setin' }, input, kind === 'number' && d && d.unit ? h('span', { class: 'muted' }, d.unit) : null,
+        over ? h('button', { class: 'btn small ghost', onclick: () => send({ reset: [k] }) }, icon('undo'), T('settings.reset')) : null),
+      h('div', { class: 'dp-sethint' }, [kind ? null : T('settings.fixed'), secret ? T('settings.secret_hint') : T('settings.default', { v: show(def, d) }), kind === 'number' || kind === 'text' ? limits(d) : null].filter(Boolean).join(' · ')));
+  };
+  S.update = dep => {
+    const s = dep && dep.settings, keys = Object.keys((s && s.defaults) || {});
+    const sig = JSON.stringify([dep && dep.version, s]);
+    if (sig === S.sig) return;                    // nothing new: leave the fields alone, somebody may be typing
+    S.sig = sig;
+    S.el.hidden = !dep;
+    for (const k of [...mine.keys()]) if (!keys.includes(k)) mine.delete(k);
+    put(S.el, h('h3', {}, T('settings.title')), keys.length ? [h('div', { class: 'dp-line muted' }, T('settings.hint')), keys.map(k => item(k, s)), errBox, h('div', { class: 'dp-acts' }, saveBtn)]
+      : h('div', { class: 'dp-line muted' }, T('settings.none')));
+    touched();
+  };
+  return S;
+}
+
 // ------------------------------------------------------------------ 安裝狀態（App 頁）
 /* ctx：{latest(): 現在這一版的 commit（沒有 vibe 紀錄就是 null）, vmap(): Map(commit → {n, sentence}), versions(): vibe 的版本清單} */
 D.panel = function panel(app, ctx) {
   const { h, icon, api, act, toast } = E();
-  const root = h('div', { class: 'card panel dp-panel' });
-  const P = { el: root, info: null, key: null };
+  const root = h('div', { class: 'dp-main' });
+  const settings = settingsSection(app);
+  const P = { el: h('div', { class: 'card panel dp-panel' }, root, settings.el), info: null, key: null };
   const vmap = () => (ctx && ctx.vmap && ctx.vmap()) || new Map();
   const fetchInfo = async () => {
     try { P.info = await api('/api/deploy/app/' + encodeURIComponent(app)); } catch (e) { P.info = null; }
@@ -298,6 +416,7 @@ D.panel = function panel(app, ctx) {
   };
   const head = (...kids) => h('div', { class: 'dp-phead' }, h('h2', {}, icon('rocket'), ' ' + T('panel.title')), h('div', { class: 'grow' }), ...kids);
   const draw = () => {
+    settings.update(D.enabled() ? D.deployment(app) : null);
     if (!D.enabled()) {
       put(root, head(), h('div', { class: 'dp-line muted' }, icon('info'), T('panel.no_live')));
       return;
@@ -323,6 +442,7 @@ D.panel = function panel(app, ctx) {
       const r = await act(() => api('/api/deploy/stop', { app }));
       if (r) toast(r.message, !r.ok);
     }, true) }, icon('square'), T('panel.stop')));
+    acts.push(h('button', { class: 'btn small danger', onclick: () => removeDialog(dep) }, icon('trash'), T('remove.button')));
     const fault = dep.fault ? h('div', { class: 'dp-fault' }, icon('alert'), h('div', {}, h('div', {}, dep.fault.reason),
       (dep.fault.errors || []).slice(-2).map(e => h('div', { class: 'muted dp-err' }, e)))) : null;
     put(root, head(),

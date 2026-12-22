@@ -49,7 +49,8 @@ Devices are grouped: physical devices, simulated devices, devices not added yet 
 screen, for example text rendering or the photo folder). A card shows:
 
 - the screen as it is now, enlarged by whole numbers so pixels stay sharp (e-paper and LCD look different), read back from the device
-  (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page;
+  (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page. A screen that does not declare `snapshot` (an image-only screen) is never asked: the
+  card says "This screen cannot be read back" instead;
 - the name, simulated or physical, online, asleep (with the next wake) or offline, and how long ago the picture changed. The words are the same as in
   `weave device list`: a device that sleeps between wake-ups is **Asleep** until its expected wake time has passed by too much; only then is it
   **Offline**;
@@ -57,11 +58,18 @@ screen, for example text rendering or the photo folder). A card shows:
   watched.
 
 "Add a simulated device" starts another simulated board from the model list and a trash button removes it. "Add a device" is the three-step guide of
-[add-a-device.md](add-a-device.md) (choose a model, connect, check).
+[add-a-device.md](add-a-device.md) (choose a model, connect, check). When you cancel or leave the guide before a device with a new pairing key has
+connected, the key is withdrawn.
 
 Click a card to open the device page: a large picture, the **picture history** (every picture the screen showed; drag the slider or step to look at an
 earlier update), what the device offers, its controls and the events about it. On the Live Hub the list also supports rename, remove and restore
 (removed devices can be restored for 30 days).
+
+**Launcher devices** (a button on the Devices page, and "Apps on its launcher" on the page of a device that declares `sys.launcher`) is for a device that
+keeps several apps and starts one of them. Type the launcher's address on your network; it is remembered in this browser only, the workbench and the Hub
+keep none. The page lists the apps (name, version, size, which one is in use) and the free room, installs one (download address, size in bytes, SHA-256,
+optional name, version and source; the device downloads the file itself), switches to one (the device restarts into it) and removes one. Switching and
+removing ask first, in the page. It needs the Live Hub; `weave launch` does the same.
 
 For a physical device, the device page also provides a **USB connection** panel (read-only at 115200 baud): it streams live serial output from the
 board without writing commands, and rebooting the device does not enter download mode. If a crash trace appears in the output, it can be decoded
@@ -76,6 +84,14 @@ restart `weave ui`.
 Every app of your workspace and of `examples/`: name, one line of description (`summary` in `app.toml`), running or stopped, which devices it is bound to,
 and the last error. You can start, stop and restart an app. Apps you can install on a device (Live Hub) have an **Install on device** button; see
 [deploy-an-app.md](deploy-an-app.md).
+
+The **installed state** panel of an app (its page, and the page where you change it with a sentence) has a **Settings** section: every setting of the
+installed version with its value now, its default and whether it was changed, a field that fits it (choice, switch, number, text; `[settings]` in
+`app.toml`), **Save settings** and **Reset to default**. It is `weave deploy set`: the Hub checks the values, restarts the app and makes no new version.
+A text setting whose name ends in a word such as `token`, `password` or `secret` can be replaced, but its value is never sent to the browser.
+
+**Remove app** takes the app off one device or off all of them after a question in the page: the device keeps its last picture, and the app's data stays
+unless you tick "Also delete the app's data" (only possible when no device is left).
 
 **Restart on save** is on by default on the Hub that `weave ui` starts: when `main.lua` or `app.toml` changes, the app restarts and the picture
 follows. It is what makes vibe mode feel live: the agent or you change a file and the other side shows the result at once.

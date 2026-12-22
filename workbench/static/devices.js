@@ -129,9 +129,10 @@ const addGuide = r => { location.hash = '#/devices/add' + (r ? '/' + encodeURICo
 // ------------------------------------------------------------------ 單一裝置頁用的：標題列按鈕、基本資料卡
 function headerActions(n, dev) {
   const { h, icon } = E();
-  if (!dev) return [];
+  const launcher = (n.caps || []).some(c => c.kind === 'sys.launcher') ? [h('a', { class: 'btn small', href: '#/devices/launcher/' + encodeURIComponent(n.name) }, icon('grid'), T('launch.link_device'))] : [];
+  if (!dev) return launcher;
   const off = !dev.removable;
-  return [h('button', { class: 'btn small', onclick: () => renameDialog(dev) }, icon('pencil'), T('devices.rename')),
+  return [...launcher, h('button', { class: 'btn small', onclick: () => renameDialog(dev) }, icon('pencil'), T('devices.rename')),
     h('button', { class: 'btn small danger', disabled: off, title: off ? whyText(dev) : T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash'), T('devices.remove'))];
 }
 function appChip(a) {
@@ -166,7 +167,7 @@ function debugPanel(n, dev) {
   const { h, icon, api, act, toast } = E();
   const r = rowOf(dev, n);
   const cap = (r.caps || []).find(c => c.kind === 'sys.debug');
-  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene');
+  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene' && !(n.screens || []).some(s => s.cap === c.id && s.readable === false));
   const name = r.name;
   const st = h('div', { class: 'muted' }, '…');
   const by = h('div', { class: 'muted', style: { fontSize: '12.5px' } });
@@ -394,7 +395,7 @@ const Page = {
     const { h, icon } = E();
     this.main = main;
     this.body = h('div', { class: 'sections' });
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
+    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.devices')), h('div', { class: 'grow' }), h('a', { class: 'btn', href: '#/devices/launcher' }, icon('grid'), T('launch.link')), h('button', { class: 'btn primary', onclick: () => addGuide() }, icon('plus'), T('devices.add_button'))), h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('devices.subtitle')), this.body);
     if (!usb.el) usb.el = usbPanel();
     main.append(usb.el);
     this.draw();

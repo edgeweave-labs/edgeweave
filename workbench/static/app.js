@@ -70,8 +70,9 @@ function toast(msg, bad) {
 }
 /* 伺服器用請求的語言寫錯誤訊息和時間軸：每個 API 呼叫都帶 ?lang= */
 const withLang = path => path + (path.includes('?') ? '&' : '?') + 'lang=' + encodeURIComponent(I18N.lang);
-async function api(path, body) {
-  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Weave-Wb': '1' }, body: JSON.stringify(body) };
+/* keepalive: the request is finished even when the page is being closed */
+async function api(path, body, keepalive) {
+  const opt = body === undefined ? {} : { keepalive: !!keepalive, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Weave-Wb': '1' }, body: JSON.stringify(body) };
   let r;
   try { r = await fetch(withLang(path), opt); } catch (e) { throw new Error(T('common.cannot_reach')); }
   let j = {};
@@ -125,6 +126,11 @@ function screenView(node, scr, opts = {}) {
   const frame = h('div', { class: 'frame ' + kind }, img);
   const stage = h('div', { class: 'stage' }, frame);
   const view = { el: stage, img, frame, cur: null };
+  if (scr.readable === false) {          // the device does not offer its picture: say so instead of an empty frame
+    frame.replaceWith(h('div', { class: 'noread' }, icon('info'), h('span', {}, T('screen.no_readback'))));
+    view.update = () => {};
+    return view;
+  }
   view.update = (n, s, src) => {
     frame.classList.toggle('offline', !n.online);
     const touch = n.touches.length && n.mode === 'sim' && n.online;
@@ -215,7 +221,7 @@ function screenMeta(n, s) {
   if (s.ver) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, 'screen.updated')));
     if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
-  } else bits.push(h('span', {}, T('screen.none')));
+  } else if (s.readable !== false) bits.push(h('span', {}, T('screen.none')));
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.epaper') : T('screen.lcd')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
   if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T('screen.identity_bad')));
@@ -485,7 +491,7 @@ const Device = {
       const next = h('button', { class: 'btn small ghost', 'aria-label': T('history.next'), onclick: () => this.step(s.cap, 1) }, icon('right'));
       range.addEventListener('input', () => { st.follow = false; st.idx = +range.value; if (st.idx === fl.length - 1) st.follow = true; this.updateHistory(); });
       left.append(h('div', { class: 'card panel' }, sv.el, h('div', { class: 'meta', style: { marginTop: '8px' } }, screenMeta(n, s)),
-        h('div', { class: 'history' }, h('h2', { style: { margin: '6px 0 0' } }, h('span', {}, icon('history'), ' ' + T('history.title'))),
+        s.readable === false ? null : h('div', { class: 'history' }, h('h2', { style: { margin: '6px 0 0' } }, h('span', {}, icon('history'), ' ' + T('history.title'))),
           fl.length ? [h('div', { class: 'bar' }, prev, range, next, latestBtn), now, thumbs] : h('div', { class: 'muted' }, T('history.empty')))));
       this.screens.push({ s, sv, fl, st, now, range, thumbs, latestBtn });
     }
@@ -850,12 +856,14 @@ function route() {
   let V = Home, group = 'home', args = [];
   if (parts[0] === 'node' && parts[1]) { V = Device; group = 'devices'; args = [parts.slice(1).join('/')]; }
   else if (parts[0] === 'devices' && parts[1] === 'add' && window.AddDevice) { V = window.AddDevice.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
+  else if (parts[0] === 'devices' && parts[1] === 'launcher' && window.Launcher) { V = window.Launcher.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
   else if (parts[0] === 'devices' && window.Devs) { V = window.Devs.Page; group = 'devices'; }
   else if (parts[0] === 'models' && window.Boards) { group = 'models'; if (parts[1]) { V = window.Boards.Detail; args = [parts.slice(1).join('/')]; } else V = window.Boards.Library; }
   else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
   else if (parts[0] === 'design') { V = Design; group = 'design'; }
   else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'home'; args = [parts[1]]; }
+  if (view && view.leave) view.leave();         // the page that is left may have something to put back (add.js: an unused pairing key)
   fitters.clear();
   ro.disconnect();
   view = V;

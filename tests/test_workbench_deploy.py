@@ -39,6 +39,27 @@ end
 '''
 
 
+SETTINGS_TOML = SHOW_TOML % "tuned" + """[settings]
+greeting = "hi"
+api_token = "from-the-toml"
+[settings.sort]
+kind = "choice"
+label = "Order"
+options = ["due", "added"]
+default = "due"
+[settings.sound]
+kind = "toggle"
+default = true
+[settings.every]
+kind = "number"
+min = 5
+max = 60
+step = 5
+unit = "min"
+default = 30
+"""
+
+
 def run(coro):
     return asyncio.run(asyncio.wait_for(coro, 150))
 
@@ -431,6 +452,93 @@ class WorkbenchDeployTests(Base):
                     self.assertEqual((st, png[:8]), (200, PNG))
                 finally:
                     await n.close()
+        run(go())
+
+
+class SettingsTests(Base):
+    def test_settings_are_shown_with_their_declarations_and_changed_and_reset_through_the_hub(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                env.repo.commit("tuned", "v1", toml=SETTINGS_TOML, lua=SHOW_LUA % ("one", "one"))
+                await env.add_node("e1")
+                self.assertTrue((await t.http.post("/api/deploy/deploy", {"app": "tuned", "nodes": ["e1"], "wait": 8}))[1]["ok"])
+
+                async def settings():
+                    return (await t.http.gj("/api/deploy/app/tuned"))[1]["deployment"]["settings"]
+                s = await settings()
+                self.assertEqual({k: d["kind"] for k, d in s["decls"].items()}, {"sort": "choice", "sound": "toggle", "every": "number"})
+                self.assertEqual((s["decls"]["every"]["min"], s["decls"]["every"]["max"], s["decls"]["sort"]["label"]), (5, 60, "Order"))
+                self.assertEqual((s["overrides"], s["effective"]["every"]), ({}, 30))
+                st, r = await t.http.post("/api/deploy/set_settings", {"app": "tuned", "values": {"every": 10, "greeting": "yo"}})
+                self.assertEqual((st, r["ok"]), (200, True), r)
+                s = await settings()
+                self.assertEqual((s["overrides"], s["effective"]["every"], s["defaults"]["every"]), ({"every": 10, "greeting": "yo"}, 10, 30))
+                st, r = await t.http.post("/api/deploy/set_settings", {"app": "tuned", "reset": ["every"]})
+                self.assertTrue(r["ok"], r)
+                self.assertEqual((await settings())["overrides"], {"greeting": "yo"})
+                # the Hub's validation, in the language of the page; nothing is changed
+                st, r = await t.http.post("/api/deploy/set_settings?lang=zh-TW", {"app": "tuned", "values": {"every": 99}})
+                self.assertEqual((st, r["ok"], r["code"]), (200, False, "bad_settings"))
+                self.assertIn("要在 5 到 60 之間", r["reasons"][0])
+                self.assertEqual((await settings())["overrides"], {"greeting": "yo"})
+                # a request of the wrong shape
+                for body in ({"values": {"every": 10}}, {"app": "tuned", "values": [1]}, {"app": "tuned", "reset": "every"}, {"app": "tuned", "reset": [1]}):
+                    self.assertEqual((await t.http.post("/api/deploy/set_settings", body))[0], 400, body)
+        run(go())
+
+    def test_a_secret_looking_setting_can_be_set_but_never_comes_back(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                env.repo.commit("tuned", "v1", toml=SETTINGS_TOML, lua=SHOW_LUA % ("one", "one"))
+                await env.add_node("e1")
+                seen = [await t.http.post("/api/deploy/check", {"app": "tuned", "nodes": ["e1"], "sim": False})]
+                seen.append(await t.http.post("/api/deploy/deploy", {"app": "tuned", "nodes": ["e1"], "wait": 8}))
+                seen.append(await t.http.post("/api/deploy/set_settings", {"app": "tuned", "values": {"api_token": "typed-by-hand"}}))
+                self.assertTrue(seen[-1][1]["ok"], seen[-1])
+                self.assertEqual(env.deployer.data["deployments"]["tuned"]["settings"], {"api_token": "typed-by-hand"})      # the app does get it
+                await t.payload(lambda x: any(d["settings"]["overrides"] for d in x["deploy"]["deployments"]))
+                await env.settle()
+                info = (await t.http.gj("/api/deploy/app/tuned"))[1]
+                seen += [info, await t.http.gj("/api/deploy/state"), await t.state(), [e for e in env.hub.trace.events if e["ev"].startswith("deploy")]]
+                for text in (json.dumps(x, ensure_ascii=False, default=str) for x in seen):
+                    self.assertNotIn("typed-by-hand", text)
+                    self.assertNotIn("from-the-toml", text)
+                s = info["deployment"]["settings"]
+                self.assertEqual((s["secret"], s["effective"]["api_token"], list(s["overrides"])), (["api_token"], None, ["api_token"]))
+                self.assertEqual(s["effective"]["greeting"], "hi")
+        run(go())
+
+
+class RemoveTests(Base):
+    """The Hub side of hub.deploy.remove has its own tests; here it is a stub that records what the workbench sends."""
+
+    def test_remove_passes_devices_and_data_to_the_hub_and_brings_its_answer_back(self):
+        async def go():
+            async with WbProd() as t:
+                env, calls = t.env, []
+                env.repo.show_app("hello", "one")
+                await env.add_node("e1")
+                self.assertTrue((await env.deploy("hello", ["e1"]))["ok"])
+
+                async def m_remove(a):
+                    calls.append({k: v for k, v in a.items() if k != "lang"})
+                    if a.get("nodes") == ["busy"]:
+                        return env.deployer._fail("scheduled", "%s: change the schedule first" % a["lang"])
+                    env.deployer.data["deployments"].pop(a["app"], None)
+                    return {"ok": True, "message": "gone", "reasons": [], "conflicts": [], "needs_confirm": [], "deployment": None}
+                env.deployer.m_remove = m_remove
+                await t.payload(lambda x: x["deploy"]["deployments"])
+                st, r = await t.http.post("/api/deploy/remove?lang=en", {"app": "hello", "nodes": ["busy"]})
+                self.assertEqual((st, r["ok"], r["code"], r["message"]), (200, False, "scheduled", "en: change the schedule first"))
+                st, r = await t.http.post("/api/deploy/remove", {"app": "hello", "data": True})
+                self.assertEqual((st, r["ok"], r["deployment"]), (200, True, None))
+                self.assertEqual(calls, [{"app": "hello", "nodes": ["busy"]}, {"app": "hello", "data": True}])
+                await t.payload(lambda x: not x["deploy"]["deployments"])                       # the pages see it at once
+                for body in ({"nodes": ["e1"]}, {"app": "hello", "nodes": "e1"}, {"app": "hello", "data": "yes"}):
+                    self.assertEqual((await t.http.post("/api/deploy/remove", body))[0], 400, body)
+                self.assertEqual(len(calls), 2)
         run(go())
 
 
