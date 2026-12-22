@@ -448,7 +448,7 @@ class Devices:
             read = req["method"] in READ_ONLY
             err = h.permission_error(ep, "control", "hub.devices", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         self.d._spawn(self._run(ep, req, args))
         return M.ACK_ACCEPTED
@@ -457,8 +457,8 @@ class Devices:
         h = self.hub
         try:
             result = json.loads(json.dumps(await self._method(req["method"])(args), ensure_ascii=False, default=str))
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+            h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))

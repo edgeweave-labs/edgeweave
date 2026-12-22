@@ -33,6 +33,7 @@ from link import session, wire
 FIRST_MESSAGE_TIMEOUT = 5.0     # 測試會改小
 OUTQ_MAX = 4096
 RPC_TIMEOUT = 10.0
+ENDED_KEPT = 256                    # how many of them are remembered
 # 有些能力的方法本來就慢，不能和一般方法共用 10 秒：sys.firmware 的第一塊要等節點抹整個 OTA 槽（約幾秒），
 # finish 要驗整個映像，BLE 上每塊還要多個連線間隔。能力種類 → 秒數（Hub(rpc_timeouts=…) 可以改）。
 # photo.library 的 web 來源要查資料、下載縮圖、轉圖（請求之間還要隔幾秒，伺服器叫等就等一次）：主機那一側自己限 50 秒內做完（不然退回本機），Hub 多給一點。
@@ -120,9 +121,9 @@ class Rec:
 
 
 class Pending:
-    def __init__(self, caller_id, caller_rpc, target_id, cap, method, timer, wash=None):
-        self.caller_id, self.caller_rpc, self.target_id = caller_id, caller_rpc, target_id
-        self.cap, self.method, self.timer = cap, method, timer
+    def __init__(self, caller, caller_rpc, target_id, cap, kind, method, timer, wash=None):
+        self.caller, self.caller_rpc, self.target_id = caller, caller_rpc, target_id          # caller: the endpoint that asked, not its name: the next connection of that name asked something else
+        self.cap, self.kind, self.method, self.timer = cap, kind, method, timer               # kind: what the capability was when it was called; the device may have declared itself again since
         self.wash = wash                   # 夜間洗白：這則 show 的 refresh 是 full（Hub 加的或 app 自己送的），回覆成功就記下這個節點名稱（hub/nightwash.py）
 
 
@@ -156,6 +157,7 @@ class Hub:
         self.registry = {}                 # node_id -> Rec
         self.refusals = Refusals(contract.version())      # devices whose declaration was refused, and why (hub/refusals.py)
         self.pending = {}                  # hub rpc id -> Pending
+        self._ended = {}                  # hub rpc -> Pending of the last calls that ended without the device's answer (the caller left, or the time was up)
         self._rpc_seq = 0
         self._mid = 0
         self._server = None
@@ -544,13 +546,14 @@ class Hub:
     def _drop_calls_of(self, ep):
         """The caller is gone: the device got its calls, but nobody hears the answers any more. The trace says so (`rpc_dropped`), so that every call that was
         passed on ends with an event: whoever counts what is still under way (hub/quiet.py) would wait for these for ever."""
-        for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
+        for hid in [h for h, p in self.pending.items() if p.caller is ep]:
             p = self.pending.pop(hid)
             p.timer.cancel()
+            self._over(hid, p)
             self.trace.emit("rpc_dropped", node_id=p.target_id, caller=ep.name, target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
                             hub_rpc=hid, reason="the caller left before the answer")
             if self.ops is not None:
-                self.ops.finish(p.caller_id, p.caller_rpc, None, error="the caller left before the answer")
+                self.ops.finish(ep, p.caller_rpc, None, error="the caller left before the answer")
 
     def _after_directory_change(self):
         snap = self.directory.snapshot()
@@ -693,18 +696,20 @@ class Hub:
 
     # ================================================================ RPC
 
-    def _send_reply(self, caller_id, caller_rpc, source_id, ok, result=None, error=None):
+    def _send_reply(self, caller, caller_rpc, source_id, ok, result=None, error=None):
+        """Answer a call. `caller` is the endpoint that asked. Only it gets the answer: a tool that connects again under its name starts its call ids over, and an old
+        answer would settle whatever call has that id now."""
         if self.ops is not None:                         # every answer to every request passes here, whether a device or the Hub itself gives it
-            self.ops.finish(caller_id, caller_rpc, ok, result, error)
-        rec = self.registry.get(caller_id)
-        if rec is None or rec.ep is None or not rec.ep.online:
+            self.ops.finish(caller, caller_rpc, ok, result, error)
+        rec = self.registry.get(caller.node_id)
+        if rec is None or rec.ep is not caller or not caller.online:
             return
         rep = {"id": caller_rpc, "ok": ok}
         if ok:
             rep["result"] = result
         else:
             rep["error"] = error
-        rec.ep.send_deliver(rec.ep.alloc_id(), source_id, self.T["rpc_reply"], cbor.dumps(rep))
+        caller.send_deliver(caller.alloc_id(), source_id, self.T["rpc_reply"], cbor.dumps(rep))
 
     def _rpc_request(self, ep, payload):
         try:
@@ -720,7 +725,7 @@ class Hub:
             if bad is not None:
                 self.trace.emit("rpc_request", status="failed", error=bad, node_id=ep.node_id, name=ep.name, caller=ep.name, target="hub", cap=req["cap"], method=req["method"], rpc=req["id"])
                 self.trace.emit("scope_denied", name=ep.name, target="hub", cap=req["cap"], method=req["method"])
-                self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=bad)
+                self._send_reply(ep, req["id"], self.hub_id, False, error=bad)
                 return M.ACK_ACCEPTED
         if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control、hub.apps、hub.bind…）
             if req.get("app") is not None and self.devbind is not None:
@@ -728,7 +733,7 @@ class Hub:
                 bad = self.devbind.check(ep, req["app"], self.c["capabilities"][kind]["permission"], kind, req["method"]) if kind else None
                 if bad is not None:
                     self.trace.emit("rpc_request", status="failed", error=bad, node_id=ep.node_id, name=ep.name, caller=ep.name, target="hub", cap=req["cap"], method=req["method"], rpc=req["id"])
-                    self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=bad)
+                    self._send_reply(ep, req["id"], self.hub_id, False, error=bad)
                     return M.ACK_ACCEPTED
             return self.control.handle_rpc(ep, req)
         base = dict(node_id=ep.node_id, name=ep.name, caller=ep.name, target=self._name_of(req["to"]),
@@ -736,7 +741,7 @@ class Hub:
 
         def fail(msg):
             self.trace.emit("rpc_request", status="failed", error=msg, **base)
-            self._send_reply(ep.node_id, req["id"], self.hub_id, False, error=msg)
+            self._send_reply(ep, req["id"], self.hub_id, False, error=msg)
             return M.ACK_ACCEPTED
 
         rec = self.registry.get(req["to"])
@@ -773,7 +778,7 @@ class Hub:
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)
         if gated is not None and "reply" in gated:
             self.trace.emit("rpc_request", status="held", **base)
-            self._send_reply(ep.node_id, req["id"], self.hub_id, True, gated["reply"])
+            self._send_reply(ep, req["id"], self.hub_id, True, gated["reply"])
             return M.ACK_ACCEPTED
         if gated is not None:
             cap_id, method, args = gated["forward"]
@@ -796,7 +801,7 @@ class Hub:
                 self.trace.emit("rpc_request", status="refused", args=args, **base)
                 self.trace.emit("rpc_reply", node_id=rec.node_id, caller=ep.name, target=rec.name, cap=req["cap"], method=req["method"], rpc=req["id"],
                                 hub_rpc=None, ok=True, result=res, error=None)
-                self._send_reply(ep.node_id, req["id"], self.hub_id, True, res)
+                self._send_reply(ep, req["id"], self.hub_id, True, res)
                 return M.ACK_ACCEPTED
         args, wash = self._night_wash(rec, decl, req["method"], args)
         if "refresh" in args:
@@ -806,7 +811,7 @@ class Hub:
         loop = asyncio.get_event_loop()
         timeout = self.rpc_timeout_for(rec, decl["kind"])
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
-        self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
+        self.pending[hid] = Pending(ep, req["id"], rec.node_id, req["cap"], decl["kind"], req["method"], timer, wash=wash)
         self.rpc_last[rec.node_id] = self.clock()
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **drawn, **({"night_wash": True} if wash else {}))
         fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": sent}
@@ -865,18 +870,25 @@ class Hub:
 
     def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:
+            self._over(hid, self.pending[hid])
             self._finish_pending(hid, ok=False, error="timeout: " + NO_ANSWER % seconds)
+
+    def _over(self, hid, p):
+        """This call ended without the device's answer. If the answer still comes, it is late and not wrong (_rpc_reply)."""
+        self._ended[hid] = p
+        while len(self._ended) > ENDED_KEPT:
+            del self._ended[next(iter(self._ended))]
 
     def _finish_pending(self, hid, ok, result=None, error=None):
         p = self.pending.pop(hid, None)
         if p is None:
             return
         p.timer.cancel()
-        self.rpc_last[p.target_id] = self.rpc_done[p.caller_id] = self.clock()
-        self.trace.emit("rpc_reply", node_id=p.target_id, caller=self._name_of(p.caller_id),
+        self.rpc_last[p.target_id] = self.rpc_done[p.caller.node_id] = self.clock()
+        self.trace.emit("rpc_reply", node_id=p.target_id, caller=p.caller.name,
                         target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
                         hub_rpc=hid, ok=ok, result=result if ok else None, error=error)
-        self._send_reply(p.caller_id, p.caller_rpc, p.target_id, ok, result, error)
+        self._send_reply(p.caller, p.caller_rpc, p.target_id, ok, result, error)
 
     def _rpc_reply(self, ep, payload):
         try:
@@ -885,15 +897,18 @@ class Hub:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason="回覆不合契約：%s" % e)
             return M.ACK_REJECTED
         p = self.pending.get(rep["id"])
+        late = self._ended.get(rep["id"]) if p is None else None
+        if late is not None and late.target_id == ep.node_id:
+            del self._ended[rep["id"]]
+            self.trace.emit("rpc_late", node_id=ep.node_id, caller=late.caller.name, target=ep.name, cap=late.cap, method=late.method, rpc=late.caller_rpc, hub_rpc=rep["id"])
+            return M.ACK_REJECTED                      # as before: the device learns that nobody took it
         if p is None or p.target_id != ep.node_id:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason="沒有人在等這個回覆（或不是你的）")
             return M.ACK_REJECTED
         if not rep["ok"]:
             self._finish_pending(rep["id"], False, error=rep.get("error") or "unknown_error")
             return M.ACK_ACCEPTED
-        rec = self.registry[ep.node_id]
-        decl = next(d for d in rec.caps if d["id"] == p.cap)
-        mdef = self.c["capabilities"][decl["kind"]]["methods"][p.method]
+        mdef = self.c["capabilities"][p.kind]["methods"][p.method]
         try:
             result = self._peer_ck(ep).fields(mdef["result"], rep.get("result") or {}, "result")
         except ValueError as e:

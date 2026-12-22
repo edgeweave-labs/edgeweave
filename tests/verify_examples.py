@@ -2,7 +2,7 @@
 """Run the example apps on a throw-away stack with no plugin: a production Hub (random port, own state dir under /var/tmp), a host service node and
 simulated screens (all answering from fixtures), deploy comfort, layout-demo and photo-example, read each screen back, and stop everything started.
 
-Usage: tools/verify_examples.py [--keep-out DIR]      Exit code 0 only when every example deployed, drew something and nothing was left running.
+Usage: python3 -m tests.verify_examples [--keep-out DIR]      Exit code 0 only when every example deployed, drew something and nothing was left running.
 """
 import argparse
 import json
@@ -35,8 +35,8 @@ def main():
     def run(*args, timeout=120):
         return subprocess.run(WEAVE + list(args), capture_output=True, text=True, env=env, cwd=ROOT, timeout=timeout)
 
-    def spawn(*args, log):
-        p = subprocess.Popen(WEAVE + list(args), stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, cwd=ROOT, start_new_session=True)
+    def spawn(*args, log, program=WEAVE):
+        p = subprocess.Popen(program + list(args), stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, cwd=ROOT, start_new_session=True)
         procs.append(p)
 
     def fail(msg):
@@ -59,11 +59,11 @@ def main():
             time.sleep(0.2)
         else:
             raise SystemExit("the throw-away Hub did not start; see %s" % (tmp / "hub.log"))
-        spawn("--hub-file", str(hubfile), "sim", "host-services", "--name", "host", "--sandbox", log=tmp / "host.log")
+        spawn("--hub-file", str(hubfile), "service", "host-services", "--name", "host", "--sandbox", log=tmp / "host.log")
         nodes = {}
         for app in EXAMPLES:
             nodes[app] = "n-" + app
-            spawn("--hub-file", str(hubfile), "sim", SCREEN, "--name", nodes[app], "--sandbox", log=tmp / (nodes[app] + ".log"))
+            spawn(str(hubfile), SCREEN, nodes[app], log=tmp / (nodes[app] + ".log"), program=[sys.executable, "-m", "tests.device_process"])
         for _ in range(100):
             r = run("--json", "--hub-file", str(hubfile), "pool")
             if r.returncode == 0 and len(js(r)["directory"]["nodes"]) >= len(EXAMPLES) + 1:

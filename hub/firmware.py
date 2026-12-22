@@ -540,7 +540,7 @@ class FirmwareManager:
             read = req["method"] == "offer"
             err = h.permission_error(ep, "control", "hub.firmware", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         task = asyncio.ensure_future(self._run(ep, req, args))
         h._tasks.add(task)
@@ -551,8 +551,8 @@ class FirmwareManager:
         h = self.hub
         try:
             result = json.loads(json.dumps(await getattr(self, "m_" + req["method"])(args), ensure_ascii=False, default=str))
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+            h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
