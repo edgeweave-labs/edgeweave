@@ -101,6 +101,7 @@
  "board.problem.min": "不能小於 {min}（目前是 {got}）。",
  "board.problem.max": "不能大於 {max}（目前是 {got}）。",
  "board.problem.min_items": "至少要有 {min} 項。",
+ "board.problem.max_items": "最多 {max} 項（現在有 {got} 項）。",
  "board.problem.bad_value": "值的種類不對，應該是{expected}。",
  "board.problem.duplicate_capability": "id {id} 已經被 {first} 用掉了。",
  "board.problem.unknown_kind": "沒有叫 {kind} 的能力種類（它不在 contract/capabilities.toml，也沒有已載入的外掛提供它）。",

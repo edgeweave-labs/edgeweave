@@ -290,7 +290,7 @@ const Detail = {
     const info = h('div', { class: 'card bd-panel' }, h('h2', {}, T('board.detail.info')), this.kv([
       [T('board.detail.origin'), originLabel(m.origin)], [T('board.detail.file'), h('span', { class: 'mono' }, m.path)],
       [T('board.detail.revision'), m.revision], [T('board.detail.chip'), m.chip && m.chip !== 'none' ? m.chip : ''], [T('board.detail.memory'), mem],
-      [T('board.detail.homepage'), m.homepage ? h('a', { href: m.homepage, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'underline' } }, m.homepage) : ''],
+      [T('board.detail.homepage'), /^https?:\/\//.test(m.homepage) ? h('a', { href: m.homepage, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'underline' } }, m.homepage) : m.homepage],
       [T('board.detail.source'), m.source]]));
     const screen = h('div', { class: 'card bd-panel' }, h('h2', {}, T('board.detail.screen')), h('div', {}, screenText(m.screen)),
       m.screen && m.screen.palette && m.screen.palette.length ? h('div', { class: 'chips', style: { marginTop: '10px' } }, m.screen.palette.map(c => h('span', { class: 'chip' }, c))) : null,

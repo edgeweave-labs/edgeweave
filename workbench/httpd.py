@@ -139,7 +139,7 @@ class Server:
         if not host_header:
             return False
         h = host_header.strip().lower()
-        m = re.match(r"^\[([^\]]+)\](?::\d+)?$", h)        # [::1]:8080
+        m = re.match(r"^\[([^\]]+)\](?::\d+)?\Z", h)        # [::1]:8080
         name = m.group(1) if m else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
         if name in ("localhost", "127.0.0.1") or name in self.allow_hosts:
             return True
@@ -208,7 +208,7 @@ class Server:
     async def _dispatch(self, req):
         allowed = []
         for method, rx, fn in self.routes:
-            m = rx.match(req.path)
+            m = rx.fullmatch(req.path)
             if m and (not offers.limited() or offers.offered(routes.kind(method, rx.pattern[1:-1]))):       # the one check of what may be asked here
                 if method == req.method or (method == "GET" and req.method == "HEAD"):
                     return await fn(req, *m.groups())

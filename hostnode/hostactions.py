@@ -29,10 +29,10 @@ DISCARD_SECONDS = 1.0
 CHUNK = 65536                       # a consumer gets stdout in pieces of at most this many bytes
 SUB_MAX = 8
 
-ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
-LABEL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 ._+-]{0,7}$")
+ID_RE = re.compile(r"^[a-z0-9-]{1,24}\Z")
+LABEL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 ._+-]{0,7}\Z")
 SUB_CHARS = re.compile(r"[^A-Z0-9 ._%+:/?-]")
-BUILTIN_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")     # status_builtin 的名稱；實作由掛載的節點（它的提供者）提供，沒人提供時讀不到（ok＝false）
+BUILTIN_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,39}\Z")     # status_builtin 的名稱；實作由掛載的節點（它的提供者）提供，沒人提供時讀不到（ok＝false）
 
 TOP_KEYS = {"refresh_seconds", "wait_seconds", "action"}
 ACTION_KEYS = {"id", "label", "zh", "run", "status", "status_regex", "status_map", "status_builtin", "status_scale",

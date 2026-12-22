@@ -26,7 +26,7 @@ from hub import appicons, apptext
 
 _LOCKS = weakref.WeakKeyDictionary()
 _EDITED = {}                     # app folder -> (when its repository last moved, what `edited` answered)
-NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 
 
 def now():

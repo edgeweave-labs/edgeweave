@@ -14,7 +14,7 @@ import i18n
 from plugins import extensions, offers
 
 ROOT = Path(__file__).resolve().parent.parent
-ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
 ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers", "extensions", "i18n"}
 ALLOWED_CONTRACT_KEYS = {"types", "enums", "capability"}
 RESERVED_IDS = {"core", "plugin", "plugins", "sim", "hub", "weave"}

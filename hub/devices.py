@@ -39,7 +39,7 @@ from link import message as M
 from link.ble_bridge import norm_addr
 
 RETENTION_DAYS = 30
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")      # a device id that is safe in file names, firmware config and the command line
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}\Z")      # a device id that is safe in file names, firmware config and the command line
 PAIRING_FILE = "pairing.json"
 LABEL_MAX = 40
 FIRMWARE_TTL = 60.0          # seconds a remembered firmware version is trusted before an online device is asked again

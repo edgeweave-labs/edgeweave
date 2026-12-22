@@ -76,7 +76,7 @@ def resolve(loc, version=None):
         if not sha:
             raise SourceError(_m("src.no_commit", app=loc.app))
     else:
-        if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}$", str(version)) or str(version).startswith("-"):
+        if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}\Z", str(version)) or str(version).startswith("-"):
             raise SourceError(_m("src.bad_version", version=repr(version)))
         try:
             sha = git(loc.repo, "rev-parse", "--verify", "--quiet", str(version) + "^{commit}").strip()

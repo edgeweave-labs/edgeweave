@@ -47,9 +47,9 @@ MAX_FORECAST_DAYS = 16
 FORECAST_STR_MAX = 40              # datetime（ISO 字串）與 condition 的長度上限
 FORECAST_NUMS = ("temperature", "templow", "precipitation")
 
-ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
-PATTERN_RE = re.compile(r"^[a-z0-9_*?]+\.[a-z0-9_*?]+$")
-NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+PATTERN_RE = re.compile(r"^[a-z0-9_*?]+\.[a-z0-9_*?]+\Z")
+NAME_RE = re.compile(r"^[a-z0-9_]{1,64}\Z")
 TARGET_KEYS = {"entity_id", "area_id", "device_id", "floor_id", "label_id"}
 SECRETISH = re.compile(r"token|password|secret|key|auth", re.I)
 DROP_ATTRS = {"entity_picture", "entity_picture_local", "icon", "friendly_name", "unit_of_measurement", "supported_features",

@@ -101,6 +101,7 @@
  "board.problem.min": "Must be at least {min} (found {got}).",
  "board.problem.max": "Must be at most {max} (found {got}).",
  "board.problem.min_items": "Needs at least {min} entry.",
+ "board.problem.max_items": "At most {max} entries (there are {got}).",
  "board.problem.bad_value": "Wrong kind of value; expected {expected}.",
  "board.problem.duplicate_capability": "The id {id} is already used by {first}.",
  "board.problem.unknown_kind": "There is no capability kind named {kind} (it is not in contract/capabilities.toml and no loaded plugin adds it).",

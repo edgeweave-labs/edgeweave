@@ -466,6 +466,10 @@ class Hub:
                 except ValueError as e:
                     why = "規格不合契約：%s" % e
                 if why is None:
+                    over = self.ck.limits(d["kind"], spec)
+                    if over:
+                        why = "規格超出界限：" + "、".join("%s=%s（%s）" % (f, p["got"], " ".join("%s %s" % (k, v) for k, v in p.items() if k != "got")) for f, _, p in over)
+                if why is None:
                     extra = [m for m in d["methods"] if m not in cdef["methods"]]
                     if extra:
                         why = "宣告了契約沒有的方法 %s" % extra

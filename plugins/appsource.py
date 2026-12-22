@@ -28,7 +28,7 @@ __all__ = ["AppSource", "AppLoc", "SourceError", "TAG_EXAMPLE", "TAG_MINE", "TAG
 EXAMPLE, WORKSPACE = "example", "workspace"            # kinds of the built-in sources
 TAG_EXAMPLE, TAG_MINE, TAG_OTHER = "example", "mine", "other"
 TAGS = (TAG_EXAMPLE, TAG_MINE, TAG_OTHER)
-APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
 
 class SourceError(Exception):
