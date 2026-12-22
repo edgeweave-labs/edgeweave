@@ -64,6 +64,33 @@ class RecordTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(opslog.path_of(env.state_path, "dev-1").stat().st_mode), 0o600)
         go(run())
 
+    def test_the_last_operation_is_the_newest_one_that_worked_and_is_in_the_list_of_devices(self):
+        async def run():
+            async with OpsEnv() as env:
+                ask = []
+
+                async def dev(source, req):
+                    if req["method"] in ask:
+                        raise RuntimeError("no")
+                    return {"ok": True}
+                d = await env.device_with(dev, caps=[{"id": "fw", "kind": "sys.firmware", "spec": {}, "data": {}, "methods": ["status", "restart"]}, {"id": "sleep", "kind": "node.sleep", "spec": {"deep": False}, "data": {}, "methods": ["hold"]},
+                                                     {"id": "inst", "kind": "sys.install", "spec": {}, "data": {}, "methods": ["remove"]}])
+                self.assertIsNone(env.ops.last("dev-1"))
+                await env.tool.rpc(d.node_id, "inst", "remove", {"id": "clock"})
+                last = env.ops.last("dev-1")
+                self.assertEqual({k: last[k] for k in ("cap", "method", "app")}, {"cap": "sys.install", "method": "remove", "app": "clock"})
+                await env.tool.rpc(d.node_id, "sleep", "hold", {"seconds": 5})             # keeping it awake serves something else
+                ask.append("restart")
+                with contextlib.suppress(RpcError):
+                    await env.tool.rpc(d.node_id, "fw", "restart", {})                      # did not work
+                self.assertEqual(env.ops.last("dev-1"), last)
+                ask.clear()
+                await env.tool.rpc(d.node_id, "fw", "restart", {})
+                self.assertEqual((env.ops.last("dev-1")["method"], env.ops.last("dev-1")["app"]), ("restart", None))
+                row = next(x for x in (await env.tool.rpc(env.hub.hub_id, "devices", "list", {}))["devices"] if x["name"] == "dev-1")
+                self.assertEqual(row["last_op"], env.ops.last("dev-1"))
+        go(run())
+
     def test_secrets_never_reach_the_file_not_even_through_an_error(self):
         async def run():
             async with OpsEnv() as env:

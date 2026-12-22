@@ -176,7 +176,7 @@ function appGroups({ deployments = [], available = [], apps = [] }) {
   ].filter(g => g.items.length);
 }
 
-const IA = { homeModel, appGroups, fitScreens, SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
+const IA = { homeModel, recentItems, appGroups, fitScreens, SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
 if (typeof module !== 'undefined' && module.exports) module.exports = IA;
 else root.IA = IA;
 })(typeof window !== 'undefined' ? window : globalThis);

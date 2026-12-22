@@ -190,8 +190,8 @@ itself; they have no screen and are listed apart from screens.
 The repository is open and stays complete without any plugin. A service that is not open source (anything that runs on someone's servers) joins as a
 plugin from a private repository, through the same registries the platform's own parts use: capability kinds and providers, boards, and
 **extension points** (`plugins/extensions.py`: one declaration in `plugin.toml`, one registrar for every point). The first point is the
-[app source](guides/write-a-plugin.md#app-sources), the interface through which apps reach the Hub from somewhere other than the workspace or `examples/`; others are the
-[workbench's pages](guides/write-a-plugin.md#a-part-of-the-workbench), [commands](guides/write-a-plugin.md#a-command) and
+[app source](guides/write-a-plugin.md#app-sources), the interface through which apps reach the Hub from somewhere other than the workspace or `examples/`; three others
+add a whole feature: parts of the [workbench's pages](guides/write-a-plugin.md#a-part-of-the-workbench), [commands](guides/write-a-plugin.md#a-command) and
 [devices to try apps on](guides/write-a-plugin.md#devices-to-try-apps-on). This repository
 carries no code or address of such a service, and `make check-clean` keeps it that way.
 

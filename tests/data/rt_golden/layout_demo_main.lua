@@ -68,7 +68,7 @@ DATA.photo_hero = function(spec)
 end
 
 -- 第二輪（慢刷原則）：E1002 最快 30 分鐘才更新一次、刷一次 20 秒，所以只放幾小時到一天內都成立的東西：
--- 日期、今天／明天預報（weather.get_forecasts daily：condition、temperature＝高溫、templow、precipitation 毫米；沒有降雨機率）、低電量。
+-- 日期、今天／明天預報（weather.get_forecasts daily：condition、temperature＝高溫、templow、precipitation 毫米；沒有降雨機率）、低電量、待辦這類計數。
 -- 不放時間、現在的溫度、燈、主機溫度與負載。範例值是編的。
 local TODAY_CARD = { title = "今天", value = "26/19", unit = "°C", level = "ok", word = "多雲" }
 local TOMORROW_CARD = { title = "明天", value = "20/16", unit = "°C", level = "ok", word = "雨" }

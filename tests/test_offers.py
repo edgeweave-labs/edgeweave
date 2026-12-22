@@ -123,7 +123,7 @@ class Agents(Case):
                 n = len(starts.findall(p.read_text(encoding="utf-8")))
                 if n:
                     found["%s/%s" % (d, p.name)] = n
-        self.assertEqual({"vibe/agent.py": 1, "vibe/check.py": 1, "vibe/store.py": 1}, {k: v for k, v in found.items() if k != "plugins/gitsource.py"})       # store.py and gitsource.py: git; check.py: weave-rt --syntax
+        self.assertEqual({"vibe/agent.py": 1, "vibe/check.py": 1, "vibe/store.py": 2}, {k: v for k, v in found.items() if k != "plugins/gitsource.py"})       # store.py (its git() and the newest commit, `edited`) and gitsource.py: git; check.py: weave-rt --syntax
 
     def test_no_firmware_is_built_or_written(self):
         from cli import adddevice, device

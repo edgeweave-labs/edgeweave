@@ -60,13 +60,16 @@ the Hub.
 
 ### Home
 
-button. When nothing does, the top is the date and the weather, and "All done" if that was really read: a list that cannot be read keeps the last count
-[write-a-plugin.md](write-a-plugin.md)); without one the top is just the date.
+The top is the box "What do you want to make?" ([vibe mode](vibe-mode.md)). Below it is what you did lately, newest first: every app and every device once,
+with the last thing that was done and when. An app you changed (with a sentence or by a commit), installed, went back to an older version of or tried on a
+device opens its page, where you go on; a device you last used from the workbench or with `weave` opens its own page. All of it comes from records the platform keeps
+anyway: the app's repository and conversation, the install history and the operations record of the device. When there is nothing yet, the page says how to start.
 
 Devices are not listed here. One line appears when a device you added needs attention: a sleeping device the Hub lost, another one that has been
 offline for more than a day, or a battery at 15% or less. It opens the device, or the Devices page when there are several.
 
-Below: the box "What do you want to make?" ([vibe mode](vibe-mode.md)) and your recent apps. 
+A plugin can offer **widgets** for this page ([write-a-plugin.md](write-a-plugin.md#a-widget-for-the-home-page)). None is there by itself: **Add a widget** lists what is
+offered, the X takes one off again, and the browser remembers your choice. Without such a plugin the button is not there.
 
 ### Devices
 

@@ -245,24 +245,6 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--accent-ring
   .page-head .hide-m { display: none; }
 }
 
-/* ---------------------------------------------------------------- 首頁：要處理的先，沒事就是日期天氣 */
-.home-top { display: flex; flex-direction: column; gap: 18px; margin-bottom: 30px; }
-.todo-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 14px 18px; border-radius: var(--radius); background: var(--text); color: var(--bg); }
-.todo-head h1 { font-size: 26px; }
-.todo ul { list-style: none; margin: 0 0 12px; padding: 0; }
-.todo li { padding: 14px 18px; border-bottom: 1px solid var(--line-2); overflow-wrap: anywhere; }
-.todo li .q { font-size: 16.5px; font-weight: 600; }
-.todo > div.muted { padding: 0 18px; }
-.today h1 { font-size: 40px; line-height: 1.2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
-.today h1 span { font-size: 20px; font-weight: 400; color: var(--muted); }
-.today .wx { font-size: 18px; margin-top: 6px; }
-.today .done, .today .muted { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-.today .done svg { color: var(--accent); }
-.trouble { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 18px; border: 1px solid var(--warn-line); border-radius: var(--radius); }
-.trouble span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.trouble svg:first-child { color: var(--warn); }
-.trouble:hover { background: var(--panel); }
-
 /* 裝置畫面頁的分區：真機／模擬板／服務能力；目前場地跟在標題旁 */
 .sections { display: flex; flex-direction: column; gap: 26px; }
 .sec-title { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 10px; letter-spacing: .02em; }

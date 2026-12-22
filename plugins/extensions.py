@@ -1,7 +1,6 @@
 """The extension-point registry: one way for a plugin to attach to the platform.
 
-An **extension point** is a place where the platform asks "who else provides this?": the app sources (plugins/appsource.py), what the workbench's
-…
+An **extension point** is a place where the platform asks "who else provides this?": the app sources (plugins/appsource.py), devices to try apps on (plugins/tryout.py), commands of `weave` (cli/command.py) and parts of the workbench's pages
 (workbench/part.py). A point is defined here with `define(...)`.
 
 A plugin declares what it offers in plugin.toml, one table per object, named `<plugin id>.<name>`:

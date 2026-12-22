@@ -141,28 +141,6 @@ def register_extensions(reg):
 - The code of a source lives in the plugin's own repository. The open-source repository never contains it or the address of the service behind it.
 - `tests/plugin_appsource/` is a complete small example (a source without git) and `tests/test_app_sources.py` runs it all the way to a read-back from a device.
 
-## The home page
-
-
-```toml
-label = "Acme"
-module = "acme_edgeweave.homepage"
-```
-
-```python
-
-    async def todo(self, pool):          # None = this source has no such list
-        r = await pool.call("acme.tickets", "list")     # asks the capability pool by kind; NotOffered when nobody offers it now
-        return {"count": r["open"], "items": [{"title": t["title"], "detail": "tickets", "since": t["opened_at"]} for t in r["tickets"]]}
-
-def register_extensions(reg):
-```
-
-- `today(pool)` returns `{"days": [{"condition", "high", "low"}, ...]}`, today first; `condition` is a Home Assistant condition code.
-- A read that fails must raise, also when only a part could be read: the page keeps the last answer and says from when it is. A smaller count would hide things.
-- The page only shows; it has no way to answer a decision.
-- A platform older than this point refuses a plugin that declares it (unknown extension point): update the platform first.
-
 ## A command
 
 The point `cli_command` adds a command to `weave`. plugin.toml names it, so `weave --help` lists it, and the code of the plugin is loaded only when somebody asks for that command.
@@ -215,6 +193,27 @@ def register_extensions(reg):
 
 A script fills the places that the page keeps open: `Parts.add("<place>", thing)`. The places and what each one takes are listed at the top of
 `workbench/static/parts.js`; without a plugin nothing is shown there. The scripts run after the page's own helpers (`window.EW`, `T()`) and before the first page is drawn.
+
+### A widget for the home page
+
+The place `home.widget` offers a card for the workbench's home page. The user puts it there with **Add a widget**; it is never on the page by itself.
+
+```js
+Parts.add('home.widget', {
+  id: 'acme.tickets', title: 'Tickets', about: 'How many tickets are open.',        // the list of "Add a widget"
+  render() {                                                                        // called when the card is drawn; the element is yours
+    const el = EW.h('div', {});
+    const read = async () => {
+      if (el.isConnected || !el.childNodes.length) el.textContent = (await EW.api('/api/acme/tickets')).open;
+      setTimeout(() => el.isConnected && read(), 60000);                             // it stops when the card has left the page
+    };
+    read();
+    return el;
+  },
+});
+```
+
+The data comes from a route of the same part. Say when something could not be read and from when old data is: a smaller number would hide things.
 
 ## Devices to try apps on
 
