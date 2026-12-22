@@ -288,9 +288,19 @@ async def wait_press(client, n, caps, seconds, ready=None):
             client._subs.pop(k, None)
 
 
+def runs_own_apps(caps):
+    """The device has a system layer of its own (it declares `sys.install`: it keeps and runs apps itself). Its screen belongs to the app in front of it: a picture
+    from the Hub is accepted (`ok`), kept, and drawn when someone opens it on the device; keys and touches reach the Hub only while it is open."""
+    return any(c["kind"] == "sys.install" for c in caps)
+
+
+OPEN_POLL_SECONDS = 2.0                 # how often the screen is read while a person is asked to open the picture (nothing tells the Hub that it was opened)
+
+
 async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s=120.0, expect_board=None):
     """Prove the device answers. Steps (each an event {"step": ...}): online, online_ok, show, show_ok, press, press_ok, done; skip_screen and
-    skip_button when the board has neither. Returns {node, boot_id, screen: {cap, width, height, sha256, png} | None, button: {cap} | None}.
+    skip_button when the board has neither; open between show and show_ok on a device whose screen belongs to its own apps (runs_own_apps) and has another
+    page in front: the person opens the picture there, within button_s. Returns {node, boot_id, screen: {cap, width, height, sha256, png} | None, button: {cap} | None}.
     The screen is checked the way the platform checks a drawing: what the device reports back must match its own sha256, come from this
     device and this boot, and equal what the same renderer draws for the test scene. A screen that draws only images gets the test screen drawn on the host
     and sent as an image element (hub/hostrender.py); a screen without snapshot is not read back (screen.read_back is false): the press proves it."""
@@ -305,6 +315,7 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
     out = {"node": node, "boot_id": n["boot_id"], "screen": None, "button": None}
     screens = [c for c in n["caps"] if c["kind"] == "display.scene"]
     presses = [c for c in n["caps"] if c["kind"] in ("input.button", "input.touch")]
+    own_screen = runs_own_apps(n["caps"])
     if screens:
         cap = screens[0]
         emit({"step": "show"})
@@ -344,13 +355,25 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
                              "png": buf.getvalue(), "read_back": False}
             emit({"step": "show_ok", "read_back": False})
         else:
-            try:
-                s = await client.rpc(n["node_id"], cap["id"], "snapshot", {}, timeout=show_s)
-            except (RpcError, asyncio.TimeoutError, ConnectionError):
-                raise AddError("screen_unreadable") from None
-            pixels = bytes(s["pixels"])
-            if hashlib.sha256(pixels).hexdigest() != s["sha256"] or s["node_id"] != n["node_id"] or s["boot_id"] != n["boot_id"]:
-                raise AddError("screen_unreadable")
+            async def read():
+                try:
+                    s = await client.rpc(n["node_id"], cap["id"], "snapshot", {}, timeout=show_s)
+                except (RpcError, asyncio.TimeoutError, ConnectionError):
+                    raise AddError("screen_unreadable") from None
+                pixels = bytes(s["pixels"])
+                if hashlib.sha256(pixels).hexdigest() != s["sha256"] or s["node_id"] != n["node_id"] or s["boot_id"] != n["boot_id"]:
+                    raise AddError("screen_unreadable")
+                return s, pixels
+            s, pixels = await read()
+            if want != pixels and own_screen:
+                emit({"step": "open"})
+                loop = asyncio.get_running_loop()
+                end = loop.time() + button_s
+                while want != pixels:
+                    if loop.time() >= end:
+                        raise AddError("screen_not_opened", seconds=int(button_s))
+                    await asyncio.sleep(OPEN_POLL_SECONDS)
+                    s, pixels = await read()
             if want != pixels:
                 raise AddError("screen_mismatch")
             buf = io.BytesIO()
@@ -360,7 +383,10 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
     else:
         emit({"step": "skip_screen"})
     if presses:
-        out["button"] = {"cap": await wait_press(client, n, presses, button_s, ready=lambda: emit({"step": "press"}))}
+        press = {"step": "press"}
+        if own_screen and screens and any(c["kind"] == "input.touch" for c in presses):
+            press["touch"] = True                          # one of its keys leaves the picture (home) and never reaches the Hub: ask for a tap on it
+        out["button"] = {"cap": await wait_press(client, n, presses, button_s, ready=lambda: emit(press))}
         emit({"step": "press_ok"})
     else:
         emit({"step": "skip_button"})
@@ -399,10 +425,12 @@ def progress_text(ev, lang):
     step = ev["step"]
     keys = {"pair": "dev.add.progress.pair", "build": "dev.add.progress.build", "backup": "dev.add.progress.backup", "backup_ok": "dev.add.progress.backup_ok",
             "flash": "dev.add.progress.flash", "flash_ok": "dev.add.progress.flash_ok", "online": "dev.add.check.online", "online_ok": "dev.add.check.online_ok",
-            "show": "dev.add.check.show", "show_ok": "dev.add.check.show_ok", "press": "dev.add.check.press", "press_ok": "dev.add.check.press_ok",
+            "show": "dev.add.check.show", "open": "dev.add.check.open", "show_ok": "dev.add.check.show_ok", "press": "dev.add.check.press", "press_ok": "dev.add.check.press_ok",
             "skip_screen": "dev.add.check.skip_screen", "skip_button": "dev.add.check.skip_button", "done": "dev.add.check.done"}
     if step == "show_ok" and ev.get("read_back") is False:
         return i18n.t("dev.add.check.show_sent", lang)
+    if step == "press" and ev.get("touch"):
+        return i18n.t("dev.add.check.press_touch", lang)
     return i18n.t(keys[step], lang, **{k: v for k, v in ev.items() if k not in ("step", "read_back")}) if step in keys else step
 
 
@@ -482,7 +510,7 @@ async def cli_add(a, rep, connect, flasher=None, out_dir=None):
         rep.fail(_t("dev.cli.add.error", message=sentence(e, lang)))
         rep.fail(_t("dev.cli.add.not_added", name=a.existing or a.id or ""))
         rep.data["code"] = e.code
-        if paired is not None and e.code in ("not_online", "no_button", "screen_rejected", "screen_unreadable", "screen_mismatch"):
+        if paired is not None and e.code in ("not_online", "no_button", "screen_rejected", "screen_unreadable", "screen_mismatch", "screen_not_opened"):
             rep.data["paired"] = True               # the key stays: the user can check again after fixing the cause
     finally:
         await c.close()
