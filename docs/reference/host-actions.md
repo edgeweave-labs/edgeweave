@@ -125,6 +125,9 @@ The provider is `sim/hostactions.py` (standard library only).
 
 - Commands are started with `asyncio.create_subprocess_exec` in a new session, stdin from `/dev/null`, stderr discarded. A `run` command's stdout is
   discarded; a `status` command's stdout is read (at most 64 KB) in memory only.
+- A plugin's provider that runs commands uses the same runner, `subprocess_runner(argv, timeout, capture)`. With `capture=True` it gets the text, and an
+  output over 64 KB raises `OutputTooLong` (with the first 64 KB in `text`) instead of coming back cut. For a command whose output can grow, pass a
+  function as `capture`: it is called with the bytes as they arrive and keeps only what it needs.
 - On timeout the whole process group is killed. `message` is one of a few plain sentences ("executed", "timed out after N seconds",
   "exit code N", "still running", "command not found or cannot be run").
 - The Hub's RPC time limit is 10 seconds, so a `run` has an 8-second budget in total (the command plus the status re-read).
