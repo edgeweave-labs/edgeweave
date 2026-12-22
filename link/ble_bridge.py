@@ -723,13 +723,14 @@ def hub_target(info, hub_addr=None):
 
 
 def run_bridge(bridge, forever, install=install_stop_handlers):
-    """跑 bridge 到結束；收到 SIGTERM／SIGINT 時讓 bridge 的 finally 清完（Disconnect、關 Hub）再回傳 128+訊號。"""
+    """跑 bridge 到結束；收到 SIGTERM／SIGINT 時讓 bridge 的 finally 清完（Disconnect、關 Hub）再回傳 0：
+    被要求停、也停乾淨了，不是失敗（回 128+訊號的話，服務管理程式每次停它都會記成 failed）。"""
     old = install()
     try:
         bridge.run_forever() if forever else bridge.run()
     except Terminated as t:
         print("收到訊號 %d：已斷開 BLE 連線並關閉 Hub 連線，結束。" % t.signum, flush=True)
-        return 128 + t.signum
+        return 0
     finally:
         getattr(bridge, "shutdown", lambda: None)()
         for sig_, h in (old or {}).items():

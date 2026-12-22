@@ -307,6 +307,31 @@ Notes:
 - The unit does not open the LAN listener unless you add `--listen-lan <address>:<port>` to `ExecStart` (see "Listening rules").
 - A second Hub on the same state folder fails at start with a message naming the process that holds the lock.
 
+### Services that belong to the Hub
+
+A service that only makes sense with the Hub (the Bluetooth bridge, a node with host services) needs two lines that name the Hub's unit, because each works in one direction only:
+
+| Line | What it does |
+|---|---|
+| `[Unit] PartOf=weave-hub.service` | when the Hub is stopped or restarted, so is the service |
+| `[Install] WantedBy=weave-hub.service` | when the Hub is started, the enabled services start with it |
+
+With `PartOf` alone, `systemctl stop` followed by `systemctl start` of the Hub leaves the service down. After a change of the `[Install]` section run `systemctl --user reenable <unit>`:
+the links that `enable` made are not updated by `daemon-reload`.
+
+When you update the platform, let [`tools/service_check.py`](../../tools/service_check.py) compare what runs before and after; it fails when a service did not come back, came back and
+keeps ending, or was missing already:
+
+```
+tools/service_check.py before /var/tmp/services.json     # what runs now; warns about enabled services that do not
+systemctl --user stop weave-hub.service
+... update ...
+systemctl --user start weave-hub.service
+tools/service_check.py after /var/tmp/services.json      # exit code 1 and the names of what is missing
+```
+
+It looks at the user units `weave-*` and `edgeweave-*`; name other patterns with `--units`.
+
 ## The workbench "install on device"
 
 `weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:

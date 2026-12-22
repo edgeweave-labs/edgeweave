@@ -1,0 +1,29 @@
+# Example systemd user unit for the Bluetooth bridge (`weave ble-bridge`), a service that belongs to the live Hub (weave-hub.service.example).
+#
+# This is only an example: nothing in the repository installs or starts it.
+# To use it:
+#   1. copy it to ~/.config/systemd/user/weave-ble-bridge.service
+#   2. replace every <...> placeholder below
+#   3. systemctl --user daemon-reload && systemctl --user enable --now weave-ble-bridge.service
+# Details: docs/reference/ble-bridge.md; what PartOf and WantedBy do together: docs/reference/production-hub.md ("Services that belong to the Hub").
+
+[Unit]
+Description=EdgeWeave Bluetooth bridge (weave ble-bridge)
+After=weave-hub.service
+Wants=weave-hub.service
+# Stops and restarts with the Hub. This works in that direction only: what starts it again with the Hub is WantedBy below.
+PartOf=weave-hub.service
+
+[Service]
+Type=simple
+WorkingDirectory=<path to an EdgeWeave checkout>
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=EDGEWEAVE_STATE_DIR=%S/edgeweave
+ExecStart=/usr/bin/python3 <path to an EdgeWeave checkout>/bin/weave --hub-file %S/edgeweave/hub.json ble-bridge
+Restart=on-failure
+RestartSec=3
+# Give it time to disconnect the devices; a device whose link is left open thinks that the bridge is still there.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=weave-hub.service

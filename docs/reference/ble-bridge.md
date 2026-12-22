@@ -90,7 +90,7 @@ thread per device**, and each worker has its **own D-Bus connection** (`dbus.Sys
 - One process is one thing to supervise (`edgeweave-ble-bridge.service`) however many devices there are; one process per device would need a unit per device and a copy of the list logic in the init system.
 
 The supervisor makes the set of workers match the list: a worker starts for a device that got an address, stops cleanly (Disconnect, the Hub connection closed, its D-Bus connection closed) for a device
-that lost it or was removed, and is replaced when the address changed. `SIGTERM` or Ctrl-C stops every worker cleanly before the process exits (code 128 plus the signal). A worker that has to give up for a
+that lost it or was removed, and is replaced when the address changed. `SIGTERM` or Ctrl-C stops every worker cleanly before the process exits (code 0: a stop that was asked for is not a failure). A worker that has to give up for a
 reason a retry cannot fix (the device is not paired, another node id behind the same bond) is reported **once, by the device's name**, and stays stopped until its address changes or it leaves the list;
 the others go on. An unexpected error in one worker restarts that worker after a pause and nothing else. Every line a worker prints starts with `[device id]`.
 
@@ -113,9 +113,10 @@ bin/weave ble-bridge AA:BB:CC:DD:EE:FF --forever
 Sequence: scan until the device's advertisement is actually heard, check that it is paired, connect, find the Control and Reliable
 Data characteristics, acquire their notification and write channels, then forward frames until one side goes away. The TCP connection
 to the Hub is opened on the first frame, not before. Ctrl-C or SIGTERM disconnects BLE and closes the Hub connection before exiting
-(exit code 128 plus the signal number); a failure exits with code 1.
+(exit code 0); a failure exits with code 1.
 
-For a permanent setup, wrap `weave ble-bridge` (all devices of the list) or `weave ble-bridge <address> --forever` (one) in a service of your init system, as for the Hub.
+For a permanent setup, run `weave ble-bridge` (all devices of the list) as a service next to the Hub: [`weave-ble-bridge.service.example`](weave-ble-bridge.service.example) is a systemd user unit that stops
+and starts with the Hub ([services that belong to the Hub](production-hub.md#services-that-belong-to-the-hub)).
 
 ### Quiet logging while the device sleeps
 
