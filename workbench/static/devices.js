@@ -153,7 +153,7 @@ function debugPanel(n, dev) {
   const { h, icon, api, act, toast } = E();
   const r = rowOf(dev, n);
   const cap = (r.caps || []).find(c => c.kind === 'sys.debug');
-  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene');
+  const screenCap = (r.caps || []).find(c => c.kind === 'display.scene' && !(n.screens || []).some(s => s.cap === c.id && s.readable === false));
   const name = r.name;
   const st = h('div', { class: 'muted' }, '…');
   const by = h('div', { class: 'muted', style: { fontSize: '12.5px' } });

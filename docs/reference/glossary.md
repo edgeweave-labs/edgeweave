@@ -26,6 +26,7 @@ workbench and the CLI.
 | **Add** | **加入** | Make a device one of *my devices* through the three steps: choose a model, connect, check (`docs/guides/add-a-device.md`). |
 | **Pairing key** | **配對金鑰** | The secret that lets one device connect to the Hub over the network; made when a device is added by network pairing or USB. |
 | **Test screen** | **測試畫面** | The small picture the Hub shows on a device and reads back, to prove the device answers. |
+| **Cannot be read back** | **無法讀回** | The screen does not declare `snapshot` (an image-only screen), so the workbench shows this sentence instead of a live picture. |
 | **Rename** | **改名** | Changes the name shown to people; the device's own id never changes. |
 | **Remove** | **移除** | Takes a device out of *my devices* together with its connection history. It can be **restored** for 30 days. |
 | **Restore** | **復原** | Undo a removal. |

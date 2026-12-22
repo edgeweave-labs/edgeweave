@@ -374,7 +374,8 @@ class Workbench:
                                 "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
                                 "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
-                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True})
+                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True,
+                                "readable": self.readable(name, c["id"])})
             elif kind == "input.button":
                 buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
             elif kind == "input.touch":
@@ -445,8 +446,15 @@ class Workbench:
 
     # ------------------------------------------------------------------ 畫面讀回
 
+    def readable(self, node, cap):
+        """Whether this screen can be read back: its declaration lists `snapshot` (an image-only screen has just `show`)."""
+        info = self.nodes.get(node)
+        return any(c["id"] == cap and "snapshot" in c["methods"] for c in (info or {}).get("caps", []))
+
     async def snapshot(self, node, cap, app=None, wall=None, show=None):
-        """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。"""
+        """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。沒宣告 snapshot 的螢幕不問。"""
+        if not self.readable(node, cap):
+            return None
         lock = self._snap_locks.setdefault((node, cap), asyncio.Lock())
         async with lock:
             info = self.nodes.get(node)

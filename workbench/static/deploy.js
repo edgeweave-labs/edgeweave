@@ -67,6 +67,7 @@ function shot(app, t) {                   // 讀回的畫面（正式場從節�
   const { h, icon, lightbox, ago } = E();
   const ev = t.evidence;
   if (!ev) return h('div', { class: 'dp-line muted' }, t.state === 'waiting_wake' ? T('shot.after_wake') : T('shot.none'));
+  if (ev.reason_code === 'no_snapshot') return h('div', { class: 'dp-line muted' }, icon('info'), h('span', {}, T('screen.no_readback')));
   if (!ev.sha256) return h('div', { class: 'dp-line dp-warn' }, icon('warn'), T('shot.unreadable', { why: ev.reason || T('shot.unknown') }));
   const url = evUrl(app, t.node, ev.sha256);
   const k = Math.max(1, Math.floor(220 / (ev.width || 200)));

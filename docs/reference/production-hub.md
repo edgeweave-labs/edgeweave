@@ -146,7 +146,8 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 - **Evidence.** After the first picture the Hub reads the screen back from the device (`display.scene.snapshot`): device id, `boot_id`, the pixel
   sha256 (checked against the capability pool), saved as a PNG. For a sleeping device the Hub asks it to stay awake a few seconds on its first wake
   (`node.sleep.hold`, 30 s) so it can read back; when that is not possible the status says `readback: unavailable` and why.
-  `weave deploy status --readback` reads back the screens that are online right now.
+  `weave deploy status --readback` reads back the screens that are online right now. A screen whose declaration does not list `snapshot` is never asked
+  for it: its evidence is `readback: unavailable` with `reason_code` `no_snapshot`.
   A device that sleeps is also read back on **every later wake-up** in which its app sent a picture the device accepted: right after the
   picture is accepted, while the device is still awake, the Hub reads the screen once and replaces the evidence (same PNG name, new time; the status
   shows "screen read back (N ago)"). This read does not hold the device (it sleeps on its own time), is tried once and within a few seconds, and is

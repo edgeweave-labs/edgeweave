@@ -288,6 +288,7 @@
  "screen.epaper": "E-paper · full-page slow refresh",
  "screen.identity_bad": "The identity of the read-back picture does not match",
  "screen.lcd": "LCD · fast refresh",
+ "screen.no_readback": "This screen cannot be read back, so there is no live picture here. What the device shows is only visible on the device.",
  "screen.none": "No picture yet",
  "screen.sleepy": "Sleeps; updates when it wakes",
  "screen.type_epaper": "e-paper",

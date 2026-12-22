@@ -20,6 +20,7 @@
  "hub.evidence.last": "{app} 在 {node} 上最後一次讀回的畫面",
  "hub.evidence.never": "還沒有從這台裝置讀回過畫面",
  "hub.evidence.none": "讀不到",
+ "hub.evidence.no_snapshot": "這個螢幕無法讀回",
  "hub.evidence.not_physical": "這是從{kind}讀回的畫面，不是實體裝置的結果",
  "hub.evidence.offline": "裝置現在不在線上（睡眠中或離線），讀不到畫面",
  "hub.evidence.source": "即時從裝置讀回（display.scene.snapshot）",

@@ -49,7 +49,8 @@ Devices are grouped: physical devices, simulated devices, devices not added yet 
 screen, for example text rendering or the photo folder). A card shows:
 
 - the screen as it is now, enlarged by whole numbers so pixels stay sharp (e-paper and LCD look different), read back from the device
-  (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page;
+  (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page. A screen that does not declare `snapshot` (an image-only screen) is never asked: the
+  card says "This screen cannot be read back" instead;
 - the name, simulated or physical, online, asleep (with the next wake) or offline, and how long ago the picture changed. The words are the same as in
   `weave device list`: a device that sleeps between wake-ups is **Asleep** until its expected wake time has passed by too much; only then is it
   **Offline**;

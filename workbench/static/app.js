@@ -125,6 +125,11 @@ function screenView(node, scr, opts = {}) {
   const frame = h('div', { class: 'frame ' + kind }, img);
   const stage = h('div', { class: 'stage' }, frame);
   const view = { el: stage, img, frame, cur: null };
+  if (scr.readable === false) {          // the device does not offer its picture: say so instead of an empty frame
+    frame.replaceWith(h('div', { class: 'noread' }, icon('info'), h('span', {}, T('screen.no_readback'))));
+    view.update = () => {};
+    return view;
+  }
   view.update = (n, s, src) => {
     frame.classList.toggle('offline', !n.online);
     const touch = n.touches.length && n.mode === 'sim' && n.online;
@@ -215,7 +220,7 @@ function screenMeta(n, s) {
   if (s.ver) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, 'screen.updated')));
     if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
-  } else bits.push(h('span', {}, T('screen.none')));
+  } else if (s.readable !== false) bits.push(h('span', {}, T('screen.none')));
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.epaper') : T('screen.lcd')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
   if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T('screen.identity_bad')));
@@ -485,7 +490,7 @@ const Device = {
       const next = h('button', { class: 'btn small ghost', 'aria-label': T('history.next'), onclick: () => this.step(s.cap, 1) }, icon('right'));
       range.addEventListener('input', () => { st.follow = false; st.idx = +range.value; if (st.idx === fl.length - 1) st.follow = true; this.updateHistory(); });
       left.append(h('div', { class: 'card panel' }, sv.el, h('div', { class: 'meta', style: { marginTop: '8px' } }, screenMeta(n, s)),
-        h('div', { class: 'history' }, h('h2', { style: { margin: '6px 0 0' } }, h('span', {}, icon('history'), ' ' + T('history.title'))),
+        s.readable === false ? null : h('div', { class: 'history' }, h('h2', { style: { margin: '6px 0 0' } }, h('span', {}, icon('history'), ' ' + T('history.title'))),
           fl.length ? [h('div', { class: 'bar' }, prev, range, next, latestBtn), now, thumbs] : h('div', { class: 'muted' }, T('history.empty')))));
       this.screens.push({ s, sv, fl, st, now, range, thumbs, latestBtn });
     }
