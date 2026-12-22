@@ -279,6 +279,6 @@ const Page = {
 };
 
 V.Page = Page;
+V.connect = connectEvents;        // app.js calls it when the page can answer: the first event asks for the projects through EW
 window.Vibe = V;
-connectEvents();
 })();

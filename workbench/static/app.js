@@ -769,4 +769,5 @@ window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shor
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
 connect();
+if (window.Vibe) window.Vibe.connect();
 })();
