@@ -155,7 +155,7 @@ class HostNode:
         registry.load_providers()                # plugins' providers (the platform's are registered at import)
         self.c = contract.load()
         self.ck = contract.checker()
-        self.board = load_board(board)
+        self.board = board if isinstance(board, dict) else load_board(board)          # a dict: a board description that is not in the library
         self.name = name or self.board["id"]
         self.token = token
         self.wall = wall or time.time
