@@ -42,7 +42,7 @@ Two more inferences were proven invalid: reading panel registers back and gettin
 ### 1. Identify (read only)
 - `bin/weave device ports`: MAC prefix, serial port.
 - Read the application description of the shipped firmware (project name, IDF version, build time): it tells the revision, and it points to the vendor's source.
-- Make a complete backup first (`weave device backup ... --execute` reads twice and compares). Write nothing before that.
+- Make a complete backup first (`weave device backup ... --execute` reads the flash once and has the device check it by MD5). Write nothing before that.
 
 ### 2. Collect facts
 - Open the actual files in the order of rule 2; do not rely on summaries. Copy revision, pins, boot order, timings and which lines must or must not be driven (for example the output mask of an I/O expander) into `boards/<id>.toml` one by one, each with its source.

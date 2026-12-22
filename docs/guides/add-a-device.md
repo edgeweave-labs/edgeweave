@@ -24,7 +24,7 @@ The USB way never writes before it is safe:
 
 1. the key is made and put into the device's secrets file (`<secrets folder>/edgeweave-<id>.env`, mode 0600; it holds the Wi-Fi password, keep it private);
 2. the firmware is built with that key (`weave device build`);
-3. the **factory firmware is read twice, compared and saved** (`weave device backup`); if this fails, nothing is written;
+3. the **factory firmware is read, checked against the device and saved** (`weave device backup`); if this fails, nothing is written;
 4. only then the platform's firmware is written (`weave device flash --backup <that backup>`).
 
 Without `--execute` the command only prints this plan and changes nothing (no key, no file). `weave device restore` puts the backup back.

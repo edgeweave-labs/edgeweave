@@ -524,7 +524,7 @@ class CliAdd(Base):
                 text = "\n".join(rep.summary)
                 self.assertIn("Plan (nothing was written; add --execute to do it):", text)
                 self.assertIn("1. Build the firmware with this device's key", text)
-                self.assertIn("2. Read the factory firmware twice and compare", text)
+                self.assertIn("2. Read the factory firmware, check it against the device and save it", text)
                 self.assertIn("3. Write the platform's firmware (only after the backup is saved and checked)", text)
                 self.assertEqual((f.calls, load_pairing(env.state_path), rep.data["executed"]), ([], {}, False))
                 rep, _ = await self.add(env, usb=True, id="frame-8", model="sim-mono-128x64", flasher=f)
