@@ -17,6 +17,7 @@ from collections import OrderedDict, deque
 import contract
 import i18n
 from cli import imaging
+from hub import platformid
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import narrate, outline
@@ -85,7 +86,8 @@ class Workbench:
     RECONNECT_MAX = 30.0                      # the wait doubles after each failed attempt, up to this
 
     def __init__(self, info, boards_dir, hub_label="own"):
-        self.info = info                      # {host, port, token}
+        self.info = info                      # {host, port, token, platform}
+        self.platform = platformid.identity()  # what this workbench runs (the Hub says its own: they are two processes, one may be older)
         self.reload_info = None               # optional fn() -> info: a restarted Hub has a new token (and maybe port), so read where it wrote them
         self.boards_dir = boards_dir
         self.mode = hub_label                 # own＝自己起的 Hub；attached＝接上現有的
@@ -417,6 +419,7 @@ class Workbench:
 
     def state_payload(self, lang=i18n.DEFAULT):
         return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
+                "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
                 "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}
 
     # ------------------------------------------------------------------ 廣播

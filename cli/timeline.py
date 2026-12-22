@@ -110,19 +110,35 @@ def node_events(files, node, lo, hi):
     先用子字串擋掉不相關的行，不整檔 json 解析（一個檔可以到十幾 MB）。"""
     from hub import ids
     nid = "0x%016x" % ids.node_id_for(node)
-    needles = ('"name": %s' % json.dumps(node), nid)
+    return _scan(files, lo, hi, ('"name": %s' % json.dumps(node), nid), lambda e: e.get("name") == node or (e.get("name") is None and e.get("node_id") == nid))
+
+
+def device_events(files, node, lo, hi, apps=()):
+    """Everything the trace has to say about a device in [lo, hi]: what node_events gives, the calls to it, the decisions about the apps that run on it, and the events of `apps` (the Hub's apps that use it)."""
+    from hub import ids
+    nid = "0x%016x" % ids.node_id_for(node)
+    apps = set(apps)
+
+    def about(e):
+        return (node in (e.get("name"), e.get("target"), e.get("node"), e.get("source")) or e.get("node_id") == nid or str(e.get("subject", "")).endswith("@" + node)
+                or (str(e.get("ev")).startswith("app_") and e.get("app") in apps) or e.get("ev") in ("hub_listen", "hub_stop"))
+    return _scan(files, lo, hi, [json.dumps(node), nid, "@%s\"" % node, '"ev": "hub_'] + ['"app": %s' % json.dumps(a) for a in apps], about)
+
+
+def _scan(files, lo, hi, needles, about):
+    """(wall time, event) of the lines that contain one of `needles` and are `about` the device, in [lo, hi]."""
     for (start, p), (c0, c1) in zip(files, coverage(files)):
         if c1 < lo or c0 > hi:
             continue
         with open(p, encoding="utf-8", errors="replace") as f:
             for line in f:
-                if needles[0] not in line and needles[1] not in line:
+                if not any(n in line for n in needles):
                     continue
                 try:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("name") not in (node, None) or (e.get("name") is None and e.get("node_id") != nid):
+                if not about(e):
                     continue
                 at = start + float(e.get("t", 0))
                 if lo <= at <= hi:

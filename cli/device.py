@@ -5,6 +5,9 @@
   ports             列出看得到的序列埠（只列名稱，不開啟）。
   timeline <節點>   讀 Hub 的 trace 檔，印節點的來去時間線與空窗（cli/timeline.py）。
   health <節點>     這段時間重開機幾次、為什麼、最近一次異常前的 log、已連續開機多久（cli/health.py）。
+  reboot <節點>     經 Hub 請裝置重開機（sys.firmware.restart），等它回來並用開機序號／log epoch 證明（cli/reboot.py）。
+  ops <節點>        CLI 與工作台對這台裝置做過的操作（Hub 記的 ops.jsonl；cli/ops.py）。
+  diagnose <節點>   把上面這些加上裝置 log、畫面、操作紀錄收成一個資料夾，第一行是結論（cli/diagnose.py）；只讀。
   backup/flash/restore   真機操作。預設只印「會執行什麼」（計畫），要真的做必須加 --execute；
                     A 段（沒有板子）一律只看計畫。flash 只肯燒「用真的 secrets 建的映像」，而且要有驗證過的備份。
 
@@ -750,6 +753,18 @@ def hub_file_for(explicit=None):
     raise DeviceError("找不到在跑的 Hub 連線檔（試過 %s）" % "、".join(x for x in cands if x))
 
 
+def hub_file_of(a):
+    """The connection file for a verb that takes `--state-dir` and the global `--hub-file`: the file that was named, else the Live Hub of the state folder, else (no state folder named) the
+    foreground Hub's default file. A named place is never replaced by another one: a command that changes a device must not reach a different Hub than the one asked for."""
+    from cli import hubfile
+    named = getattr(a, "hub_file", None)
+    if named and named != str(hubfile.DEFAULT):
+        return Path(named)
+    live = state_dir_for(a.state_dir) / "hub.json"
+    chosen = a.state_dir or os.environ.get("EDGEWEAVE_STATE_DIR")
+    return live if chosen or live.exists() else Path(hubfile.DEFAULT)
+
+
 def node_name_for(key):
     try:
         bi = build_dir(key) / "build-info.json"
@@ -1352,6 +1367,15 @@ def add_parser(sub):
     q.add_argument("node", help=T("cli.device.h26"))
     q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"), help=T("cli.device.h44"))
     q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q = mk("reboot", T("cli.reboot.help"))
+    from cli import reboot as _reboot
+    _reboot.add_arguments(q)
+    q = mk("ops", T("cli.ops.help"))
+    from cli import ops as _ops
+    _ops.add_arguments(q)
+    q = mk("diagnose", T("cli.diag.help"))
+    from cli import diagnose as _diagnose
+    _diagnose.add_arguments(q)
     mk("doctor", T("cli.device.h46"))
     mk("ports", T("cli.device.h47"))
     for name, h in (("backup", T("cli.device.h48")), ("flash", T("cli.device.h49")),
@@ -1378,6 +1402,15 @@ def run(a):
     if a.dev_cmd == "health":
         from cli import health
         return health.run(a, state_dir_for(a.state_dir))
+    if a.dev_cmd == "ops":
+        from cli import ops
+        return ops.run(a, state_dir_for(a.state_dir))
+    if a.dev_cmd == "diagnose":
+        from cli import diagnose
+        return diagnose.run(a, state_dir_for(a.state_dir))
+    if a.dev_cmd == "reboot":
+        from cli import reboot
+        return reboot.run(a)
     from cli.report import Report, die
     rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
     try:

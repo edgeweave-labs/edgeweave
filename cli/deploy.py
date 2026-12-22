@@ -153,6 +153,8 @@ async def _serve(a):
         HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
         from hub.nodehealth import NodeHealth
         NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
+        from hub.opslog import OpsLog
+        OpsLog(hub, state.path)                          # what the owner's tools did to each device: <state>/nodes/<device>/ops.jsonl (weave device ops reads it)
         await deployer.start()
         from hub.devices import Devices
         devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
@@ -165,7 +167,7 @@ async def _serve(a):
         from hub.appinstall import AppInstaller
         control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
         info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
-                "state_dir": str(state.path)}
+                "state_dir": str(state.path), "platform": hub.platform}
         if hub.lan_port:
             info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
         hubfile.write(info, state.hub_file)

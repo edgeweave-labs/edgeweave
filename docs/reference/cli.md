@@ -11,6 +11,9 @@ bin/weave <command> <verb> --help
 
 Words in the output follow the [glossary](glossary.md).
 
+`weave --version` says which platform this is: the git commit of the checkout (`-dirty` when files were changed since), the SDK commit it is pinned to and the contract version; "unknown" when git cannot tell.
+There is no version number yet. The Live Hub keeps the answer of its start in `hub.json` (`platform`), because the checkout may have been updated since.
+
 ## Conventions
 
 **`--json`.** Every command accepts `--json` (before or after the command name). The output is then one JSON document instead of a summary, for agents
@@ -250,6 +253,23 @@ bin/weave deploy rollback photo-frame
 
 Exit `1` when a check fails or the Live Hub refuses (the reasons are printed); `1` also when no Live Hub is running.
 
+### `weave launch`
+
+Manages the apps of a **launcher** device: one that has its own launcher and offers it on the local network. The Live Hub talks to it (`hub.launcher`), so a Live Hub has to run. Every verb needs `--launcher URL`, the launcher's address.
+
+| Verb | What it does |
+| --- | --- |
+| `list` | The apps on the launcher (`*` = the active one) and the free space |
+| `install --file URL --size BYTES --sha256 HEX [--name N] [--version V] [--source S]` | Install an app; `--file` is an address the device itself can download from |
+| `switch --id ID` | Start this app |
+| `remove --id ID` | Take this app off the launcher |
+
+```
+bin/weave launch list --launcher http://192.0.2.10
+```
+
+Exit `1` when the launcher or the Hub refuses (the code and the reason are printed).
+
 ### `weave vibe`
 
 For the coding agent that vibe mode runs inside the workbench (see [vibe mode](../guides/vibe-mode.md)); you rarely type these yourself.
@@ -276,9 +296,13 @@ current options. What it offers today:
 | `wake` | Wake a device over the cable and wait until it is online on the Hub |
 | `ota` | Firmware over-the-air announcements and status |
 | `log` | Read a device's remote log through the Hub (`sys.log`) |
+| `debug DEVICE on\|off\|status` | Turn Debug Mode of a device on or off, or show it |
 | `timeline` | Lay a device's comings and goings out as a timeline from the Hub's trace file |
 | `health` | Stability over a period: reboots, reasons, the log before the latest abnormal reboot |
+| `ops` | The operations record: what the command line and the workbench did to a device |
+| `diagnose` | Collect everything known about a device into one folder, with a one-sentence conclusion |
 | `fw` | Ask a device which firmware it runs (`sys.firmware.status`) |
+| `reboot` | Restart a device through the Hub and prove that it really rebooted |
 | `rescue` | Tell a device to go back to the factory rescue image |
 | `doctor` | Check the build environment (IDF version, toolchain, serial permissions, secrets file) |
 | `ports` | List serial ports |
@@ -313,6 +337,24 @@ metalio-1：11-20 10:00:00 到 11-20 12:59:59，共 2 次 check-in
 ```
 
 `--json` prints the same data under `lat`: a list of `{"kind", "count", "phases": {"draw"|"queue"|"epd": {"p50", "p90", "max"}}}`, kinds and phases in the contract's order.
+
+`weave device debug DEVICE on|off|status [--minutes N] [--wait S]` switches **Debug Mode** (`sys.debug`): while it is on the device does not go into deep sleep, logs more, and keeps the log of its key moments for the Hub to
+fetch (`weave device log DEVICE --session` prints what the Hub has stored). On battery it switches itself off after `--minutes` (default 30, at most 240) or when the battery is low; with external power the time does not run.
+`--wait S` waits up to that many seconds for a sleeping device to appear.
+
+`weave device reboot DEVICE [--wait S] [--json]` asks the device to restart (`sys.firmware.restart`), waits for it to come back (default 120 seconds) and compares its boot count and the identity of its log buffer with the ones from
+before. Those are the evidence, not the new boot id, which every connection gets. Exit `0` = it rebooted (`proof` in `--json` says what shows it), `1` = it is not connected, cannot be restarted through the Hub, refused, did not
+come back in time or is still the same boot, `2` = no such device. `--wait 0` only sends the request and claims nothing.
+
+`weave device ops DEVICE [--limit N] [--json]` lists the latest calls (default 50) with which the command line or the workbench changed something on the device: time, tool, method, arguments, result. The Live Hub writes the record
+(`<state>/nodes/<device>/ops.jsonl`); the command only reads the file, so it also works for an offline or removed device. Of the arguments it has the names and a few harmless values; a value that is not shown appears as `name=…`.
+What apps do, and calls that only read, are not in it. Exit `2` = no such device.
+
+`weave device diagnose DEVICE [--since TIME] [--out DIR] [--json]` writes a bundle to look at or hand on: `summary.md` (its first line is the conclusion), timeline, stability, errors, the last crash, stored trial and debug logs, the part of
+the Hub's trace about the device, the end of the operations record, and, when the device is connected, its log and its screens. It goes to `<state>/nodes/<device>/diagnose/<time>-manual/`, or to `--out DIR`, which has to be new or empty.
+It only reads: nothing on the device is changed, and Debug Mode is not turned on. For a device that is offline it uses what the Hub has stored, and says what is missing. It waits at most 45 seconds for the device.
+Known secrets and anything that looks like one are replaced by `[redacted]`; **pictures of the screens are not checked**, so look at them before you pass the bundle on.
+The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle was written, whatever it says; `2` = no such device, or the folder is in use.
 
 ### `weave ble-bridge [DEVICE]`
 
@@ -392,7 +434,7 @@ See [write a plugin](../guides/write-a-plugin.md).
 
 ### `weave doctor`
 
-Checks the environment: Python version, Pillow, a C compiler, `make`, a CJK font, the vendored Lua and BorrowLink sources, the built libraries, whether the
+Checks the environment: which platform this is (as `weave --version`), Python version, Pillow, a C compiler, `make`, a CJK font, the vendored Lua and BorrowLink sources, the built libraries, whether the
 generated contract files are current, and the optional Bluetooth packages. Each line says what to do about a gap; exit `1` when something required is
 missing.
 

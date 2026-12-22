@@ -57,7 +57,8 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 ```
 <state>/state.json            the only state file (atomic writes): deployments, nodes, schedules
 <state>/hub.lock              single-instance lock (holds the process id)
-<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir
+<state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir,
+                              platform (which commit, SDK and contract version it runs, as they were when it started: `weave --version`)
                               (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
 <state>/pairing.json          keys made by network pairing (mode 0600)
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
@@ -67,6 +68,9 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/logs/trace-*.jsonl    trace of each run (kept for 7 days)
 <state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`; one record per boot, keyed by the boot number plus the epoch of the device's log buffer, because the boot number restarts at 1 after a power loss;
                               logs of trial boots that never became valid: trials.jsonl and trials/<key>.log, referenced from resets.jsonl and from the firmware's `rejected` record)
+                              the operations record: ops.jsonl, read by `weave device ops`: every call with which the command line or the workbench changed something on the device (time, tool, method,
+                              names of the arguments and a few harmless values, result; never a key, a password or the content that was sent); over 256 KB the older half is dropped
+                              diagnosis bundles: diagnose/<time>-manual/, one folder per `weave device diagnose`; they are not deleted by themselves (they go with the device when it is removed)
 <state>/nodes-removed/        devices removed in the last 30 days, restorable
 <state>/firmware/latest.json  the firmware announcement for OTA
 <state>/nightwash.json        which screen had its nightly full refresh on which day

@@ -89,7 +89,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
                 except (OSError, plugins.PluginError):
                     pass                                  # no usable workspace: the examples are still listed
                 control = HubControl(hub, plugin_sources.app_sources(), watch=watch)
-                info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid()}
+                info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform}
                 hubfile.write(info, own_path)
                 wrote_hubfile, own_info = own_path, info
                 mode = "own"
