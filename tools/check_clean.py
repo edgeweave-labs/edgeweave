@@ -26,7 +26,7 @@ What it checks
      has none. Whoever needs one embeds the workbench with a program of their own (`front`, workbench/httpd.py). check_publish.py also
      looks for it, and for what the rules of 1 find (private network addresses apart), in the lines that unpublished commits add: what was added and removed again is published as history.
   6. Every submodule url of .gitmodules must be on the list `public_submodule_urls` of tools/check_clean.toml
-     (the repositories this project publishes): the open repository never points at a private one.
+     (the repositories this project publishes): this repository never points at a private one.
 
 When no deny list was loaded the tool says so ("only generic rules ran") and still exits 0, so that a CI run
 without the maintainer's lists passes; `--require-private` turns that into a failure (use it on a maintainer's machine).

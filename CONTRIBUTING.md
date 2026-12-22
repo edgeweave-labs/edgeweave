@@ -45,7 +45,7 @@ Say plainly what you did not verify; never present a test result as a hardware r
 
 ## Documentation
 
-- The root of the repository contains only: `README.md`, `README.zh-TW.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `CLAUDE.md`, `Makefile`, `.gitignore`, `.gitmodules` (and `LICENSE` once the project is public) and the code folders.
+- The root of the repository contains only: `README.md`, `README.zh-TW.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `CLAUDE.md`, `Makefile`, `.gitignore`, `.gitmodules`, `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` and the code folders.
   `make check-clean` fails on any other `.md` file in the root, so plans, phase notes and status reports go somewhere else (an issue, a pull request description, or a private notes repository).
 - Documents live under `docs/`: `architecture.md`, `capability-contract.md`, `guides/` (how to do something), `reference/` (what exactly is), `design/` (why it is the way it is). Name files by what they are, not by a phase or ticket code.
 - Write documents and new code comments in English. Every relative link must resolve (`tools/check_doc_links.py`).

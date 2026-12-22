@@ -51,4 +51,8 @@ bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束�
 
 ## 授權
 
-授權：待定（License: TBD）。
+**公開原始碼，禁止商用。** EdgeWeave 採用 [PolyForm Noncommercial License 1.0.0](LICENSE)：個人專案、學習、研究等非商業用途可以使用、修改、分享。
+商用請另洽授權：在這個 repo 開一個 issue 聯絡我們。以英文授權原文為準。
+
+- [EdgeWeave SDK](deps/edgeweave-sdk)（`deps/edgeweave-sdk`）是另一份作品，採用 Apache License 2.0，不受上面的限制。
+- 其他作者的內容保留原本的授權，見 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)；轉發時要一併附上的著作權聲明在 [NOTICE](NOTICE)。

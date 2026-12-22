@@ -98,4 +98,8 @@ Traditional Chinese when `EDGEWEAVE_LANG=zh-TW` (or the system locale) says so.
 
 ## License
 
-License: TBD.
+**The source is public, commercial use is not allowed.** EdgeWeave is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
+noncommercial purpose, such as personal projects, study and research. For commercial use, ask for a separate license by opening an issue in this repository.
+
+- The [EdgeWeave SDK](deps/edgeweave-sdk) (`deps/edgeweave-sdk`) is a separate work under the Apache License 2.0; that license stays as it is.
+- Material of other authors keeps its own license, see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The copyright notice to pass on is in [NOTICE](NOTICE).

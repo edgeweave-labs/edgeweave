@@ -140,7 +140,7 @@ def register_extensions(reg):
 - A plugin imports only `plugins.appsource` (`AppSource`, `AppLoc`, `SourceError`, the tags): nothing from `hub/` or the other internal modules.
 - If a plugin's module fails to import, only that plugin's extensions are skipped; the reason is printed once and `weave plugins` shows it. Declaration
   mistakes in `plugin.toml` (an unknown point, a name that does not start with the plugin id, an unknown `tag`, no `module`) refuse the plugin as a whole.
-- The code of a source lives in the plugin's own repository. The open-source repository never contains it or the address of the service behind it.
+- The code of a source lives in the plugin's own repository. This repository never contains it or the address of the service behind it.
 - `tests/plugin_appsource/` is a complete small example (a source without git) and `tests/test_app_sources.py` runs it all the way to a read-back from a device.
 
 ## A command

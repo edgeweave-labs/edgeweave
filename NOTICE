@@ -1,0 +1,7 @@
+Required Notice: Copyright 2026 EdgeWeave Labs (https://github.com/edgeweave-labs/edgeweave)
+
+EdgeWeave is licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE).
+Commercial use needs a separate license from EdgeWeave Labs.
+
+Material of other authors keeps its own license; see THIRD-PARTY-NOTICES.txt.
+The submodule deps/edgeweave-sdk is a separate work under the Apache License 2.0.
