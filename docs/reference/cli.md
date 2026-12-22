@@ -302,6 +302,7 @@ current options. What it offers today:
 | `ops` | The operations record: what the command line and the workbench did to a device |
 | `diagnose` | Collect everything known about a device into one folder, with a one-sentence conclusion |
 | `fw` | Ask a device which firmware it runs (`sys.firmware.status`) |
+| `usb ACTION` | Use a device through its USB cable: screenshots, keys, touches, log, apps, settings, restart, sleep (Debug Mode opened on the device) |
 | `reboot` | Restart a device through the Hub and prove that it really rebooted |
 | `rescue` | Tell a device to go back to the factory rescue image |
 | `doctor` | Check the build environment (IDF version, toolchain, serial permissions, secrets file) |
@@ -341,6 +342,25 @@ Interaction latency (ms; each cell is p50/p90/max; p50 and p90 are the upper edg
 `weave device debug DEVICE on|off|status [--minutes N] [--wait S]` switches **Debug Mode** (`sys.debug`): while it is on the device does not go into deep sleep, logs more, and keeps the log of its key moments for the Hub to
 fetch (`weave device log DEVICE --session` prints what the Hub has stored). On battery it switches itself off after `--minutes` (default 30, at most 240) or when the battery is low; with external power the time does not run.
 `--wait S` waits up to that many seconds for a sleeping device to appear.
+
+`weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (Metalio: Settings, `省電`, `打開除錯模式`; the mark at the top of the screen
+then says that USB can control it); opened from the Hub it is the log only, and the cable does not answer. The device ends it by itself on battery, and `off` ends it at once. `--port` is needed only when several devices are connected.
+What a device allows, and that passwords, keys and tokens are never readable, is in the SDK's [usb-debug.md](../../deps/edgeweave-sdk/docs/design/usb-debug.md).
+
+| Action | What it does |
+|---|---|
+| `status` | which device, its firmware, the app in front, locked or not, how long Debug Mode lasts |
+| `shot [-o FILE]` | the picture on the screen as PNG, checked against its hash |
+| `key KEY [--how click\|long\|down\|up]`, `tap X Y`, `swipe X1 Y1 X2 Y2 [--ms N]` | press and touch; the answer says when the device is locked |
+| `log [-f] [-n LINES]` | the last lines; `-f` keeps printing the console |
+| `apps`, `launch APP`, `stop` | list, open, close. `launch` fails with the reason when the app ended at once |
+| `install FOLDER [--target sd\|internal] [--permission CLASS=auto\|ask\|deny]`, `remove APP`, `rollback APP` | an app from its folder; what is installed is read back from the device |
+| `settings [APP]`, `set KEY VALUE [--app APP]` | system settings or those of an app; a text setting reads `***` |
+| `lock`, `unlock`, `sleep SECONDS` | `sleep` (10 to 3600) lets the device sleep as on battery; the cable does not answer until it is over |
+| `reboot [--wait S]`, `off` | restart and wait until it is back (the evidence is the device's uptime); close Debug Mode |
+| `call KIND METHOD [JSON]` | any other call on the device's list |
+
+Exit `0` = done, `1` = refused, not answering or no port; every action takes `--json`. Flashing is `weave device flash` over the same cable; one program at a time can have the port.
 
 `weave device reboot DEVICE [--wait S] [--json]` asks the device to restart (`sys.firmware.restart`), waits for it to come back (default 120 seconds) and compares its boot count and the identity of its log buffer with the ones from
 before. Those are the evidence, not the new boot id, which every connection gets. Exit `0` = it rebooted (`proof` in `--json` says what shows it), `1` = it is not connected, cannot be restarted through the Hub, refused, did not
