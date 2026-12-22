@@ -856,6 +856,7 @@ function route() {
   let V = Home, group = 'home', args = [];
   if (parts[0] === 'node' && parts[1]) { V = Device; group = 'devices'; args = [parts.slice(1).join('/')]; }
   else if (parts[0] === 'devices' && parts[1] === 'add' && window.AddDevice) { V = window.AddDevice.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
+  else if (parts[0] === 'devices' && parts[1] === 'launcher' && window.Launcher) { V = window.Launcher.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
   else if (parts[0] === 'devices' && window.Devs) { V = window.Devs.Page; group = 'devices'; }
   else if (parts[0] === 'models' && window.Boards) { group = 'models'; if (parts[1]) { V = window.Boards.Detail; args = [parts.slice(1).join('/')]; } else V = window.Boards.Library; }
   else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }

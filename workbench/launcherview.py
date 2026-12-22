@@ -17,6 +17,8 @@ class LauncherView:
 
     async def call(self, method, timeout=60.0, **args):
         from workbench.core import WorkbenchError
+        if not self.wb.deploy.enabled:             # only the Live Hub has hub.launcher
+            raise WorkbenchError("srv.launcher_no_live", 409)
         c = self.wb.client
         try:
             return await c.rpc(c.hub_id, "launcher", method, args, timeout=timeout)
@@ -55,10 +57,7 @@ def mount(wb, get, post):
         launcher = req.arg("launcher")
         if not launcher:
             raise HttpError(400, "srv.bad_launcher_args")
-        try:
-            r = await view.call("list", launcher=launcher)
-        except Exception as e:  # noqa: BLE001  接不到 Hub 也要回 JSON
-            raise HttpError(503, "srv.live_silent") from e
+        r = await view.call("list", launcher=launcher)
         return answer(req, r)
 
     @post("/api/launcher/install")
@@ -73,26 +72,17 @@ def mount(wb, get, post):
         for k in ("name", "version", "source"):
             if isinstance(a.get(k), str) and a[k]:
                 args[k] = a[k]
-        try:
-            r = await view.call("install", timeout=180.0, **args)
-        except Exception as e:  # noqa: BLE001
-            raise HttpError(503, "srv.live_silent") from e
+        r = await view.call("install", timeout=180.0, **args)
         return answer(req, r)
 
     @post("/api/launcher/switch")
     async def switch(req):
         a = launcher_arg(req, "launcher", "id")
-        try:
-            r = await view.call("switch", timeout=180.0, **a)
-        except Exception as e:  # noqa: BLE001
-            raise HttpError(503, "srv.live_silent") from e
+        r = await view.call("switch", timeout=180.0, **a)
         return answer(req, r)
 
     @post("/api/launcher/remove")
     async def remove(req):
         a = launcher_arg(req, "launcher", "id")
-        try:
-            r = await view.call("remove", **a)
-        except Exception as e:  # noqa: BLE001
-            raise HttpError(503, "srv.live_silent") from e
+        r = await view.call("remove", **a)
         return answer(req, r)

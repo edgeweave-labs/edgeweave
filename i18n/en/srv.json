@@ -24,6 +24,7 @@
  "kind.sense.temperature": "Temperature",
  "kind.sim.control": "Simulation control",
  "kind.sys.firmware": "Firmware update",
+ "kind.sys.launcher": "App launcher",
  "kind.sys.log": "Log",
  "rule.bad_background": "the background color is not in the palette",
  "rule.bad_bpp": "has an image bpp that is not 1, 2 or 4",
@@ -74,6 +75,7 @@
  "srv.frame_gone": "That step of the history is gone",
  "srv.hub_unreachable": "Cannot reach the Hub: {why}",
  "srv.inject_failed": "Injecting failed: {why}",
+ "srv.launcher_no_live": "Launcher devices are managed through the Live Hub, and this workbench is attached to a simulated one. Start the Live Hub (bin/weave hub --production), then attach the workbench (bin/weave --hub-file <state dir>/hub.json ui).",
  "srv.live_silent": "The Live Hub did not answer ({method}): {why}",
  "srv.name_in_use": "There is already a device called {name}; pick another name",
  "srv.no_app": "There is no app called {name}",
@@ -169,5 +171,5 @@
  "who.cli": "Command line",
  "who.workbench": "Workbench",
  "tl.device_paired": "A pairing key was made for {node}",
- "srv.bad_launcher_args": "the launcher call needs its arguments (launcher, and id or file/size/sha256)"
+ "srv.bad_launcher_args": "The request is not complete: it needs the launcher address, and the app, or the download address, size and SHA-256"
 }

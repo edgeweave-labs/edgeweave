@@ -230,6 +230,20 @@ records of `state.json`.
   translate the `code` into plain words in the current language.
 - Permissions: `list` is read-only, the others pass the "control output" check point.
 
+## Launcher devices (`hub.launcher`)
+
+`hub.launcher` (`hub/launcher.py`; declared in `plugins/__init__.py`, mounted by the live Hub) manages the apps of a device that keeps several and starts
+one of them (its board declares `sys.launcher`). The Hub is only a client of the launcher's JSON API on your network: every call names the launcher's address
+(`launcher`, an `http://` or `https://` URL), and the Hub stores neither the address nor the list. `weave launch` and the workbench's "Launcher devices"
+page call the same methods.
+
+- `list`: `apps` (`id`, `name`, `version`, `size`, `source`), `active` (the id of the app in use) and `free` (bytes).
+- `install`: `file` (a URL the **device** can reach; it downloads the file itself), `size` (bytes) and `sha256`, optionally `name`, `version`, `source`. The answer
+  `ok` with an `id` means that the launcher accepted it, not that the download is done: the app is there when `list` shows it.
+- `switch` (`id`): the device restarts into that app. `remove` (`id`): deletes it and answers the new `free`.
+- A refusal is `ok = false` with a `code`: `unreachable`, `bad_args`, `no_space`, `busy`, `not_found` or `refused`; the workbench words it (`launch.err.*`).
+- Permissions: `list` is read-only, the others pass the "control output" check point.
+
 ## Serial crash decoding (`hub.serial`)
 
 `hub.serial` decodes firmware crash output captured from a device's USB serial port:
@@ -263,7 +277,7 @@ Notes:
 
 ## The workbench "install on device"
 
-`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. The workbench only calls `hub.deploy`. It offers:
+`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);

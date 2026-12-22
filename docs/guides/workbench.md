@@ -65,6 +65,12 @@ Click a card to open the device page: a large picture, the **picture history** (
 earlier update), what the device offers, its controls and the events about it. On the Live Hub the list also supports rename, remove and restore
 (removed devices can be restored for 30 days).
 
+**Launcher devices** (a button on the Devices page, and "Apps on its launcher" on the page of a device that declares `sys.launcher`) is for a device that
+keeps several apps and starts one of them. Type the launcher's address on your network; it is remembered in this browser only, the workbench and the Hub
+keep none. The page lists the apps (name, version, size, which one is in use) and the free room, installs one (download address, size in bytes, SHA-256,
+optional name, version and source; the device downloads the file itself), switches to one (the device restarts into it) and removes one. Switching and
+removing ask first, in the page. It needs the Live Hub; `weave launch` does the same.
+
 For a physical device, the device page also provides a **USB connection** panel (read-only at 115200 baud): it streams live serial output from the
 board without writing commands, and rebooting the device does not enter download mode. If a crash trace appears in the output, it can be decoded
 against the Hub's stored firmware symbols.
