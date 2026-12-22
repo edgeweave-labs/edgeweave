@@ -21,7 +21,7 @@ todo = ["實機按鍵接線未確認（啟動器選單目前只走 BLE／區網�
 # （只在 bringup 用；回復靠整片備份），平常走啟動器格子安裝。flash 有 CLI 守門（真 secrets＋驗證過的備份）。
 [device]
 key        = "aipassport"
-mac_prefix = "98:33:77"   # 實機量測一台（2026-12-06 log）；同批 OUI 待補
+mac_prefix = "98:c3:77"   # measured with esptool on one board (2026-12-06, 2026-12-11); boards of another lot may have another prefix
 env        = "edgeweave-aipassport-1.env"
 
 [[capability]]

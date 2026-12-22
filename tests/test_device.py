@@ -421,6 +421,27 @@ class BoardTable(unittest.TestCase):
         self.assertEqual(device.BOARDS["epd154g"]["flash_bytes"], 0x800000)                   # flash_mb of the profile, in bytes
         self.assertEqual(device.BOARDS["e1002"]["flash_bytes"], 0x2000000)
 
+    # Prefixes the IEEE registry (MA-L) gives to Espressif, the maker of the chip of every board here. For a new board: read the address with esptool, then look the prefix up there and add it.
+    ESPRESSIF = {"10:20:ba", "28:84:85", "68:9d:d2", "70:04:1d", "98:c3:77"}
+
+    def test_the_prefix_of_a_board_is_one_the_maker_of_its_chip_has(self):
+        """A slip in a prefix goes unnoticed until the real board is refused; a prefix nobody has is a slip."""
+        self.assertEqual({k: device.BOARDS[k]["mac_prefix"] for k in device.BOARDS if device.BOARDS[k]["mac_prefix"] not in self.ESPRESSIF}, {})
+
+    def test_the_ai_passport_is_known_by_the_address_its_chip_reports(self):
+        prefix = device.BOARDS["aipassport"]["mac_prefix"]
+        right, slip = made_up_mac("98:c3:77"), made_up_mac("98:33:77")                         # the prefix esptool read, and the one the profile had by mistake
+        port = lambda mac: [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_%s-if00" % mac.upper()}]      # noqa: E731
+        self.assertEqual(device.pick_port(port(right), prefix), "/dev/ttyACM0")
+        with self.assertRaises(device.DeviceError):
+            device.pick_port(port(slip), prefix)
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            log = Path(d) / "chip_id.log"
+            log.write_text("Chip is ESP32-C3\nMAC: %s\n" % right)
+            self.assertTrue(device.mac_ok(log, prefix))
+            log.write_text("Chip is ESP32-C3\nMAC: %s\n" % slip)
+            self.assertFalse(device.mac_ok(log, prefix))
+
     def test_a_model_of_my_models_cannot_define_a_board_to_flash(self):
         mine = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="edgeweave-mine-"))
         self.addCleanup(shutil.rmtree, mine, ignore_errors=True)
