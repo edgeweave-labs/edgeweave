@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""App icons for the Metalio App panel: a 48 x 48, 1 bit picture packed into 288 bytes.
+"""App icons: `icon`, a 48 x 48, 1 bit picture packed into 288 bytes (what a device draws), and `icon_color`, a picture for the workbench.
 
 The format is exactly the `bits` of a scene `mask` element: 48 rows of 6 bytes, the most significant bit is the leftmost pixel, 1 = ink (black).
 The device does not decode anything: the bytes go straight into a `mask` element (`weave.ui` `app_icon`). The panel refreshes partially in 1 bit only, so there is no gray:
@@ -9,10 +9,14 @@ An app declares its icon in `app.toml` (`icon = "icon.png"`, a path inside the a
 `load()` here. A PNG must be 48 x 48; transparent pixels count as white; a gray pixel is rounded to black or white at 50 percent. SVG needs `rsvg-convert` on the build machine
 (there is no SVG decoder in the standard library or in Pillow), otherwise export a PNG.
 
+`icon_color` is optional and never goes to a device: a small picture dithered to the few colours of an e-paper is unreadable, 1 bit is not. It is a square PNG of
+COLOR_MIN to COLOR_MAX pixels a side and at most COLOR_BYTES.
+
   appicon.py convert ICON.png [--out FILE.bin] [--preview FILE.png]   print the size, optionally write the 288 bytes or a 1x preview
   appicon.py placeholder KIND --out ICON.png                          draw the placeholder art of the system apps (KIND: settings, about)
 """
 import argparse
+import io
 import shutil
 import subprocess
 import sys
@@ -24,6 +28,7 @@ from PIL import Image, ImageDraw
 SIZE = 48
 ROW_BYTES = SIZE // 8
 ICON_BYTES = ROW_BYTES * SIZE        # 288
+COLOR_MIN, COLOR_MAX, COLOR_BYTES = 96, 256, 32 * 1024
 
 
 class IconError(Exception):
@@ -88,6 +93,66 @@ def load(path):
         raise IconError("%s: %s" % (path, e)) from None
     except OSError as e:
         raise IconError("%s: not a readable image (%s)" % (path, e)) from None
+
+
+def load_png(path):
+    """The icon file as a PNG of exactly the dots a device draws: ink is black, paper is transparent."""
+    ink = unpack(load(path)).convert("L").point(lambda v: 255 - v)
+    img = Image.new("LA", (SIZE, SIZE), (0, 0))
+    img.putalpha(ink)
+    out = io.BytesIO()
+    img.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def _png_size(path):
+    """(width, height) of a PNG file. Only the head of the file is read; any other format is refused."""
+    if path.suffix.lower() != ".png":
+        raise IconError("%s: this has to be a PNG" % path.name)
+    try:
+        with Image.open(path, formats=["PNG"]) as im:
+            return im.size
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise IconError("%s: not a readable PNG (%s)" % (path.name, e)) from None
+
+
+def _color_ok(path):
+    w, h = _png_size(path)
+    if w != h or not COLOR_MIN <= w <= COLOR_MAX:
+        raise IconError("%s: it is %d x %d pixels; it has to be square, %d to %d pixels a side" % (path.name, w, h, COLOR_MIN, COLOR_MAX))
+    n = path.stat().st_size
+    if n > COLOR_BYTES:
+        raise IconError("%s: it is %d KB; at most %d KB" % (path.name, (n + 1023) // 1024, COLOR_BYTES // 1024))
+
+
+def load_color(path):
+    """The `icon_color` file as it is, checked. Raises IconError."""
+    path = Path(path)
+    if not path.is_file():
+        raise IconError("%s: no such icon file" % path)
+    _color_ok(path)
+    try:
+        with Image.open(path, formats=["PNG"]) as im:
+            im.load()
+    except (OSError, ValueError, SyntaxError) as e:
+        raise IconError("%s: not a readable PNG (%s)" % (path.name, e)) from None
+    return path.read_bytes()
+
+
+def inside(name):
+    """Is this a relative path that stays in the app's folder?"""
+    return isinstance(name, str) and bool(name) and not Path(name).is_absolute() and ".." not in Path(name).parts
+
+
+def check(key, path):
+    """Does the file of `icon` or `icon_color` keep to the limits? Raises IconError. An SVG `icon` is only converted when a package is made."""
+    path = Path(path)
+    if key == "icon_color":
+        _color_ok(path)
+    elif path.suffix.lower() != ".svg":
+        size = _png_size(path)
+        if size != (SIZE, SIZE):
+            raise IconError("%s: an app icon is %d x %d pixels, this one is %d x %d" % ((path.name, SIZE, SIZE) + size))
 
 
 def placeholder(kind):

@@ -147,7 +147,7 @@ function headerActions(n, dev) {
 function appChip(a) {
   const { h } = E();
   const v = a.app_version ? ' v' + String(a.app_version).replace(/^v/i, '') : '';
-  return h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(a.app), title: window.Deploy ? window.Deploy.verLabel(a) : '' }, E().appName(a.app) + v);
+  return h('a', { class: 'chip app', href: '#/make/' + encodeURIComponent(a.app), title: window.Deploy ? window.Deploy.verLabel(a) : '' }, window.AppIcon.byId(a.app, null, 'small'), E().appName(a.app) + v);
 }
 function factsCard(n, dev) {
   const { h, icon, agoEl } = E();

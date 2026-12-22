@@ -19,6 +19,7 @@ KIND = {
     ("GET", r"/api/event/(\d+)"): PLAIN,
     ("GET", r"/api/node/([^/]+)"): PLAIN,
     ("GET", r"/api/app/([^/]+)"): PLAIN,
+    ("GET", r"/api/icon/([0-9a-f]+)\.png"): PLAIN,
     ("GET", r"/api/screen/([^/]+)/([^/]+)\.png"): PLAIN,
     ("GET", r"/api/screen/([^/]+)/([^/]+)/(\d+)\.png"): PLAIN,
     ("GET", r"/api/rejected/(\d+)"): PLAIN,

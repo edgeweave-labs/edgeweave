@@ -500,7 +500,7 @@ D.fillNode = function fillNode(el, n) {
   for (const r of d.runs) {
     const bad = r.state === 'faulted';
     const asleepWait = r.state === 'waiting_wake' && d.next_wake_at ? T('wake.updates_at', { time: hhmm(d.next_wake_at) }) : null;
-    kids.push(h('div', { class: 'dp-line' + (bad ? ' dp-bad' : '') }, icon(bad ? 'alert' : 'rocket'),
+    kids.push(h('div', { class: 'dp-line' + (bad ? ' dp-bad' : '') }, bad ? icon('alert') : null, window.AppIcon.byId(r.app, null, 'small'),
       h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(r.app) }, E().appName(r.app)), ' ' + (verLabel(r) || '')),
       h('span', { class: 'pill ' + (bad ? 'bad' : r.state === 'running' ? '' : 'warn'), title: asleepWait || '' }, asleepWait || stateText(r.state))));
   }

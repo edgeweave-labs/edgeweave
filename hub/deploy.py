@@ -32,7 +32,7 @@ from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources, tryout
-from hub import apptext, ids, msg, perms, settingsdecl
+from hub import appicons, apptext, ids, msg, perms, settingsdecl
 from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
@@ -1202,8 +1202,9 @@ class Deployer:
         if a.get("app"):
             available = [x for x in available if x["id"] == a["app"]]
         deps = [self._describe(x) for x in apps if x in self.data["deployments"]]
-        for d in deps:                              # an app's title and sentence are what its source says today, so a better wording needs no new install
-            d.update(apptext.filled(d, rows.get(d["app"], {})))
+        for d in deps:                              # an app's title, sentence and icon are what its source says today, so a better wording needs no new install
+            row = rows.get(d["app"], {})
+            d.update(apptext.filled(d, row), icon=row.get("icon") or d["icon"])
         return {"deployments": deps, "available": available,
                 "now": self.clock(), "state_dir": str(self.state.path)}
 
@@ -1254,7 +1255,7 @@ class Deployer:
             state = "waiting_wake"
         else:
             state = "applying"
-        out = {"app": app, **apptext.filled({"summary": rec.get("summary", "")}, spec or {}), "app_version": spec["version"] if spec else None,
+        out = {"app": app, **apptext.filled({"summary": rec.get("summary", "")}, spec or {}), "icon": appicons.describe(spec["dir"], spec) if spec else None, "app_version": spec["version"] if spec else None,
                "version": rec["version"], "short": rec["short"],
                "subject": rec["subject"], "deployed_at": rec["deployed_at"], "state": state,
                "headline": self._headline(rec, state, targets, now), "targets": targets,

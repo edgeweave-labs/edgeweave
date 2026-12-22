@@ -116,7 +116,7 @@ const Page = {
     const on = a.id === this.s.data.active, off = !!this.s.busy;
     const cell = (label, v, cls) => h('div', { class: 'la-cell ' + (cls || ''), 'data-label': label }, v || '—');
     return h('div', { class: 'la-row' },
-      h('div', { class: 'la-name', title: a.id }, h('span', { class: 'title' }, a.name || a.id), on ? h('span', { class: 'pill accent' }, T('launch.active')) : null),
+      h('div', { class: 'la-name', title: a.id }, window.AppIcon.byId(a.id, a.name), h('span', { class: 'title' }, a.name || a.id), on ? h('span', { class: 'pill accent' }, T('launch.active')) : null),
       cell(T('launch.col.version'), a.version), cell(T('launch.col.size'), bytes(a.size)),
       h('div', { class: 'la-act' }, on ? null : h('button', { class: 'btn small', disabled: off, onclick: () => this.switchTo(a) }, icon('restart'), T('launch.switch')),
         h('button', { class: 'btn small ghost danger', disabled: off, 'aria-label': T('launch.remove_aria', { name: a.name || a.id }), title: T('launch.remove'), onclick: () => this.remove(a) }, icon('trash'))));

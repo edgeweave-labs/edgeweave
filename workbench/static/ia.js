@@ -150,7 +150,7 @@ const TONE_ORDER = ['bad', 'warn', 'on', 'idle', 'off'];
 function appGroups({ deployments = [], available = [], apps = [] }) {
   // an app in development that runs, but whose last error is newer than its start (a refused picture), needs somebody as much as one that failed
   const broken = row => !!row.last_error && !(row.since != null && row.last_error.t < row.since);
-  const item = (group, row, id, state, nodes) => ({ group, id, state, tone: group === 'dev' && state === 'running' && broken(row) ? 'bad' : APP_TONE[state] || 'off', title: row.title || id, mark: row.mark || id[0].toUpperCase(), summary: row.summary || '',
+  const item = (group, row, id, state, nodes) => ({ group, id, state, tone: group === 'dev' && state === 'running' && broken(row) ? 'bad' : APP_TONE[state] || 'off', title: row.title || id, mark: row.mark || id[0].toUpperCase(), icon: row.icon || null, summary: row.summary || '',
     source: row.source || null, nodes: [...new Set(nodes)], row });
   const rank = x => TONE_ORDER.indexOf(x.tone);
   const group = (key, items) => ({ key, items: items.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id)), bad: items.filter(x => x.tone === 'bad').length });

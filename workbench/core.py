@@ -4,10 +4,11 @@
 - 能力池：訂閱目錄；
 - 畫面：呼叫節點的 display.scene.snapshot 讀回（不在這裡另外畫）；
 - 事件：hub.control 的 trace_since（長輪詢）；
-- app：hub.control 的 apps_list／app_start／app_stop／app_restart／watch；
+- app：hub.control 的 apps_list／app_start／app_stop／app_restart／watch／app_icon；
 沒有讀 Hub 的任何內部物件。畫面、時間軸、被拒絕的畫面都存在這裡，由 server.py 轉成 HTTP／SSE。
 """
 import asyncio
+import base64
 import io
 import time
 from collections import OrderedDict, deque
@@ -16,7 +17,7 @@ import contract
 import i18n
 import plugins.offers as offers
 from cli import imaging
-from hub import apptext, platformid
+from hub import appicons, apptext, platformid
 from hub.client import Client, RpcError
 from hub.directory import view_only
 from workbench import labels, narrate, outline
@@ -223,6 +224,18 @@ class Workbench:
 
     async def _hub(self, method, timeout=15.0, **args):
         return await self.client.rpc(self.client.hub_id, "hub", method, args, timeout=timeout)
+
+    async def app_icon(self, key):
+        """The PNG of an app icon: this process has it when it read the app itself (the projects of vibe mode), otherwise the Hub that listed the app does. None = nobody has it
+        (also a Hub from before app icons)."""
+        data = appicons.png(key)
+        if data is None and self.has_control:
+            try:
+                r = await self._hub("app_icon", id=key)
+            except (RpcError, asyncio.TimeoutError, ConnectionError):
+                return None
+            data = base64.b64decode(r["png_base64"]) if r["ok"] else None
+        return data
 
     def node_id(self, name):
         n = self.client.find_node(name)

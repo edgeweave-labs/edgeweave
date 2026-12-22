@@ -570,7 +570,7 @@ const App = {
     const a = d.app;
     const dp = window.Deploy ? window.Deploy.headerButton(a.id) : null;
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/apps' }, icon('left'), T('nav.apps'))),
-      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.title), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
+      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, window.AppIcon.view(a, 'large'), h('h1', {}, a.title), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
       h('div', { class: 'ap-about' }, h('p', {}, a.summary || T('app.no_summary')), a.title !== a.id ? h('span', { class: 'mono' }, a.id) : null),
       dp && dp.note);
     if (window.Deploy) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.Deploy.panel(a.id, null).el));

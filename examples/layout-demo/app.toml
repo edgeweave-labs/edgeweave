@@ -1,6 +1,8 @@
 # Draws the full-screen layouts of weave.layout (photo frame, card grid, hero card plus list, bars, today) from fixed fake data, for design checks.
 id = "layout-demo"
 name = "Layout gallery"
+icon = "icon.png"
+icon_color = "icon-color.png"
 summary = "Shows the ready-made page layouts with sample data, to compare how they look on each screen."
 tags = ["display", "demo"]
 example = true                # an example app of the platform repository (check-clean only allows apps with example = true in examples/)

@@ -8,7 +8,16 @@
 .ap:hover { border-color: var(--line-3); }
 .ap[data-tone="bad"] { border-color: var(--bad-line); }
 .ap-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
-.ap-mark { width: 40px; height: 40px; flex: none; border-radius: 10px; background: var(--panel-3); color: var(--text); display: grid; place-items: center; font-size: 18px; font-weight: 600; }
+/* An app's icon (appicon.js): the character on a tile, a colour picture over the whole tile, or the dots a device draws, on paper in both themes.
+   .ap-mark: a tile of the same size for something that is not an app (a device, an action). */
+.app-icon, .ap-mark { width: 40px; height: 40px; flex: none; border-radius: 10px; overflow: hidden; background: var(--panel-3); color: var(--text); display: grid; place-items: center; font-size: 18px; font-weight: 600; line-height: 1; }
+.app-icon img { width: 100%; height: 100%; display: block; }
+.app-icon.color { background: none; }
+.app-icon.ink { background: #f4f4ef; box-shadow: inset 0 0 0 1px var(--line-2); }
+.app-icon.ink img { width: 80%; height: 80%; }
+.app-icon.small { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; }
+.chip.app { display: inline-flex; align-items: center; gap: 7px; padding: 3px 9px 3px 4px; }
+.app-icon.large { width: 48px; height: 48px; border-radius: 12px; font-size: 22px; }
 .ap-names { min-width: 0; flex: 1; }
 .ap h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .ap-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }      /* the whole card opens the app; its buttons lie above this */
