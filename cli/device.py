@@ -7,6 +7,7 @@
   health <節點>     這段時間重開機幾次、為什麼、最近一次異常前的 log、已連續開機多久（cli/health.py）。
   reboot <節點>     經 Hub 請裝置重開機（sys.firmware.restart），等它回來並用開機序號／log epoch 證明（cli/reboot.py）。
   ops <節點>        CLI 與工作台對這台裝置做過的操作（Hub 記的 ops.jsonl；cli/ops.py）。
+  diagnose <節點>   把上面這些加上裝置 log、畫面、操作紀錄收成一個資料夾，第一行是結論（cli/diagnose.py）；只讀。
   backup/flash/restore   真機操作。預設只印「會執行什麼」（計畫），要真的做必須加 --execute；
                     A 段（沒有板子）一律只看計畫。flash 只肯燒「用真的 secrets 建的映像」，而且要有驗證過的備份。
 
@@ -1372,6 +1373,9 @@ def add_parser(sub):
     q = mk("ops", T("cli.ops.help"))
     from cli import ops as _ops
     _ops.add_arguments(q)
+    q = mk("diagnose", T("cli.diag.help"))
+    from cli import diagnose as _diagnose
+    _diagnose.add_arguments(q)
     mk("doctor", T("cli.device.h46"))
     mk("ports", T("cli.device.h47"))
     for name, h in (("backup", T("cli.device.h48")), ("flash", T("cli.device.h49")),
@@ -1401,6 +1405,9 @@ def run(a):
     if a.dev_cmd == "ops":
         from cli import ops
         return ops.run(a, state_dir_for(a.state_dir))
+    if a.dev_cmd == "diagnose":
+        from cli import diagnose
+        return diagnose.run(a, state_dir_for(a.state_dir))
     if a.dev_cmd == "reboot":
         from cli import reboot
         return reboot.run(a)

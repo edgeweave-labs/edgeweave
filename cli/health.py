@@ -140,7 +140,7 @@ def ota_failure(state_dir, status):
     return {"version": status.get("to"), "keys": keys, "crashes": crashes, "trial_keys": tkeys, "trials": trials, "sentence": sentence}
 
 
-def _ota_status_of(state_dir, node):
+def ota_status(state_dir, node):
     try:
         with open(Path(state_dir) / "firmware" / ("ota-status-%s.json" % node), encoding="utf-8") as f:
             d = json.load(f)
@@ -203,7 +203,7 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
     out["key"], out["decoded"] = entry.get("key"), entry.get("decoded")
     trial = next((r for r in triallog.read_trials(state_dir, node) if r.get("key") == entry.get("trial_key")), None) if entry.get("trial_key") else None
     out["trial"] = trial
-    st = _ota_status_of(state_dir, node)
+    st = ota_status(state_dir, node)
     if st.get("state") == "rejected" and entry.get("key") in (st.get("crash_keys") or ()):
         out["conclusion"] = failure_sentence(st.get("to"), entry, trial)      # 這一筆就是韌體更新被退回的證據
     elif entry.get("panic"):

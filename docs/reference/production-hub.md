@@ -70,6 +70,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
                               logs of trial boots that never became valid: trials.jsonl and trials/<key>.log, referenced from resets.jsonl and from the firmware's `rejected` record)
                               the operations record: ops.jsonl, read by `weave device ops`: every call with which the command line or the workbench changed something on the device (time, tool, method,
                               names of the arguments and a few harmless values, result; never a key, a password or the content that was sent); over 256 KB the older half is dropped
+                              diagnosis bundles: diagnose/<time>-manual/, one folder per `weave device diagnose`; they are not deleted by themselves (they go with the device when it is removed)
 <state>/nodes-removed/        devices removed in the last 30 days, restorable
 <state>/firmware/latest.json  the firmware announcement for OTA
 <state>/nightwash.json        which screen had its nightly full refresh on which day

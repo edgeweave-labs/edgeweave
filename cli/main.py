@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 import contract  # noqa: E402
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
-from cli import describe, doctor, hubfile, imaging, scaffold  # noqa: E402
+from cli import describe, doctor, hubfile, imaging, scaffold, shot  # noqa: E402
 from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
 
@@ -537,27 +537,23 @@ def cmd_shot(a):
 
     async def fn(c):
         n = _find(c, a.node)
-        scr = [x for x in n["caps"] if x["kind"] == "display.scene" and a.cap in (None, x["id"])]
+        scr = shot.screens(n, a.cap)
         if not scr:
             raise LookupError(T("cli.shot.no_screen", name=n["name"], cap=T("cli.shot.id_cap", cap=a.cap) if a.cap else ""))
         if len(scr) > 1:
             raise LookupError(T("cli.shot.several", name=n["name"], ids=T("cli.list_sep").join(x["id"] for x in scr)))
-        return n, scr[0], await c.rpc(n["node_id"], scr[0]["id"], "snapshot", {})
+        return n, await shot.read_back(c, n, scr[0]["id"])
     try:
-        n, cap, s = asyncio.run(_with_tool(a, fn))
+        n, s = asyncio.run(_with_tool(a, fn))
     except (hubfile.NoHub, LookupError) as e:
         return die(str(e), a.json, 1)
     except Exception as e:  # noqa: BLE001
         return die("%s: %s" % (type(e).__name__, e), a.json, 1)
     out = a.output or str(ROOT / "out" / ("%s.png" % n["name"]))
-    imaging.save_png(out, s["width"], s["height"], s["palette"], s["pixels"])
-    ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
-    ident = {"node": n["name"], "node_id": "0x%016x" % s["node_id"], "boot_id": s["boot_id"],
-             "directory_boot_id": n["boot_id"], "sha256": s["sha256"], "sha256_verified": ok_hash,
-             "width": s["width"], "height": s["height"], "png": out, "source": "read back from the device just now (display.scene.snapshot)"}
-    if s["boot_id"] != n["boot_id"] or s["node_id"] != n["node_id"]:
+    ident = shot.save(s, n, out)
+    if not ident["same_device"]:
         rep.fail(T("cli.shot.identity"))
-    if not ok_hash:
+    if not ident["sha256_verified"]:
         rep.fail(T("cli.shot.hash"))
     rep.say(T("cli.shot.saved", out=out, w=s["width"], h=s["height"]))
     rep.say(T("cli.shot.evidence", name=n["name"], nid=ident["node_id"], boot=s["boot_id"], sha=s["sha256"][:16]))
