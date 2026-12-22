@@ -1,6 +1,7 @@
 """Adding a device (cli/adddevice.py, hub.devices.pair): the key made for a network device, USB writing with a fake flasher, the check with a
 simulated device, registering, and `weave device add`. Nothing here touches a real device, a serial port or esptool."""
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -16,7 +17,7 @@ from cli import adddevice as ad
 from cli import report
 from hub.client import Client
 from hub.devices import NAME_RE, PAIRING_FILE, load_pairing
-from sim.node import SimNode
+from sim.node import SimNode, SysDebug
 from tests.support import ROOT, build
 from tests.support_deploy import C6, EPAPER, MONO, TOKEN
 from tests.test_hub_devices import DevEnv, conforms
@@ -339,7 +340,7 @@ class Check(Base):
         run(go())
 
 
-    async def own_screen_device(self, env, board):
+    async def own_screen_device(self, env, board, prepare=lambda n, prov: None):
         """A device with a system layer of its own, as the Metalio: it declares sys.install; the picture of the Hub is accepted and kept, and drawn when `open()` is called."""
         n = SimNode(board, "pda", TOKEN)
         n.caps.append({"id": "install", "kind": "sys.install", "spec": {}, "methods": ["list"], "data": {}})
@@ -350,6 +351,7 @@ class Check(Base):
             kept.append(args)
             return {"ok": True}
         prov.m_show = m_show
+        prepare(n, prov)
         await n.connect("127.0.0.1", env.hub.port)
         env.nodes["pda"] = n
         await env.settle()
@@ -389,6 +391,76 @@ class Check(Base):
         for code in ("screen_mismatch", "screen_not_opened"):
             self.assertNotIn("重開機", i18n.t("dev.add.err." + code, "zh-TW", seconds=1))
             self.assertNotIn("restart", i18n.t("dev.add.err." + code, "en", seconds=1))
+
+    async def in_debug_mode(self, env, board, lifts):
+        """The same device with Debug Mode on: its mark is on every picture. `lifts`: the firmware can read the scene back without the mark (snapshot scene=true); an older one does not look at that argument."""
+        asked = []
+
+        def prepare(n, prov):
+            real = prov.m_snapshot
+
+            def m_snapshot(args):
+                asked.append(dict(args))
+                r = real({})
+                if lifts and args.get("scene"):
+                    return r
+                px = bytes(1 if v == 0 else 0 for v in r["pixels"][20:40])
+                px = r["pixels"][:20] + px + r["pixels"][40:]
+                return dict(r, pixels=px, sha256=hashlib.sha256(px).hexdigest())
+            prov.m_snapshot = m_snapshot
+            if not any(c["kind"] == "sys.debug" for c in n.caps):
+                n.caps.append({"id": "dbg", "kind": "sys.debug", "spec": {}, "methods": ["status"], "data": {}})
+                n.providers["dbg"] = SysDebug(n, "dbg", "sys.debug", {})
+            dbg = next(p for p in n.providers.values() if p.kind == "sys.debug")
+            dbg.m_status = lambda args: {"enabled": True, "on_power": True, "budget_left_min": 30}
+        n, open_picture, _kept = await self.own_screen_device(env, board, prepare)
+        return n, open_picture, asked
+
+    def test_the_mark_of_debug_mode_is_not_a_difference(self):
+        """The scene is compared pixel by pixel, all of it: the device takes its own mark out of what it reads back."""
+        async def go():
+            async with DevEnv() as env:
+                n, open_picture, asked = await self.in_debug_mode(env, C6, lifts=True)
+                touch = next(c["id"] for c in n.caps if c["kind"] == "input.touch")
+                tasks = []
+
+                def emit(ev):
+                    if ev["step"] == "open":
+                        open_picture()
+                    if ev["step"] == "press":
+                        tasks.append(asyncio.ensure_future(n.inject(touch, {"kind": "tap", "x": 10, "y": 10})))
+                with mock.patch.object(ad, "OPEN_POLL_SECONDS", 0.05):
+                    res = await ad.check_device(env.tool, "pda", emit, online_s=5, show_s=20, button_s=5)
+                await asyncio.gather(*tasks)
+                self.assertTrue(res["screen"]["read_back"])
+                self.assertIn({"scene": True}, asked)
+        run(go())
+
+    def test_a_firmware_that_cannot_take_the_mark_out_says_to_close_debug_mode_at_once(self):
+        async def go():
+            async with DevEnv() as env:
+                await self.in_debug_mode(env, C6, lifts=False)
+                steps = []
+                with mock.patch.object(ad, "OPEN_POLL_SECONDS", 0.05), self.assertRaises(ad.AddError) as cm:
+                    await ad.check_device(env.tool, "pda", lambda ev: steps.append(ev["step"]), online_s=5, show_s=20, button_s=30)
+                self.assertEqual(cm.exception.code, "screen_debug_mark")
+                self.assertNotIn("open", steps)                                 # nobody is sent to the device for a check that cannot pass
+        run(go())
+        self.assertIn("除錯模式", i18n.t("dev.add.err.screen_debug_mark", "zh-TW"))
+
+    def test_a_device_without_debug_mode_is_asked_as_before(self):
+        async def go():
+            async with DevEnv() as env:
+                n = await physical(env, "plain", C6)
+                n.caps = [c for c in n.caps if c["kind"] != "sys.debug"]
+                prov = next(p for p in n.providers.values() if p.kind == "display.scene")
+                real, asked = prov.m_snapshot, []
+                prov.m_snapshot = lambda args: (asked.append(dict(args)), real(args))[1]
+                with self.assertRaises(ad.AddError) as cm:
+                    await ad.check_device(env.tool, "plain", lambda ev: None, online_s=5, show_s=20, button_s=0.3)
+                self.assertEqual(cm.exception.code, "no_button")
+                self.assertEqual(asked, [{}])
+        run(go())
 
     def test_an_image_only_screen_gets_the_test_screen_drawn_on_the_host(self):
         # The AI Passport recovery node: no fonts, images only, no snapshot. With snapshot (the simulator) the host's drawing is read back exactly.

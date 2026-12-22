@@ -294,6 +294,16 @@ def runs_own_apps(caps):
     return any(c["kind"] == "sys.install" for c in caps)
 
 
+async def mark_stays(client, n, debug, read, scene):
+    """Debug Mode is on and the firmware is older than snapshot's `scene` argument: what was read back as the scene is what the screen shows, mark and all, so no comparison can succeed until Debug Mode is off."""
+    from hub.client import RpcError
+    try:
+        st = await client.rpc(n["node_id"], debug["id"], "status", {}, timeout=10.0)
+    except (RpcError, asyncio.TimeoutError, ConnectionError):
+        return False
+    return bool(st.get("enabled")) and (await read(scene=False))[1] == scene
+
+
 OPEN_POLL_SECONDS = 2.0                 # how often the screen is read while a person is asked to open the picture (nothing tells the Hub that it was opened)
 
 
@@ -355,9 +365,12 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
                              "png": buf.getvalue(), "read_back": False}
             emit({"step": "show_ok", "read_back": False})
         else:
-            async def read():
+            # A device with Debug Mode puts a mark on every picture while it is on. The scene is read back without it: every pixel is compared, none is left out.
+            debug = next((c for c in n["caps"] if c["kind"] == "sys.debug" and "status" in (c.get("methods") or [])), None)
+
+            async def read(scene=debug is not None):
                 try:
-                    s = await client.rpc(n["node_id"], cap["id"], "snapshot", {}, timeout=show_s)
+                    s = await client.rpc(n["node_id"], cap["id"], "snapshot", {"scene": True} if scene else {}, timeout=show_s)
                 except (RpcError, asyncio.TimeoutError, ConnectionError):
                     raise AddError("screen_unreadable") from None
                 pixels = bytes(s["pixels"])
@@ -365,6 +378,8 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
                     raise AddError("screen_unreadable")
                 return s, pixels
             s, pixels = await read()
+            if want != pixels and debug is not None and await mark_stays(client, n, debug, read, pixels):
+                raise AddError("screen_debug_mark")
             if want != pixels and own_screen:
                 emit({"step": "open"})
                 loop = asyncio.get_running_loop()
@@ -510,7 +525,7 @@ async def cli_add(a, rep, connect, flasher=None, out_dir=None):
         rep.fail(_t("dev.cli.add.error", message=sentence(e, lang)))
         rep.fail(_t("dev.cli.add.not_added", name=a.existing or a.id or ""))
         rep.data["code"] = e.code
-        if paired is not None and e.code in ("not_online", "no_button", "screen_rejected", "screen_unreadable", "screen_mismatch", "screen_not_opened"):
+        if paired is not None and e.code in ("not_online", "no_button", "screen_rejected", "screen_unreadable", "screen_mismatch", "screen_not_opened", "screen_debug_mark"):
             rep.data["paired"] = True               # the key stays: the user can check again after fixing the cause
     finally:
         await c.close()

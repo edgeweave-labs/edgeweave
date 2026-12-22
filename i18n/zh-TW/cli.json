@@ -1054,7 +1054,7 @@
  "cli.usb.err.no_port": "沒有看到直接接著的裝置（`weave device ports` 列出現有的；睡著的裝置不會出現）",
  "cli.usb.err.busy": "{port} 正被別的程式使用（監看、刷機或另一個指令）",
  "cli.usb.err.open": "打不開 {port}：{error}",
- "cli.usb.err.silent": "裝置沒有回應。請在裝置上打開除錯模式：設定 › 省電 › 打開除錯模式。畫面上方的標示要寫「USB 可控制」（從主機打開的只有紀錄）。",
+ "cli.usb.err.silent": "裝置沒有回應。請在裝置上打開除錯模式：設定 › 除錯 › 打開除錯模式（v0.3.4 以前在「省電」頁）。畫面上方的標示要寫「USB 可控制」（從主機打開的只有紀錄）。",
  "cli.usb.err.gone": "USB 斷了：{error}（裝置重開、睡著，或線拔掉了）",
  "cli.usb.err.damaged": "圖收壞了（雜湊不符）；請再試一次",
  "cli.usb.err.toggle": "{key} 只能是 on 或 off",

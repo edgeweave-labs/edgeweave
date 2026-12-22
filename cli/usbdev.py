@@ -1,4 +1,4 @@
-"""weave device usb: use a device through its USB cable while Debug Mode was opened on it (sysapp settings, 省電). No Hub, no network and no key: whoever holds the device opens it there, and only then does it answer.
+"""weave device usb: use a device through its USB cable while Debug Mode was opened on it (sysapp settings, 除錯). No Hub, no network and no key: whoever holds the device opens it there, and only then does it answer.
 What the device lets a computer do is its own list (the SDK's firmware/ew_system/usb_remote.c, docs/design/usb-debug.md there); the frames are link/usbdebug.py. This file is words, files and waiting.
 Flashing is not here: `weave device flash` uses the same cable and works whether Debug Mode is on or not."""
 import hashlib

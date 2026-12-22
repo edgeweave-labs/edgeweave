@@ -153,6 +153,7 @@
  "dev.add.err.screen_rejected": "裝置拒絕了測試畫面：{detail} 型號的螢幕欄位可能不對；請打開型號檢查。",
  "dev.add.err.screen_unreadable": "讀不回裝置上的測試畫面。請再驗收一次；還是一樣的話，重開機這台裝置。",
  "dev.add.err.screen_mismatch": "裝置上顯示的不是測試畫面。可能有 App 正在使用這塊螢幕；請先停掉它，再驗收一次。",
+ "dev.add.err.screen_debug_mark": "這台裝置開著除錯模式，它的韌體較舊，會把「除錯中」標示一起讀回來，沒辦法比對測試畫面。請在裝置的設定關掉除錯模式（或先更新韌體），再驗收一次。",
  "dev.add.err.screen_not_opened": "{seconds} 秒內沒有在裝置上看到測試畫面。請再驗收一次，並在裝置上按首頁鍵、打開 App 頁的「遠端畫面」；打開後不是測試畫面的話，有別的 App 也在用這塊螢幕，請先停掉它。",
  "dev.add.err.no_button": "{seconds} 秒內沒有收到按鈕。請按一下裝置上的按鈕（睡眠中的裝置只在剛醒來時才聽得到），再驗收一次。",
  "dev.add.err.busy": "還有另一個加入裝置的步驟在進行，請等它做完。",
