@@ -17,7 +17,7 @@ from collections import OrderedDict, deque
 import contract
 import i18n
 from cli import imaging
-from hub import platformid
+from hub import apptext, platformid
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import narrate, outline
@@ -414,7 +414,7 @@ class Workbench:
             le = a.get("last_error")
             if le is not None and not isinstance(le.get("msg"), str):
                 a = dict(a, last_error=dict(le, msg=i18n.text(le["msg"], lang)))
-            out.append(a)
+            out.append(apptext.localised(a, a["id"], lang))
         return out
 
     def state_payload(self, lang=i18n.DEFAULT):

@@ -12,7 +12,7 @@ import asyncio
 import base64
 import json
 
-from hub import settingsdecl
+from hub import apptext, settingsdecl
 from hub.client import RpcError
 from workbench.httpd import HttpError, Response, json_response
 
@@ -114,17 +114,18 @@ class DeployView:
     def payload(self, lang=None):
         if not self.enabled:
             return {"enabled": False}
-        return {"enabled": True, "nodes": self.nodes, "deployments": self._in_words(lang), "available": self.available,
+        return {"enabled": True, "nodes": self.nodes, "deployments": self._in_words(lang), "available": [apptext.localised(x, x["id"], lang) for x in self.available],
                 "schedules": self.schedules, "now": self.now}
 
     def _in_words(self, lang):
         """The deployments with the sentences the Hub stores as codes (why an app stopped, notes on evidence) written in `lang`."""
         from hub.deploy import Deployer
-        if not lang:
-            return self.deployments
         out = []
         for d in self.deployments:
-            d = dict(d)
+            d = apptext.localised(d, d["app"], lang)
+            if not lang:
+                out.append(d)
+                continue
             if d.get("fault"):
                 d["fault"] = dict(d["fault"], reason=Deployer._fault_text(d["fault"], lang))
             d["targets"] = [dict(t, evidence=Deployer._ev_view(t.get("evidence"), lang)) for t in d["targets"]]

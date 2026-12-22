@@ -115,7 +115,7 @@ module = "acme_edgeweave.sources"   # imported when apps are listed; its registe
 from plugins.appsource import AppLoc, AppSource, SourceError
 
 class Templates(AppSource):
-    def list_apps(self):                 # [{id, summary, tags, version}]; version = the latest one, None when there is none
+    def list_apps(self):                 # [{id, summary, tags, version}], plus name, mark, i18n when app.toml has them; version = the latest one, None when there is none
         ...
     def locate(self, name):              # the AppLoc of an app of this source, or None
         return AppLoc(self, name) if name in self.names else None

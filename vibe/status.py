@@ -33,7 +33,7 @@ def info(root, name):
              for e in chat if e.get("kind") == "step" and e.get("main")]
     last_result = results[-1] if results else None
     return {
-        "name": name, "title": meta.get("title") or name, "status": status, "stale": stale,
+        "name": name, "title": st.words()["title"], "status": status, "stale": stale,
         "round": rounds, "queued_file": len(waiting),
         "sentence": meta.get("sentence"), "updated": meta.get("updated"),
         "versions": len(st.versions), "needs": len(st.needs()),

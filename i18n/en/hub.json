@@ -8,6 +8,7 @@
  "hub.app.need_kind": "needs.{name}: the kind {kind} is not in the contract",
  "hub.app.need_count": "needs.{name}: count must be one or all",
  "hub.app.summary": "app.toml: summary must be text and tags a list of texts",
+ "hub.app.words": "app.toml: {key} is not usable (name: text of at most {max} characters; mark: one character; summary: text; other languages go in [i18n.<language>] with the same three)",
  "hub.app.version": "app.toml: version must be a text of 1 to 24 characters (for example \"1.3\")",
  "hub.app.table": "app.toml: {what} must be a table",
  "hub.app.interval": "app.toml: interval_minutes must be a positive number of minutes",

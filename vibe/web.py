@@ -36,11 +36,11 @@ def mount(srv, engine: Engine):
 
     @get("/api/vibe/state")
     async def state(req):
-        return json_response({"projects": engine.list_summaries(), "needs": engine.needs_all(), "limits": engine.cfg["limits"]})
+        return json_response({"projects": engine.list_summaries(req.lang), "needs": engine.needs_all(), "limits": engine.cfg["limits"]})
 
     @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})")
     async def detail(req, name):
-        return json_response(engine.detail(name))
+        return json_response(engine.detail(name, req.lang))
 
     @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/file/(.+)")
     async def file(req, name, rel):
