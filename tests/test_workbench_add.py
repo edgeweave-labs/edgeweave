@@ -167,7 +167,10 @@ class ExistingDevice(Base):
                 st, j = await t.http.post("/api/add/check", {"node": "ghost"})
                 st, busy = await t.http.post("/api/add/check?lang=zh-TW", {"node": "ghost"})
                 self.assertEqual((st, busy["code"], busy["error"]), (409, "busy", "還有另一個加入裝置的步驟在進行，請等它做完。"))
+                st, other = await t.http.post("/api/add/check", {"node": "ghost-2"})                # somebody else adds another device
+                self.assertEqual((st, other["ok"]), (200, True))
                 await t.job(j["job"])
+                await t.job(other["job"])
                 st, v = await t.http.gj("/api/add/job/deadbeef?lang=zh-TW")
                 self.assertEqual((st, v["code"]), (404, "job_gone"))
                 st, png = await t.http.get("/api/add/job/%s/screen.png" % j["job"])

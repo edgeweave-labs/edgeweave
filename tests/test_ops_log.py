@@ -106,6 +106,17 @@ class RecordTests(unittest.TestCase):
                 self.assertNotIn("HomeNet", text_of(env, "dev-1"))
         go(run())
 
+    def test_a_key_that_is_taken_back_leaves_nothing_of_a_device_that_never_was(self):
+        async def run():
+            async with OpsEnv() as env:
+                async def devices(method):
+                    return await env.tool.rpc(env.hub.hub_id, "devices", method, {"node": "ghost-1"})
+                await devices("pair")
+                self.assertEqual([e["method"] for e in env.rows("ghost-1")], ["pair"])
+                self.assertTrue((await devices("unpair"))["ok"])
+                self.assertFalse(node_dir(env.state_path, "ghost-1").exists())
+        go(run())
+
     def test_calls_of_apps_and_of_other_clients_are_not_operations(self):
         async def run():
             async with OpsEnv() as env:

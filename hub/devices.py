@@ -418,6 +418,7 @@ class Devices:
         _save_pairing(self.d.state.path, keys)
         self.hub.keys.by_name.pop(name, None)
         self.hub.keys.by_id.pop(ids.node_id_for(name), None)
+        shutil.rmtree(node_dir(self.d.state.path, name), ignore_errors=True)      # the record of making the key: the device never was
         return _reply(True, None, "the key of %s was withdrawn" % name)
 
     def _one(self, name):

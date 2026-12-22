@@ -179,7 +179,7 @@ class OpsLog:
             ok, error = False, result.get("error") or ": ".join(str(x) for x in (result.get("code"), result.get("message")) if x) or "refused"
         entry.update(ok=ok, error=None if ok or error is None else clean_error(error, args, entry["args"]["shown"], names), ms=int((time.monotonic() - t0) * 1000))
         for name in names:
-            if ok or self._known(name):                                    # a mistyped name leaves no folder behind
+            if (ok and entry["method"] != "unpair") or self._known(name):     # a mistyped name leaves no folder behind, and neither does a device that never was
                 try:
                     self._append(name, entry)
                 except OSError as e:                                       # a full disk must not take the answer away from the tool; it is reported where the Hub reports everything

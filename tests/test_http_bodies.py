@@ -111,6 +111,77 @@ class AnswerTests(HttpCase):
         self.assertEqual([r[0] for r in res], [404, 404, 404, 404, 200])
 
 
+class ProxyTests(HttpCase):
+    """What a proxy in front may send or rely on."""
+
+    def test_head_has_the_headers_of_get_and_no_body(self):
+        def setup(srv):
+            srv.static_dir = ROOT / "workbench" / "static"
+
+            @srv.route("GET", "/events")
+            async def events(req):
+                return Stream()
+
+        async def go():
+            srv = Server("127.0.0.1", 0)
+            setup(srv)
+            await srv.start()
+            try:
+                out = []
+                for path in ("/index.html", "/nowhere", "/events"):
+                    r, w = await asyncio.open_connection("127.0.0.1", srv.port)
+                    w.write(("HEAD %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" % path).encode())
+                    out.append((await asyncio.wait_for(r.read(), 10)).partition(b"\r\n\r\n"))
+                    w.close()
+                return out
+            finally:
+                await srv.stop()
+        page, gone, events = asyncio.run(go())
+        self.assertEqual([x[2] for x in (page, gone, events)], [b"", b"", b""])
+        self.assertIn(b"Content-Length: %d" % (ROOT / "workbench" / "static" / "index.html").stat().st_size, page[0])
+        self.assertTrue(gone[0].startswith(b"HTTP/1.1 404"))
+        self.assertIn(b"text/event-stream", events[0])
+
+    def test_a_body_in_pieces_is_refused_and_not_taken_for_an_empty_one(self):
+        got = []
+
+        async def go():
+            srv = Server("127.0.0.1", 0)
+
+            @srv.route("POST", "/x")
+            async def x(req):
+                got.append(req.json())
+                return json_response({})
+            await srv.start()
+            try:
+                r, w = await asyncio.open_connection("127.0.0.1", srv.port)
+                w.write(b'POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Weave-Wb: 1\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{"a": 1}\r\n0\r\n\r\n')
+                return await asyncio.wait_for(r.readline(), 10)
+            finally:
+                await srv.stop()
+        self.assertTrue(asyncio.run(go()).startswith(b"HTTP/1.1 411"))
+        self.assertEqual(got, [])
+
+
+class ProjectFiles(HttpCase):
+    def test_a_file_of_a_project_is_a_picture_or_a_download_and_never_a_page_of_the_workbench(self):
+        """An agent writes these files, and they come from the address of the workbench: a page among them would act as whoever opens it."""
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from vibe import web
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            for name in ("a.png", "b.svg", "c.html", "d.xhtml", "e.js"):
+                (Path(d) / name).write_text("<svg/>")
+            engine = SimpleNamespace(proj=lambda name: SimpleNamespace(store=SimpleNamespace(safe_file=lambda rel: Path(d) / rel)))
+            res = self.serve(lambda srv: web.mount(srv, engine), [("GET", "/api/vibe/p/x/file/" + n) for n in ("a.png", "b.svg", "c.html", "d.xhtml", "e.js")])
+        self.assertEqual([r[2]["Content-Type"] for r in res], ["image/png", "image/svg+xml"] + ["application/octet-stream"] * 3)
+        for r in res:
+            self.assertIn("sandbox", r[2].get("Content-Security-Policy", ""))
+            self.assertIn("default-src 'none'", r[2]["Content-Security-Policy"])
+        self.assertEqual([r[2].get("Content-Disposition") for r in res], [None, None] + ["attachment"] * 3)
+
+
 class FrontTests(HttpCase):
     def test_the_front_sees_every_answer(self):
         """Also a refusal, an error and an event stream: a header that the program in front wants on everything is on everything."""

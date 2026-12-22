@@ -8,6 +8,12 @@ from vibe.engine import Engine, EngineError
 from workbench.httpd import HttpError, Response, Stream, json_response
 
 
+# The files of a project are written by an agent and come from the address of the workbench. A page among them, opened on its own, would act as whoever opens it: a picture is shown (an SVG
+# without scripts and without anything from elsewhere), everything else is a download.
+PICTURES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml")
+FILE_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+
+
 def mount(srv, engine: Engine):
     streams = set()
 
@@ -46,8 +52,11 @@ def mount(srv, engine: Engine):
         p = engine.proj(name).store.safe_file(rel)
         if p is None:
             raise HttpError(404, "沒有這個檔案")
-        return Response(p.read_bytes(), 200, mimetypes.guess_type(p.name)[0] or "application/octet-stream",
-                        {"Cache-Control": "max-age=3600"})
+        ctype = mimetypes.guess_type(p.name)[0]
+        headers = {"Cache-Control": "max-age=3600", "Content-Security-Policy": FILE_POLICY}
+        if ctype not in PICTURES:
+            ctype, headers["Content-Disposition"] = "application/octet-stream", "attachment"
+        return Response(p.read_bytes(), 200, ctype, headers)
 
     @get("/api/vibe/events")
     async def events(req):

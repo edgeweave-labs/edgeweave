@@ -105,8 +105,12 @@ class Store:
 
     def safe_file(self, rel):
         """對外提供 .vibe 底下的檔案（圖）：只准 shots／designs／raw 裡真實存在的檔案。"""
-        p = (self.dir / rel).resolve()
         base = self.dir.resolve()
+        try:
+            p = (self.dir / rel).resolve()
+            p.is_file()
+        except (ValueError, OSError):            # no name of a file
+            return None
         if base not in p.parents or p.relative_to(base).parts[0] not in ("shots", "designs", "raw") or not p.is_file():
             return None
         return p

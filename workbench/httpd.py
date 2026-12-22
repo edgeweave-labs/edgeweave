@@ -154,7 +154,7 @@ class Stream:
 
 
 STATUS = {200: "OK", 204: "No Content", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
-          405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error",
+          405: "Method Not Allowed", 409: "Conflict", 411: "Length Required", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error",
           503: "Service Unavailable"}
 
 
@@ -242,6 +242,8 @@ class Server:
                 k, v = ln.split(":", 1)
                 headers[k.strip().lower()] = v.strip()
         u = urlsplit(target)
+        if "transfer-encoding" in headers:                    # a body in pieces is not read here: said, and not taken for an empty one
+            return await self._send(writer, Response(b"length required", 411, "text/plain"))
         n = int(headers.get("content-length", "0") or 0) if headers.get("content-length", "0").isdigit() else -1
         if n < 0 or n > (UPLOAD_BODY if u.path in UPLOAD_PATHS and offers.offered("agent") else MAX_BODY):
             return await self._send(writer, Response(b"body too large", 413, "text/plain"))
@@ -258,6 +260,11 @@ class Server:
             res = await self._safely(req, self._dispatch)
         else:
             res = await self._safely(req, lambda req: self.front(req, lambda req: self._safely(req, self._dispatch)))
+        if req.method == "HEAD":                              # the headers of the answer to GET, and nothing behind them
+            if isinstance(res, Stream):
+                res.close()
+                res = Response(b"", 200, "text/event-stream; charset=utf-8", res.headers)
+            return await self._send(writer, res, body=False)
         if isinstance(res, Stream):
             return await self._stream(writer, res)
         await self._send(writer, res)
@@ -303,14 +310,14 @@ class Server:
             ctype += "; charset=utf-8"
         return Response(p.read_bytes(), 200, ctype)
 
-    async def _send(self, writer, res):
+    async def _send(self, writer, res, body=True):
         data = res.body
         head = ["HTTP/1.1 %d %s" % (res.status, STATUS.get(res.status, "OK")), "Content-Type: " + res.ctype,
                 "Content-Length: %d" % len(data), "Cache-Control: no-store", "Connection: close",
                 "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer"]
         for k, v in res.headers.items():
             head.append("%s: %s" % (k, v))
-        writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + data)
+        writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + (data if body else b""))
         await writer.drain()
 
     async def _stream(self, writer, stream):
