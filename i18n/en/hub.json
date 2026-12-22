@@ -153,5 +153,10 @@
  "hub.state.unknown": "unknown",
  "hub.state.unreadable": "The state file {path} cannot be read ({err}). It is not rebuilt automatically; back it up before doing anything.",
  "hub.stop.done": "Stopped {app} (the devices keep their last picture; install again with retry or deploy)",
+ "hub.remove.done": "Took {app} off {nodes} (the devices keep their last picture)",
+ "hub.remove.not_there": "{app} is not installed on {nodes}",
+ "hub.remove.no_nodes": "Say which devices, or leave the list out for all of them",
+ "hub.remove.scheduled": "{app} is a page of the screen schedule of {screens}: change or clear the schedule first",
+ "hub.remove.data_in_use": "The data of {app} cannot be deleted: it is still installed on {nodes}",
  "hub.versions.count": "{app} has {n} versions that can be installed"
 }

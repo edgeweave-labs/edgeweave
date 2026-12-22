@@ -401,6 +401,8 @@ class Deployer:
                 last, code = str(e), None
                 await asyncio.sleep(0.2)
                 continue
+            if self.data["deployments"].get(run.app) is not rec:       # taken off the devices while the screen was read: nothing of it is written any more
+                return None
             ev = self._evidence(rec, node, nid, s)
             break
         if ev is None:
@@ -884,21 +886,29 @@ class Deployer:
         rec = self.data["deployments"].get(app)
         if rec is None:
             return
+        await self._take_off(app, nodes, "displaced", msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"), keep_empty=True)
+        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+
+    async def _take_off(self, app, nodes, action, subject, keep_empty):
+        """These devices leave the app's install list. With devices left an active app starts again on them; without any it is stopped (`keep_empty`) or its record goes."""
+        rec = self.data["deployments"][app]
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
-        note = {"version": rec["version"], "short": rec["short"], "subject": msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"),
-                "at": self.clock(), "action": "displaced", "targets": list(rec["targets"])}
-        rec["history"].insert(0, note)
+        rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": subject, "at": self.clock(), "action": action, "targets": list(rec["targets"])})
+        del rec["history"][HISTORY_MAX:]
         old = self.runs.pop(app, None)
         if old is not None:
             await self._halt(old)
         if rec["targets"]:
             rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
             self.save()
-            await self._launch(app)
-        else:
+            if rec["state"] == "active":
+                await self._launch(app)
+        elif keep_empty:
             rec["state"] = "stopped"
             self.save()
-        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+        else:
+            del self.data["deployments"][app]
+            self.save()
 
     def _prune(self, app, rec):
         """只留最近 keep_versions 個上線過的版本；其他的版本資料夾刪掉（剛取出、還沒用的也一起；prune_min_age 秒內才取出的不動）。"""
@@ -988,6 +998,36 @@ class Deployer:
             self.hub.trace.emit("deploy_stop", app=app, version=rec["short"])
             return {"ok": True, "message": msg.M("stop.done", app=app), "reasons": [],
                     "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
+
+    async def m_remove(self, a):
+        """Take an app off devices. When no device is left, nothing of the install stays (record, versions, evidence; the app's data only when asked)."""
+        async with self._mut:
+            app = a["app"]
+            rec = self.data["deployments"].get(app)
+            if rec is None:
+                return self._fail("not_deployed", msg.M("not_installed", app=app))
+            nodes = list(rec["targets"]) if a.get("nodes") is None else list(dict.fromkeys(a["nodes"]))
+            strange = [n for n in nodes if n not in rec["targets"]]
+            if strange or (not nodes and rec["targets"]):
+                return self._fail("bad_node", msg.M("remove.not_there", app=app, nodes=strange) if strange else msg.M("remove.no_nodes"))
+            keys = [k for k in self.sched.keys_for_app(app) if self.sched.table[k]["node"] in nodes]
+            if keys:
+                return self._fail("scheduled", msg.M("remove.scheduled", app=app, screens=keys))
+            left = [t for t in rec["targets"] if t not in nodes]
+            if left and a.get("data"):
+                return self._fail("data_in_use", msg.M("remove.data_in_use", app=app, nodes=left))
+            await self._take_off(app, nodes, "removed", rec["subject"], keep_empty=False)
+            if not left:
+                store = self.state.path / "appdata" / (app + ".json")
+                for d in (self.state.path / "versions" / app, self.state.evidence_dir(app)):
+                    await asyncio.to_thread(shutil.rmtree, d, ignore_errors=True)
+                for key in [k for k in self._specs if k[0] == app]:
+                    del self._specs[key]
+                if a.get("data"):
+                    store.unlink(missing_ok=True)
+            self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("data")))
+            return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
+                    "deployment": self._describe(app) if left else None}
 
     async def m_retry(self, a):
         async with self._mut:

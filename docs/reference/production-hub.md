@@ -165,12 +165,13 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 | `versions` | installable versions of an app; each has `same_content` (the content to install equals what is live, e.g. a new commit made by "go back to this version") |
 | `check` | the checks above, installs nothing |
 | `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop, restart, override settings |
+| `remove` | take an app off some or all of its devices; with none left the install record, the kept versions and the read-back pictures are deleted, the app's stored data only with `data = true`. A stopped app still counts as installed: its device can be removed from "my devices" only after this |
 | `register_node` | mark a device as `fw-host`, `device` or `unknown` (simulated devices are recognised automatically); a label only, so screens and evidence tell simulated from physical |
 | `status`, `evidence` | live state; the last read-back picture of an app on a device (PNG, base64) |
 | `schedule_get`, `schedule_set`, `schedule_clear` | screen schedules: time slots, each with one or more app pages and keys to change page |
 
 `weave deploy` and the workbench's "install on device" call the same methods. A refusal is not an RPC error: it is `ok = false` with a `code`
-(`no_such_app`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
+(`no_such_app`, `scheduled`, `data_in_use`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
 a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
 check point.
 

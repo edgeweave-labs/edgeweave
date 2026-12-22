@@ -30,9 +30,9 @@ class ContractTests(unittest.TestCase):
         c = contract.load()["capabilities"]["hub.deploy"]
         self.assertEqual(c["permission"], "control")
         self.assertEqual(sorted(c["methods"]), sorted(
-            ["nodes", "versions", "check", "deploy", "rollback", "stop", "retry", "set_settings", "register_node", "status", "evidence",
+            ["nodes", "versions", "check", "deploy", "rollback", "stop", "remove", "retry", "set_settings", "register_node", "status", "evidence",
              "schedule_get", "schedule_set", "schedule_clear"]))
-        for name in ("deploy", "rollback", "stop", "retry", "set_settings", "register_node", "schedule_set", "schedule_clear"):
+        for name in ("deploy", "rollback", "stop", "remove", "retry", "set_settings", "register_node", "schedule_set", "schedule_clear"):
             self.assertIn("message", c["methods"][name]["result"], name)
             self.assertIn("ok", c["methods"][name]["result"], name)
 

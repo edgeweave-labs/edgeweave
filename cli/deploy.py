@@ -32,7 +32,7 @@ from cli.lang import T
 from i18n import cli_lang
 
 ROOT = Path(__file__).resolve().parent.parent
-SUBCOMMANDS = {"check", "status", "rollback", "stop", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
+SUBCOMMANDS = {"check", "status", "rollback", "stop", "remove", "retry", "nodes", "versions", "set", "node-kind", "schedule", "up"}
 ALIASES = {"devices": "nodes", "device-kind": "node-kind"}      # the old names keep working; help and output use the glossary words
 SUBCOMMANDS |= set(ALIASES)
 
@@ -84,6 +84,7 @@ def add_parser(sub):
     p.add_argument("--next-key", default=None, metavar=T("cli.deploy.meta.key"), help=T("cli.deploy.help.next_key"))
     p.add_argument("--page-sound", choices=("on", "off"), default=None, help=T("cli.deploy.help.page_sound"))
     p.add_argument("--clear", action="store_true", help=T("cli.deploy.help.clear"))
+    p.add_argument("--delete-data", action="store_true", help=T("cli.deploy.help.delete_data"))
     p.add_argument("--keep", default=None, metavar="app", help=T("cli.deploy.help.keep"))
     p.add_argument("--limit", type=int, default=None, help=T("cli.deploy.help.limit"))
     p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.deploy.help.state_dir"))
@@ -472,6 +473,13 @@ async def _dispatch(a, sub, rest, rep):
         if a.wait is not None:
             args["wait"] = a.wait
         return _show_reply(rep, await rpc(a, "rollback", args), now)
+    if sub == "remove":
+        args = {"app": _need(rest, T("cli.deploy.need.app"))}
+        if a.to:
+            args["nodes"] = a.to
+        if a.delete_data:
+            args["data"] = True
+        return _show_reply(rep, await rpc(a, "remove", args), now)
     if sub in ("stop", "retry"):
         args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if sub == "retry" and a.wait is not None:

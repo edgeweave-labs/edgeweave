@@ -183,6 +183,7 @@ If a device ends up in a bad state, `weave device rescue` (over the network) swi
 | List versions | `weave deploy versions <app>` |
 | Roll back | `weave deploy rollback <app> [--version <commit>]` |
 | Stop, start again | `weave deploy stop <app>`, `weave deploy retry <app>` |
+| Take it off a device, or off all | `weave deploy remove <app> --to <device>`, `weave deploy remove <app>` |
 | Change a setting | `weave deploy set <app> KEY=VALUE [--reset KEY]` |
 | Schedule a screen | `weave deploy schedule <device>/<screen> --slot ...` |
 | List devices the Live Hub knows | `weave deploy devices` |

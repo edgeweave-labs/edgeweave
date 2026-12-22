@@ -188,6 +188,25 @@ class CliTests(unittest.TestCase):
                 await prod.stop()
         asyncio.run(asyncio.wait_for(go(), 240))
 
+    def test_remove_words_and_arguments(self):
+        import argparse
+        from unittest import mock
+        from cli import deploy
+        from cli.report import Report
+        ap = argparse.ArgumentParser()
+        deploy.add_parser(ap.add_subparsers())
+        sent = []
+
+        async def rpc(a, method, args, **kw):
+            sent.append((method, args))
+            return {"ok": True, "message": "done", "reasons": [], "conflicts": [], "needs_confirm": [], "deployment": None}
+        for words, want in ((["remove", "a"], {"app": "a"}), (["remove", "a", "--to", "e1", "--to", "e2"], {"app": "a", "nodes": ["e1", "e2"]}), (["remove", "a", "--delete-data"], {"app": "a", "data": True})):
+            with mock.patch.object(deploy, "rpc", rpc), mock.patch("builtins.print"):
+                a = ap.parse_args(["deploy", *words])
+                a.json = True
+                deploy.run(a, None, Report)
+            self.assertEqual(sent[-1], ("remove", want))
+
     def test_screen_schedule_through_the_commands(self):
         """weave deploy schedule：設定（時段蓋不滿會被拒、原因說清楚）、看現況、清除；頁面是 repo 裡已經 commit 的真 app。"""
         async def go():

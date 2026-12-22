@@ -153,5 +153,10 @@
  "hub.state.unknown": "不明",
  "hub.state.unreadable": "狀態檔 {path} 讀不了（{err}）。不會自動重建；先備份它再處理。",
  "hub.stop.done": "已停止 {app}（裝置保留最後一張畫面；要再安裝用 retry 或 deploy）",
+ "hub.remove.done": "已從 {nodes} 移除 {app}（裝置保留最後一張畫面）",
+ "hub.remove.not_there": "{app} 沒有裝在 {nodes}",
+ "hub.remove.no_nodes": "請指定裝置；不給裝置清單就是全部移除",
+ "hub.remove.scheduled": "{app} 是 {screens} 螢幕排程裡的一頁：先改掉或清除排程",
+ "hub.remove.data_in_use": "不能刪 {app} 的資料：它還裝在 {nodes}",
  "hub.versions.count": "{app} 有 {n} 個可以安裝的版本"
 }
