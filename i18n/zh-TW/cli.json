@@ -519,7 +519,7 @@
  "cli.doc.pillow_missing": "沒有安裝",
  "cli.doc.pillow_missing_fix": "用 /usr/bin/python3（這台有 Pillow）",
  "cli.doc.pillow_nofreetype": "，但沒有 freetype（畫不出字）",
- "cli.doc.python": "{v}（需要 3.11 以上，因為用內建的 tomllib）",
+ "cli.doc.python": "{v}（需要 3.13 以上）",
  "cli.doc.platform": "平台",
  "cli.doc.platform_dirty": "（之後檔案有改過）",
  "cli.doc.sdk_other": "（但實際取出的是 {commit}）",

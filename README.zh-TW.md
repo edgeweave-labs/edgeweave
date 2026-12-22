@@ -7,23 +7,38 @@ EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己
 
 - **對能力寫，不對板子寫。** 螢幕、按鈕、感測器和主機服務都只在[一份契約](deps/edgeweave-sdk/docs/capability-contract.md)裡描述一次。
 - **證據來自裝置本身。** 畫面是從顯示它的裝置讀回來的，附裝置身分和檢查碼；「送出去了」不等於「顯示了」。
+- **畫面先檢查再畫。** App 只描述要顯示什麼；放不進螢幕的描述會整份拒絕，不會被切掉一半。
 - **說一句話就看到結果。** [工作台](docs/guides/workbench.md)即時顯示每台裝置；[vibe 模式](docs/guides/vibe-mode.md)讓 agent 依一句話寫出 App。
 - **更新不會把裝置弄壞。** App 幾秒內安裝完成、不動韌體；韌體更新走 [Molt](https://github.com/edgeweave-labs/molt)，有救援路徑。
 
 狀態：正式發布前。平台目前已經在真的裝置（電子紙、觸控 LCD 板子）上運作，第一個正式版之前介面還可能調整。
 
-## 30 秒上手
+**需要實體裝置。** 執行與除錯 App 至少要有一塊連上 Hub 的 ESP32 板子；這個 repo 不提供模擬器。
 
-需要 `git`、`gcc`、`make`、Python 3 加 [Pillow](https://pypi.org/project/pillow/)；畫面上要出現中文的話還需要 CJK 字型。
+## 快速開始
+
+需要 Linux、`git`、`gcc`、`make`、Python 3.13 以上加 [Pillow](https://pypi.org/project/pillow/)；畫面上要出現中文的話還需要 CJK 字型。
 
 ```sh
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
-make                    # 編譯 C 的部分（渲染器、Lua 執行器、韌體的主機版），並產生契約檔
-bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束）
+make                              # 編譯 C 的部分，並產生契約檔
+bin/weave doctor                  # 檢查這台電腦缺什麼
+bin/weave hub --production        # 啟動 Hub（Ctrl-C 結束）
 ```
 
-`--recurse-submodules` 只會帶進 EdgeWeave SDK（`deps/edgeweave-sdk`）；BorrowLink、Molt 是同層的 sibling repo（`~/Projects/edgeweave-borrowlink`、`~/Projects/edgeweave-molt`），需要時另外 clone。
+另開一個終端機，把工作台接上這個 Hub：
+
+```sh
+bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui --no-vibe
+```
+
+vibe 模式要用 `claude` 指令。電腦上有裝的話可以拿掉 `--no-vibe`；沒裝又不加這個選項，`ui` 會報錯停止。
+
+接著照[加入裝置](docs/guides/add-a-device.md)（英文）操作。區網上的板子要連進來，啟動 Hub 時要加 `--listen-lan <這台電腦的位址>:<連接埠>`。
+板子的韌體用 SDK 依它的[板子設定檔](deps/edgeweave-sdk/docs/reference/board-profile.md)建置。
+
+`--recurse-submodules` 會帶進 EdgeWeave SDK（`deps/edgeweave-sdk`），以及 SDK 裡的 BorrowLink 與 Molt。
 
 `bin/weave doctor` 檢查環境，`make test` 跑全部測試。所有操作都經過同一個指令 `weave`，見 [CLI 參考](docs/reference/cli.md)（英文）。
 
@@ -33,8 +48,8 @@ bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束�
 |---|---|---|
 | EdgeWeave 平台 | 這個 repo | Hub、工作台、安裝與部署、vibe 模式、`weave` 指令 |
 | EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) 內的 `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（以 submodule 釘版） |
-| BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink)（sibling repo） | 裝置與 Hub 之間的傳輸協定 |
-| Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt)（sibling repo） | 裝置的 OTA 更新與救援函式庫 |
+| BorrowLink | [`borrowlink`](https://github.com/edgeweave-labs/borrowlink)，SDK 的子模組 | 裝置與 Hub 之間的傳輸協定 |
+| Molt | [`molt`](https://github.com/edgeweave-labs/molt)，SDK 的子模組 | 裝置的 OTA 更新與救援函式庫 |
 | 外掛 | 你自己的 repo | 額外的能力種類、提供者與型號（[指南](docs/guides/write-a-plugin.md)） |
 | App 工作區 | 你自己的資料夾 | 你的 App，每個 App 一個自己的 git repo（[設定](docs/reference/configuration.md)） |
 

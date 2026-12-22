@@ -31,7 +31,7 @@ def checks():
     from hub import platformid
     out.append((T("cli.doc.platform"), "ok", ", ".join(platform_lines(platformid.identity())), ""))
     v = sys.version_info
-    out.append(("Python", "ok" if v >= (3, 11) else "missing", T("cli.doc.python", v="%d.%d.%d" % v[:3]),
+    out.append(("Python", "ok" if v >= (3, 13) else "missing", T("cli.doc.python", v="%d.%d.%d" % v[:3]),
                 T("cli.doc.python_fix")))
     try:
         import PIL

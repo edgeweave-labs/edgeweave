@@ -519,7 +519,7 @@
  "cli.doc.pillow_missing": "not installed",
  "cli.doc.pillow_missing_fix": "Use /usr/bin/python3 (it has Pillow)",
  "cli.doc.pillow_nofreetype": ", but without freetype (cannot draw text)",
- "cli.doc.python": "{v} (3.11 or newer is needed for the built-in tomllib)",
+ "cli.doc.python": "{v} (3.13 or newer is needed)",
  "cli.doc.platform": "Platform",
  "cli.doc.platform_dirty": " (files were changed since that commit)",
  "cli.doc.sdk_other": " (but {commit} is checked out)",

@@ -6,23 +6,38 @@ at once. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-
 
 - **Capabilities, not boards.** Screens, buttons, sensors and host services are described once, in [one contract](deps/edgeweave-sdk/docs/capability-contract.md).
 - **Proof from the device.** A picture is read back from the device that shows it, with its identity and a checksum; "sent" is never taken for "shown".
+- **A screen is checked before it is drawn.** An app describes what to show; a description that does not fit the screen is refused as a whole instead of being cut off.
 - **Say it, see it.** A [workbench](docs/guides/workbench.md) shows every device live, and [vibe mode](docs/guides/vibe-mode.md) lets an agent write an app from one sentence.
 - **Updates that cannot brick a device.** Apps install in seconds without touching firmware; firmware updates go through [Molt](https://github.com/edgeweave-labs/molt) with a rescue path.
 
 Status: pre-release. The platform runs real devices (e-paper and touch-LCD boards) today; interfaces may still change before a first release.
 
-## 30-second start
+**You need a physical device.** Running and debugging an app takes at least one ESP32 board connected to the Hub; this repository does not offer a simulator for that.
 
-You need `git`, `gcc`, `make`, Python 3 with [Pillow](https://pypi.org/project/pillow/), and a CJK font if you want Chinese text in pictures.
+## Quick start
+
+You need Linux, `git`, `gcc`, `make`, Python 3.13 or newer with [Pillow](https://pypi.org/project/pillow/), and a CJK font if you want Chinese text in pictures.
 
 ```sh
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
-make                    # builds the C parts (renderer, Lua runner, firmware host builds) and generates the contract files
-bin/weave ui            # opens the browser workbench on a local address (Ctrl-C stops it)
+make                              # builds the C parts and generates the contract files
+bin/weave doctor                  # says what is missing on this computer
+bin/weave hub --production        # starts the Hub (Ctrl-C stops it)
 ```
 
-`--recurse-submodules` only brings in the EdgeWeave SDK (`deps/edgeweave-sdk`). BorrowLink and Molt are sibling repositories next to this one (`~/Projects/edgeweave-borrowlink`, `~/Projects/edgeweave-molt`); clone them separately if you need them.
+In a second terminal, open the workbench on that Hub:
+
+```sh
+bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui --no-vibe
+```
+
+Vibe mode runs the `claude` command. If you have it installed, leave out `--no-vibe`; without it, `ui` stops with an error unless the option is there.
+
+Then [add your device](docs/guides/add-a-device.md). A board on your network can only connect when the Hub was started with `--listen-lan <address of this computer>:<port>`.
+Your board needs a firmware built from its [board profile](deps/edgeweave-sdk/docs/reference/board-profile.md) with the SDK.
+
+`--recurse-submodules` brings in the EdgeWeave SDK (`deps/edgeweave-sdk`), and with it BorrowLink and Molt.
 
 `bin/weave doctor` checks the environment, `make test` runs the whole test suite. Everything you do goes through the one command `weave`; see the
 [CLI reference](docs/reference/cli.md).
@@ -69,9 +84,9 @@ flowchart TB
 |---|---|---|
 | EdgeWeave platform | this repository | Hub, workbench, deployment, vibe mode, the `weave` command |
 | EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) | The capability contract, the device-side runtime and the node core that devices and third parties build against (pinned as a submodule) |
-| Board packs, device products | `edgeweave-board-<id>`, `edgeweave-metalio` | One repository per board or device (`board.toml` and its ESP-IDF layer); found through the `boards` setting. The platform never depends on them |
-| BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink) (sibling repository) | The transport protocol between devices and the Hub |
-| Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt) (sibling repository) | OTA update and rescue library for devices |
+| Board packs, device products | your own repositories | One repository per board or device (`board.toml` and its ESP-IDF layer); found through the `boards` setting. The platform never depends on them |
+| BorrowLink | [`borrowlink`](https://github.com/edgeweave-labs/borrowlink), a submodule of the SDK | The transport protocol between devices and the Hub |
+| Molt | [`molt`](https://github.com/edgeweave-labs/molt), a submodule of the SDK | OTA update and rescue library for devices |
 | Plugins | your own repositories | Extra capability kinds, providers and boards ([guide](docs/guides/write-a-plugin.md)) |
 | App workspace | a folder of yours | Your apps, each a git repository of its own ([configuration](docs/reference/configuration.md)) |
 
