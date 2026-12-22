@@ -12,6 +12,7 @@ Nothing here knows which provider gets the bytes or what they are.
 """
 import hashlib
 
+from hub import msg
 from link import message as M
 
 MAX_BLOB = 1_000_000          # bytes of one blob: a provider's request is one Message (1 MiB), 30 s of 16 kHz 16 bit mono sound is 960,000 bytes
@@ -21,7 +22,7 @@ TTL = 120.0                   # seconds a blob may wait for the call that carrie
 KEY = "$blob"
 
 
-class BlobError(Exception):
+class BlobError(msg.Worded):
     """A call names a blob the Hub does not have (never sent, already used, dropped)."""
 
 

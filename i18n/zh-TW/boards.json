@@ -196,6 +196,7 @@
  "board.gen.err.not_available": "這裡沒有可用的 AI 程式。",
  "board.gen.err.job_gone": "找不到這次產生的紀錄了（工作台重新啟動過）。請重新開始。",
  "board.gen.err.bad_request": "請求的內容不完整。",
+ "board.gen.err.internal": "程式裡面出錯了（{no}）。它的紀錄裡用這個編號找得到原因。",
  "board.gen.err.other": "出了點問題，請再試一次。",
  "board.gen.render.ok": "測試畫面在這個螢幕規格上畫得出來（{w} x {h}）。",
  "board.gen.render.failed": "測試畫面畫不到這個型號的螢幕上（{reason}）。請檢查螢幕欄位。",

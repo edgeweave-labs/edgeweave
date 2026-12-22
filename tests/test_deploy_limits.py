@@ -71,6 +71,54 @@ class WaitTests(Base):
         run(go())
 
 
+class ReadBackTests(Base):
+    def test_the_picture_of_a_version_that_was_replaced_is_no_evidence_of_the_new_one(self):
+        """Version 1 is being read back when version 2 is installed; version 2 never draws."""
+        async def go():
+            async with ProdEnv() as env:
+                env.repo.show_app("hello", "one")
+                node = await env.add_node("e1")
+                handler, reading, go_on = node.client.rpc_handler, asyncio.Event(), asyncio.Event()
+
+                async def slow(source, req):
+                    if req["method"] == "snapshot":
+                        reading.set()
+                        await go_on.wait()
+                    r = handler(source, req)
+                    return await r if asyncio.iscoroutine(r) else r
+                node.client.rpc_handler = slow
+                first = asyncio.create_task(env.deploy("hello", ["e1"], wait=20.0))
+                await reading.wait()
+                env.repo.commit("hello", "silent now", toml=SHOW_TOML % "hello", lua=SILENT_LUA)
+                r = await env.deploy("hello", ["e1"], wait=0.0)
+                self.assertTrue(r["ok"], r)
+                go_on.set()
+                await first
+                for _ in range(20):
+                    await asyncio.sleep(0.05)
+                self.assertEqual(env.deployer.data["deployments"]["hello"]["evidence"], {})
+        run(go())
+
+
+class WordTests(Base):
+    def test_an_app_that_needs_a_kind_that_is_gone_says_so(self):
+        """The Hub started again without the plugin that brought it: the sentence is written for people, so the answer is the sentence and not the number of an entry in a log."""
+        async def go():
+            async with ProdEnv() as env:
+                env.repo.show_app("hello", "one")
+                await env.add_node("e1")
+                await env.deploy("hello", ["e1"])
+                toml = env.deployer.state.version_dir("hello", env.deployer.data["deployments"]["hello"]["version"]) / "app.toml"
+                toml.chmod(0o600)
+                toml.write_text(toml.read_text().replace("display.scene", "other.kind"))
+                env.deployer._specs.clear()
+                for method, args in (("retry", {}), ("set_settings", {"values": {}})):
+                    with self.assertRaises(RpcError) as cm:
+                        await env.call(method, app="hello", **args)
+                    self.assertIn("other.kind", str(cm.exception), method)
+        run(go())
+
+
 class SettingTests(Base):
     def test_a_setting_without_a_declaration_has_a_limit_too(self):
         async def go():
@@ -97,19 +145,22 @@ class SettingTests(Base):
                 self.assertLess(len(str(r)), 5000)
         run(go())
 
-    def test_a_long_one_that_is_stored_already_can_be_taken_back(self):
-        """A Hub that stored it before there was a limit: the list of the apps does not fit into a message, the connection stays and the setting can be reset."""
+    def test_a_long_one_that_is_stored_already_does_not_keep_anybody_out(self):
+        """A Hub that stored it before there was a limit: the list of the apps still fits into one message, says which setting is cut, and the setting can be reset."""
         async def go():
             async with ProdEnv() as env:
                 env.repo.commit("old", "old", toml=SHOW_TOML % "old" + OLD_SETTINGS, lua=SHOW_LUA % ("a", "a"))
                 await env.add_node("e1")
                 await env.deploy("old", ["e1"])
-                env.deployer.data["deployments"]["old"]["settings"]["title"] = "x" * 1_100_000
-                with self.assertRaises(RpcError) as cm:
-                    await env.call("status")
-                self.assertTrue(str(cm.exception).startswith("too_large: "), str(cm.exception)[:200])
+                stored = env.deployer.data["deployments"]["old"]["settings"]
+                stored.update(title="x" * 1_100_000, rate=2.5)
+                for s in ((await env.status("old"))["settings"], (await env.call("check", app="old"))["settings"], (await env.deploy("old", ["e1"]))["deployment"]["settings"]):
+                    self.assertEqual((s["too_long"], s["overrides"]["rate"], s["effective"]["note"]), (["title"], 2.5, "b"))
+                    self.assertLess(len(s["overrides"]["title"]) + len(s["effective"]["title"]), 1000)
+                self.assertEqual(len(env.deployer.data["deployments"]["old"]["settings"]["title"]), 1_100_000, "only the answer is cut")
                 self.assertTrue((await env.call("set_settings", app="old", reset=["title"]))["ok"])
-                self.assertEqual((await env.status("old"))["settings"]["effective"]["title"], "a")
+                s = (await env.status("old"))["settings"]
+                self.assertEqual((s["effective"]["title"], s["too_long"]), ("a", []))
         run(go())
 
 

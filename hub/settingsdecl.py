@@ -42,6 +42,7 @@ UNIT_MAX_CHARS = 6
 TEXT_MAX_DEFAULT = 64
 TEXT_MAX_LIMIT = 96
 TOTAL_MAX = 16 * 1024          # bytes of all the settings of one app: they are in every answer about the installed apps, and one answer is one message (link/session.py)
+SHOWN = 200                    # characters of a value that is too long to be shown whole
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}\Z")      # 底線開頭的名字是系統保留（例如放在首頁的 _home）
 SECRET_RE = re.compile(r"(password|passwd|passphrase|secret|token|api_?key|credentials?)$", re.IGNORECASE)
 _COMMON = {"kind", "label", "default"}
@@ -174,6 +175,15 @@ def validate(decl, value):
 
 def too_long(settings):
     return len(json.dumps(settings, ensure_ascii=False, default=str).encode("utf-8", "replace")) > TOTAL_MAX
+
+
+def shown(settings):
+    """The settings of an app (defaults, overrides, effective) for an answer. Values that a Hub stored before there was a limit do not fit into one: they are cut, and `too_long` names them. The app
+    keeps the whole value until it is reset."""
+    cut = {k for part in ("overrides", "effective") for k, v in (settings.get(part) or {}).items() if too_long({k: v})}
+    if not cut and too_long(settings.get("effective") or {}):              # each fits and all of them do not
+        cut = {k for k, v in settings["overrides"].items() if isinstance(v, str) and len(v) > SHOWN}
+    return {**settings, **{part: {k: str(v)[:SHOWN] + "…" if k in cut else v for k, v in settings[part].items()} for part in ("overrides", "effective") if settings.get(part)}, "too_long": sorted(cut)}
 
 
 def check_values(spec, values, stored=None):

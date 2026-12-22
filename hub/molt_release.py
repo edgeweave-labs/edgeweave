@@ -18,7 +18,7 @@ from pathlib import Path
 from hub import msg
 
 
-class MoltReleaseError(Exception):
+class MoltReleaseError(msg.Worded):
     pass
 
 

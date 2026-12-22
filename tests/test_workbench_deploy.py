@@ -12,13 +12,15 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import contract
-from hub import deploysrc as SRC
+from hub import deploysrc as SRC, msg
 from tests.support import ROOT, build
 from tests.support_async import HubEnv
 from tests.support_deploy import HOST, C6, EPAPER, SHOW_LUA, SHOW_TOML, TOKEN, FakeWall, ProdEnv, Repo
 from tests.support_fw import FwNode
+from tests.test_serial_monitor_js import STATIC, NodeRun
 from tests.test_workbench import Http
 from workbench import server
 from workbench.core import Workbench
@@ -540,12 +542,42 @@ class RemoveTests(Base):
         run(go())
 
 
+class LateStatusTests(Base):
+    def test_a_first_status_that_fails_does_not_switch_the_installs_off_for_good(self):
+        """The Hub has the installs and could not say what is installed at the moment the workbench connected."""
+        async def go():
+            async with ProdEnv() as env:
+                real, failed = env.deployer.m_status, []
+
+                async def busy(a):
+                    if not failed:
+                        failed.append(1)
+                        raise msg.Failure("not now")
+                    return await real(a)
+                env.deployer.m_status = busy
+                wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, TEST_BOARDS)
+                with mock.patch("workbench.deployview.REFRESH_SECONDS", 0.1):
+                    await wb.start()
+                    try:
+                        self.assertEqual((failed, wb.deploy.enabled), ([1], False))
+                        for _ in range(100):
+                            if wb.deploy.enabled:
+                                break
+                            await asyncio.sleep(0.05)
+                        self.assertTrue(wb.deploy.enabled)
+                        self.assertTrue(wb.connected)
+                    finally:
+                        await wb.stop()
+        run(go())
+
+
 class NotAProductionHubTests(Base):
     def test_everything_is_switched_off_with_a_plain_reason_when_the_hub_is_not_production(self):
         async def go():
             async with HubEnv(self) as henv:
                 wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": "test-token"}, TEST_BOARDS)
                 await wb.start()
+                self.assertEqual(wb._loops_started, set(), "nobody asks this Hub again and again for what it does not have")
                 henv.clients.append(wb.client)
                 srv = server.build(wb)
                 await srv.start()
@@ -587,6 +619,29 @@ class FrontEndSourceTests(unittest.TestCase):
         for js in ("deploy.js", "runtargets.js", "app.js", "vibe.js", "devices.js", "i18n.js", "ia.js", "boards.js"):
             r = subprocess.run([node, "--check", str(static / js)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, "%s：%s" % (js, r.stderr))
+
+
+class InstallDialogTests(NodeRun):
+    def test_an_app_that_was_removed_while_its_picture_was_waited_for(self):
+        """The Hub answers an install with no deployment then: the dialog says it, instead of standing at its last step."""
+        got = self.run_js(r"""
+            openPage(null, false);
+            window.addEventListener = () => {};
+            window.I18N = { has: () => false, kind: k => k };
+            const chk = { ok: true, nodes: [{ name: 'e1', fits: true, online: true, kind: 'device' }], conflicts: [], needs_confirm: [], reasons: [], permissions: {} };
+            const box = el('div'); box.isConnected = true; box.firstChild = el('div'); box.classList = { add() {} };
+            const answers = { '/api/deploy/app/x': { versions: [{ version: 'v1', short: 'v1', subject: 's' }], deployment: null, message: '' }, '/api/deploy/check': chk, '/api/deploy/deploy': { ok: true, deployment: null } };
+            Object.assign(EW, { store: { hub: { deploy: true } }, toast() {}, nameOf: x => x, appName: x => x, modal: (t, ...k) => { box.append(...k); return box; },
+              api: async p => { if (p in answers) return answers[p]; throw new Error('no ' + p); } });
+            globalThis.document.querySelectorAll = () => [];
+            require(DEPLOY_PATH);
+            await window.Deploy.open('x', { nodes: ['e1'] });
+            button(box, 'install.go').on.click();
+            await new Promise(r => setTimeout(r, 50));
+            return box.textContent;
+        """.replace("DEPLOY_PATH", json.dumps(str(STATIC / "deploy.js"))))
+        self.assertIn("install.gone", got)
+        self.assertNotIn("install.step.reading", got)
 
 
 if __name__ == "__main__":

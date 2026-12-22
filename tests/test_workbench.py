@@ -443,6 +443,22 @@ class WorkbenchServerTests(WbCase):
         await self.scenario(env, go)
 
     @asynctest
+    async def test_a_hub_that_is_away_is_what_the_buttons_of_an_app_say(self, env):
+        """Not an error of the workbench: no number and nothing in its log."""
+        write_app(self.tmp, "pager", LUA_GOOD)
+
+        async def go():
+            with self.assertNoLogs("edgeweave.workbench", "ERROR"):
+                st, r = await self.http.post("/api/app", {"id": "x" * 1_200_000, "action": "start"})
+                self.assertEqual(st, 413, r)
+                await env.hub.stop()
+                for path, body in (("/api/app", {"id": "pager", "action": "start"}), ("/api/watch", {"on": True})):
+                    st, r = await self.http.post(path, body)
+                    self.assertEqual(st, 503, r)
+                    self.assertIn("Live Hub did not answer", r["error"])
+        await self.scenario(env, go)
+
+    @asynctest
     async def test_language_follows_the_request(self, env):
         node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)

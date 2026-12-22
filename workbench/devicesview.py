@@ -20,6 +20,7 @@ class DevicesView:
     def __init__(self, wb):
         self.wb = wb
         self.enabled = False
+        self.absent = False          # this Hub said that it has no hub.devices: nobody asks again
         self.devices, self.removed, self.retention_days = [], [], 30
         self.now = None
         self._sig = None
@@ -39,12 +40,15 @@ class DevicesView:
             raise hub_failed(method, e) from None
 
     async def refresh(self):
-        """抓一次。第一次也當偵測：Hub 沒有 hub.devices 就回 False，之後不再試。"""
+        """抓一次狀態。第一次也當作偵測：Hub 說它沒有 hub.devices 就記在 absent，之後不再試；這一次剛好失敗不算。"""
+        from workbench.core import not_there
         c = self.wb.client
         try:
             r = await c.rpc(c.hub_id, "devices", "list", {}, timeout=20.0)
-        except (RpcError, asyncio.TimeoutError, ConnectionError):
+        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
+            self.absent = not_there(e)
             return self.enabled
+        self.absent = False
         first = not self.enabled
         self.enabled = True
         sig = json.dumps([r["devices"], r["removed"]], sort_keys=True, default=str)

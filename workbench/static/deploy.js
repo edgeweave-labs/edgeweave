@@ -298,7 +298,9 @@ D.open = async function open(app, opts = {}) {
     list[1] = { st: 'done', text: T('install.step.applied') };
     list[2] = { st: 'active', text: T('install.step.reading') };
     showSteps(list);
+    const gone = () => blocked(T('install.gone'), [T('install.gone_text')]);
     let dpl = r.deployment;
+    if (!dpl) return gone();                      // somebody removed the app while its picture was waited for
     for (let i = 0; i < 10 && dpl.targets.some(t => t.state === 'applying') && d.alive(); i++) {
       await new Promise(res => setTimeout(res, 2000));
       try { const s = await api('/api/deploy/state'); dpl = s.deployments.find(x => x.app === app) || dpl; } catch (e) { break; }
@@ -386,7 +388,7 @@ function settingsSection(app) {
       h('div', { class: 'dp-setname' }, h('span', { title: k }, label), over ? h('span', { class: 'pill warn' }, T('settings.changed')) : null),
       h('div', { class: 'dp-setin' }, input, kind === 'number' && d && d.unit ? h('span', { class: 'muted' }, d.unit) : null,
         over ? h('button', { class: 'btn small ghost', onclick: () => send({ reset: [k] }) }, icon('undo'), T('settings.reset')) : null),
-      h('div', { class: 'dp-sethint' }, [kind ? null : T('settings.fixed'), secret ? T('settings.secret_hint') : T('settings.default', { v: show(def, d) }), kind === 'number' || kind === 'text' ? limits(d) : null].filter(Boolean).join(' · ')));
+      h('div', { class: 'dp-sethint' }, [kind ? null : T('settings.fixed'), (s.too_long || []).includes(k) ? T('settings.too_long') : null, secret ? T('settings.secret_hint') : T('settings.default', { v: show(def, d) }), kind === 'number' || kind === 'text' ? limits(d) : null].filter(Boolean).join(' · ')));
   };
   S.update = dep => {
     const s = dep && dep.settings, keys = Object.keys((s && s.defaults) || {});

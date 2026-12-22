@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from boardai import guard as bguard
-from cli import fetch
+from cli import boards as board_cli, fetch
 from boardai import post, prompt, research
 from contract import boardlib, boardprofile as bp
 from plugins import library
@@ -456,10 +456,14 @@ class Post(Base):
         with mock.patch("boardai.post.finalize", side_effect=boardlib.LibraryError("edit_failed", key="todo")):
             r, res = self.go()
         self.assertEqual((res["ok"], res["code"], res["problems"][0]["code"]), (False, "invalid", "unsafe_edit"))
-        with mock.patch("boardai.post.finalize", side_effect=RuntimeError("boom")):
+        with mock.patch("boardai.post.finalize", side_effect=RuntimeError("boom in /home/someone")), self.assertLogs("edgeweave.hub", "ERROR") as log:
             r, res = self.go()
-        self.assertEqual((res["ok"], res["code"]), (False, "other"))
-        self.assertIn("boom", res["detail"])
+        self.assertEqual((res["ok"], res["code"]), (False, "internal"))
+        self.assertNotIn("boom", json.dumps(res))                       # a page shows it: a number, and the log has the rest under it
+        no = res["params"]["no"]
+        self.assertTrue(any(no in x and "boom in /home/someone" in x for x in log.output))
+        for lang in ("en", "zh-TW"):
+            self.assertIn(no, board_cli.error_text(res, lang))
 
     def test_a_syntax_error_comes_back_as_a_problem(self):
         text, rep = post.finalize("id = = 1", "x")

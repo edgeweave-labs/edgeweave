@@ -23,7 +23,7 @@ SCHEMA = 1
 TRACE_KEEP_S = 7 * 24 * 3600
 
 
-class StateError(Exception):
+class StateError(msg.Worded):
     pass
 
 

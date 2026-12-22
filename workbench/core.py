@@ -54,6 +54,12 @@ def hub_failed(method, e):
     return WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout")
 
 
+def not_there(e):
+    """Whether a failed call to the Hub itself says that this Hub does not have what was asked for (one that is not the Live Hub; a bare one says `offline`, for it answers no call itself). Any other
+    failure is one of the moment."""
+    return isinstance(e, RpcError) and str(e).startswith(("no_such_capability", "no_such_method", "offline"))
+
+
 class Frame:
     __slots__ = ("i", "wall", "app", "sha", "png")
 
@@ -169,12 +175,11 @@ class Workbench:
                 self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
             except RpcError:
                 self.has_control = False
-            if await self.deploy.refresh() and "deploy" not in self._loops_started:
-                self._loops_started.add("deploy")
-                self._spawn(self.deploy.loop())
-            if await self.devices.refresh() and "devices" not in self._loops_started:
-                self._loops_started.add("devices")
-                self._spawn(self.devices.loop())
+            for name, view in (("deploy", self.deploy), ("devices", self.devices)):
+                await view.refresh()
+                if not view.absent and name not in self._loops_started:       # also when this first look failed: the next one may not
+                    self._loops_started.add(name)
+                    self._spawn(view.loop())
             self._refresh_nodes()
             if self.has_control:
                 await self._refresh_apps()
@@ -242,6 +247,13 @@ class Workbench:
     async def _hub(self, method, timeout=15.0, **args):
         return await self.client.rpc(self.client.hub_id, "hub", method, args, timeout=timeout)
 
+    async def _ask(self, method, **args):
+        """A call that somebody at the page is waiting for: a Hub that is away or silent is said as that, not as an error of the workbench."""
+        try:
+            return await self._hub(method, **args)
+        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
+            raise hub_failed(method, e) from None
+
     async def app_icon(self, key):
         """The PNG of an app icon: this process has it when it read the app itself (the projects of vibe mode), otherwise the Hub that listed the app does. None = nobody has it
         (also a Hub from before app icons)."""
@@ -264,7 +276,7 @@ class Workbench:
         method = {"start": "app_start", "stop": "app_stop", "restart": "app_restart"}.get(action)
         if method is None:
             raise WorkbenchError("srv.bad_action", action=action)
-        r = await self._hub(method, id=app_id)
+        r = await self._ask(method, id=app_id)
         if not r.get("ok"):
             raise WorkbenchError(r.get("error") or "srv.failed", 409)
         await self._refresh_apps()
@@ -273,7 +285,7 @@ class Workbench:
     async def set_watch(self, on):
         if not self.has_control:
             raise WorkbenchError("srv.no_control_short", 409)
-        r = await self._hub("watch", on=bool(on))
+        r = await self._ask("watch", on=bool(on))
         self.watch = r["on"]
         self._broadcast("hub", lambda lang: self.hub_view())
         return r

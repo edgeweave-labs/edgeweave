@@ -399,10 +399,16 @@ class Deployer:
         finally:
             self._waking.pop(node, None)
 
+    def _current(self, run):
+        """The record of the app while `run` is what runs of it. None once it was stopped, removed or replaced (another version, other settings): what was read of a screen for it is not
+        evidence of what runs now, and the record is the same one."""
+        rec = self.data["deployments"].get(run.app)
+        return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run else None
+
     async def _read_wake(self, run, node):
         def live():
-            rec = self.data["deployments"].get(run.app)
-            return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run and rec["state"] == "active" else None
+            rec = self._current(run)
+            return rec if rec is not None and rec["state"] == "active" else None
         nid, screen = self._online().get(node), self._cap(node, "display.scene")
         if live() is None or nid is None or screen is None or "snapshot" not in screen["methods"]:        # not readable: _capture has noted it
             return
@@ -420,7 +426,7 @@ class Deployer:
 
     async def _capture(self, run, node, attempts=3):
         """從節點即時讀回畫面當證據（display.scene.snapshot）：存 PNG、記 node id／boot id／sha256。"""
-        rec = self.data["deployments"].get(run.app)
+        rec = self._current(run)
         if rec is None:
             return None
         ev, last, code = None, "", None
@@ -439,10 +445,12 @@ class Deployer:
                 last, code = str(e), None
                 await asyncio.sleep(0.2)
                 continue
-            if self.data["deployments"].get(run.app) is not rec:       # taken off the devices while the screen was read: nothing of it is written any more
+            if self._current(run) is None:
                 return None
             ev = self._evidence(rec, node, nid, s)
             break
+        if self._current(run) is None:
+            return None
         if ev is None:
             ev = {"readback": "unavailable", "reason": msg.say(last or msg.T("evidence.none"), "en"), "reason_code": code or ("none" if not last else None),
                   "node": node, "at": self.clock()}
@@ -876,7 +884,7 @@ class Deployer:
         nodes = list(dict.fromkeys(nodes))
         c = await self._check_core(app, version, nodes, rec, settings, recheck, sim=(action == "deploy"),
                                    why_sim_skipped=msg.M("sim.rollback"))
-        pub = {k: v for k, v in c.items() if k != "_hard"}
+        pub = {**{k: v for k, v in c.items() if k != "_hard"}, "settings": settingsdecl.shown(c["settings"])}
         if c["_hard"]:
             return self._fail(c.get("code", "blocked"), c["message"], c["reasons"], check=pub)
         if c["conflicts"] and not replace:
@@ -997,7 +1005,7 @@ class Deployer:
                                    sim=a.get("sim") is not False)
         c.pop("_hard", None)
         c.pop("code", None)
-        return c
+        return {**c, "settings": settingsdecl.shown(c["settings"])}
 
     async def m_deploy(self, a):
         return await self._deploy(a["app"], a.get("version"), a.get("nodes"), bool(a.get("replace")), a.get("confirm") or [],
@@ -1272,8 +1280,8 @@ class Deployer:
                "subject": rec["subject"], "deployed_at": rec["deployed_at"], "state": state,
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},
-               "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
-                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}},
+               "settings": settingsdecl.shown({"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
+                                               "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}}),
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}

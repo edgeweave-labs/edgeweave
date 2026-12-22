@@ -196,6 +196,7 @@
  "board.gen.err.not_available": "The AI helper is not available here.",
  "board.gen.err.job_gone": "This generation is not known any more (the workbench was restarted). Start it again.",
  "board.gen.err.bad_request": "The request is incomplete.",
+ "board.gen.err.internal": "Something went wrong in the program ({no}). Its log has the reason under this number.",
  "board.gen.err.other": "Something went wrong. Try again.",
  "board.gen.render.ok": "The test picture fits this screen ({w} x {h}).",
  "board.gen.render.failed": "The test screen could not be drawn on this model's screen ({reason}). Check the screen fields.",

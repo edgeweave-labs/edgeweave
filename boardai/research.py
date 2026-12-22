@@ -26,6 +26,7 @@ from pathlib import Path
 import plugins
 from boardai import post, prefetch, prompt
 from contract import boardlib, boardprofile as bp
+from hub import msg
 from i18n import boardtext
 from plugins import library
 from vibe import agent as vagent
@@ -252,7 +253,7 @@ class Research:
         except boardlib.LibraryError as e:              # the file could not be edited or saved the safe way
             return self._failed("invalid", {}, problems=e.problems or [bp.problem("", "unsafe_edit", detail=e.code)])
         except Exception as e:  # noqa: BLE001  the page and the command line get a plain failure, never a traceback
-            return self._failed("other", {}, detail="%s: %s" % (type(e).__name__, e))
+            return self._failed("internal", {"no": msg.noted(e)})
         finally:
             if self.work is not None and not self.keep_work:
                 shutil.rmtree(self.work, ignore_errors=True)

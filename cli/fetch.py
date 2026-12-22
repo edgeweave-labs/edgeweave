@@ -22,7 +22,7 @@ from collections import namedtuple
 from pathlib import Path
 
 from cli.lang import T
-from i18n import Tr, cli_lang, text
+from i18n import Tr, Worded, cli_lang, text
 
 MAX_BYTES = 2 * 1024 * 1024      # a picture
 MAX_REDIRECTS = 3
@@ -36,7 +36,7 @@ _NET100 = ipaddress.ip_network((ipaddress.IPv4Address(bytes((100, 64, 0, 0))), 1
 Got = namedtuple("Got", "data type")          # the bytes and the content type that the server names (lower case)
 
 
-class FetchError(Exception):
+class FetchError(Worded):
     """Why a file was not taken. `why` is a message that a surface writes in the language of its reader (i18n.text); str() is the one of the command line."""
 
     def __init__(self, key, /, **params):

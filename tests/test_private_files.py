@@ -20,6 +20,14 @@ class PrivateFiles(unittest.TestCase):
         self.dir.mkdir(mode=0o755)
         self.addCleanup(os.umask, os.umask(0o022))
 
+    def test_a_device_file_is_written_to_and_not_changed(self):
+        """`weave hub --trace /dev/null`: the mode and the length of a device are not the Hub's."""
+        before = os.stat("/dev/null").st_mode
+        t = Trace("/dev/null")
+        t.emit("x")
+        t.close()
+        self.assertEqual(os.stat("/dev/null").st_mode, before)
+
     def test_every_writer(self):
         entry = {"key": "k1", "node": "n1", "at": 1.0}
         t = Trace(str(self.dir / "trace.jsonl"))

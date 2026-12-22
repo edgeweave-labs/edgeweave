@@ -19,7 +19,7 @@ DAY = 1440
 FREEZE = "freeze"               # written in the pages field of a command-line slot it means a freeze slot (so it cannot be an app name)
 
 
-class ScheduleError(ValueError):
+class ScheduleError(msg.Worded, ValueError):
     """The slots break a rule; `reasons` are the plain-language reasons, one by one."""
 
     def __init__(self, reasons):

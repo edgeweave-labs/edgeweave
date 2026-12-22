@@ -39,6 +39,7 @@ class DeployView:
     def __init__(self, wb):
         self.wb = wb
         self.enabled = False
+        self.absent = False          # this Hub said that it has no hub.deploy: nobody asks again
         self.nodes = []              # Hub 的 nodes 方法（去掉每次都會變的 wake_in_seconds）
         self.available = []          # Hub 的 status 方法：還沒安裝的 App
         self.deployments = []        # Hub 的 status 方法
@@ -67,13 +68,16 @@ class DeployView:
     # ------------------------------------------------------------------ 狀態
 
     async def refresh(self):
-        """抓一次狀態。第一次也當作偵測：Hub 沒有 hub.deploy 就回 False，之後不再試。"""
+        """抓一次狀態。第一次也當作偵測：Hub 說它沒有 hub.deploy 就記在 absent，之後不再試；這一次剛好失敗不算。"""
+        from workbench.core import not_there
         c = self.wb.client
         try:
             n = await c.rpc(c.hub_id, "deploy", "nodes", {}, timeout=15.0)
             st = hide_secrets(await c.rpc(c.hub_id, "deploy", "status", {}, timeout=15.0))
-        except (RpcError, asyncio.TimeoutError, ConnectionError):
+        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
+            self.absent = not_there(e)
             return self.enabled
+        self.absent = False
         first = not self.enabled
         self.enabled = True
         nodes = n["nodes"]

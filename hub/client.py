@@ -11,7 +11,7 @@ from link import session
 RPC_TIMEOUT = 10.0
 
 
-class RpcError(Exception):
+class RpcError(msg.Worded):
     pass
 
 

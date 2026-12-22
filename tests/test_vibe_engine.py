@@ -2,9 +2,11 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support_vibe import VibeEnv, app_toml, lua_ok, make_workspace
 
@@ -219,6 +221,28 @@ class EngineLimitTests(unittest.TestCase):
         p = await make(env)
         self.assertEqual(await env.wait_idle("countdown", 30), "failed")
         self.assertIn("超過 3 個回合", kinds(p, "result")[-1]["text"])
+
+
+class EngineErrorTests(unittest.TestCase):
+    @run
+    async def test_an_unexpected_error_is_told_by_a_number(self, env):
+        """The chat is a page: no path and no exception in it, and the log has both under the number."""
+        env.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(1)}, {"result": "ok"}])
+        p = await make(env)
+        await env.wait_idle("countdown")
+        secret = OSError("/home/someone/secret-place")
+        for target, act in (("_round", lambda: env.engine.say("countdown", "x")), ("_judge", lambda: env.engine.revert("countdown", p.store.versions[0]["n"]))):
+            n = len(kinds(p, "result"))
+            with mock.patch.object(env.engine, target, side_effect=secret), self.assertLogs("edgeweave.hub", "ERROR") as log:
+                await act()
+                for _ in range(200):
+                    if len(kinds(p, "result")) > n and p.worker is None:
+                        break
+                    await asyncio.sleep(0.05)
+            said = kinds(p, "result")[-1]["text"]
+            self.assertNotIn("secret-place", said, target)
+            self.assertIn(re.search(r"[0-9a-f]{8}", said)[0], "\n".join(log.output))
+            self.assertIn("secret-place", "\n".join(log.output))
 
 
 class EngineQueueTests(unittest.TestCase):
