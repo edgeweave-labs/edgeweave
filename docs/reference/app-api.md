@@ -134,11 +134,37 @@ Lifecycle and the app's own facts. The device has one foreground app and stops t
 
 | Name | Meaning |
 |---|---|
-| `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen. Sent after `main` finished, so every handler you registered exists. |
+| `app:on("foreground", fn)` | `{ reason }`: the app is now the foreground app. `launch` after opening, `unlock` after the lock screen; a home app also gets `widgets` (a widget's snapshot is new: read the list again) and, when it keeps its [place](#keeping-the-place), `home` (HOME was pressed with it already in front). Sent after `main` finished, so every handler you registered exists. |
 | `app:on("background", fn)` | `{ reason }`: the system is about to stop the app. `home`, `switch` (another app opens) or `lock` (standby). The handler gets one turn to save state with `weave.store`; calls it makes (drawing, network) are not executed. |
 | `app:get()` | `{ id, name, system, chrome, version, rev, store, refresh_min_seconds, refresh_max_seconds }` (the last two only when declared). `version` is the `version` of `app.toml` (`""` when none), `rev` the version id the app was installed from (`""` for a built-in app or a copy made by hand), `store` where the app lives: `builtin` (the firmware image), `sd` or `internal`. While an app runs, `get` also carries its own Lua memory in KB: `lua_kb` (now), `lua_peak_kb` (the highest of this run) and `lua_limit_kb` (the limit that stops it, `heap_kb` of `app.toml` or the system default; see [Resources](#resources)). `launch` is the map of arguments the system started this run with (for example `{ mode = "overlay" }`); it is left out when there were none. |
 | `app:page(name)` | Says which page the app shows now (a short name, at most 31 bytes; `""` clears it). Only [`sys.inspect`](#sysinspect) reads it. |
+| `app:place(at)` | Says where the app is, in its own words (at most 31 bytes, for example a page number; `""` clears it), so that its next start can go there: see [Keeping the place](#keeping-the-place). Returns `{ ok }`; `not_supported` when the device remembers no place. |
 | `app:keep_awake(seconds)` | Asks the system not to enter standby for `seconds` (1 to 600, larger is cut to 600); `0` cancels. Each call restarts the timer (no adding up); it ends by itself and when the app leaves the foreground. Returns `{ ok, seconds }` with the granted seconds. Use it while something is happening (a countdown, a transfer), never permanently. |
+
+#### Keeping the place
+
+An app is stopped when it leaves the foreground and starts at its beginning the next time. An app that calls `app:place(at)` gets that text back at its next start as `weave.settings.place` (`nil` when there is none):
+
+```lua
+local app = weave.need("sys.app")
+local page = tonumber(weave.settings.place) or 1
+
+local function open_page(n)
+  page = n
+  draw(page)                      -- first the picture ...
+  if app.place then app:place(tostring(page)) end       -- ... then the place
+end
+
+open_page(page)
+app:on("foreground", function(e)
+  if e.reason == "home" then open_page(1) end
+end)
+```
+
+- Call it after the page has been drawn: the picture that is on the screen at that moment is also the one the system shows at the next start, before the app runs. Do not call it for something that lies on top of a page, such as a menu.
+- The place is kept in RAM. It is gone after a restart of the device, and when more apps ran since than the device remembers. What must not be lost belongs in `weave.store`.
+- A home app that keeps its place and handles `foreground` is not started again when HOME is pressed with it already in front: it gets `foreground` with the reason `home` and goes to its first page itself.
+- On firmware that is older than the call, `app.place` is `nil` (calling it stops the app), so test for it as above. `not_supported` means that the device remembers no place. In both cases the app starts at its first page.
 
 When a background-capable app model arrives, `background` will stop meaning "about to be stopped"; handlers written as above keep working.
 
@@ -367,7 +393,8 @@ value that no longer fits the declaration is ignored. When the owner changes a v
 declarations are in `hub/settingsdecl.py`; `tests/data/settings_vectors.json` holds the shared test vectors.
 
 A few settings are set by the system, not declared: `weave.settings.pass` is `"1"` while the system runs a widget-only pass (publish and quit; do not draw), `weave.settings.panel` and
-`weave.settings.open` are used by system apps.
+`weave.settings.open` are used by system apps, and `weave.settings.place` is what the app said with
+[`app:place`](#keeping-the-place) in its last run.
 
 ## Store (`weave.store`)
 

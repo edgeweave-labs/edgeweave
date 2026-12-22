@@ -22,7 +22,7 @@ rescue     = true
 #  [CZ]  原廠開源韌體 https://github.com/CloudZao/Metalio-E-INK4 @ d12f481f4a42420634bb56a928f3959a977367d4（2026-10-13，v2.0.63，MIT）
 #        main/boards/metalio-e-ink-4/config.h（腳位、時脈、虛擬鍵座標、鏡像旗標）、display/（esp_lcd_panel_ssd1677.c、metalio_epd.cc、metalio_touch.c）、
 #        bus/（metalio_i2c_bus.cc、metalio_io_expander.cc）、input/、periph/、main/boards/common/bus/IOExpander.hpp（TCA9555 腳位對照）、README.md §7
-#  [DEV] owner 這台的實機紀錄（2026-11-23）：原廠開機 log（TCA9555 out=0x0a73／in=0x1180、BQ27220 4362 mV、SD 卡掛載、SSD1677 ready、CST816S ready）、esptool 讀晶片資訊（ESP32-S3 QFN56 rev v0.2、PSRAM 8MB octal、flash 16MB、MAC 前綴 10:20:ba、USB 是內建 USB-Serial/JTAG）
+#  [DEV] 一台實機的紀錄（2026-11-23）：原廠開機 log（TCA9555 out=0x0a73／in=0x1180、BQ27220 4362 mV、SD 卡掛載、SSD1677 ready、CST816S ready）、esptool 讀晶片資訊（ESP32-S3 QFN56 rev v0.2、PSRAM 8MB octal、flash 16MB、MAC 前綴 10:20:ba、USB 是內建 USB-Serial/JTAG）
 # 不從第三方 fork 推論；沒有版次問題（只有一版硬體）。原廠 v2.0.65（實機）比公開 repo 新，行為以 [DEV] 為準，[CZ] 原始碼當參考。
 # 已知的坑（[DEV][CZ]）：關機狀態插 USB 會 error -71 列舉失敗（開機後重插）；啟用 SD 當 USB 隨身碟時燒錄口消失（互斥）。
 

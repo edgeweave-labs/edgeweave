@@ -512,7 +512,7 @@ class DebtSurvivesPowerLoss(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
-# E1002 現在照板子 toml 的宣告（2026-11-23 owner：局部和整頁交替；ghost_hard＝1、ghost_low＝1、partial_clean＝true）。
+# E1002 現在照板子 toml 的宣告（2026-11-23：局部和整頁交替；ghost_hard＝1、ghost_low＝1、partial_clean＝true）。
 # 每次醒來一輪：(場景, refresh, 期望 (模式, 外框, 這次之後全螢幕最大的債))。
 ALT_STEPS = [
     (scene_k(1), None, ("full", FULL, 0)),                         # 第一張：沒有舊畫面可比

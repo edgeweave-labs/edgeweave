@@ -572,7 +572,7 @@ class NotAProductionHubTests(Base):
 
 
 class FrontEndSourceTests(unittest.TestCase):
-    """瀏覽器那邊的程式至少要語法正確（沒有 node 就略過）；畫面的驗收在 workbench/shots/deploy-*.png。"""
+    """瀏覽器那邊的程式至少要語法正確（沒有 node 就略過）。"""
 
     def test_scripts_parse_and_are_wired_into_the_page(self):
         static = ROOT / "workbench" / "static"

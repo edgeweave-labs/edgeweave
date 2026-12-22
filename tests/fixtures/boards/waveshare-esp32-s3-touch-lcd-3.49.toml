@@ -7,7 +7,7 @@ psram_mb = 8
 source = "Waveshare ESP32-S3-Touch-LCD-3.49 V2（官方 V2 repo waveshareteam/ESP32-S3-Touch-LCD-3.49-V2 的 11_FactoryProgram；規格見 Waveshare wiki）：172×640 IPS 電容觸控（16.7M 色）、AXS15231B QSPI、ESP32-S3R8（8MB PSRAM＋16MB Flash）；此處以橫式 640×172 登記為 Touch Bar 使用方向，腳位以本檔 [pins.*] 為準（出處在各段註解）"
 
 # `weave device` reads these (docs/reference/board-profile.md [device]); the flash size is flash_mb above.
-# mac_prefix: read from the real board's chip_id on 2026-11-18 (MAC 02:00:5e:00:01:05).
+# mac_prefix: read from the real board's chip_id on 2026-11-18.
 [device]
 key        = "lcd349"
 mac_prefix = "28:84:85"
@@ -19,7 +19,7 @@ env        = "edgeweave-touchbar-1.env"
 #  [V2] Waveshare 官方 V2 repo https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.49-V2（commit 1c157e6，2026-06-09）
 #       ESP-IDF/11_FactoryProgram/main/user_config.h、main/main.cpp、components/i2c_bsp/i2c_bsp.c —— 這塊板子出貨時跑的韌體，也是腳位的唯一依據
 #       ESP-IDF/11_FactoryProgram/components/user_app/user_app.cpp、components/lcd_bl_pwm_bsp/lcd_bl_pwm_bsp.c；ESP-IDF/09_LVGL_V8_Test/（main/main.cpp、components/lcd_bl_pwm_bsp/）—— 背光 PWM
-#  [B]  owner 依 V2 官方出貨韌體在這塊實體板上實測過的參考 https://github.com/edgeweave-labs/esp32-s3-touch-lcd-3.49
+#  [B]  維護者依 V2 官方出貨韌體在這塊實體板上實測過的參考 https://github.com/edgeweave-labs/esp32-s3-touch-lcd-3.49
 #       components/board_lcd349/（board_pins.h、display.c、expander.c）、.agents/skills/esp32-s3-touchlcd349-dev/SKILL.md：用來交叉核對和撤回紀錄
 # 已撤回、不得再用（SOURCE.md 有原因）：aiken fork 的 10_LVGL_V9_Test／kids-calendar／Arduino 範例（版次不明，背光接在 V1 的 GPIO8；`0xff-x` 的極性本身沒錯，V2 官方的 lcd_bl_pwm_bsp 一樣，只是 V2 的腳是 GPIO42）、
 # Waveshare wiki 上未標版次的原理圖（RST=IO21、BL=IO8、LCD_TE=EXIO5 是 V1 的接法）。
@@ -41,7 +41,7 @@ scl = 18
 addr = 0x3b
 int_exio = 0          # [V2] EXAMPLE_EXIO_PIN_TOUCH_INT (1<<0)：輸入，官方不使用（輪詢）
 rst = "shared with pins.lcd.rst_exio"   # [V2] 沒有獨立的觸控重置腳；面板重置同時重置觸控
-# 觸控 0x3B 在 owner 的實測韌體上同樣 I2C 失敗，這一輪不處理觸控；韌體保留輪詢與退避。
+# 觸控 0x3B 在 [B] 的實測韌體上同樣 I2C 失敗，這一輪不處理觸控；韌體保留輪詢與退避。
 
 [pins.i2c_shared]     # [V2] user_config.h：ESP_SDA_NUM 47、ESP_SCL_NUM 48（RTC、IMU、音訊 codec、TCA9554）；i2c_bsp.c：I2C_NUM_0、內部上拉、glitch 7
 sda = 47
@@ -54,7 +54,7 @@ imu_int1 = 2
 imu_int2 = 3
 rtc_int = 4
 lcd_rst = 5           # 輸出：面板重置
-sys_en = 6            # 官方出貨韌體不驅動；[B] app_main 開機後立刻拉高當電池鎖存（owner 在真機上量到：沒有它靠電池時一放開 PWR 就斷電）
+sys_en = 6            # 官方出貨韌體不驅動；[B] app_main 開機後立刻拉高當電池鎖存（在真機上量到：沒有它靠電池時一放開 PWR 就斷電）
 ns_mode = 7           # 喇叭功放使能：Touch Bar 不出聲，不驅動
 # 開機輸出遮罩只有 bl_en 和 lcd_rst（[V2] example_lcd_exio_init；[B] expander.c 同）。sys_en 由 app_main 另外接手。
 int_gpio = 8          # [V2] EXAMPLE_PIN_NUM_EXIO_INT：TCA9554 的中斷腳（不是背光）；只當深睡的觸控喚醒源（睡前讀輸入暫存器放開 INT 才設 ext1，見 app_main p_sleep）

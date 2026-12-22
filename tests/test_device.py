@@ -14,6 +14,14 @@ from sdk_path import SDK_ROOT  # noqa: E402
 from tests.paths import TEST_BOARDS  # noqa: E402
 
 
+OTHER_MAC = "02:00:5e:00:00:01"                                                      # a board of none of the profiles
+
+
+def made_up_mac(prefix):
+    """An address with the maker's prefix of a board profile; no test holds the address of a real board."""
+    return "%s:00:00:01" % prefix
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="edgeweave-dev-"))
@@ -217,9 +225,9 @@ class Plans(Tmp):
 
     def test_mac_prefix_check(self):
         log = self.dir / "l.log"
-        log.write_text("Chip is ESP32-S3\nMAC: 02:00:5e:00:01:06\n")
+        log.write_text("Chip is ESP32-S3\nMAC: %s\n" % made_up_mac("70:04:1d"))
         self.assertTrue(device.mac_ok(log, "70:04:1d"))
-        log.write_text("MAC: a4:cb:8f:00:00:01\n")                                  # 另一塊板子（RLCD-4.2）
+        log.write_text("MAC: %s\n" % OTHER_MAC)                                  # 另一塊板子（RLCD-4.2）
         self.assertFalse(device.mac_ok(log, "70:04:1d"))
 
     def test_flash_size_check_tells_16mb_from_8mb(self):
@@ -237,7 +245,7 @@ class Plans(Tmp):
         log = self.dir / "r.log"
 
         def fake_run(cmd, cwd, log_path, timeout=0):
-            Path(log_path).write_text("MAC: 02:00:5e:00:01:05\nDetected flash size: 16MB\n")
+            Path(log_path).write_text("MAC: %s\nDetected flash size: 16MB\n" % made_up_mac("28:84:85"))
             return 0
 
         steps = [("id", ["python", "-m", "esptool", "chip_id"]),
@@ -355,11 +363,11 @@ class E1002Board(Tmp):
         info = device.BOARDS["e1002"]
         ports = [{"path": "/dev/ttyUSB0", "by_id": "usb-1a86_USB_Serial-if00-port0"}]
         with mock.patch.object(device, "list_ports", return_value=ports), \
-                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:09"):
+                mock.patch.object(device, "read_mac_via_esptool", return_value=made_up_mac(info["mac_prefix"])):
             got = device.wait_and_enter_download(info, None, info["mac_prefix"], 5, "/tmp/x.log", lambda m: None, poll_s=0)
         self.assertEqual(got, "/dev/ttyUSB0")
         with mock.patch.object(device, "list_ports", return_value=ports), \
-                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:04"):
+                mock.patch.object(device, "read_mac_via_esptool", return_value=OTHER_MAC):
             with self.assertRaises(device.DeviceError):                                        # 另一塊板子的 CH340 也叫這個名字：MAC 不對就不動
                 device.wait_and_enter_download(info, None, info["mac_prefix"], 5, "/tmp/x.log", lambda m: None, poll_s=0)
 
@@ -684,7 +692,7 @@ class PortSymlink(unittest.TestCase):
     def test_wait_accepts_a_by_id_symlink_and_keeps_the_users_path_for_esptool(self):
         said = []
         with mock.patch.object(device, "list_ports", return_value=self.ports), \
-                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:01"):
+                mock.patch.object(device, "read_mac_via_esptool", return_value=made_up_mac("10:20:ba")):
             got = device.wait_and_enter_download({"chip": "esp32s3"}, self.link, "10:20:ba", 0, "/tmp/x.log",
                                                  said.append, poll_s=0)
         self.assertEqual(got, self.link)                                                       # 沒有等到逾時就找到了

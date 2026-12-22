@@ -206,7 +206,7 @@ class SameAndLatest(unittest.TestCase):
         run(go())
 
     def test_the_board_as_declared_alternates_and_an_early_partial_is_not_washed_in_the_same_round(self):
-        """板子 toml：ghost_hard＝1、ghost_low＝1、partial_clean＝true（局部和整頁交替，2026-11-23 owner）。
+        """板子 toml：ghost_hard＝1、ghost_low＝1、partial_clean＝true（局部和整頁交替，2026-11-23）。
         同一輪 hold 中：第一張整頁、小變動局部（第一次）、再改同一塊整頁（碰到有債的格子）；局部之後同一輪又收到一模一樣的 show 不會馬上整頁洗白
         （洗白留給下一次醒來：這一輪面板才剛刷過）。"""
         async def go():

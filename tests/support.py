@@ -20,7 +20,7 @@ _GHOST_BOARD = {}
 def e1002_ghost_board(ghost_hard=200, ghost_low=100, partial_clean=False, **extra):
     """E1002 的板子描述，但 ghost_hard、ghost_low、partial_clean 改成指定的值（回傳暫存的 toml 路徑，給 SimNode 用；結束時自己清掉）。
 
-    boards/seeed-reterminal-e1002.toml 現在是 ghost_hard＝1、ghost_low＝1、partial_clean＝true（局部和整頁交替，2026-11-23 owner），
+    boards/seeed-reterminal-e1002.toml 現在是 ghost_hard＝1、ghost_low＝1、partial_clean＝true（局部和整頁交替，2026-11-23），
     但殘影債的機制（node_refresh、模擬節點、Hub 夜間洗白）要用比較高的門檻、而且不洗白（partial_clean＝false）才測得到各條規則：
     這些測試用這份改過的副本。C 節點對應的是 --ghost-hard、--ghost-low 與 --partial-clean。
     extra：再加進 display.scene.spec 的欄位（partial_area_pct、clean_fast；整數或布林），C 節點對應 --partial-area-pct 等。

@@ -139,7 +139,7 @@ class BondBinding(unittest.TestCase):
 
 class NormAddr(unittest.TestCase):
     def test_ok(self):
-        self.assertEqual(bb.norm_addr("02:00:5e:00:01:05"), "02:00:5E:00:01:05")
+        self.assertEqual(bb.norm_addr("28:84:85:00:00:0a"), "28:84:85:00:00:0A")
 
     def test_bad(self):
         with self.assertRaises(ValueError):

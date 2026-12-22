@@ -25,7 +25,7 @@ usb_by_id  = "usb-1a86_USB_Serial"
 #  [ZEP]  Zephyr main：boards/seeed/reterminal_e1002/reterminal_e1002_procpu.dts、-pinctrl.dtsi、drivers/display/display_ed2208_gca.c、drivers/display/color_dither.c
 #  [ESPH] ESPHome dev esphome/components/epaper_spi/models/spectra_e6.py（Seeed-reTerminal-E1002）：初始化序列和 [GFX] 不同（01 只帶 1 byte、06 6F 1F 17 49、30 03、少幾條），不要混用
 #  [WIKI] Seeed wiki reterminal_e10xx_with_esphome*、getting_started_with_reterminal_e1002
-#  [實機] 2026-11-23 esptool 唯讀：ESP32-S3 (QFN56) rev v0.2、內建 PSRAM 8MB、flash 32MB（製造商 0xef、device 0x4019）、MAC 02:00:5e:00:01:09、USB 轉序列 CH340（1a86:7523，/dev/ttyUSB0）
+#  [實機] 2026-11-23 esptool 唯讀：ESP32-S3 (QFN56) rev v0.2、內建 PSRAM 8MB、flash 32MB（製造商 0xef、device 0x4019）、USB 轉序列 CH340（1a86:7523，/dev/ttyUSB0）
 # 和 SPEC-E1002.md 原本寫法不同的地方（以原理圖為準）：SY6974B 充電晶片在 I2C1（GPIO39／40），不是 I2C0；晶片原生 USB 的腳（GPIO19／20）被當成 I2C0，
 # USB 接頭只接 CH340，所以 console 是 UART0（GPIO43／44）。
 [pins.epd]            # SPI2，螢幕與 SD 卡共用 SCK／MOSI／MISO
@@ -47,7 +47,7 @@ en  = 16              # [SCH SD_EN → TPS22916 EN][ZEP pwr-gpios 16 ACTIVE_HIGH
 [pins.keys]           # 10K 上拉到 SYS_3V3、按鍵接地、100nF 去彈跳電容；按下為低 [SCH 第 5 頁][ZEP gpio-keys PULL_UP|ACTIVE_LOW]
 key0 = 3              # [SCH ESP_IO3/KEY0][ZEP sw0 "Refresh" INPUT_KEY_0]。GPIO3 是 strapping 腳（JTAG 來源），只讀不驅動
 key1 = 4              # [SCH ESP_IO4/KEY1][ZEP sw1 "Left"][WIKI 註解寫 4＝右（白）]：左右兩個來源相反；2026-11-23 實機：GPIO4＝右白鍵（WIKI 對、ZEP 錯）
-key2 = 5              # [SCH ESP_IO5/KEY2][ZEP sw2 "Right"][WIKI 註解寫 5＝左（白）]：2026-11-23 實機（owner 按左白鍵 → key2 down/up/click）：GPIO5＝左白鍵（WIKI 對、ZEP 錯）；能力 id 仍用中性的 key0／key1／key2
+key2 = 5              # [SCH ESP_IO5/KEY2][ZEP sw2 "Right"][WIKI 註解寫 5＝左（白）]：2026-11-23 實機（按左白鍵 → key2 down/up/click）：GPIO5＝左白鍵（WIKI 對、ZEP 錯）；能力 id 仍用中性的 key0／key1／key2
 boot = 0              # [SCH 第 5 頁 K4 ESP_BOOT]：開機前按住＝ROM 下載模式。應用程式只用它進安全模式
 
 [pins.led]
@@ -99,7 +99,7 @@ kind = "display.scene"
   max_image_bytes = 192000  # 滿版 800×480 的 4 bpp 圖；節點一則請求收得下（NODE_RPC_MAX ＝ 256 KiB，見 node_limits.h；接收緩衝放 PSRAM）
   refresh = "slow"          # 沒有快速波形，一次刷新約 15–20 秒（局部刷新也不會比較快）[ZEP display_ed2208_gca.c REFRESH_TIMEOUT 40 秒]
   ghost_hard = 1            # 殘影債（node_refresh.h）：局部刷新（指令 0x83 只驅動一個視窗）會讓畫面漸層偏藍，每個局部刷新過的格子（16x16）債就大於 0；
-  ghost_low = 1             # 下一次變動碰到債 ≥ 1 的格子就整頁，大更新（外框 ≥ 40％）只要螢幕上任何地方有債也整頁：同一塊區域局部和整頁交替（owner 2026-11-23），偏藍最多停留一輪。
+  ghost_low = 1             # 下一次變動碰到債 ≥ 1 的格子就整頁，大更新（外框 ≥ 40％）只要螢幕上任何地方有債也整頁：同一塊區域局部和整頁交替（2026-11-23），偏藍最多停留一輪。
                             # 不同區域的第一次變動各自可以局部。要完全關掉局部刷新：兩個都拿掉（一律整頁）。
                             # 局部指令 0x83 的出處是 GxEPD2（Seeed_GFX 對 ED2208 沒有視窗指令、Zephyr 明寫不支援），見 firmware/idf/e1002/components/e1002_board/SOURCE.md。
   partial_clean = true      # 債到了 ghost_low 之後的下一次醒來，內容沒變也整頁刷一次洗掉殘色（why＝clean，債歸零），再下一次沒變才跳過；不然沒變時偏藍會一直留著直到下次內容變動或夜間洗白。

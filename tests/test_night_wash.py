@@ -180,7 +180,7 @@ class Washing(unittest.TestCase):
         self.assertEqual(asyncio.run(asyncio.wait_for(go(wash=False), 60)), ([None, None], ["full", "partial"]))
 
     def test_the_e1002_as_declared_is_back_on_the_wash_list(self):
-        """2026-11-23 owner：局部和整頁交替（ghost_hard＝1）。宣告了 ghost_hard>0，Hub 夜間洗白對它照做：時段內第一則 show 帶 refresh=full。"""
+        """2026-11-23：局部和整頁交替（ghost_hard＝1）。宣告了 ghost_hard>0，Hub 夜間洗白對它照做：時段內第一則 show 帶 refresh=full。"""
         async def go():
             async with Rig(board=E1002) as r:
                 spec = next(c["spec"] for c in r.hub.directory.nodes[r.nid]["caps"] if c["kind"] == "display.scene")
