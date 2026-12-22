@@ -123,11 +123,6 @@ Three tabs:
 - **Fast-forward time**: reserved for running a 15-minute app in minutes. It is switched off, and says so, until the Hub has a clock the workbench may
   control; the workbench does not change time behind your back.
 
-### Design check
-
-Paste or load a scene (JSON), choose one or more models and see at once how it is drawn on each, or why it is rejected: the same as `weave mock`. Use it
-when the picture is not decided yet, before any app exists.
-
 ## Interface principles
 
 - Simple, graphic, plain words. Titles name the function ("Devices", "Apps", "Debug"), not a slogan.

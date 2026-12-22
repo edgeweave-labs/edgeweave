@@ -1,6 +1,5 @@
-"""工作台：白話事件、輪廓圖、設計確認、HTTP／SSE 介面、`weave ui` 的工作階段。"""
+"""工作台：白話事件、輪廓圖、HTTP／SSE 介面、`weave ui` 的工作階段。"""
 import asyncio
-import base64
 import http.client
 import io
 import json
@@ -20,7 +19,7 @@ from hub.control import HubControl
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
-from workbench import design, narrate, outline, server
+from workbench import boardlist, narrate, outline, server
 from workbench.core import Workbench
 from workbench.narrate import Ctx
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -148,28 +147,8 @@ class OutlineAndDesignTests(unittest.TestCase):
         _, info = outline.describe(SPEC_EPAPER, sc)
         self.assertEqual(info["bad_count"], 0)
 
-    def test_preview_accepted_and_rejected(self):
-        sc, err = design.parse_scene(json.dumps({"background": "white", "elements": [
-            {"kind": "rect", "x": 0, "y": 0, "w": 230, "h": 10, "color": "blue", "filled": True}]}))
-        self.assertIsNone(err)
-        ep = design.preview(EPAPER, sc)
-        c6 = design.preview(C6, sc)
-        self.assertFalse(ep["ok"])                                  # 電子紙沒有藍色、也放不下
-        self.assertTrue(c6["ok"])
-        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(c6["png"]))).size, (240, 284))
-        self.assertTrue(ep["outline_png"])
-
-    def test_parse_scene_errors_and_hex_bits(self):
-        self.assertIn("JSON", design.parse_scene("{oops")[1])
-        self.assertIn("does not fit the format", design.parse_scene('{"background": "white"}')[1])
-        self.assertIn("場景格式不合", design.parse_scene('{"background": "white"}', "zh-TW")[1])
-        sc, err = design.parse_scene(json.dumps({"background": "white", "elements": [
-            {"kind": "mask", "x": 0, "y": 0, "w": 8, "h": 1, "color": "black", "bits_hex": "ff"}]}))
-        self.assertIsNone(err)
-        self.assertTrue(design.preview(EPAPER, sc)["ok"])
-
     def test_board_list_has_every_board_with_screen_summary(self):
-        ids = {b["id"]: b for b in design.board_list(TEST_BOARDS)}
+        ids = {b["id"]: b for b in boardlist.board_list(TEST_BOARDS)}
         self.assertEqual(ids[EPAPER]["screen"]["width"], 200)
         self.assertIsNone(ids["host-services"]["screen"])
 
@@ -507,19 +486,12 @@ class WorkbenchServerTests(WbCase):
         await self.scenario(env, go)
 
     @asynctest
-    async def test_design_endpoint(self, env):
+    async def test_the_design_check_page_is_gone(self, env):
         async def go():
-            scene = json.dumps({"background": "white", "elements": [{"kind": "rect", "x": 0, "y": 0, "w": 230, "h": 5, "color": "blue", "filled": True}]})
-            st, r = await self.http.post("/api/design", {"scene": scene, "boards": [EPAPER, C6]})
-            self.assertEqual(st, 200)
-            self.assertEqual([x["ok"] for x in r["results"]], [False, True])
-            self.assertIn("no proof", r["note"])
-            st, r = await self.http.post("/api/design?lang=zh-TW", {"scene": scene, "boards": [EPAPER, C6]})
-            self.assertIn("不能當驗收證據", r["note"])
-            self.assertEqual(r["results"][0]["error"][:4], "第 1 ")
-            st, r = await self.http.post("/api/design", {"scene": "{nope", "boards": [C6]})
-            self.assertFalse(r["ok"])
-            self.assertEqual((await self.http.post("/api/design", {"scene": scene, "boards": []}))[0], 400)
+            self.assertEqual((await self.http.post("/api/design", {"scene": "{}", "boards": [C6]}))[0], 404)
+            js = (ROOT / "workbench" / "static" / "app.js").read_text(encoding="utf-8")
+            self.assertNotIn("nav.design", js)
+            self.assertIn("location.replace('#/')", js)              # an old bookmark of the page goes home
         await self.scenario(env, go)
 
     @asynctest

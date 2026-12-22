@@ -123,8 +123,8 @@ class Workbench:
             self.board_names[b["id"]] = b["name"]
 
     def _boards(self):
-        from workbench import design
-        return design.board_list(self.boards_dir)
+        from workbench import boardlist
+        return boardlist.board_list(self.boards_dir)
 
     # ------------------------------------------------------------------ 啟動／結束
 

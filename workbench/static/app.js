@@ -739,92 +739,12 @@ const Debug = {
   },
 };
 
-// ------------------------------------------------------------------ 頁面：設計確認
-const colorName = c => I18N.has('color.' + c) ? T('color.' + c) : c;
-const SAMPLE = {
-  background: 'white',
-  elements: [
-    { kind: 'text', x: 8, y: 8, text: 'Hello', tier: 'medium', color: 'black' },
-    { kind: 'rect', x: 8, y: 44, w: 120, h: 40, color: 'red', filled: true },
-    { kind: 'text', x: 16, y: 56, text: '23.5 C', tier: 'large', color: 'white' },
-    { kind: 'polyline', points: [8, 120, 60, 100, 110, 130, 160, 96], stroke: 2, color: 'black' },
-  ],
-};
-const Design = {
-  render(main) {
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem('wb-design') || '{}'); } catch (e) { /* 沒有就算了 */ }
-    this.sel = new Set(saved.boards || []);
-    const ta = h('textarea', { spellcheck: 'false', placeholder: T('design.ph'), 'aria-label': T('design.scene_json') });
-    ta.value = saved.scene || JSON.stringify(SAMPLE, null, 2);
-    const file = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } });
-    file.addEventListener('change', async () => { if (file.files[0]) { ta.value = await file.files[0].text(); this.go(); } });
-    this.ta = ta;
-    this.results = h('div', {});
-    this.boardsBox = h('div', { class: 'boards' }, T('common.loading'));
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.design'))),
-      h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('design.intro')),
-      h('div', { class: 'design' }, h('div', { class: 'card panel' }, ta,
-        h('div', { class: 'ff', style: { margin: '10px 0 0' } }, h('button', { class: 'btn small', onclick: () => file.click() }, icon('upload'), T('design.load_file')), file,
-          h('button', { class: 'btn small', onclick: () => { ta.value = JSON.stringify(SAMPLE, null, 2); this.go(); } }, T('design.sample')))),
-        h('div', { class: 'card panel' }, h('h2', {}, T('design.pick_models')), this.boardsBox)), this.results);
-    ta.addEventListener('input', () => { clearTimeout(this.t); this.t = setTimeout(() => this.go(), 350); });
-    (async () => {
-      store.boards = store.boards || (await api('/api/boards')).boards;
-      const withScreen = store.boards.filter(b => b.screen);
-      if (!this.sel.size) (withScreen.filter(b => !['none', 'host'].includes(b.chip)).slice(0, 2)).forEach(b => this.sel.add(b.id));
-      this.boardsBox.replaceChildren(...withScreen.map(b => {
-        const c = h('input', { type: 'checkbox' });
-        c.checked = this.sel.has(b.id);
-        const lab = h('label', { class: 'boardpick' + (c.checked ? ' on' : '') }, c, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
-          h('div', { class: 'muted', style: { fontSize: '12.5px' } }, T('model.screen_line', { w: b.screen.width, h: b.screen.height, colors: b.screen.palette.length, type: b.screen.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd') }))));
-        c.addEventListener('change', () => { c.checked ? this.sel.add(b.id) : this.sel.delete(b.id); lab.classList.toggle('on', c.checked); this.go(); });
-        return lab;
-      }));
-      this.go();
-    })().catch(e => { this.boardsBox.textContent = e.message; });
-  },
-  async go() {
-    try { localStorage.setItem('wb-design', JSON.stringify({ scene: this.ta.value, boards: [...this.sel] })); } catch (e) { /* 私密視窗 */ }
-    if (!this.sel.size) { this.results.replaceChildren(h('div', { class: 'empty' }, T('design.pick_one'))); return; }
-    const seq = this.seq = (this.seq || 0) + 1;
-    let r;
-    try { r = await api('/api/design', { scene: this.ta.value, boards: [...this.sel] }); } catch (e) { r = { ok: false, error: e.message, results: [] }; }
-    if (seq !== this.seq) return;
-    if (!r.ok) { this.results.replaceChildren(h('div', { class: 'note-box', style: { color: 'var(--bad)' } }, icon('alert'), r.error)); return; }
-    this.results.replaceChildren(h('div', { class: 'results' }, r.results.map(x => this.card(x))), h('p', { class: 'muted', style: { fontSize: '13px', marginTop: '14px' } }, r.note));
-  },
-  card(x) {
-    const head = h('div', { class: 'hd' }, h('div', { style: { fontWeight: 600 } }, x.name), x.width ? h('div', { class: 'muted', style: { fontSize: '12.5px' } }, `${x.width}×${x.height}  ${x.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd')}`) : null);
-    if (x.ok) {
-      const src = 'data:image/png;base64,' + x.png;
-      const kind = x.refresh === 'slow' ? 'epaper' : 'lcd';
-      const img = h('img', { src, alt: T('design.preview_alt', { name: x.name }), width: x.width, height: x.height });
-      const frame = h('div', { class: 'frame ' + kind }, img);
-      const stage = h('div', { class: 'stage', style: { alignSelf: 'stretch' } }, frame);
-      fitScreen(stage, frame, img, x.width, x.height, 620);
-      return h('div', { class: 'card result' }, head, stage,
-        h('div', { class: 'hint' }, icon('check'), T('design.passed', { colors: x.colors.map(colorName).join(T('sep')) })));
-    }
-    if (x.outline) {
-      const bad = x.outline.elements.filter(e => !e.ok);
-      const src = 'data:image/png;base64,' + x.outline_png;
-      return h('div', { class: 'card result' }, head, h('div', { class: 'rej' }, icon('alert'), ' ' + T('design.rejected', { n: x.outline.first_bad, why: bad[0] ? bad[0].reason : '' })),
-        h('img', { class: 'shot', src, alt: T('design.outline_alt'), style: { cursor: 'zoom-in' }, onclick: () => lightbox(src) }),
-        h('div', { class: 'reject', style: { alignSelf: 'stretch' } }, h('ul', {}, x.outline.elements.map(e => h('li', { class: e.ok ? '' : 'bad' },
-          h('span', { class: 'n' }, e.n), e.kind_label + (e.text ? ' “' + e.text + '”' : ''), e.ok ? '' : ': ' + e.reason)))));
-    }
-    return h('div', { class: 'card result' }, head, h('div', { class: 'rej' }, icon('alert'), ' ' + x.error));
-  },
-  onData() {},
-};
-
 // ------------------------------------------------------------------ 外殼與路由
 let view = null;
 let shell = null;
 let curGroup = 'home';
 const NAV = [['home', '#/', 'nav.home', 'monitor'], ['devices', '#/devices', 'nav.devices', 'cpu'], ['apps', '#/apps', 'nav.apps', 'grid'], ['models', '#/models', 'nav.models', 'layers'],
-  ['debug', '#/debug', 'nav.debug', 'bug'], ['design', '#/design', 'nav.design', 'ruler']];
+  ['debug', '#/debug', 'nav.debug', 'bug']];
 function errorCount() { const t = nowS() - 600; return store.timeline.filter(i => i.lvl === 'error' && i.wall > t).length; }
 function buildShell() {
   const root = $('#root');
@@ -853,6 +773,7 @@ function languageSwitch() {
   return sel;
 }
 function route() {
+  if (/^#\/design(\/|$)/.test(location.hash)) { location.replace('#/'); return; }        // a page that is gone: an old bookmark goes home (hashchange routes again)
   const parts = decodeURIComponent((location.hash || '#/').slice(1)).split('/').filter(Boolean);
   let V = Home, group = 'home', args = [];
   if (parts[0] === 'node' && parts[1]) { V = Device; group = 'devices'; args = [parts.slice(1).join('/')]; }
@@ -862,7 +783,6 @@ function route() {
   else if (parts[0] === 'models' && window.Boards) { group = 'models'; if (parts[1]) { V = window.Boards.Detail; args = [parts.slice(1).join('/')]; } else V = window.Boards.Library; }
   else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
-  else if (parts[0] === 'design') { V = Design; group = 'design'; }
   else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'home'; args = [parts[1]]; }
   if (view && view.leave) view.leave();         // the page that is left may have something to put back (add.js: an unused pairing key)
   fitters.clear();
