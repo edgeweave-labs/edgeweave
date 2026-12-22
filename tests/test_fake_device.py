@@ -8,6 +8,7 @@ from pathlib import Path
 from hub.client import Client, RpcError
 from link import message as M
 from tests.fake_device.node import FakeDevice, load_board
+from tests.fake_device.touchstream import NAMES, TouchStream
 from hostnode.raster import RasterText
 from tests.support_async import TOKEN, asynctest
 
@@ -247,6 +248,29 @@ class BoardTests(unittest.TestCase):
             p.write_text('id = "x"\n[[capability]]\nid = "s"\nkind = "display.scene"\n[capability.spec]\nwidth = 10\n')
             with self.assertRaises(ValueError):
                 FakeDevice(str(p), "x", "t")
+
+
+class TouchStreamTests(unittest.TestCase):
+    """The rules of a touch panel's firmware (touch_stream.h). The board's repository compares the two on random input; what it calls is held here, so that it does not look unused."""
+
+    def kinds(self, swallow_at=None):
+        s, out = TouchStream(), []
+        for i in range(20):
+            t = 1000 + 20 * i
+            if i == swallow_at:
+                s.swallow_contact()
+            while (e := s.poll(i < 10, 300 + 9 * min(i, 9), 90, t)) is not None:
+                out.append((NAMES[e[0]], e[3]))
+                if s.tap is None:
+                    break
+        return out
+
+    def test_a_swallowed_contact_sends_no_move_and_its_up_says_so(self):
+        self.assertEqual({k for k, _ in self.kinds()}, {"down", "move", "up"})
+        self.assertEqual(self.kinds(swallow_at=1), [("down", False), ("up", True)])
+
+    def test_swallowing_with_no_contact_in_progress_changes_nothing(self):
+        self.assertEqual(self.kinds(swallow_at=0), self.kinds())
 
 
 class WhyARoundDidNotConnect(unittest.TestCase):
