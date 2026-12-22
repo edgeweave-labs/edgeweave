@@ -154,8 +154,8 @@ class NodeHealth:
 
     async def idle(self):
         """等所有進行中的記錄做完（測試用）。"""
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        while going := [t for t in self._tasks if not t.done()]:      # one that ended leaves the set a turn of the loop later
+            await asyncio.gather(*going, return_exceptions=True)
 
     def _seen_for(self, name):
         if name not in self._seen:
