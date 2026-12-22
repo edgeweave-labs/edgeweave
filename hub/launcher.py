@@ -97,12 +97,8 @@ class Launcher:
             except ValueError as e:
                 err = "bad_args: %s" % e
         if err is None:
-            if req["method"] in READ_ONLY:
-                allowed = h.policy.decide("read")[0] == "allow"
-            else:
-                allowed = h._permit(ep.name, "control", "hub.launcher", req["method"], "hub")
-            if not allowed:
-                err = "permission_denied: %s" % self.c["permissions"]["control"]
+            read = req["method"] in READ_ONLY
+            err = h.permission_error(ep, "read" if read else "control", "hub.launcher", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

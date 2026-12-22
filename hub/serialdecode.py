@@ -39,8 +39,8 @@ class SerialDecode:
                 args = self.ck.fields(mdef["args"], req["args"], "args")
             except ValueError as e:
                 err = "bad_args: %s" % e
-        if err is None and h.policy.decide("read")[0] != "allow":
-            err = "permission_denied: %s" % self.c["permissions"]["read"]
+        if err is None:
+            err = h.permission_error(ep, "read", "hub.serial", req["method"], app=req.get("app"), quiet=True)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

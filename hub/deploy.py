@@ -32,7 +32,7 @@ from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources
-from hub import ids, msg, settingsdecl, simcheck
+from hub import ids, msg, perms, settingsdecl, simcheck
 from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
@@ -60,6 +60,7 @@ def _clean(v):
 class _Caller(Endpoint):
     """An endpoint inside the Hub: sends RPCs to devices for the Deployer (read back a picture, ask a device to stay awake) through the same checkpoints as an app."""
     kind = "app"
+    role = perms.HUB
 
     def __init__(self, hub):
         super().__init__(ids.node_id_for("hub-deploy"), "hub-deploy")
@@ -483,6 +484,7 @@ class Deployer:
                        virtual_clock=self.virtual_clock, store_dir=self.state.path / "appdata",
                        select=lambda name, need, found: P.select_caps(need, found, targets))
         host.spec["settings"] = self._effective_settings(rec, spec)
+        host.ep.approved = frozenset(rec["approved_permissions"])       # what the owner said yes to goes with this installed copy, not with the app's id
         return host
 
     async def _launch(self, app):
@@ -753,7 +755,8 @@ class Deployer:
         uses = P.perms_used(spec)
         approved = list((rec or {}).get("approved_permissions", []))
         new = [u for u in uses if u not in approved] if rec else []
-        out["needs_confirm"] = new
+        waiting = self.hub.policy.needs_yes(uses, approved)             # classes in mode ask (hub/perms.py), on a first install too
+        out["needs_confirm"] = [u for u in uses if u in new or u in waiting]
         out["permissions"] = {"uses": uses, "approved": approved, "new": new, "labels": P.perm_labels(),
                               "first_time": rec is None}
         # ---- 模擬檢查
@@ -1239,12 +1242,8 @@ class Deployer:
             except ValueError as e:
                 err = "bad_args: %s" % e
         if err is None:
-            if req["method"] in READ_ONLY:
-                allowed = h.policy.decide("control")[0] == "allow"
-            else:
-                allowed = h._permit(ep.name, "control", "hub.deploy", req["method"], "hub")
-            if not allowed:
-                err = "permission_denied: the permission category \"%s\" is not allowed right now" % self.c["permissions"]["control"]
+            read = req["method"] in READ_ONLY
+            err = h.permission_error(ep, "control", "hub.deploy", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

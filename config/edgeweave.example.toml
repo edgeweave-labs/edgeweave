@@ -33,6 +33,10 @@
 # in the ESP-IDF tools folder ($IDF_TOOLS_PATH or ~/.espressif/tools/xtensa-esp-elf).
 # addr2line = "~/.espressif/tools/xtensa-esp-elf/<version>/xtensa-esp-elf/bin/xtensa-esp32s3-elf-addr2line"
 
+# How the Live Hub treats each permission class: "auto" (default), "ask" (an app needs your yes when it is installed) or "deny" (always refused, for your own tools too).
+# Classes: read, control, capture, network, overlay, mic, speaker, camera. Read when the Live Hub starts. See docs/reference/configuration.md.
+# permissions = { control = "ask", network = "deny" }
+
 # Deny lists for `make check-clean`: TOML files that live OUTSIDE this repository and name the words that must never appear in it (see
 # docs/reference/configuration.md for the format). Environment variable EDGEWEAVE_CLEAN_DENY: files separated by `:`. Default: none (only generic rules run).
 # clean_deny = ["~/.config/edgeweave/clean-deny.toml"]

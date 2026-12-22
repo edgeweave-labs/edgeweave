@@ -126,8 +126,9 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
    one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
    devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
-5. **Permission classes** (`read`, `control`, `capture`, `network`). The first install lists and records the classes used; a later version that uses one more
-   gets `needs_confirm` and needs `--confirm <class>`.
+5. **Permission classes** (`read`, `control`, `capture`, `network`, ...). The first install lists and records the classes used; a later version that uses one more
+   gets `needs_confirm` and needs `--confirm <class>`. A class whose mode is `ask` (the `permissions` setting, see [configuration](configuration.md#permission-classes)) is in `needs_confirm` on the first install too,
+   until it is in the app's `approved_permissions`.
 6. **Simulated check.** On a Hub that exists for a few seconds, simulated devices with the same model and screen spec (a sleeping target gets a sleeping
    simulated device, woken once) run this version on a virtual clock. Borrowed capabilities (usage, Chinese text layout) come from stand-in providers
    (usage uses built-in sample data). An `app_error`, an abnormal exit or a rejected picture blocks the install; no picture at all is only a warning, because
@@ -173,6 +174,27 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 (`no_such_app`, `bad_version`, `blocked`, `conflict`, `needs_confirm`, `sim_failed`, `no_previous`, `not_deployed`, `bad_settings`, `bad_node`),
 a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
 check point.
+
+## The permission checkpoint
+
+Every RPC and every subscription passes one function (`Hub.permission_error`; the decision is `Policy.decide` in `hub/perms.py`), by the permission class of the capability and the class's mode
+([setting](configuration.md#permission-classes)). In mode `auto` everybody passes, in mode `deny` nobody. In mode `ask` it depends on who asks, and that is decided by how the connection came to be, never
+by the name or anything else a peer says about itself:
+
+| Who | How the Hub knows | In mode `ask` |
+| --- | --- | --- |
+| The owner's tool (command line, workbench) | it connected on the local listener with the Hub's token and has never declared a capability on that connection | allowed: the owner is the one acting |
+| The Hub itself (reading a picture back, screen schedules, firmware) | an endpoint inside the Hub | allowed |
+| An app that runs on the Hub | an endpoint inside the Hub; its approvals are attached to the installed copy the Hub started, not to the app's id | allowed when its install approved the class, else `ask: ...` with the command |
+| An app on a device | the request names the app the device has bound (`hub.bind`) | the owner's answer on the device is the yes, for the classes a device asks about (`control`, `network`, `overlay`, `mic`); the other classes are refused |
+| A device, a provider or a simulated device for itself | anything else, also a device that declares nothing but came in with its key | refused: nobody can approve a device, so set the class to `auto` |
+
+The per-app answer of a device app is checked on top in every mode. `hub.bind` itself works in mode `ask`, because it is how those answers reach the Hub; everything the app then uses is checked by itself.
+Why a device or an app cannot pose as the owner's tool: a physical device comes in through the network listener, which takes a device key and never the token; an app has no connection of its own, its
+process only has a pipe to the Hub. The token is new at every start and stands in `hub.json` (mode 0600). A program that runs under your account and reads that file **is** you for the Hub; the modes do not
+protect against it.
+
+A device app never gets `ask: ...` because of the Hub's mode: the device would open its question page, and the answer there could not change it. It gets `denied: ...`.
 
 ## Apps on devices (`hub.apps`)
 

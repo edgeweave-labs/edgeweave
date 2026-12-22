@@ -82,7 +82,7 @@
  "cli.deploy.hash_bad": "（雜湊不符！）",
  "cli.deploy.help": "把 App 安裝到線上 Hub 的裝置：安裝、check、status、rollback、stop、retry、devices、versions、set、device-kind、schedule",
  "cli.deploy.help.clear": "schedule：清除排程，回到單一 App",
- "cli.deploy.help.confirm": "同意新增的權限類別（read／control／capture／network，可重複或逗號分隔）",
+ "cli.deploy.help.confirm": "同意權限類別（read／control／network…，可重複或逗號分隔）",
  "cli.deploy.help.keep": "schedule --clear：留下哪個 App（預設是現在螢幕上那一頁）",
  "cli.deploy.help.limit": "versions：列幾個",
  "cli.deploy.help.next_key": "schedule：下一頁的鍵（預設是型號宣告的 RIGHT）",

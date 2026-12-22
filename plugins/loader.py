@@ -46,6 +46,7 @@ _override = {}          # set by configure(): {"plugins": [...], "workspace": pa
 _discovery = None
 _snapshot = None        # (plugin paths, {root: (plugin.toml stamp, contract.toml stamp)}) the cached discovery was read from
 
+PERMISSION_MODES = ("auto", "ask", "deny")
 DEFAULT_WORKSPACE = "~/.local/share/edgeweave/apps"
 DEFAULT_BOARDS = "~/.local/share/edgeweave/boards"
 DEFAULT_SECRETS_DIR = "~/.config/edgeweave"
@@ -69,6 +70,8 @@ SETTINGS = {
                    "doc": "Home Assistant credentials (HA_URL, HA_TOKEN)"},
     "addr2line":  {"kind": "path", "env": "EDGEWEAVE_ADDR2LINE", "default": "<found on PATH, else in the ESP-IDF tools folder>",
                    "doc": "the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to turn the addresses of a device crash into function, file and line (hub/crashdecode.py); not set: PATH, then the ESP-IDF tools folder"},
+    "permissions": {"kind": "modes", "env": None, "default": {},
+                    "doc": "how the Live Hub treats each permission class: auto (default), ask (an app needs your yes when it is installed) or deny; `weave config set permissions control=ask network=deny`"},
     "clean_deny": {"kind": "list", "env": "EDGEWEAVE_CLEAN_DENY", "default": [],
                    "doc": "deny lists for `make check-clean` (TOML files outside the repository: words that must never appear in it); the environment variable holds files separated by `:`"},
 }
@@ -164,6 +167,26 @@ def addr2line_setting():
     return _path_setting("addr2line", lambda: None)
 
 
+def _check_modes(raw):
+    """The `permissions` table with every class and mode checked. A mistake is an error, never silently `auto`."""
+    import contract
+    classes = list(contract.base()["permissions"])
+    if not isinstance(raw, dict):
+        raise PluginError("%s: `permissions` must be a table such as { control = \"ask\" }" % config_path())
+    for cls, mode in raw.items():
+        if cls not in classes:
+            raise PluginError("permissions: there is no class %r (classes: %s)" % (cls, ", ".join(classes)))
+        if mode not in PERMISSION_MODES:
+            raise PluginError("permissions: %s must be one of %s, not %r" % (cls, ", ".join(PERMISSION_MODES), mode))
+    return {c: raw[c] for c in classes if c in raw}
+
+
+def permission_modes():
+    """{permission class: "auto" | "ask" | "deny"} for every class of the contract: the `permissions` setting, `auto` where it says nothing."""
+    import contract
+    return {**{c: "auto" for c in contract.base()["permissions"]}, **_check_modes(_raw("permissions")[0] or {})}
+
+
 def effective_settings():
     """[{key, value, source, env, default, doc}] for `weave config`: the value in effect and where it came from."""
     out = []
@@ -171,6 +194,8 @@ def effective_settings():
         raw, source = _raw(key)
         if key in ("plugins", "clean_deny", "boards"):
             value = [str(Path(p).expanduser()) for p in (raw or [])]
+        elif meta["kind"] == "modes":
+            value = ["%s=%s" % x for x in _check_modes(raw or {}).items()]
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
                          "secrets": lambda: secrets_file("secrets", "secrets.env"),
@@ -183,6 +208,11 @@ def effective_settings():
 def _toml_value(kind, values):
     if kind == "list":
         return "[" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + "]"
+    if kind == "modes":
+        pairs = [v.partition("=") for v in values]
+        if len({p[0] for p in pairs}) != len(pairs):
+            raise PluginError("permissions: a class is given twice")
+        return "{ " + ", ".join("%s = %s" % (c, json.dumps(m)) for c, m in _check_modes({p[0].strip(): p[2].strip() for p in pairs}).items()) + " }"
     return json.dumps(values[0], ensure_ascii=False)
 
 
@@ -201,6 +231,12 @@ def _find_assignment(lines, key):
                     continue
             return None
     return None
+
+
+def _not_a_table(text, key, hit, path):
+    """A key written as a table of its own (`[permissions]`) is read, but it is not one line this module can replace: say so and leave the file alone."""
+    if hit is None and re.search(r"^\s*(\[\s*%s\s*\]|%s\s*\.)" % (re.escape(key), re.escape(key)), text, re.M):
+        raise PluginError("%s: `%s` is written as a table ([%s]); change it in the file" % (path, key, key))
 
 
 def set_setting(key, values):
@@ -222,6 +258,7 @@ def set_setting(key, values):
     lines = text.splitlines()
     line = "%s = %s" % (key, _toml_value(meta["kind"], values))
     hit = _find_assignment(lines, key)
+    _not_a_table(text, key, hit, path)
     if hit:
         lines[hit[0]:hit[1] + 1] = [line]
     else:
@@ -245,8 +282,10 @@ def unset_setting(key):
     path = config_path()
     if not path.exists():
         return False
-    lines = path.read_text(encoding="utf-8").splitlines()
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
     hit = _find_assignment(lines, key)
+    _not_a_table(text, key, hit, path)
     if not hit:
         return False
     del lines[hit[0]:hit[1] + 1]

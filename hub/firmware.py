@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from contract import cbor
-from hub import ids, nodehealth, triallog
+from hub import ids, perms, nodehealth, triallog
 from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
@@ -55,6 +55,7 @@ DEFER_RETRY_S = 900.0       # 節點一直連著（同步頻率「即時」）�
 class _Caller(Endpoint):
     """Hub 內部端點：代 FirmwareManager 對節點發 RPC，走和 app 一樣的 Hub 檢查點（同 hub/deploy.py 的做法）。"""
     kind = "app"
+    role = perms.HUB
 
     def __init__(self, hub, name="hub-firmware"):
         super().__init__(ids.node_id_for(name), name)
@@ -536,12 +537,8 @@ class FirmwareManager:
             except ValueError as e:
                 err = "bad_args: %s" % e
         if err is None:
-            if req["method"] == "offer":
-                allowed = h.policy.decide("control")[0] == "allow"      # 只讀：和 hub.apps 的唯讀方法同一個檢查
-            else:
-                allowed = h._permit(ep.name, "control", "hub.firmware", req["method"], "hub")
-            if not allowed:
-                err = "permission_denied: %s" % h.c["permissions"]["control"]
+            read = req["method"] == "offer"
+            err = h.permission_error(ep, "control", "hub.firmware", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED

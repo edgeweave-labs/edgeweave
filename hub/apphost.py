@@ -13,7 +13,7 @@ from pathlib import Path
 import contract
 from contract import cbor
 from contract.types import is_version
-from hub import binding, deployplan, ids
+from hub import binding, deployplan, ids, perms
 from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
@@ -175,6 +175,7 @@ def load_widget(w):
 
 class AppEndpoint(Endpoint):
     kind = "app"
+    role = perms.APP
 
     def __init__(self, host, app_id):
         super().__init__(ids.node_id_for("app:" + app_id), "app:" + app_id)

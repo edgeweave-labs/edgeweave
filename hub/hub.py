@@ -18,6 +18,7 @@ from hub.borrowhttp import BorrowHttp
 from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
+from hub import perms
 from hub.perms import Policy
 from hub.refusals import Refusals
 from hub.trace import Trace
@@ -41,6 +42,8 @@ SLOW_PANEL_RPC_TIMEOUT = 45.0
 class Endpoint:
     """Hub 眼中的一個通訊對象。"""
     kind = "node"
+    role = perms.DEVICE                 # who this is for the permission checkpoint (hub/perms.py). Set by the Hub from how the endpoint came to be, never from what the peer says; the least by default
+    approved = frozenset()              # the permission classes the owner approved for an installed app (role APP; hub/deploy.py sets it)
 
     def __init__(self, node_id, name):
         self.node_id, self.name = node_id, name
@@ -286,6 +289,7 @@ class Hub:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.contract_version = declared
+        ep.owner_tool = mode == "token"                  # proved the Hub's token on the local listener; node_up takes it back when it declares a capability
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
             old = rec.ep
@@ -426,6 +430,9 @@ class Hub:
 
     def node_up(self, ep, manifest):
         good, bad = self.check_manifest(manifest)
+        if manifest["caps"]:
+            ep.owner_tool = False                    # something that offers capabilities is a device, also after it takes them back
+        ep.role = perms.OWNER if getattr(ep, "owner_tool", False) else perms.DEVICE
         for cid, why in bad:
             self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=cid, reason=why)
         self.refusals.clear(ep.name)                 # this declaration passed; what is left to say is about single capabilities
@@ -512,11 +519,15 @@ class Hub:
                     return d, dn
         return None
 
-    def _permit(self, subject, category, cap, action, target):
-        decision, mode = self.policy.decide(category)
-        self.trace.emit("perm", subject=subject, category=category, cap=cap, action=action, target=target,
-                        mode=mode, decision=decision)
-        return decision == "allow"
+    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None):
+        """The permission checkpoint of everything an endpoint asks for: None when allowed, else the error of the reply. The decision is hub/perms.py `Policy.decide`; this says who is asking.
+        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll)."""
+        if subject is None:
+            subject = perms.device_app("app:%s@%s" % (app["id"], ep.name), category) if app is not None else perms.Subject(ep.role, ep.name, ep.approved)
+        ok, mode = self.policy.decide(category, subject)
+        if not quiet:
+            self.trace.emit("perm", subject=subject.name, category=category, cap=cap, action=action, target=target, mode=mode, decision="allow" if ok else "deny")
+        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject)
 
     def subscribe(self, ep, source_id, topic, lease, policy):
         src = self._name_of(source_id)
@@ -525,8 +536,8 @@ class Hub:
         if source_id == self.hub_id:
             if topic != self.T["directory"]:
                 status, why = M.ACK_REJECTED, "Hub 只發布目錄"
-            elif not self._permit(ep.name, "read", "directory", "subscribe", "hub"):
-                status, why = M.ACK_NOT_AUTHORIZED, "權限"
+            elif (err := self.permission_error(ep, "read", "directory", "subscribe")) is not None:
+                status, why = M.ACK_NOT_AUTHORIZED, err
         elif source_id not in self.registry:
             status, why = M.ACK_UNKNOWN_SOURCE, "沒有這個節點"
         else:
@@ -536,10 +547,12 @@ class Hub:
             else:
                 decl, dn = info
                 cat = self.c["capabilities"][decl["kind"]]["permission"]
-                if self.devbind is not None and ep.node_id in self.devbind.bound and self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn) is not None:
-                    status, why = M.ACK_NOT_AUTHORIZED, "app 的權限"        # 裝置上綁著的 app 沒有這一類的權限（hub/devbind.py）
-                elif not self._permit(ep.name, cat, decl["kind"], "subscribe:" + dn, src):
-                    status, why = M.ACK_NOT_AUTHORIZED, "權限"
+                if self.devbind is not None and ep.node_id in self.devbind.bound:      # the app the device has bound is the one asking (hub/devbind.py; the class's mode is part of that decision)
+                    err = self.devbind.check(ep, None, cat, decl["kind"], "subscribe:" + dn)
+                else:
+                    err = self.permission_error(ep, cat, decl["kind"], "subscribe:" + dn, src)
+                if err is not None:
+                    status, why = M.ACK_NOT_AUTHORIZED, err
         first = []
         if status == M.ACK_ACCEPTED:
             status, first = self.broker.subscribe(ep.node_id, source_id, topic, lease, policy, self.clock())
@@ -673,12 +686,12 @@ class Hub:
         except ValueError as e:
             return fail("bad_args: %s" % e)
         cat = self.c["capabilities"][decl["kind"]]["permission"]
-        if req.get("app") is not None and self.devbind is not None:     # 裝置上的 app 發的：先過這個 app 自己的權限（hub/devbind.py），再過節點的
+        if req.get("app") is not None and self.devbind is not None:     # an app on a device: the class's mode, then the owner's answer for this app (both in hub/devbind.py)
             bad = self.devbind.check(ep, req["app"], cat, decl["kind"], req["method"])
-            if bad is not None:
-                return fail(bad)
-        if not self._permit(ep.name, cat, decl["kind"], req["method"], rec.name):
-            return fail("permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"][cat])
+        else:
+            bad = self.permission_error(ep, cat, decl["kind"], req["method"], rec.name)
+        if bad is not None:
+            return fail(bad)
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)
         if gated is not None and "reply" in gated:
             self.trace.emit("rpc_request", status="held", **base)

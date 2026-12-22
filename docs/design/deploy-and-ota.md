@@ -69,12 +69,16 @@ The checks are a gate: if one fails nothing is installed, and the reason is stat
 
 ### Permissions follow from needs
 
-There are four permission classes: read data, control outputs, microphone and camera, borrow network. Every capability in the contract is tagged with
+The permission classes are the contract's (`[permissions]`): read data, control outputs, borrow network, microphone, camera and so on. Every capability in the contract is tagged with
 one class. An app does not write a second list of permissions: **the classes are derived from its `needs`**, which cannot drift from what the app
 really uses. The Live Hub lists them at the first install and records them; if a later version uses a class the earlier ones did not, it asks for
 confirmation again. At run time every RPC and every subscription passes the Hub's permission checkpoint by the capability's class, and an app only
-gets the capabilities its `needs` bound. Each class has a mode (automatic, ask, deny); at the moment every class is automatic and "ask" counts as not
-granted, because there is no approval interface yet.
+gets the capabilities its `needs` bound.
+
+Each class has a mode, set by the owner ([`permissions`](../reference/configuration.md#permission-classes)): automatic (the default), ask, or deny. With "ask" the install stops for the owner's yes, on the
+first install too, and the yes is recorded with the install; at run time the checkpoint lets an app through when its install has it. The owner's own tools are the owner acting, so "ask" does not stop
+them; "deny" stops everybody. Who is asking follows from how a connection came to be, not from what it says, so an app or a device cannot pose as the owner's tool
+([who is who](../reference/production-hub.md#the-permission-checkpoint)). An app on a device keeps its own answer, given on the device, on top.
 
 ### Failure, settings, schedules
 
@@ -168,8 +172,6 @@ that is otherwise connected. Only an authenticated peer can leave such a note. F
 
 - **Distributing apps to other people.** An app folder is already a self-contained unit, but there is no signing and no source trust model, so the
   platform does not offer a public catalogue. That needs a decision on trust and signatures first.
-- **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class
-  appears.
 - **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md): the package (`app.cbor` and the app's files),
   the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`). They are a third kind of install, next to
   the Hub-run install above and the firmware OTA: the Hub keeps the one record of which version is on which device, from what the device reports. Other boards have no

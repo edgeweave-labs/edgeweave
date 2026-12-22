@@ -50,6 +50,7 @@ workbench and the CLI.
 | **Update** | **更新** | Install a newer version of the app that is already installed. |
 | **Roll back** | **退回上一版** | Go back to the version that was installed before. |
 | **Updates when the device wakes (about 07:00)** | **裝置醒來後更新（約 07:00）** | The device is asleep; the new version arrives at its next wake. |
+| **Permission class** | **權限類別** | What kind of thing an app may do (read data, control outputs, use the network…). The owner sets each to **automatic** / 自動, **ask** / 先問我 or **deny** / 不允許. |
 | **Version** | **版本** | Shown as the app's own version (`version` in `app.toml`) with the **updated** date: "v1.3 · updated 11/24". Commit message and SHA only on the detail page. |
 
 ## Model library

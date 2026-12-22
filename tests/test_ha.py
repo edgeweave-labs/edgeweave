@@ -784,9 +784,9 @@ class OnTheSimNodeTests(FakeHaCase):
             await self.stop()
         run(go())
 
-    def test_control_ask_or_deny_blocks_call_but_reading_still_works(self):
+    def test_control_deny_blocks_call_but_reading_still_works(self):
         async def go():
-            for mode in ("deny", "ask"):
+            for mode in ("deny",):                    # ask lets the owner's own tool through (tests/test_permission_modes.py)
                 pol = Policy(["read", "control", "capture", "network"], {"control": mode})
                 await self.hub_with_ha_node(policy=pol)
                 with self.assertRaises(RpcError) as cm:

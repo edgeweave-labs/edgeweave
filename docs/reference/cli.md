@@ -235,8 +235,8 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 | `weave deploy device-kind DEVICE KIND` | Register what kind of device it is (`fw-host`, `device`, `unknown`). |
 | `weave deploy schedule DEVICE/CAPABILITY` | Change app by time of day on one screen: `--slot HH:MM-HH:MM=PAGE,PAGE` (repeatable; the slots must cover 24 hours; page `freeze` stops refreshing), `--prev-key`, `--next-key`, `--page-sound on\|off`; no `--slot` shows the schedule; `--clear [--keep APP]` goes back to one app. |
 
-Other options: `--replace` (take over a screen another app uses), `--confirm CLASS` (agree to a new permission class: `read`, `control`, `capture`,
-`network`), `--set KEY=VALUE` (override a setting while installing), `--state-dir DIR`.
+Other options: `--replace` (take over a screen another app uses), `--confirm CLASS` (agree to a permission class that needs your yes: a new one, or one whose
+mode is `ask`: `read`, `control`, `network`, ...), `--set KEY=VALUE` (override a setting while installing), `--state-dir DIR`.
 
 ```
 bin/weave deploy check photo-frame --to e1002-1
@@ -372,7 +372,7 @@ bin/weave mock seeed-reterminal-e1002 out/frame.json -o out/check.png
 
 Shows every setting, its value in effect and where the value comes from (settings file, environment variable, default).
 `weave config set KEY VALUE...` writes one setting to `edgeweave.toml` and keeps the rest of the file; `weave config unset KEY` removes it. The keys
-(`plugins`, `boards`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`, `clean_deny`) are described in [configuration](configuration.md).
+(`plugins`, `boards`, `workspace`, `boards_dir`, `secrets_dir`, `secrets`, `ha_secrets`, `permissions`, `clean_deny`) are described in [configuration](configuration.md).
 
 ```
 bin/weave config set workspace ~/src/my-apps
