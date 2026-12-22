@@ -5,6 +5,7 @@ built-in sources (plugins/gitsource.py: the platform's `examples/`, and the work
 plugin may add more (the `app_source` extension point of plugins/extensions.py, declared in plugin.toml; see docs/guides/write-a-plugin.md). A source gives:
 
     list_apps()                      the apps it has: [{id, summary, tags, version}], and `name`, `mark`, `i18n` when the app has them (hub/apptext.py `declared` reads them from a parsed app.toml);
+                                     an app of a plugin's source shows its icon once it is installed, until then its character;
                                      version = the latest one, or None when there is none
     locate(name)                     the AppLoc of one app, or None
     resolve(loc, version=None)       the full id of a version (no version = the latest); raises SourceError

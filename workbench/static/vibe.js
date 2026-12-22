@@ -152,7 +152,7 @@ const Page = {
     const dp = window.Deploy ? window.Deploy.headerButton(this.name, { open: () => ({ vibe: this.d }) }) : null;
     this.dnote.replaceChildren(...(dp && dp.note ? [dp.note] : []));
     if (this.dpanel) this.dpanel.sync();
-    this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), T('nav.home')), h('h1', {}, s.title), statusPill(s.status, s.queued),
+    this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), T('nav.home')), window.AppIcon.view(s), h('h1', {}, s.title), statusPill(s.status, s.queued),
       h('div', { class: 'grow' }),
       dp ? dp.btn : null,
       h('a', { class: 'btn small ghost', href: '#/apps/' + encodeURIComponent(this.name) }, T('vibe.page.log'))].filter(Boolean));

@@ -1,5 +1,5 @@
 /* The App page: every app is the same card, whether it is installed, being developed or not installed yet. What a card says comes from the app itself
-   (title, tile character and sentence: app.toml, see hub/apptext.py); which card comes where, and how bad its state is, is decided in ia.js (appGroups). */
+   (title, icon and sentence: app.toml, see hub/apptext.py and hub/appicons.py); which card comes where, and how bad its state is, is decided in ia.js (appGroups). */
 (() => {
 'use strict';
 const E = () => window.EW;
@@ -41,7 +41,7 @@ function card(x) {
   const buttons = x.group === 'dev' ? devButtons(x.row)
     : x.group === 'available' && x.state === 'not_installed' ? [h('button', { class: 'btn small', 'aria-label': T('install.button') + ': ' + x.title, onclick: () => window.Deploy.open(x.id, {}) }, icon('rocket'), T('install.button'))] : [];
   return h('li', { class: 'card ap', data: { app: x.id, tone: x.tone } },
-    h('div', { class: 'ap-head' }, h('span', { class: 'ap-mark', 'aria-hidden': 'true' }, x.mark),
+    h('div', { class: 'ap-head' }, window.AppIcon.view(x),
       h('div', { class: 'ap-names' }, h('h3', {}, h('a', { class: 'ap-link', href: x.group === 'dev' ? '#/apps/' + encodeURIComponent(x.id) : makeUrl(x.id) }, x.title)),
         h('div', { class: 'ap-state ' + x.tone, title: place }, h('span', { class: 'dot ' + (x.tone === 'idle' || x.tone === 'off' ? '' : x.tone) }), h('span', { class: 'ap-word' }, stateText(x)), place ? h('span', { class: 'ap-place' }, place) : null))),
     h('p', { class: 'ap-sum' + (x.summary ? '' : ' none') }, x.summary || T('app.no_summary')),

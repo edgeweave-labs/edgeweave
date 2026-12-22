@@ -14,7 +14,8 @@ Apps for the Hub, which use any device of the pool, are in [write-a-hub-app.md](
 metalio-brief/
   app.toml     id, name, icon, the capabilities it needs, settings, chrome mode, refresh and widget declarations
   main.lua     the logic
-  icon.png     48 x 48, black and white (optional; without it the system draws a default icon)
+  icon.png     48 x 48, black and white, for the device (optional; without it the system draws a default icon)
+  icon-color.png  square, 96 to 256 pixels, for the workbench (optional; not installed with it)
   tests/       unittest of the app (optional; not installed with it)
 ```
 
@@ -37,7 +38,8 @@ API for system apps: the home page, the settings and the lock screen are written
 id = "metalio-brief"                 # equals the folder name
 name = "簡報"                      # shown in the App panel and in the title row
 mark = "簡"                        # one character, used by the default icon
-icon = "icon.png"                  # 48 x 48 PNG, black and white (tools/appicon.py converts it)
+icon = "icon.png"                  # 48 x 48 PNG, black and white: the device
+icon_color = "icon-color.png"      # square PNG, 96 to 256 pixels, at most 32 KB: the workbench
 system = false                     # an ordinary app: permissions start at 先問我
 
 [ui]
@@ -179,4 +181,4 @@ real touch and keys, how the panel looks, power and the radio.
 - State that must survive is in `weave.store`, saved in `background`.
 - No text on the screen that explains instead of informing; an empty state is one short line.
 - Settings are declared, not drawn.
-- The icon is 48 x 48, black and white (or leave it out).
+- The icon is 48 x 48, black and white, and the colour one is square, 96 to 256 pixels (or leave them out); see [App icons](../reference/app-api.md#app-icons).

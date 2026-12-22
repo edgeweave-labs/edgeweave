@@ -20,7 +20,7 @@ function recentCard(x) {
   const { h, icon, agoEl } = E();
   const src = pictureOf(x);
   return h('li', {}, h('a', { class: 'card rcard', href: x.href, data: { recent: x.kind + ':' + x.id } },
-    x.kind === 'app' ? h('span', { class: 'ap-mark', 'aria-hidden': 'true' }, x.mark) : h('span', { class: 'ap-mark' }, icon('cpu')),
+    x.kind === 'app' ? window.AppIcon.view(x) : h('span', { class: 'ap-mark' }, icon('cpu')),
     h('div', { class: 'rc-text' }, h('div', { class: 'rc-title' }, x.title), h('div', { class: 'rc-what' }, x.what),
       h('div', { class: 'rc-when' }, agoEl(x.at), x.status && window.Vibe ? window.Vibe.statusPill(x.status, x.queued) : null)),
     src ? h('img', { class: 'rc-shot', src, alt: '', loading: 'lazy' }) : null));

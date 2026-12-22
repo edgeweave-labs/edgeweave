@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<title>a screen divided into areas</title>
+<style>.l{fill:none;stroke:#fff;stroke-width:2.8;stroke-miterlimit:8}.k{fill:#355c9a}.s{fill:#ffd66b}.t{fill:#ffd66b}</style>
+<rect width="48" height="48" fill="#355c9a"/>
+<g transform="translate(24 24) scale(.82) translate(-24 -24)">
+<rect class="t" x="6" y="7" width="13" height="34"/><rect class="l" x="5" y="6" width="38" height="36"/><path class="l" d="M20 6v36M20 25h23"/><rect class="s" x="27" y="12" width="8" height="8"/><path class="l" d="M26 31h11M26 36h7"/>
+</g>
+</svg>

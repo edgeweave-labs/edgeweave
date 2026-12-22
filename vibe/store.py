@@ -22,7 +22,7 @@ import tomllib
 import weakref
 from pathlib import Path
 
-from hub import apptext
+from hub import appicons, apptext
 
 _LOCKS = weakref.WeakKeyDictionary()
 _EDITED = {}                     # app folder -> (when its repository last moved, what `edited` answered)
@@ -72,12 +72,12 @@ class Store:
         return (self.app_dir / "app.toml").exists()
 
     def words(self, lang=None):
-        """The app's title, mark and sentence (app.toml, hub/apptext.py). An app.toml without a `name` has the title the agent gave it (`weave vibe title`), then its id."""
+        """The app's title, mark and sentence (app.toml, hub/apptext.py) and its icon (hub/appicons.py). An app.toml without a `name` has the title the agent gave it (`weave vibe title`), then its id."""
         try:
             raw = tomllib.loads((self.app_dir / "app.toml").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raw = {}
-        return apptext.in_lang(apptext.filled({"name": self.meta.get("title")}, raw), self.app_dir.name, lang)
+        return {**apptext.in_lang(apptext.filled({"name": self.meta.get("title")}, raw), self.app_dir.name, lang), "icon": appicons.describe(self.app_dir, raw)}
 
     def edited(self):
         """The newest commit of the app's own repository: {"at", "text"}, or None. It also knows what was changed without a sentence. Asked again only when the repository moved."""
