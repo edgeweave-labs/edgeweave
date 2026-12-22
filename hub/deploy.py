@@ -249,9 +249,9 @@ class Deployer:
     def _is_service_board(self, board_id):
         """Whether a model is a service node of this computer (chip = "host"), not a device."""
         if board_id not in self._service_boards:
-            from plugins.library import load_board
+            from plugins.library import load_model
             try:
-                self._service_boards[board_id] = load_board(board_id).get("chip") == "host"
+                self._service_boards[board_id] = load_model(board_id).get("chip") == "host"
             except (OSError, ValueError):
                 return False                    # not in the library now: asked again the next time
         return self._service_boards[board_id]

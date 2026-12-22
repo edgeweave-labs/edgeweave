@@ -118,6 +118,7 @@
  "board.err.invalid": "This model file has problems, so it was not saved.",
  "board.err.exists": "You already have a model with the id {id}. Use another id or replace it on purpose.",
  "board.err.id_taken": "The id {id} belongs to a model that ships with the platform ({origin}). Use another id.",
+ "board.err.reserved_id": "The id {id} cannot be used: a file of that name says that a folder holds one model only. Choose another id.",
  "board.err.bad_id": "The id {id} is not allowed. Use lower case letters, digits, dot, dash and underscore, starting with a letter or digit.",
  "board.err.too_big": "The file is too big (the limit is {kb} KB).",
  "board.err.not_text": "The file is not text.",

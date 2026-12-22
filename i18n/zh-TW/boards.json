@@ -118,6 +118,7 @@
  "board.err.invalid": "這個型號檔有問題，所以沒有存。",
  "board.err.exists": "你已經有 id 為 {id} 的型號了。請換一個 id，或明確選擇取代它。",
  "board.err.id_taken": "id {id} 屬於平台隨附的型號（{origin}）。請換一個 id。",
+ "board.err.reserved_id": "不能用 {id} 當代號：這個名字的檔案代表整個資料夾只有一個型號。請換一個代號。",
  "board.err.bad_id": "id {id} 不能用。請用小寫英文字母、數字、點、減號和底線，並以字母或數字開頭。",
  "board.err.too_big": "檔案太大了（上限 {kb} KB）。",
  "board.err.not_text": "這個檔案不是文字。",
