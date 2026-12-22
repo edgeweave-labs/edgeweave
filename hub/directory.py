@@ -1,5 +1,10 @@
 """能力池目錄：合併各節點的宣告，可用種類＋規格條件查詢。"""
+from contract import cbor
 from hub import hostrender
+from hub.msg import too_large
+
+NODE_BYTES = 64 * 1024            # what one device may take of the directory: the largest declarations today are a few kB
+HEAD_BYTES = 32                   # {"rev": …, "nodes": […]} around the devices
 
 
 def offered_spec(kind, spec):
@@ -44,18 +49,37 @@ def match_where(spec, where):
     return True
 
 
+def _entry(node_id, n):
+    return {"node_id": node_id, "name": n["name"], "board": n["board"], "boot_id": n["boot_id"], "caps": n["caps"]}
+
+
 class Directory:
-    def __init__(self):
-        self.nodes = {}      # node_id -> {"name", "board", "caps": [decl]}
+    """max_bytes: how long the snapshot may get, because it goes to every subscriber in one message; None = no limit. Whoever adds a device asks `no_room` first."""
+
+    def __init__(self, max_bytes=None):
+        self.nodes = {}      # node_id -> {"name", "board", "caps": [decl], "boot_id"}
+        self.sizes = {}      # node_id -> how many bytes of the snapshot it takes
+        self.max_bytes = max_bytes
         self.rev = 0
+
+    def no_room(self, node_id, name, board, caps, boot_id=""):
+        """Why this device cannot be in the directory with this declaration (it takes the place of its old one); None when it can."""
+        if self.max_bytes is None:
+            return None
+        size = len(cbor.dumps(_entry(node_id, {"name": name, "board": board, "caps": caps, "boot_id": boot_id})))
+        if size > NODE_BYTES:
+            return too_large(size, NODE_BYTES)
+        total = HEAD_BYTES + size + sum(s for i, s in self.sizes.items() if i != node_id)
+        return too_large(total, self.max_bytes) + ": the list of all devices is full" if total > self.max_bytes else None
 
     def set_node(self, node_id, name, board, caps, boot_id=""):
         self.nodes[node_id] = {"name": name, "board": board, "caps": caps, "boot_id": boot_id}
+        self.sizes[node_id] = len(cbor.dumps(_entry(node_id, self.nodes[node_id])))
         self.rev += 1
 
     def remove_node(self, node_id):
         if node_id in self.nodes:
-            del self.nodes[node_id]
+            del self.nodes[node_id], self.sizes[node_id]
             self.rev += 1
             return True
         return False
@@ -87,7 +111,4 @@ class Directory:
         return None
 
     def snapshot(self):
-        return {"rev": self.rev,
-                "nodes": [{"node_id": i, "name": n["name"], "board": n["board"], "boot_id": n["boot_id"],
-                           "caps": n["caps"]}
-                          for i, n in sorted(self.nodes.items())]}
+        return {"rev": self.rev, "nodes": [_entry(i, n) for i, n in sorted(self.nodes.items())]}

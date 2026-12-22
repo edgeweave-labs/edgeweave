@@ -191,10 +191,14 @@ class Client:
             self._acks.pop(rid, None)
             raise
 
-    async def watch_directory(self, timeout=5.0):
+    async def subscribe_directory(self, timeout=5.0):
+        """The Hub sends the directory now and at every change (`directory`, `dir_event`, `on_directory`)."""
         st = await self.subscribe(self.hub_id, self.T["directory"], None, 0, M.QUEUE_LATEST, timeout)
         if st != M.ACK_ACCEPTED:
             raise ConnectionError(msg.M("client.no_directory", why=M.ACK_NAMES[st]))
+
+    async def watch_directory(self, timeout=5.0):
+        await self.subscribe_directory(timeout)
         await asyncio.wait_for(self.dir_event.wait(), timeout)
         return self.directory
 

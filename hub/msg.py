@@ -54,8 +54,8 @@ def M(code, /, **params):
 
 
 def too_large(size, limit):
-    """The error of a call whose request or answer (`size` bytes) does not fit into one message (`limit` bytes)."""
-    return TOO_LARGE + "%d kB do not fit into one message (%d kB)" % (-(-size // 1024), limit // 1024)
+    """The error of a call whose request or answer (`size` bytes) is longer than one message (`limit` bytes), or of a device whose declaration is."""
+    return TOO_LARGE + "%d kB, the limit is %d kB" % (-(-size // 1024), limit // 1024)
 
 
 def T(code, /, **params):

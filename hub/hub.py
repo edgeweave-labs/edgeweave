@@ -160,7 +160,7 @@ class Hub:
         self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
         self.max_rx = max_rx
         self.broker = Broker()
-        self.directory = Directory()
+        self.directory = Directory(MAX_PAYLOAD)
         self.registry = {}                 # node_id -> Rec
         self.refusals = Refusals(contract.version())      # devices whose declaration was refused, and why (hub/refusals.py)
         self.pending = {}                  # hub rpc id -> Pending
@@ -341,6 +341,10 @@ class Hub:
         for r in self.registry.values():
             if r.name == manifest["name"] and r.node_id != sess.peer_node_id:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
+        full = self._no_room(manifest)
+        if full is not None:
+            self._note_refused(cmd["payload"], full, manifest["name"])
+            return await deny(wire.RESET_REJECTED, "宣告放不進裝置清單：%s" % full)
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.scope = scope if mode != "hmac" else None
         ep.contract_version = declared
@@ -483,6 +487,12 @@ class Hub:
             else:
                 good.append({"id": cid, "kind": d["kind"], "spec": spec, "data": d["data"], "methods": d["methods"]})
         return good, bad
+
+    def _no_room(self, manifest):
+        """Why the directory cannot hold what this device declares (hub/directory.py `no_room`), or None. Asked before the device comes in: the directory always fits into the one message that
+        carries it, so a declaration out of all proportion costs its own device the place and no other."""
+        good, _ = self.check_manifest(manifest)
+        return self.directory.no_room(manifest["node_id"], manifest["name"], manifest["board"], good, manifest["boot_id"]) if good else None
 
     def node_up(self, ep, manifest):
         good, bad = self.check_manifest(manifest)
@@ -693,6 +703,11 @@ class Hub:
         if manifest["node_id"] != ep.node_id or manifest["name"] != ep.name:
             self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason="身分與連線不符")
             return M.ACK_NOT_AUTHORIZED
+        full = self._no_room(manifest)
+        if full is not None:
+            self._note_refused(payload, full, ep.name)
+            self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason=full)
+            return M.ACK_REJECTED
         self.node_up(ep, manifest)
         return M.ACK_ACCEPTED
 

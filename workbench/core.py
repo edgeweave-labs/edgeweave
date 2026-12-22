@@ -91,6 +91,8 @@ class Workbench:
     RECONNECT_MIN = 1.0                       # seconds before the first attempt to connect back to the Hub
     RECONNECT_MAX = 30.0                      # the wait doubles after each failed attempt, up to this
 
+    DIRECTORY_WAIT = 5.0                      # how long the first list of devices is waited for before the workbench goes on without it (it is shown when it comes)
+
     def __init__(self, info, boards_dir, hub_label="own"):
         self.info = info                      # {host, port, token, platform}
         self.platform = platformid.identity()  # what this workbench runs (the Hub says its own: they are two processes, one may be older)
@@ -146,7 +148,12 @@ class Workbench:
         client = Client("workbench", "workbench", [], info["token"])
         await client.connect(info["host"], info["port"])
         try:
-            await client.watch_directory()
+            await client.subscribe_directory()
+            client.on_directory = lambda d: self._refresh_nodes() if client is self.client else None
+            try:
+                await asyncio.wait_for(client.dir_event.wait(), self.DIRECTORY_WAIT)
+            except asyncio.TimeoutError:
+                pass                             # the Hub sends the directory when it has it (on_directory): the devices come late, everything else is there
         except BaseException:
             await client.close()
             raise
