@@ -44,6 +44,42 @@ def js(expr, lang="en", **data):
 
 
 @unittest.skipIf(NODE is None, "這台沒有 node")
+class ScreenSizeTests(unittest.TestCase):
+    """How large a device screen is drawn (IA.fitScreens): one rule for every page."""
+
+    def fit(self, screens, avail, **opts):
+        items = [{"w": w, "h": h, "availW": avail[0], "availH": avail[1]} for w, h in screens]
+        return js("IA.fitScreens(D.items, D.opts)", items=items, opts=opts)
+
+    def test_upright_and_lying_screens_side_by_side_have_one_scale_and_fit(self):
+        for avail, dpr in (((500, 560), 1), ((500, 560), 2), ((300, 560), 3)):
+            lying, upright = self.fit([(800, 480), (480, 800)], avail, dpr=dpr)
+            self.assertAlmostEqual(lying["w"] / 800, upright["w"] / 480, places=3)
+            self.assertAlmostEqual(lying["w"], upright["h"], places=1)                    # the same 800 dots are as long either way
+            for s in (lying, upright):
+                self.assertLessEqual(s["w"], avail[0])
+                self.assertLessEqual(s["h"], avail[1])
+
+    def test_never_larger_than_the_cap(self):
+        self.assertEqual(self.fit([(200, 200)], (900, 900)), [{"w": 200, "h": 200, "sharp": True}])
+        self.assertEqual(self.fit([(200, 200)], (900, 900), cap=2), [{"w": 400, "h": 400, "sharp": True}])
+
+    def test_a_small_screen_beside_a_large_one_does_not_become_a_stamp(self):
+        big, small = self.fit([(800, 480), (200, 200)], (300, 560), dpr=3)
+        self.assertGreaterEqual(small["w"], 160 * .85)
+        self.assertLess(small["w"], big["w"])
+
+    def test_dots_are_sharp_at_a_whole_number_of_device_pixels_and_smooth_otherwise(self):
+        self.assertEqual(self.fit([(480, 800)], (500, 430), dpr=2)[0], {"w": 240, "h": 400, "sharp": True})      # .5375 is close to one device pixel per dot
+        self.assertFalse(self.fit([(480, 800)], (500, 560), dpr=2)[0]["sharp"])                               # .7 is not: smooth, and it keeps its size
+        self.assertEqual(self.fit([(480, 800)], (500, 560), dpr=2)[0]["h"], 560)
+
+    def test_a_space_that_is_not_there_yet_does_not_shrink_the_others(self):
+        items = [{"w": 200, "h": 200, "availW": -20, "availH": 400}, {"w": 200, "h": 200, "availW": 400, "availH": 400}]
+        self.assertEqual([s["w"] for s in js("IA.fitScreens(D.items)", items=items)], [0, 200])
+
+
+@unittest.skipIf(NODE is None, "這台沒有 node")
 class DeviceSectionTests(unittest.TestCase):
     def test_one_of_each_kind_lands_in_its_own_section(self):
         nodes = [service_node(), screen_node("epaper", "sim"), screen_node("badge", "real")]
@@ -155,6 +191,28 @@ class CapabilitySummaryTests(unittest.TestCase):
     def test_lone_sensors_do_not_merge_and_a_single_button_is_not_plural(self):
         got = js("IA.summarizeCaps(D.c).map(g => g.label)", c=[cap("input.button", "b"), cap("sense.temperature", "t")])
         self.assertEqual(got, ["Button", "Temperature"])
+
+
+@unittest.skipIf(NODE is None, "這台沒有 node")
+class AppGroupTests(unittest.TestCase):
+    """The App page: what comes where. What a card says comes from the row (hub/apptext.py); there is no table of apps in the page."""
+    DEPS = [{"app": a, "title": t, "mark": t[0], "summary": "s", "state": s, "targets": [{"node": "n1"}, {"node": "n1"}]}
+            for a, t, s in (("b", "Bee", "running"), ("s", "Sleepy", "waiting_wake"), ("a", "Ant", "running"), ("x", "Xylo", "faulted"), ("o", "Old", "stopped"))]
+
+    def test_apps_that_need_care_come_first_and_are_counted(self):
+        got = js("IA.appGroups(D).map(g => [g.key, g.bad, g.items.map(x => x.title + ':' + x.tone)])", deployments=self.DEPS, available=[{"id": "new", "version": None}, {"id": "ok", "version": "1"}])
+        self.assertEqual(got, [["installed", 1, ["Xylo:bad", "Ant:on", "Bee:on", "Sleepy:idle", "Old:off"]], ["available", 0, ["new:off", "ok:off"]]])
+        self.assertEqual(js("IA.appGroups(D).flatMap(g => g.items.map(x => x.state))", available=[{"id": "new", "version": None}, {"id": "ok", "version": "1"}]), ["no_version", "not_installed"])
+
+    def test_a_row_without_words_is_shown_with_its_id_and_a_device_counts_once(self):
+        x = js("IA.appGroups(D)[0].items[0]", deployments=[{"app": "room-temp", "state": "running", "targets": [{"node": "n1"}, {"node": "n1"}]}])
+        self.assertEqual((x["title"], x["mark"], x["summary"], x["nodes"]), ("room-temp", "R", "", ["n1"]))
+
+    def test_an_app_in_development_whose_picture_was_refused_needs_care_until_it_restarts(self):
+        app = {"id": "a", "state": "running", "since": 10, "needs": []}
+        tone = lambda t: js("IA.appGroups(D)[0].items[0].tone", apps=[dict(app, last_error={"t": t, "msg": "x"})])      # noqa: E731
+        self.assertEqual((tone(12), tone(8)), ("bad", "on"))
+        self.assertEqual(js("IA.appGroups(D)"), [])
 
 
 @unittest.skipIf(NODE is None, "這台沒有 node")

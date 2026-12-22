@@ -36,6 +36,23 @@ A program that embeds the workbench can put one object in front of it: `workbenc
 request of the port (pages, API, event streams) after the checks of the `Host` and `Origin` headers, and returns the answer; `await answer(req)` is the
 workbench's own. `weave ui` uses none.
 
+When the people who open the pages are not the person who runs the program, the program also calls `plugins.offers.only(kinds, folder)` before anything
+else. Only what it names is then offered:
+
+| Kind | What it is |
+|---|---|
+| `agent` | starts an AI agent on this computer: "say one sentence", and "Generate with AI" in the model library |
+| `machine` | builds firmware on this computer or writes to a device on its USB port |
+| `lan` | calls an address inside this network that somebody types in (devices with a launcher) |
+
+- A route whose kind is not offered is an address that does not exist, and so is a route that nobody has put into the table in `workbench/routes.py`.
+- An agent, a build or a flasher also refuses where it starts, whichever way it was asked for.
+- `folder` stands in for the folders and settings of the person who runs the program (`edgeweave.toml`, plugins, apps, models, state folder).
+- A Hub that is already running is attached to only when it runs without plugins of its own (`plugins` in its `hub.json`). One from before that entry
+  existed is refused too.
+
+Without that call, on your own computer, nothing is held back and none of this applies.
+
 ## The pages
 
 The sidebar (a tab bar at the bottom on a phone) has six entries. At the bottom of the sidebar a dot shows whether the workbench is connected to
@@ -89,9 +106,11 @@ restart `weave ui`.
 
 ### Apps
 
-Every app of your workspace and of `examples/`: name, one line of description (`summary` in `app.toml`), running or stopped, which devices it is bound to,
-and the last error. You can start, stop and restart an app. Apps you can install on a device (Live Hub) have an **Install on device** button; see
-[deploy-an-app.md](deploy-an-app.md).
+Every app of your workspace and of `examples/` is a card: its **title** and one sentence of **description** (`name` and `summary` in `app.toml`, in your
+language when the app has `[i18n.<language>]`; an app without a title is shown with its id), its state, and which devices it is on. The cards come in three
+groups: installed, in development, not installed yet. In a group the apps that need attention come first, with the reason on the card, and the heading says
+how many there are. An app in development can be started, stopped and restarted here; one that is not installed yet has an **Install on device** button (Live
+Hub); see [deploy-an-app.md](deploy-an-app.md). The page follows the light or dark setting of your system, like the whole workbench.
 
 The **installed state** panel of an app (its page, and the page where you change it with a sentence) has a **Settings** section: every setting of the
 installed version with its value now, its default and whether it was changed, a field that fits it (choice, switch, number, text; `[settings]` in
@@ -140,11 +159,6 @@ Three tabs:
 - **Capability pool**: which devices are connected, which capabilities and specs they offer, and which app uses each.
 - **Fast-forward time**: reserved for running a 15-minute app in minutes. It is switched off, and says so, until the Hub has a clock the workbench may
   control; the workbench does not change time behind your back.
-
-### Design check
-
-Paste or load a scene (JSON), choose one or more models and see at once how it is drawn on each, or why it is rejected: the same as `weave mock`. Use it
-when the picture is not decided yet, before any app exists.
 
 ## Interface principles
 

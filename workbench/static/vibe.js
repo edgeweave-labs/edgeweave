@@ -82,9 +82,9 @@ V.home = () => {
     list.replaceChildren(...[
       mine.length ? h('h2', { class: 'vh' }, T('vibe.home.my_apps')) : null,
       mine.length ? h('div', { class: 'vcards' }, mine.map(projectCard)) : null,
-      others.length ? h('div', { class: 'muted vother' }, T('vibe.home.others'), ' ', others.map(p => h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(p.name) }, p.name))) : null].filter(Boolean));
+      others.length ? h('div', { class: 'muted vother' }, T('vibe.home.others'), ' ', others.map(p => h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(p.name) }, p.title))) : null].filter(Boolean));
     needs.replaceChildren(...(V.needs.length ? [h('div', { class: 'card vneeds' }, h('h2', {}, icon('warn'), ' ' + T('vibe.home.needs')),
-      V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: n.app })))))] : []));
+      V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: E().appName(n.app) })))))] : []));
   };
   const fn = k => { if (!root.isConnected) { V.listeners.delete(fn); return; } if (k === 'state') draw(); };
   V.listeners.add(fn);
@@ -110,6 +110,7 @@ const Page = {
     this.stick = true;
     this.open = new Set();
     this.header = h('div', { class: 'page-head' });
+    this.about = h('div', { class: 'ap-about' });
     this.chat = h('div', { class: 'vchat' });
     this.cardsBox = h('div', { class: 'vnodes' });             // 勾著的裝置的畫面卡（和首頁同一種卡片）
     this.ta = h('textarea', { class: 'vinput', rows: 2, placeholder: T('vibe.page.ph_more'), 'aria-label': T('vibe.page.say_aria') });
@@ -130,7 +131,7 @@ const Page = {
     this.dnote = h('div', { class: 'vdnote' });            // 「裝到裝置」停用時的白話原因
     this.dpanel = window.Deploy ? window.Deploy.panel(name, this.deployCtx()) : null;        // 線上狀態
     this.rpanel = window.RunTargets ? window.RunTargets.panel(name, this.deployCtx()) : null;   // 在哪裡跑
-    main.append(this.header, this.dnote, h('div', { class: 'vpage' },
+    main.append(this.header, this.about, this.dnote, h('div', { class: 'vpage' },
       h('div', { class: 'vleft card' }, this.chat, composer),
       h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.rpanel ? this.rpanel.el : null, this.cardsBox)));
     this.fn = (k, d) => {
@@ -173,9 +174,10 @@ const Page = {
     this.dnote.replaceChildren(...(dp && dp.note ? [dp.note] : []));
     if (this.dpanel) this.dpanel.sync();
     this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), T('nav.home')), h('h1', {}, s.title), statusPill(s.status, s.queued),
-      h('span', { class: 'muted hide-m' }, s.summary || ''), h('div', { class: 'grow' }),
+      h('div', { class: 'grow' }),
       dp ? dp.btn : null,
       h('a', { class: 'btn small ghost', href: '#/apps/' + encodeURIComponent(this.name) }, T('vibe.page.log'))].filter(Boolean));
+    this.about.replaceChildren(...[s.summary ? h('p', {}, s.summary) : null, s.title !== s.name ? h('span', { class: 'mono' }, s.name) : null].filter(Boolean));
     this.ta.placeholder = d.chat.length ? T('vibe.page.ph_more') : T('vibe.page.ph_first');
     const items = this.renderChat(d, running);
     this.chat.replaceChildren(...items.filter(Boolean));

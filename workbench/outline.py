@@ -11,14 +11,16 @@ from scene import binding
 from scene.binding import lib
 from workbench import labels
 
+# Light, like paper: what was going to be drawn stays readable (dark on light, 4.5:1 or more, tests/test_workbench.py) in the light and the dark theme.
 COLORS = {
-    binding.OUTLINE_OUTSIDE: (11, 12, 14),
-    binding.OUTLINE_SCREEN: (34, 36, 40),
-    binding.OUTLINE_SCREEN_EDGE: (139, 143, 151),
-    binding.OUTLINE_GHOST: (84, 88, 96),
-    binding.OUTLINE_OK: (176, 181, 190),
-    binding.OUTLINE_BAD: (255, 107, 91),
+    binding.OUTLINE_OUTSIDE: (201, 204, 210),
+    binding.OUTLINE_SCREEN: (246, 246, 243),
+    binding.OUTLINE_SCREEN_EDGE: (96, 101, 110),
+    binding.OUTLINE_GHOST: (74, 79, 88),
+    binding.OUTLINE_OK: (140, 146, 156),
+    binding.OUTLINE_BAD: (201, 42, 24),
 }
+TAG_OK, TAG_INK = (74, 79, 88), (255, 255, 255)
 BAD_RGB = COLORS[binding.OUTLINE_BAD]
 MAX_MARGIN = 400
 MIN_MARGIN = 10
@@ -66,7 +68,7 @@ def describe(spec, scene, lang=i18n.DEFAULT):
     for b in boxes:
         e = scene["elements"][b["index"]]
         rec = {"n": b["index"] + 1, "kind": b["kind"], "kind_label": i18n.text(labels.element_tr(b["kind"]), lang),
-               "ok": b["ok"], "code": b["code"], "reason": "" if b["ok"] else i18n.text(labels.rule_tr(b["code"]), lang),
+               "ok": b["ok"], "code": b["code"], "reason": "" if b["ok"] else i18n.text(labels.rule_of(b["code"], scene, spec, b["index"]), lang),
                "box": [b["x"], b["y"], b["w"], b["h"]] if b["has_box"] else None,
                "outside": bool(b["has_box"] and (b["x"] < 0 or b["y"] < 0 or b["x"] + b["w"] > W or b["y"] + b["h"] > H)),
                "text": e.get("text") if e.get("kind") == "text" else None}
@@ -82,8 +84,8 @@ def describe(spec, scene, lang=i18n.DEFAULT):
         ly = max(0, y - th - 6)
         if ly < 2:
             ly = min(im.height - th - 6, y + 2)
-        d.rectangle([lx, ly, lx + tw + 8, ly + th + 4], fill=BAD_RGB if not b["ok"] else (60, 63, 69))
-        d.text((lx + 4, ly + 1), label, fill=(20, 20, 22) if not b["ok"] else (210, 213, 218), font=font)
+        d.rectangle([lx, ly, lx + tw + 8, ly + th + 4], fill=BAD_RGB if not b["ok"] else TAG_OK)
+        d.text((lx + 4, ly + 1), label, fill=TAG_INK, font=font)
     buf = io.BytesIO()
     im.save(buf, "PNG")
     bad = [r for r in elements if not r["ok"]]

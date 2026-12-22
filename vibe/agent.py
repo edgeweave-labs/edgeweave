@@ -16,6 +16,8 @@ import shutil
 import uuid
 from pathlib import Path
 
+from plugins import offers
+
 PY = "/usr/bin/python3"
 
 
@@ -98,6 +100,13 @@ def build_env(cfg, base=None, **extra):
     return env
 
 
+async def start(argv, **kw):
+    """Start an agent command in a process group of its own. Every agent of the platform (vibe rounds, names, model research) starts here and nowhere else, so
+    this is where a process that offers no agents (plugins/offers.py) refuses, whatever asked for it."""
+    offers.need("agent")
+    return await asyncio.create_subprocess_exec(*argv, start_new_session=True, **kw)
+
+
 class RunResult:
     def __init__(self):
         self.ok = False
@@ -127,10 +136,10 @@ class Runner:
         raw = open(raw_path, "w", encoding="utf-8") if raw_path else None
         err_tail = []
         try:
-            self.proc = await asyncio.create_subprocess_exec(
-                *argv, stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+            self.proc = await start(
+                argv, stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, cwd=str(cwd),
-                limit=32 * 1024 * 1024, start_new_session=True)
+                limit=32 * 1024 * 1024)
         except FileNotFoundError:
             res.error = "找不到 agent 指令：%s（config/vibe.toml 的 agent.argv）" % argv[0]
             return res

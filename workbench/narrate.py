@@ -22,10 +22,11 @@ WB_NAME = "workbench"
 class Ctx:
     """narrate 需要知道的背景：wall0，以及「某個節點的某個能力是什麼種類」。"""
 
-    def __init__(self, wall0=0.0, cap_kind=None, cap_label=None):
+    def __init__(self, wall0=0.0, cap_kind=None, cap_label=None, reject=None):
         self.wall0 = wall0
         self.cap_kind = cap_kind or (lambda node, cap: None)
         self.cap_label = cap_label or (lambda node, cap: None)
+        self.reject = reject or (lambda hub_rpc: None)           # the reason of a refused picture when the scene is known (it names the colour)
 
 
 def render(item, lang):
@@ -56,12 +57,12 @@ def _err_text(error):
 REJECT_RE = re.compile(r"元素 #(\d+)：([a-z_]+)")
 
 
-def reject_sentence(error):
+def reject_sentence(error, scene=None, spec=None):
     """C 端的 '元素 #2：out_of_bounds（超出螢幕邊界）'（渲染器自己寫的中文訊息）→ Tr：「Element 3 is outside the screen」。"""
     m = REJECT_RE.search(error or "")
     if not m:
         return _err_text(error)
-    return Tr("tl.reject", n=int(m.group(1)) + 1, rule=labels.rule_tr(m.group(2)))
+    return labels.reject_tr(int(m.group(1)), m.group(2), scene, spec)
 
 
 FULL_REJECT_RE = re.compile(r"元素 #(\d+)：([a-z_]+)（[^）]*）")
@@ -173,7 +174,7 @@ def narrate(ev, ctx):
     if e == "rpc_request":
         return _rpc_request(ev, put)
     if e == "rpc_reply":
-        return _rpc_reply(ev, item, put)
+        return _rpc_reply(ev, item, put, ctx)
     if e == "perm":
         allow = ev.get("decision") == "allow"
         return put(Tr("tl.perm_allow", who=who(ev.get("subject"))[0], category=ev.get("category")) if allow else
@@ -233,7 +234,7 @@ def _rpc_request(ev, put):
     return put(Tr("tl.rpc_call", caller=caller, target=who(target)[0], method=method), main=False, app=app, nodes=[target])
 
 
-def _rpc_reply(ev, item, put):
+def _rpc_reply(ev, item, put, ctx):
     caller, app = who(ev.get("caller"))
     target = ev.get("target")
     method = ev.get("method")
@@ -246,7 +247,7 @@ def _rpc_reply(ev, item, put):
         if res.get("ok"):
             return put(Tr("tl.show_ok", caller=caller, target=tname), "ok", app=app, nodes=[target])
         item["rejected"] = ev.get("hub_rpc")
-        return put(Tr("tl.show_rejected", caller=caller, target=tname, why=reject_sentence(res.get("error"))), "error", app=app, nodes=[target])
+        return put(Tr("tl.show_rejected", caller=caller, target=tname, why=ctx.reject(ev.get("hub_rpc")) or reject_sentence(res.get("error"))), "error", app=app, nodes=[target])
     if method == "inject" and not res.get("ok", True):
         return put(Tr("tl.inject_failed", target=tname, why=res.get("error")), "error", app=app, nodes=[target])
     return put(Tr("tl.rpc_reply", target=tname, method=method), "info", main=False, app=app, nodes=[target])

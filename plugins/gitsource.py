@@ -17,6 +17,7 @@ import tarfile
 import tomllib
 from pathlib import Path
 
+from hub import apptext
 from plugins.appsource import (APP_NAME_RE, EXAMPLE, TAG_EXAMPLE, TAG_MINE, TAG_OTHER, WORKSPACE, AppLoc, AppSource, SourceError,
                                check_app_name)
 
@@ -153,7 +154,7 @@ def content_ids(loc, shas):
 def list_apps(source):
     """一個來源（plugins.sources.AppSource）裡所有小專案（還沒上線的也要讓平台看得到）：id、說明、標籤、最新可上線版本。
 
-    summary／tags 讀工作目錄的 app.toml（純顯示用，上線只認 commit 裡的）。
+    name／mark／summary／i18n（hub/apptext.py）和 tags 讀工作目錄的 app.toml（純顯示用，上線只認 commit 裡的）。
     version 是最近動過這個 app 的 commit，沒有就是還沒 commit（或還不是 git repo），不能上線。
     讀不出來的不隱藏：id 照目錄名，summary 說明原因。
     """
@@ -165,19 +166,19 @@ def list_apps(source):
         app = d.name
         if not APP_NAME_RE.match(app) or not (d / "app.toml").is_file():
             continue
-        summary, tags = "", []
+        words, tags = apptext.declared({}), []
         try:
             meta = tomllib.loads((d / "app.toml").read_text(encoding="utf-8"))
-            summary = meta.get("summary", "") if isinstance(meta.get("summary", ""), str) else ""
+            words = apptext.declared(meta)
             tags = meta.get("tags", []) if isinstance(meta.get("tags", []), list) else []
         except (OSError, tomllib.TOMLDecodeError, ValueError):
-            summary = _m("src.unreadable_toml")
+            words["summary"] = _m("src.unreadable_toml")
         try:
             rows = log(source.loc_for(d), 1)
             version = rows[0]["short"] if rows else None
         except SourceError:
             version = None
-        out.append({"id": app, "summary": summary, "tags": tags, "version": version})
+        out.append({"id": app, **words, "tags": tags, "version": version})
     return out
 
 

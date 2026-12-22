@@ -6,6 +6,7 @@
   2. 會改東西的請求（POST）必須帶自訂標頭 X-Weave-Wb，而且 Origin（如果有）要和 Host 一致（擋跨站請求）。
 - A program that embeds the workbench may pass `front`: `async front(req, answer)` gets every request that passed the two checks (pages, API, event streams)
   and returns the Response or Stream; `await answer(req)` is what the workbench itself says. Without a front nothing is different.
+- A process that holds something back (plugins/offers.py) answers only the routes whose kind it offers (workbench/routes.py); the others are addresses that do not exist.
 """
 import asyncio
 import ipaddress
@@ -17,6 +18,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import i18n
 from hub import msg
+from plugins import offers
+from workbench import routes
 
 MAX_HEADER = 16 * 1024
 MAX_BODY = 2 * 1024 * 1024
@@ -181,7 +184,7 @@ class Server:
                 headers[k.strip().lower()] = v.strip()
         u = urlsplit(target)
         n = int(headers.get("content-length", "0") or 0) if headers.get("content-length", "0").isdigit() else -1
-        if n < 0 or n > (UPLOAD_BODY if u.path in UPLOAD_PATHS else MAX_BODY):
+        if n < 0 or n > (UPLOAD_BODY if u.path in UPLOAD_PATHS and offers.offered("agent") else MAX_BODY):
             return await self._send(writer, Response(b"body too large", 413, "text/plain"))
         body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
         req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)
@@ -206,7 +209,7 @@ class Server:
         allowed = []
         for method, rx, fn in self.routes:
             m = rx.match(req.path)
-            if m:
+            if m and (not offers.limited() or offers.offered(routes.kind(method, rx.pattern[1:-1]))):       # the one check of what may be asked here
                 if method == req.method or (method == "GET" and req.method == "HEAD"):
                     return await fn(req, *m.groups())
                 allowed.append(method)

@@ -97,19 +97,22 @@ class Values(Tmp):
 
 class Plans(Tmp):
     def verified_backup(self):
-        a = self.dir / "epd154g-x-a.bin"
+        a = self.dir / "epd154g-x.bin"
         data = bytearray(b"\xff" * 0x800000)
         data[0x8000:0x8002] = b"\xaa\x50"
         a.write_bytes(bytes(data))
-        b = self.dir / "epd154g-x-b.bin"
-        b.write_bytes(bytes(data))
-        meta = device.finish_backup(a, b, 0x800000)
+        meta = device.finish_backup(a, 0x800000)
         return a, meta
 
-    def test_backup_plan_reads_twice_then_reboots_without_buttons(self):
+    def test_backup_plan_reads_once_lets_the_device_check_it_then_reboots_without_buttons(self):
         steps, first = device.backup_plan("epd154g", "/dev/ttyACM0", self.dir)
         cmds = [c for _, c in steps if c]
-        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "flash_id", "read_flash", "read_flash", "chip_id"])
+        self.assertEqual([c[c.index("--after") + 2] for c in cmds], ["chip_id", "flash_id", "read_flash", "verify_flash", "chip_id"])
+        verify = cmds[3]
+        self.assertEqual(verify[-2:], ["0x0", str(first)])                          # 整顆、同一個檔案
+        self.assertEqual(cmds[2][-1], str(first))
+        for opt in ("--flash_mode", "--flash_freq", "--flash_size"):                 # 不是 keep 的話 esptool 會先改映像檔頭再比，比的就不是備份檔
+            self.assertEqual(verify[verify.index(opt) + 1], "keep")
         for c in cmds[:-1]:
             self.assertEqual(c[c.index("--after") + 1], "no_reset")               # 中間步驟不斷電
             self.assertEqual(c[:3], ["python", "-m", "esptool"])
@@ -124,16 +127,65 @@ class Plans(Tmp):
         a.write_bytes(a.read_bytes()[:-1] + b"\x00")                                # 備份檔被動過
         with self.assertRaises(device.DeviceError):
             device.verify_backup_manifest(a)
-        x, y = self.dir / "x-a.bin", self.dir / "x-b.bin"
+        x = self.dir / "x.bin"
+        x.write_bytes(b"\xff" * 0x7fffff)
+        with self.assertRaises(device.DeviceError) as cm:
+            device.finish_backup(x, 0x800000)
+        self.assertIn("大小", str(cm.exception))
         x.write_bytes(b"\xff" * 0x800000)
-        y.write_bytes(b"\xff" * 0x7fffff + b"\x00")
         with self.assertRaises(device.DeviceError) as cm:
-            device.finish_backup(x, y, 0x800000)
-        self.assertIn("不同", str(cm.exception))
-        y.write_bytes(b"\xff" * 0x800000)
-        with self.assertRaises(device.DeviceError) as cm:
-            device.finish_backup(x, y, 0x800000)
+            device.finish_backup(x, 0x800000)
         self.assertIn("分區表", str(cm.exception))
+        self.assertFalse(x.with_suffix(".json").exists())
+
+    def run_backup(self, verify_rc):
+        """整條 `device backup --execute`，esptool 換成假的：read_flash 寫出一份像樣的整顆 flash，verify_flash 回指定的結果。回傳 (結束碼, 執行過的 esptool 動作)。"""
+        ran = []
+        data = bytearray(b"\xff" * 0x800000)
+        data[0x8000:0x8002] = b"\xaa\x50"
+
+        def fake_idf_run(cmd, cwd, log, timeout=None):
+            verb = next(v for v in ("chip_id", "flash_id", "read_flash", "verify_flash") if v in cmd)
+            ran.append(verb)
+            if verb == "read_flash":
+                self.assertEqual(Path(cmd[-1]).stat().st_mode & 0o777, 0o600)          # 讀的 25 分鐘裡也不能被別人讀到，不是寫完才改
+                with open(cmd[-1], "wb") as f:                                          # esptool 就是這樣寫檔
+                    f.write(bytes(data))
+            return verify_rc if verb == "verify_flash" else 0
+        with mock.patch.object(device, "idf_run", side_effect=fake_idf_run), \
+                mock.patch.object(device, "wait_and_enter_download", return_value="/dev/ttyACM0"), \
+                mock.patch.object(device, "mac_ok", return_value=True), mock.patch.object(device, "flash_ok", return_value=True), \
+                mock.patch("builtins.print"):
+            try:
+                rc = cli_main.main(["device", "backup", "epd154g", "--execute", "--out", str(self.dir)])
+            except SystemExit as e:
+                rc = e.code
+        return rc, ran
+
+    def test_a_backup_is_read_once_and_marked_verified_only_when_the_device_md5_matches(self):
+        rc, ran = self.run_backup(verify_rc=0)
+        self.assertFalse(rc)
+        self.assertEqual(ran, ["chip_id", "flash_id", "read_flash", "verify_flash", "chip_id"])
+        (made,) = self.dir.glob("*.bin")
+        meta = device.verify_backup_manifest(made)
+        self.assertTrue(meta["device_md5_matched"])
+        self.assertNotIn("read_twice_identical", meta)                              # 沒有讀兩次就不能這樣寫
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (made, made.with_suffix(".json"))], [0o600, 0o600])   # 整顆 flash 含 Wi-Fi 密碼與裝置金鑰
+
+    def test_a_backup_the_device_disagrees_with_is_not_verified_and_cannot_be_used(self):
+        rc, ran = self.run_backup(verify_rc=2)
+        self.assertTrue(rc)
+        self.assertEqual(ran[-1], "verify_flash")
+        (made,) = self.dir.glob("*.bin")
+        self.assertFalse(made.with_suffix(".json").exists())
+        with self.assertRaises(device.DeviceError):
+            device.verify_backup_manifest(made)
+
+    def test_a_backup_made_by_the_older_two_read_command_is_still_accepted(self):
+        old = self.dir / "epd154g-old-a.bin"
+        old.write_bytes(b"old")
+        old.with_suffix(".json").write_text(json.dumps({"verified": True, "sha256": device.sha256_file(old), "size": 3, "read_twice_identical": True}))
+        self.assertTrue(device.verify_backup_manifest(old)["verified"])
 
     def test_flash_is_blocked_without_a_verified_backup_and_for_test_images(self):
         steps, extra, problems = device.flash_plan("epd154g", "/dev/ttyACM0", self.dir / "none.bin")
@@ -253,12 +305,12 @@ class E1002Board(Tmp):
         self.assertEqual(device.project_name_for("e1002"), "edgeweave_e1002")                # OTA 公告的專案名要和映像的一致
         self.assertEqual(device.default_env("e1002").name, "edgeweave-e1002-1.env")          # 不和別的板子共用 secrets 檔
 
-    def test_backup_plan_reads_all_32mb_twice_and_checks_the_identity_first(self):
+    def test_backup_plan_reads_all_32mb_once_and_checks_the_identity_first(self):
         steps, first = device.backup_plan("e1002", "/dev/ttyUSB0", self.dir)
         cmds = [c for _, c in steps if c]
         self.assertTrue(any("chip_id" in c for c in cmds[:1]))
         reads = [c for c in cmds if "read_flash" in c]
-        self.assertEqual(len(reads), 2)
+        self.assertEqual(len(reads), 1)
         for c in reads:
             self.assertEqual(c[c.index("read_flash") + 1:c.index("read_flash") + 3], ["0x0", "0x2000000"])
             self.assertEqual(c[c.index("--port") + 1], "/dev/ttyUSB0")

@@ -60,7 +60,8 @@ Read it once: it asks for the screens, draws one scene per screen and checks the
 
 ```toml
 id = "room-temp"                 # must equal the folder name
-summary = "Shows the room temperature on every screen."
+name = "Room temperature"        # the title people see (at most 40 characters; without it: the id)
+summary = "Shows the room temperature on every screen."      # one sentence that says what the app does
 tags = ["display", "sensor"]
 version = "0.1"                  # optional; shown to people next to the update date
 requires_contract = 5            # optional; the lowest contract version the app works with
@@ -76,6 +77,9 @@ count = "all"
 kind  = "sense.temperature"
 count = "one"
 ```
+
+People in more than one language? `[i18n.zh-TW]` (or another language) with `name` and `summary` gives the workbench the same words in that language.
+The words are read from the app's own folder, so a better title or sentence shows up without installing the app again.
 
 Each `[needs.<name>]` section is a **need**. `<name>` is the name you use in `main.lua`; the rest describes the capability:
 

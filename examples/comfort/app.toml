@@ -1,7 +1,12 @@
 id = "comfort"
-summary = "Show the temperature and humidity of one device on every screen; any button turns the page."
+name = "Comfort"
+summary = "Shows the temperature and humidity of a room on every screen; any button turns the page."
 tags = ["display", "sensor", "demo"]
 example = true                # an example app of the platform repository (check-clean only allows apps with example = true in examples/)
+
+[i18n.zh-TW]
+name = "溫濕度"
+summary = "把室內的溫度和濕度顯示在每個螢幕上，按任一個鍵翻頁。"
 
 [needs.screen]            # all screens
 kind  = "display.scene"

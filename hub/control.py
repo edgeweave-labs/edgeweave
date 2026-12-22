@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 import contract
+from hub import apptext
 from hub.apphost import AppError, AppHost, load_app
 from hub.appwatch import POLL as WATCH_POLL
 from hub.appwatch import QUIET as WATCH_QUIET
@@ -95,12 +96,12 @@ class HubControl:
                     self.entries[d.name] = _Entry(d.name, d, src)
         return self.entries
 
-    def _summary(self, e):
+    def _words(self, e):
         try:
             with open(e.path / "app.toml", "rb") as f:
-                return str(tomllib.load(f).get("summary", ""))
+                return apptext.declared(tomllib.load(f))
         except (OSError, ValueError):
-            return ""
+            return apptext.declared({})
 
     def _state(self, e):
         """stopped（沒在跑）／waiting（等必要的能力出現）／running／failed（啟動失敗或出錯結束）。"""
@@ -122,7 +123,7 @@ class HubControl:
 
     def describe(self, e):
         state = self._state(e)
-        item = {"id": e.name, "summary": self._summary(e), "state": state, "wanted": e.wanted,
+        item = {"id": e.name, **self._words(e), "state": state, "wanted": e.wanted,
                 "since": e.started_t, "last_error": e.last_error, "needs": [], "problem": None, "unused": [],
                 "source": e.source.describe() if e.source is not None else None}
         try:

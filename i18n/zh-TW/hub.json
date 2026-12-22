@@ -8,6 +8,7 @@
  "hub.app.need_kind": "needs.{name} 的 kind {kind} 不在契約裡",
  "hub.app.need_count": "needs.{name} 的 count 只能是 one 或 all",
  "hub.app.summary": "app.toml 的 summary 要是文字、tags 要是文字清單",
+ "hub.app.words": "app.toml：{key} 不能用（name：最多 {max} 個字的文字；mark：一個字；summary：文字；其他語言寫在 [i18n.<語言>]，也是這三個）",
  "hub.app.version": "app.toml 的 version 要是 1–24 字的文字（例如 \"1.3\"）",
  "hub.app.table": "app.toml 的 {what} 要是一張表",
  "hub.app.interval": "app.toml 的 interval_minutes 要是正數（分鐘）",

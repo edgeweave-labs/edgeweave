@@ -346,7 +346,7 @@ async def _hub_main(apps, trace_path, port, as_json):
         print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
     from hub.control import HubControl            # 讓 weave ui（工作台）接上來之後也能管這些 app
     control = HubControl(hub, plugin_sources.app_sources())
-    info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform}
+    info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform, "plugins": plugins.loaded_ids()}
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
     hubfile.write(info, a_hubfile[0])

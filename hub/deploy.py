@@ -32,7 +32,7 @@ from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources
-from hub import ids, msg, perms, settingsdecl, simcheck
+from hub import apptext, ids, msg, perms, settingsdecl, simcheck
 from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
@@ -1243,9 +1243,13 @@ class Deployer:
             listed = []
         deployed = set(self.data["deployments"])
         available = [x for x in listed if x["id"] not in deployed]
+        rows = {x["id"]: x for x in listed}
         if a.get("app"):
             available = [x for x in available if x["id"] == a["app"]]
-        return {"deployments": [self._describe(x) for x in apps if x in self.data["deployments"]], "available": available,
+        deps = [self._describe(x) for x in apps if x in self.data["deployments"]]
+        for d in deps:                              # an app's title and sentence are what its source says today, so a better wording needs no new install
+            d.update(apptext.filled(d, rows.get(d["app"], {})))
+        return {"deployments": deps, "available": available,
                 "now": self.clock(), "state_dir": str(self.state.path)}
 
     # ================================================================ 線上狀態
@@ -1295,7 +1299,7 @@ class Deployer:
             state = "waiting_wake"
         else:
             state = "applying"
-        out = {"app": app, "summary": rec.get("summary", ""), "app_version": spec["version"] if spec else None,
+        out = {"app": app, **apptext.filled({"summary": rec.get("summary", "")}, spec or {}), "app_version": spec["version"] if spec else None,
                "version": rec["version"], "short": rec["short"],
                "subject": rec["subject"], "deployed_at": rec["deployed_at"], "state": state,
                "headline": self._headline(rec, state, targets, now), "targets": targets,

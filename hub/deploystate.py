@@ -32,6 +32,9 @@ class StateLocked(StateError):
 
 
 def default_state_dir():
+    from plugins import offers
+    if offers.folder():                      # a process that runs for other people: never the state folder of the person who runs it
+        return offers.folder() / "state"
     env = os.environ.get("EDGEWEAVE_STATE_DIR")
     return Path(env).expanduser() if env else Path.home() / ".local" / "state" / "edgeweave"
 

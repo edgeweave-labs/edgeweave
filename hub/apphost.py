@@ -13,7 +13,7 @@ from pathlib import Path
 import contract
 from contract import cbor
 from contract.types import is_version
-from hub import binding, deployplan, ids, msg, perms
+from hub import apptext, binding, deployplan, ids, msg, perms
 from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
@@ -76,6 +76,9 @@ def load_app(app_dir):
         needs[name] = {"kind": kind, "count": count, "optional": bool(n.get("optional", False)),
                        "where": n.get("where", {})}
     summary, tags = raw.get("summary", ""), raw.get("tags", [])
+    wrong = apptext.problem(raw)
+    if wrong and wrong != "summary":
+        raise AppError(msg.T("app.words", key=wrong, max=apptext.NAME_MAX))
     if not isinstance(summary, str) or not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise AppError(msg.T("app.summary"))
     version = raw.get("version")                 # optional: the app's own version for people ("1.3"); not the commit
@@ -93,7 +96,7 @@ def load_app(app_dir):
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
             raise AppError(msg.T("app.interval"))
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "requires_contract": requires, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
+    return {"id": app_id, "dir": app_dir, "requires_contract": requires, "needs": needs, "unknown_optional": unknown_optional, **apptext.declared(raw), "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
             "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
 

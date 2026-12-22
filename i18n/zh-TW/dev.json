@@ -103,7 +103,7 @@
  "dev.add.usb.unsupported": "平台還沒有這個型號的韌體，所以不能從這裡寫入。裝置已經跑著它的話請用網路配對，或先加一台模擬裝置來試這個型號。",
  "dev.add.usb.plan": "接下來會做的事",
  "dev.add.usb.plan.build": "用這台裝置的金鑰建置韌體",
- "dev.add.usb.plan.backup": "讀兩次原廠韌體、比對一致後存起來。這時還沒有寫入任何東西",
+ "dev.add.usb.plan.backup": "讀出原廠韌體、和裝置核對一致後存起來。這時還沒有寫入任何東西",
  "dev.add.usb.plan.flash": "寫入平台的韌體（一定要備份存好並驗證過才會做）",
  "dev.add.usb.hint": "按下按鈕之前，先用 USB 線接上裝置。",
  "dev.add.usb.go": "備份並寫入",

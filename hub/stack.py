@@ -31,7 +31,7 @@ class Stack:
     @property
     def info(self):
         h = self.hub
-        info = {"host": "127.0.0.1", "port": h.port, "token": self.token, "mode": "production", "state_dir": str(self.state.path), "platform": h.platform}
+        info = {"host": "127.0.0.1", "port": h.port, "token": self.token, "mode": "production", "state_dir": str(self.state.path), "platform": h.platform, "plugins": plugins.loaded_ids()}
         if h.lan_port:
             info.update(lan_host=h.lan[0], lan_port=h.lan_port)       # ble-bridge connects here (physical nodes use HMAC, not the token)
         return info

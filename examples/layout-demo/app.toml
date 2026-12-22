@@ -1,7 +1,13 @@
+# Draws the full-screen layouts of weave.layout (photo frame, card grid, hero card plus list, bars, today) from fixed fake data, for design checks.
 id = "layout-demo"
-summary = "Layout showcase: draws the full-screen layouts of weave.layout (photo frame, card grid, hero card plus list, bars, today) from fixed fake data, for design checks."
+name = "Layout gallery"
+summary = "Shows the ready-made page layouts with sample data, to compare how they look on each screen."
 tags = ["display", "demo"]
 example = true                # an example app of the platform repository (check-clean only allows apps with example = true in examples/)
+
+[i18n.zh-TW]
+name = "版面展示"
+summary = "用範例資料畫出內建的各種版面，方便比較在每種螢幕上的樣子。"
 
 [settings]
 layout = "card_grid"     # one of: photo_full、photo_sidebar、card_grid、hero_list、bar_panel、today、photo_cards_left、photo_cards_top、photo_list、photo_hero、photo_cards_left2、photo_cards_top2、photo_list2、photo_list2_lowbat、photo_hero2、photo_overlay_br／tl／bottom（及 _lowbat、_rain）

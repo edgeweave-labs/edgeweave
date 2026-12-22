@@ -50,10 +50,8 @@ def load_app_dict(app_dir, lib=None, name=None):
     for p in sorted(sub.rglob("*.lua")):
         if ".git" not in p.relative_to(sub).parts and "tests" not in p.relative_to(sub).parts[:1]:
             files[p.relative_to(sub).as_posix()] = p.read_bytes()
-    name = raw.get("name", spec["id"])
-    mark = raw.get("mark", name[:1])
-    if not isinstance(name, str) or not isinstance(mark, str) or len(mark) != 1:
-        raise PackError("%s: name must be text and mark one character" % sub)
+    name = spec["name"] or spec["id"]
+    mark = spec["mark"] or name[0]
     order = raw.get("order", 100)
     heap_kb = raw.get("heap_kb", 0)
     if isinstance(order, bool) or not isinstance(order, int) or isinstance(heap_kb, bool) or not isinstance(heap_kb, int) or heap_kb < 0:

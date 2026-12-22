@@ -229,7 +229,7 @@ const Page = {
       return h('div', { class: 'it' + (last ? ' now' : ' ok') }, last ? h('span', { class: 'ad-spin' }) : icon('check'), e.text);
     }));
     const shot = s.result && s.result.has_png ? h('div', { class: 'ad-shot' }, h('div', { class: 'muted', style: { fontSize: '13px' } }, T('dev.add.check.test_screen', { name: s.node })),
-      h('img', { src: '/api/add/job/' + s.checkJob + '/screen.png', alt: T('dev.add.check.test_screen', { name: s.node }) })) : null;
+      E().screenPicture('/api/add/job/' + s.checkJob + '/screen.png', T('dev.add.check.test_screen', { name: s.node }), 0, 0, { maxH: 320, group: 'check' })) : null;
     const press = s.checking && s.log && s.log.some(e => e.step === 'press') ? this.pressSim() : null;
     let end = null;
     if (s.result && s.result.ok) {

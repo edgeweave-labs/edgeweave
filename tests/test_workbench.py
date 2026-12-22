@@ -1,6 +1,5 @@
-"""工作台：白話事件、輪廓圖、設計確認、HTTP／SSE 介面、`weave ui` 的工作階段。"""
+"""工作台：白話事件、輪廓圖、HTTP／SSE 介面、`weave ui` 的工作階段。"""
 import asyncio
-import base64
 import http.client
 import io
 import json
@@ -15,12 +14,14 @@ from pathlib import Path
 
 from PIL import Image
 
+import i18n
 from cli import hubfile
 from hub.control import HubControl
+from scene import binding
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
-from workbench import design, narrate, outline, server
+from workbench import boardlist, labels, narrate, outline, server
 from workbench.core import Workbench
 from workbench.narrate import Ctx
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -140,7 +141,31 @@ class OutlineAndDesignTests(unittest.TestCase):
         self.assertEqual(info["elements"][1]["reason"], "is outside the screen")
         _, info_zh = outline.describe(SPEC_EPAPER, self.SCENE, "zh-TW")
         self.assertEqual((info_zh["elements"][1]["reason"], info_zh["elements"][1]["kind_label"]), ("超出螢幕邊界", "方塊"))
-        self.assertIn((255, 107, 91), set(im.convert("RGB").getdata()))       # 出錯的元素用紅框標出
+        self.assertIn(outline.BAD_RGB, set(im.convert("RGB").getdata()))       # 出錯的元素用紅框標出
+
+    def test_a_refused_colour_is_named_with_the_colours_the_screen_has(self):
+        spec = dict(SPEC_EPAPER, palette=["black", "white"])
+        sc = {"background": "white", "elements": [{"kind": "rect", "x": 0, "y": 0, "w": 9, "h": 9, "color": "red", "filled": True}]}
+        self.assertEqual(outline.describe(spec, sc)[1]["elements"][0]["reason"], "uses red, a color this screen does not have; it has only black, white")
+        self.assertEqual(outline.describe(spec, sc, "zh-TW")[1]["elements"][0]["reason"], "用了「紅」，這塊螢幕沒有這個顏色，只有：黑、白")
+        many = dict(spec, palette=["black", "white"] + ["c%d" % i for i in range(9)])                                # a long palette is not written out
+        self.assertEqual(i18n.text(labels.reject_tr(0, "unknown_color", sc, many), "zh-TW"), "第 1 個元素用了「紅」，這塊螢幕沒有這個顏色")
+        self.assertEqual(i18n.text(labels.reject_tr(0, "unknown_color"), "zh-TW"), "第 1 個元素用了這塊螢幕沒有的顏色")      # the scene is not known
+        self.assertEqual(i18n.text(labels.rule_of("bad_background", {"background": "blue"}, spec, 0), "zh-TW"), "背景用了「藍」，這塊螢幕沒有這個顏色，只有：黑、白")
+
+    def test_the_outline_can_be_read(self):
+        def lum(rgb):
+            c = [x / 255 / 12.92 if x / 255 <= .03928 else ((x / 255 + .055) / 1.055) ** 2.4 for x in rgb]
+            return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+
+        def contrast(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+        paper = outline.COLORS[binding.OUTLINE_SCREEN]
+        for what in (binding.OUTLINE_GHOST, binding.OUTLINE_BAD):
+            self.assertGreaterEqual(contrast(outline.COLORS[what], paper), 4.5)
+        for tag in (outline.TAG_OK, outline.BAD_RGB):
+            self.assertGreaterEqual(contrast(outline.TAG_INK, tag), 4.5)
 
     def test_outline_accepts_trace_style_masks(self):
         sc = {"background": "white", "elements": [{"kind": "mask", "x": 0, "y": 0, "w": 16, "h": 4, "color": "black",
@@ -148,28 +173,8 @@ class OutlineAndDesignTests(unittest.TestCase):
         _, info = outline.describe(SPEC_EPAPER, sc)
         self.assertEqual(info["bad_count"], 0)
 
-    def test_preview_accepted_and_rejected(self):
-        sc, err = design.parse_scene(json.dumps({"background": "white", "elements": [
-            {"kind": "rect", "x": 0, "y": 0, "w": 230, "h": 10, "color": "blue", "filled": True}]}))
-        self.assertIsNone(err)
-        ep = design.preview(EPAPER, sc)
-        c6 = design.preview(C6, sc)
-        self.assertFalse(ep["ok"])                                  # 電子紙沒有藍色、也放不下
-        self.assertTrue(c6["ok"])
-        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(c6["png"]))).size, (240, 284))
-        self.assertTrue(ep["outline_png"])
-
-    def test_parse_scene_errors_and_hex_bits(self):
-        self.assertIn("JSON", design.parse_scene("{oops")[1])
-        self.assertIn("does not fit the format", design.parse_scene('{"background": "white"}')[1])
-        self.assertIn("場景格式不合", design.parse_scene('{"background": "white"}', "zh-TW")[1])
-        sc, err = design.parse_scene(json.dumps({"background": "white", "elements": [
-            {"kind": "mask", "x": 0, "y": 0, "w": 8, "h": 1, "color": "black", "bits_hex": "ff"}]}))
-        self.assertIsNone(err)
-        self.assertTrue(design.preview(EPAPER, sc)["ok"])
-
     def test_board_list_has_every_board_with_screen_summary(self):
-        ids = {b["id"]: b for b in design.board_list(TEST_BOARDS)}
+        ids = {b["id"]: b for b in boardlist.board_list(TEST_BOARDS)}
         self.assertEqual(ids[EPAPER]["screen"]["width"], 200)
         self.assertIsNone(ids["host-services"]["screen"])
 
@@ -486,19 +491,12 @@ class WorkbenchServerTests(WbCase):
         await self.scenario(env, go)
 
     @asynctest
-    async def test_design_endpoint(self, env):
+    async def test_the_design_check_page_is_gone(self, env):
         async def go():
-            scene = json.dumps({"background": "white", "elements": [{"kind": "rect", "x": 0, "y": 0, "w": 230, "h": 5, "color": "blue", "filled": True}]})
-            st, r = await self.http.post("/api/design", {"scene": scene, "boards": [EPAPER, C6]})
-            self.assertEqual(st, 200)
-            self.assertEqual([x["ok"] for x in r["results"]], [False, True])
-            self.assertIn("no proof", r["note"])
-            st, r = await self.http.post("/api/design?lang=zh-TW", {"scene": scene, "boards": [EPAPER, C6]})
-            self.assertIn("不能當驗收證據", r["note"])
-            self.assertEqual(r["results"][0]["error"][:4], "第 1 ")
-            st, r = await self.http.post("/api/design", {"scene": "{nope", "boards": [C6]})
-            self.assertFalse(r["ok"])
-            self.assertEqual((await self.http.post("/api/design", {"scene": scene, "boards": []}))[0], 400)
+            self.assertEqual((await self.http.post("/api/design", {"scene": "{}", "boards": [C6]}))[0], 404)
+            js = (ROOT / "workbench" / "static" / "app.js").read_text(encoding="utf-8")
+            self.assertNotIn("nav.design", js)
+            self.assertIn("location.replace('#/')", js)              # an old bookmark of the page goes home
         await self.scenario(env, go)
 
     @asynctest
