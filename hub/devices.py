@@ -20,7 +20,7 @@ on top of that record and nothing else:
               one the Hub has never accepted has a row too, not added and not removable.
 - the view    one list for the workbench and `weave device list|show`: id, label, board, kind, online / asleep / offline, next wake,
               battery (the last `sense.battery` value the device published), firmware version (read from `sys.firmware.status`
-              of online devices and remembered), the apps installed on it.
+              of online devices and remembered), the apps installed on it, the last thing the owner's tools did to it (hub/opslog.py).
 
 Wire interface: contract capability `hub.devices` (RPC to the Hub, cap `devices`). The Hub's replies carry a stable `code` and an
 English `message`; each surface (workbench, CLI) translates from the code.
@@ -207,7 +207,8 @@ class Devices:
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
                 **ble_state(info), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
                 "apps": apps, "removable": not why, "why_not": why, "refused": self.hub.refusals.get(name),
-                "fleet": nv.get("fleet", False), "owner": nv.get("owner"), "source": nv.get("source")}
+                "fleet": nv.get("fleet", False), "owner": nv.get("owner"), "source": nv.get("source"),
+                "last_op": self.hub.ops.last(name) if self.hub.ops is not None else None}
 
     async def m_list(self, a):
         self.expire()

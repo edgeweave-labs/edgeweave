@@ -56,8 +56,8 @@ function thumbsRow(thumbs, cls) {
       width: t.width, height: t.height, onclick: () => lightbox(t.url) })));
 }
 
-// ------------------------------------------------------------------ 首頁
-V.home = () => {
+// ------------------------------------------------------------------ 首頁（home.js）用的：輸入框、平台待辦
+V.start = () => {
   const { h, icon, act } = E();
   const ta = h('textarea', { class: 'vinput', rows: 1, placeholder: T('vibe.home.ph'), 'aria-label': T('vibe.home.aria') });
   const go = h('button', { class: 'btn primary' }, icon('sparkles'), T('vibe.home.go'));
@@ -71,35 +71,14 @@ V.home = () => {
   };
   go.addEventListener('click', submit);
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-  const list = h('div', { class: 'vrecent' });
-  const needs = h('div', {});
-  const root = h('section', { class: 'vhome' },
-    h('div', { class: 'vstart' }, ta, go),
-    list, needs);
-  const draw = () => {
-    const mine = V.projects.filter(p => p.touched).slice(0, 8);
-    const others = V.projects.filter(p => !p.touched);
-    list.replaceChildren(...[
-      mine.length ? h('h2', { class: 'vh' }, T('vibe.home.my_apps')) : null,
-      mine.length ? h('div', { class: 'vcards' }, mine.map(projectCard)) : null,
-      others.length ? h('div', { class: 'muted vother' }, T('vibe.home.others'), ' ', others.map(p => h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(p.name) }, p.title))) : null].filter(Boolean));
-    needs.replaceChildren(...(V.needs.length ? [h('div', { class: 'card vneeds' }, h('h2', {}, icon('warn'), ' ' + T('vibe.home.needs')),
-      V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: E().appName(n.app) })))))] : []));
-  };
-  const fn = k => { if (!root.isConnected) { V.listeners.delete(fn); return; } if (k === 'state') draw(); };
-  V.listeners.add(fn);
-  draw();
-  return root;
+  return h('div', { class: 'vstart' }, ta, go);
 };
-
-function projectCard(p) {
-  const { h } = E();
-  return h('a', { class: 'card vcard', href: '#/make/' + encodeURIComponent(p.name) },
-    h('div', { class: 'vcard-top' }, h('div', { class: 'vtitle' }, p.title), statusPill(p.status, p.queued)),
-    p.thumbs.length ? thumbsRow(p.thumbs, 'small') : h('div', { class: 'vnothumb' }, T('screen.none')),
-    h('div', { class: 'muted vsent' }, p.sentence ? '“' + p.sentence + '”' : (p.summary || '')),
-    h('div', { class: 'faint vmeta' }, p.versions ? (T('vibe.versions', { n: p.versions }) + ' · ') : '', ago(p.updated)));
-}
+V.needsCard = () => {
+  const { h, icon } = E();
+  return V.needs.length ? h('div', { class: 'card vneeds' }, h('h2', {}, icon('warn'), ' ' + T('vibe.home.needs')),
+    V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: E().appName(n.app) }))))) : null;
+};
+V.statusPill = statusPill;
 
 // ------------------------------------------------------------------ 小專案頁
 const Page = {

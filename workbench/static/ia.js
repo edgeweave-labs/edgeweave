@@ -1,4 +1,4 @@
-/* 首頁的資訊架構：裝置分區、Live／模擬、主機服務卡的白話、能力的合併。全是純函式（沒有 DOM），瀏覽器和 tests/test_workbench_ia.py 跑同一份。
+/* 首頁放什麼（homeModel：最近做過的 App 和裝置、出狀況的裝置，什麼都沒做過就是起手的幾件事），和裝置畫面頁的資訊架構：裝置分區、Live／模擬、主機服務卡的白話、能力的合併。全是純函式（沒有 DOM），瀏覽器和 tests/test_workbench_ia.py 跑同一份。
    分類只看裝置資料（有沒有螢幕、mode、種類），不認名字。字從 I18N（i18n.js）來；沒有 I18N 時（單元測試沒載語言檔）就回字的代碼。 */
 (function (root) {
 'use strict';
@@ -93,8 +93,7 @@ function fitScreens(items, { cap = 1, floor = 160, dpr = 1 } = {}) {
 }
 
 // ------------------------------------------------------------------ 首頁
-const ROWS = 3, OLD_S = 1800, WEATHER_OLD_S = 6 * 3600, LOST_S = 86400, LOW_BATTERY = 15;
-const pad = n => String(n).padStart(2, '0');
+const RECENT = 9, LOST_S = 86400, LOW_BATTERY = 15;
 function dur(sec) {
   if (sec < 5400) return T('dev.dur.min', { n: Math.max(1, Math.round(sec / 60)) });
   if (sec < 172800) return T('dev.dur.hour', { n: Math.round(sec / 3600) });
@@ -114,33 +113,49 @@ function trouble(devices, now) {
   const names = bad.map(([d, why]) => T('home.trouble.item', { name: d.label || d.name, why })).join(T('sep'));
   return { text: T(bad.length === 1 ? 'home.trouble.one' : 'home.trouble.many', { n: bad.length, names }), href: bad.length === 1 ? '#/node/' + encodeURIComponent(bad[0][0].name) : '#/devices' };
 }
-function weather(today, now) {
-  if (!today || now - today.at > WEATHER_OLD_S) return null;
-  const one = d => {
-    const deg = [d.high, d.low].filter(x => x != null).map(x => Math.round(x) + '°').join(' / ');
-  };
-  const [a, b] = today.days.map(one);
-  const next = b && today.days[1].high != null ? one({ condition: today.days[1].condition, high: today.days[1].high }) : b;
-}
-/* 首頁要畫的全部。order 是由上到下的順序：有要決定的事就一定在最上面；沒有就是日期天氣。沒讀到不說「都處理完了」。
-   devices：hub.devices 的清單；now：epoch 秒；date：同一刻的 Date（使用者的時區）。 */
-function homeModel({ home, devices, now, date }) {
-  home = home || {};
-  const old = !!td && (td.stale || now - td.at > OLD_S);
-  const bad = trouble(devices, now);
-  let todo = null, today = null;
-  if (td && td.count > 0) {
-    const first = td.items.find(i => i.since);
-    const at = new Date(td.at * 1000);
-    todo = {
-    };
-  } else {
-    const fmt = o => new Intl.DateTimeFormat(I().lang === 'zh-TW' ? 'zh-TW' : 'en-US', o).format(date);
-    today = {
-      date: fmt({ month: 'long', day: 'numeric' }), weekday: fmt({ weekday: 'long' }), weather: weather(home.today, now),
-    };
+/* What was done lately, newest first, one entry per app and per device. Everything is a record the platform keeps anyway:
+     projects     the user's apps (vibe/engine.py summary): the last sentence, the newest commit
+     deployments  the Hub's installs, with their history
+     devices      the Hub's devices: `last_op`, the last thing the workbench or `weave` did to one (hub/opslog.py)
+   An operation that names an app belongs to that app; what is done on a device that an app is tried on belongs to that app too. */
+const APP_OPS = { 'hub.apps.install': 'recent.installed', 'hub.apps.rollback': 'recent.rolled_back', 'hub.deploy.stop': 'recent.stopped' };
+const DEVICE_OPS = { 'hub.apps.remove': 'recent.removed', 'display.scene.show': 'recent.shown', 'hub.devices.rename': 'recent.renamed', 'hub.devices.pair': 'recent.added', 'hub.deploy.register_node': 'recent.added', 'sys.firmware.restart': 'recent.rebooted' };
+function recentItems({ projects = [], deployments = [], available = [], devices = [] }) {
+  const rows = new Map(), done = new Map();
+  for (const r of [...available, ...deployments]) rows.set(r.app || r.id, r);
+  const mine = new Map(projects.map(p => [p.name, p]));
+  const name = id => { const d = devices.find(x => x.name === id); return (d && d.label) || id; };
+  const add = (kind, id, at, what) => { const k = kind + ':' + id, old = done.get(k); if (at && (!old || at > old.at)) done.set(k, { kind, id, at, what }); };
+  for (const p of projects) {
+    if (p.edited) add('app', p.name, p.edited.at, T('recent.changed', { text: p.edited.text }));
+    if (p.updated) add('app', p.name, p.updated, p.sentence ? T('recent.said', { text: p.sentence }) : p.summary);
   }
-  return { order: [todo ? 'todo' : 'today', bad ? 'trouble' : null, 'make'].filter(Boolean), todo, trouble: bad, today };
+  for (const d of deployments) {
+    const last = (d.history || []).find(x => x.action === 'deploy' || x.action === 'rollback');
+    if (last) add('app', d.app, last.at, T(last.action === 'deploy' ? 'recent.installed' : 'recent.rolled_back', { names: (last.targets || []).map(name).join(T('sep')) }));
+  }
+  for (const d of devices) {
+    const op = d.last_op, key = op && op.cap + '.' + op.method;
+    if (!op) continue;
+    if (d.owner) add('app', d.owner, op.at, T('recent.tried', { name: name(d.source || d.name) }));
+    else if (op.app && APP_OPS[key]) add('app', op.app, op.at, T(APP_OPS[key], { names: name(d.name) }));
+    else if (d.added && hasScreen(d) && !(op.app && op.cap === 'hub.deploy' && key !== 'hub.deploy.register_node')) {
+      const row = rows.get(op.app) || mine.get(op.app);
+      add('device', d.name, op.at, T(DEVICE_OPS[key] || 'recent.operated', { app: (row && row.title) || op.app || '' }));
+    }
+  }
+  return [...done.values()].sort((a, b) => b.at - a.at).map(x => {
+    if (x.kind === 'device') return { ...x, title: name(x.id), href: '#/node/' + encodeURIComponent(x.id) };
+    const p = mine.get(x.id), row = p || rows.get(x.id) || {};
+    return { ...x, title: row.title || x.id, mark: row.mark || x.id[0].toUpperCase(), icon: row.icon || null, summary: row.summary || '', thumbs: (p && p.thumbs) || [], status: p ? p.status : null, queued: p ? p.queued : 0,
+      href: '#/make/' + encodeURIComponent(x.id) };
+  });
+}
+/* 首頁要畫的全部：最近做過的在最上面，出狀況的裝置一行。什麼都沒做過（而且真的讀到了：ready）就給起手的幾件事。devices：hub.devices 的清單；now：epoch 秒。 */
+function homeModel({ projects, deployments, available, devices, now, ready = true }) {
+  const recent = recentItems({ projects, deployments, available, devices });
+  const start = !recent.length && ready ? [['cpu', 'home.start.device', '#/devices/add'], ['grid', 'home.start.apps', '#/apps']].map(([icon, key, href]) => ({ icon, title: T(key), text: T(key + '_text'), href })) : null;
+  return { recent: recent.slice(0, RECENT), start, trouble: trouble(devices, now) };
 }
 
 /* The App page: apps by what can be done with them (installed on devices / in development / not installed yet), the ones that need care first, then by title.

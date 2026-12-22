@@ -120,7 +120,7 @@ class Engine:
                   if (p.store.dir / t["file"]).is_file()]               # 檔案被人手動清掉了就不顯示破圖
         return {"name": name, "title": words["title"], "mark": words["mark"], "status": p.status, "queued": len(p.queue),
                 "round": m.get("rounds", 0),                            # 已經開始的最新一輪（排隊中的話是第幾輪，見 say 回的 round）
-                "sentence": m.get("sentence"), "updated": m.get("updated"),
+                "sentence": m.get("sentence"), "updated": m.get("updated"), "edited": p.store.edited(),
                 "touched": bool(m), "versions": len(p.store.versions), "thumbs": thumbs,
                 "summary": words["summary"], "needs": len(p.store.needs())}
 

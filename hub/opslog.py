@@ -37,6 +37,7 @@ READ_ONLY = {
     "sys.notify": {"list", "count"}, "sys.update": {"state"}, "ui.chrome": {"get"}, "sys.app": {"get"}, "sys.inspect": {"at"}, "sys.capture": {"screen"}, "camera.still": {"get"},
     "hub.firmware": {"offer"},
 }
+NOT_LAST = {"node.sleep"}      # keeping a device awake serves another operation: `last` does not call it the last thing that was done
 PARTS = ("chunk",)             # the pieces of a transfer: thousands of calls that say nothing its `begin` and `finish` / `commit` do not say
 # The argument values that may be written down (single values that say what was done). Everything not listed appears by name only.
 SHOWN = {
@@ -130,6 +131,7 @@ class OpsLog:
         from hub import appinstall, deploy, devices
         self.hub, self.dir, self.clock, self.max_bytes = hub, Path(state_dir), clock, max_bytes
         self.read_only = {**READ_ONLY, "hub.deploy": deploy.READ_ONLY, "hub.devices": devices.READ_ONLY, "hub.apps": appinstall.READ_ONLY}      # each interface owns its list
+        self._last = {}                  # device -> (what the file looked like, its last operation)
         self.open = {}                   # (caller node id, its rpc id) -> (monotonic start, devices, arguments, the entry)
         hub.ops = self
 
@@ -182,6 +184,21 @@ class OpsLog:
                     self._append(name, entry)
                 except OSError as e:                                       # a full disk must not take the answer away from the tool; it is reported where the Hub reports everything
                     self.hub.trace.emit("ops_error", node=name, error=str(e)[:200])
+
+    def last(self, name):
+        """The latest operation on a device that worked: {"at", "cap", "method", "app"}, or None. `app` is the app that the call named. Read again only when the record has changed."""
+        p = path_of(self.dir, name)
+        try:
+            st = p.stat()
+        except OSError:
+            return None
+        sig = (str(p), st.st_mtime_ns, st.st_size)
+        if self._last.get(name, (None,))[0] != sig:
+            e = next((e for e in reversed(read(self.dir, name)) if e.get("ok") is True and e.get("cap") not in NOT_LAST), None)
+            shown = ((e or {}).get("args") or {}).get("shown") or {}
+            app = shown.get("app") or (shown.get("id") if e and e["cap"] == "sys.install" else None)
+            self._last[name] = (sig, {"at": e.get("at"), "cap": e.get("cap"), "method": e["method"], "app": app} if e else None)
+        return self._last[name][1]
 
     def close(self):
         for key in list(self.open):

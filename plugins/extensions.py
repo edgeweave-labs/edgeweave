@@ -186,10 +186,6 @@ def _define_try_out():
 _define_try_out()
 
 
-
-
-
-
 def _define_cli_command():
     from cli.command import Command
 

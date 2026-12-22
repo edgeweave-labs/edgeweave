@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import time
 import tomllib
 import weakref
@@ -24,6 +25,7 @@ from pathlib import Path
 from hub import apptext
 
 _LOCKS = weakref.WeakKeyDictionary()
+_EDITED = {}                     # app folder -> (when its repository last moved, what `edited` answered)
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
@@ -76,6 +78,19 @@ class Store:
         except (OSError, ValueError):
             raw = {}
         return apptext.in_lang(apptext.filled({"name": self.meta.get("title")}, raw), self.app_dir.name, lang)
+
+    def edited(self):
+        """The newest commit of the app's own repository: {"at", "text"}, or None. It also knows what was changed without a sentence. Asked again only when the repository moved."""
+        try:
+            sig = (self.app_dir / ".git" / "logs" / "HEAD").stat().st_mtime_ns
+        except OSError:
+            return None
+        got = _EDITED.get(self.app_dir)
+        if got is None or got[0] != sig:
+            r = subprocess.run(["git", "log", "-1", "--format=%ct%n%s"], cwd=self.app_dir, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            at, _, text = r.stdout.strip().partition("\n")
+            got = _EDITED[self.app_dir] = (sig, {"at": int(at), "text": text} if r.returncode == 0 and at.isdigit() else None)
+        return got[1]
 
     def init(self):
         for d in ("shots", "designs", "raw"):
