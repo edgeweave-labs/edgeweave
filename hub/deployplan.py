@@ -12,7 +12,7 @@ Binding rules (the live Hub and the simulation check share this one copy, so "bi
 import contract
 import i18n
 from hub import msg
-from hub.directory import CapRef, match_where
+from hub.directory import CapRef, match_where, view_only
 
 REAL_KINDS = {"device"}
 DEVICE_KINDS = ("sim", "fw-host", "device", "unknown")
@@ -122,7 +122,7 @@ def known_of(ref, online=True):
 
 
 def query(caps, kind, where):
-    out = [c for c in caps if c.kind == kind and match_where(c.spec, where)]
+    out = [c for c in caps if c.kind == kind and not view_only(c.kind, c.methods) and match_where(c.spec, where)]
     out.sort(key=lambda c: (c.node_id, c.id))
     return out
 
@@ -170,6 +170,8 @@ def claims(pl):
 
 def lack_text(need, mine_of_kind):
     lab = label(need["kind"])
+    if any(view_only(c.kind, c.methods) for c in mine_of_kind):
+        return msg.M("plan.view_only", what=lab)
     if mine_of_kind:
         return msg.M("plan.spec_mismatch", what=lab, need=describe_where(need["where"]) or "-")
     return msg.M("plan.lacks", what=lab)

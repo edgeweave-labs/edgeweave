@@ -110,7 +110,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
     @get("/api/events")
     async def events(req):
         s = Stream(req.lang)
-        wb.streams.add(s)
+        wb.add_stream(s)
         s.send(wb.state_payload(req.lang), "hello")
         return s
 
@@ -124,12 +124,15 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
 
     @post("/api/touch")
     async def touch(req):
+        """A tap at x, y; or a drag along `points` ([[x, y], ...], at most 64): the finger goes down on the first, moves along the others and lifts at the last."""
         a = req.json()
         try:
-            x, y = int(a["x"]), int(a["y"])
+            points = [(int(x), int(y)) for x, y in a.get("points") or [(a["x"], a["y"])]][:64]
         except (KeyError, TypeError, ValueError):
             raise HttpError(400, "srv.xy_needed") from None
-        await wb.inject(str(a.get("node")), str(a.get("cap")), {"kind": "tap", "x": x, "y": y})
+        kinds = ["tap"] if len(points) == 1 else ["down"] + ["move"] * (len(points) - 1) + ["up"]
+        for kind, (x, y) in zip(kinds, points + points[-1:]):
+            await wb.inject(str(a.get("node")), str(a.get("cap")), {"kind": kind, "x": x, "y": y})
         return json_response({"ok": True})
 
     @post("/api/sim/add")

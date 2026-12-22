@@ -7,6 +7,12 @@ def offered_spec(kind, spec):
     return hostrender.render_spec(spec) if kind == "display.scene" and hostrender.image_only(spec) else spec
 
 
+def view_only(kind, methods):
+    """A screen that can be read back and not drawn on: its declaration lists methods, and `show` is not one of them. The device draws its own pages there, so it is
+    no place for an app. (A description from the library lists no methods: nothing is known, and nothing is refused.)"""
+    return kind == "display.scene" and bool(methods) and "show" not in methods
+
+
 class CapRef:
     """池子裡的一個能力。app 的 weave.need() 拿到的就是這個的包裝。"""
 
@@ -61,7 +67,7 @@ class Directory:
             if node is not None and node not in (n["name"], node_id):
                 continue
             for decl in n["caps"]:
-                if kind is not None and decl["kind"] != kind:
+                if kind is not None and (decl["kind"] != kind or view_only(kind, decl["methods"])):
                     continue
                 ref = CapRef(node_id, n["name"], n["board"], decl)
                 if match_where(ref.spec, where):

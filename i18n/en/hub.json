@@ -150,6 +150,7 @@
  "hub.plan.no_provider": "Nothing in the pool provides {what} right now",
  "hub.plan.no_room": "There is not enough room on this device: the app needs about {need} KB free in one storage (the package twice and a little more)",
  "hub.plan.nothing_useful": "This device has no capability this app can use",
+ "hub.plan.view_only": "This device draws its own pages on its {what}: it can be looked at, apps cannot use it",
  "hub.plan.spec_mismatch": "This device's {what} does not match (needs: {need})",
  "hub.retry.conflict": "Cannot retry: {list}",
  "hub.retry.done": "Restarted {app} (version {short})",

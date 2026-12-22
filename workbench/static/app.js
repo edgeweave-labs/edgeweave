@@ -140,19 +140,47 @@ function screenView(node, scr, opts = {}) {
     if (view.cur !== want) { view.cur = want; img.src = want; }
     img.style.background = s.ver ? '' : '#1b1c1f';
   };
-  img.addEventListener('click', ev => {
-    const n = view.node;
-    if (!n || !n.touches.length || n.mode !== 'sim' || !n.online) return;
+  const at = ev => {
     const r = img.getBoundingClientRect();
-    const x = Math.min(scr.width - 1, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * scr.width)));
-    const y = Math.min(scr.height - 1, Math.max(0, Math.floor((ev.clientY - r.top) / r.height * scr.height)));
+    return [Math.min(scr.width - 1, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * scr.width))),
+      Math.min(scr.height - 1, Math.max(0, Math.floor((ev.clientY - r.top) / r.height * scr.height)))];
+  };
+  let path = null;                       // the finger on the picture: where it went, one point for every 12 screen pixels
+  img.style.touchAction = 'none';
+  img.addEventListener('pointerdown', ev => {
+    const n = view.node;
+    if (!n || !n.touches.length || n.mode !== 'sim' || !n.online || ev.button) return;
+    path = [at(ev)];
+    img.setPointerCapture(ev.pointerId);
+  });
+  img.addEventListener('pointermove', ev => {
+    if (!path) return;
+    const p = at(ev), q = path[path.length - 1];
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 12 && path.length < 63) path.push(p);
+  });
+  img.addEventListener('pointercancel', () => { path = null; });
+  img.addEventListener('pointerup', ev => {
+    const n = view.node, points = path;
+    path = null;
+    if (!points) return;
     const m = h('span', { class: 'tap', style: { left: (ev.clientX - frame.getBoundingClientRect().left) + 'px', top: (ev.clientY - frame.getBoundingClientRect().top) + 'px' } });
     frame.append(m);
     setTimeout(() => m.remove(), 600);
-    act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, x, y }));
+    act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, ...(points.length > 1 ? { points: [...points, at(ev)] } : { x: points[0][0], y: points[0][1] }) }));
   });
   fitScreen(stage, frame, img, scr.width, scr.height, opts.maxH || 640);
   return view;
+}
+
+/* A button of a device: a click is a click, holding it for HOLD_MS is a long press (sent when it starts to count, like on a device). */
+const HOLD_MS = 700;
+function pressButton(label, send) {
+  let timer = null, held = false;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  return h('button', { class: 'btn', title: T('ctrl.hold_hint'),
+    onpointerdown: ev => { held = false; if (!ev.button) timer = setTimeout(() => { held = true; send('long'); }, HOLD_MS); },
+    onpointerup: stop, onpointerleave: stop, onpointercancel: stop, oncontextmenu: ev => ev.preventDefault(),
+    onclick: () => { stop(); if (held) held = false; else send('click'); } }, label);
 }
 
 /* 模擬裝置的操作區：按鈕列、感測值滑桿。實體裝置、離線的裝置沒有這一區（不能操作的就不顯示）。 */
@@ -165,7 +193,11 @@ function controlsView(node, base = '') {
     if (n.mode !== 'sim' || !n.online) return;
     if (n.buttons.length) {
       root.append(h('div', { class: 'row' }, h('span', { class: 'lab' }, T('ctrl.buttons')),
-        n.buttons.map(b => h('button', { class: 'btn', onclick: () => act(() => api(base + '/api/inject', { node: n.name, cap: b.cap, value: 'click' })) }, b.label))));
+        n.buttons.map(b => pressButton(b.label, value => act(() => api(base + '/api/inject', { node: n.name, cap: b.cap, value })))),
+        h('span', { class: 'muted' }, T('ctrl.hold_hint'))));
+    }
+    if (n.engine === 'firmware') {
+      root.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act(() => api(base + '/api/inject', { node: n.name, cap: 'sim', value: 'power_cycle' })) }, T('ctrl.power_cycle'))));
     }
     for (const s of n.sensors) {
       const slabel = T('ctrl.sensor.' + s.kind);
@@ -201,7 +233,8 @@ function modePill(n) {
   const kind = (n.deploy && n.deploy.kind) || n.kind;
   if (kind === 'fw-host') return h('span', { class: 'pill' }, T('pill.fw_host'));
   if (n.mode !== 'sim' && kind === 'unknown') return h('span', { class: 'pill warn' }, T('pill.not_added'));
-  return n.mode === 'sim' ? h('span', { class: 'pill' }, T('pill.simulated')) : h('span', { class: 'pill accent' }, T('pill.physical'));
+  const fw = n.engine === 'firmware';
+  return n.mode === 'sim' ? h('span', { class: 'pill' + (fw ? ' accent' : ''), title: fw ? T('engine.firmware.hint') : T('engine.scene.hint') }, T('pill.simulated') + '・' + (fw ? T('engine.firmware') : T('engine.scene'))) : h('span', { class: 'pill accent' }, T('pill.physical'));
 }
 /* The state dot, worded like `weave device list`: a device that sleeps between wake-ups (the Live Hub says sleepy) is Asleep until its
    expected wake time has passed; only when it did not wake in time (overdue / lost) is it Offline. Without a Live Hub: Online / Offline. */
@@ -224,6 +257,7 @@ function screenMeta(n, s) {
     if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
   } else if (s.readable !== false) bits.push(h('span', {}, T('screen.none')));
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.slow') : T('screen.fast')));
+  if (s.draws === false) bits.push(h('span', {}, T('screen.view_only')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
   if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T('screen.identity_bad')));
   return bits;

@@ -18,6 +18,7 @@ import i18n
 from cli import imaging
 from hub import platformid
 from hub.client import Client, RpcError
+from hub.directory import view_only
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
@@ -107,6 +108,7 @@ class Workbench:
         self._conn_tasks = set()              # the tasks that belong to one connection (the event pump); cancelled when it ends
         self._loops_started = set()           # the periodic fetchers of deploy / devices, started once and kept across connections
         self._snap_locks = {}
+        self._changed = {}                    # (node, cap) being read because the device said its picture changed -> it changed again meanwhile
         self._notify_timer = None
         self._apps_timer = None
         self._apps_lock = asyncio.Lock()
@@ -339,7 +341,7 @@ class Workbench:
                                 "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
                                 "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True,
-                                "readable": self.readable(name, c["id"])})
+                                "readable": self.readable(name, c["id"]), "draws": not view_only(kind, c["methods"])})
             elif kind == "input.button":
                 buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
             elif kind == "input.touch":
@@ -349,9 +351,10 @@ class Workbench:
                 unit = self.c["capabilities"][kind]["data"]["value"]["unit"]
                 sensors.append({"cap": c["id"], "kind": kind, "unit": unit,
                                 "min": lo, "max": hi, "step": step, "value": self.values.get((name, c["id"]))})
-        sim = any(c["kind"] == "sim.control" for c in info["caps"])
+        sim = self.sim_control(name)
+        buttons += [{"cap": k, "label": v} for k, v in ((sim or {"spec": {}})["spec"].get("controls") or {}).items()]
         return {"name": name, "board": info["board"], "board_name": self.board_names.get(info["board"], info["board"]),
-                "mode": "sim" if sim else "real", "online": info["online"], "since": info["since"],
+                "mode": "sim" if sim else "real", "engine": (sim["spec"].get("engine") or "scene") if sim else None, "online": info["online"], "since": info["since"],
                 "removable": bool((self.deploy.node_info(name) or {}).get("fleet")), "screens": screens, "buttons": buttons, "touches": touches,
                 "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None, **self._deploy_fields(name)}
 
@@ -416,6 +419,10 @@ class Workbench:
         info = self.nodes.get(node)
         return any(c["id"] == cap and "snapshot" in c["methods"] for c in (info or {}).get("caps", []))
 
+    def sim_control(self, node):
+        """The declaration of `sim.control` of a simulated device; None for a physical one."""
+        return next((c for c in (self.nodes.get(node) or {}).get("caps", []) if c["kind"] == "sim.control"), None)
+
     async def snapshot(self, node, cap, app=None, wall=None, show=None):
         """從節點讀回現在的畫面（display.scene.snapshot）。內容有變就多一格歷史。沒宣告 snapshot 的螢幕不問。"""
         if not self.readable(node, cap):
@@ -444,6 +451,25 @@ class Workbench:
             self._notify_nodes()
             return f
 
+    def _read_changed(self, node, cap):
+        """The device says that its picture changed. Changes that come while a read is on the way are one more read, not one each."""
+        key = (node, cap)
+        if key in self._changed:
+            self._changed[key] = True
+            return
+        self._changed[key] = False
+
+        async def go():
+            try:
+                while True:
+                    await self.snapshot(node, cap)
+                    if not self._changed[key]:
+                        return
+                    self._changed[key] = False
+            finally:
+                del self._changed[key]
+        self._spawn(go())
+
     async def _initial_snapshots(self):
         for (node, cap) in list(self.screens):
             await self.snapshot(node, cap)
@@ -452,8 +478,24 @@ class Workbench:
         """保險：事件之外，定期把每個螢幕讀回一次（沒有管理介面時就靠它更新）。"""
         while True:
             await asyncio.sleep(12 if self.has_control else 1.5)
-            for (node, cap) in list(self.screens):
+            await self.resync()
+
+    def watched(self):
+        """Somebody has a page open."""
+        return any(not s.closed for s in self.streams)
+
+    async def resync(self):
+        """Read every screen back. A device whose engine draws by itself is an emulator that sleeps while nobody asks it for anything, so it is only asked while a page is open."""
+        for (node, cap) in list(self.screens):
+            if self.watched() or (self.sim_control(node) or {"spec": {}})["spec"].get("engine") != "firmware":
                 await self.snapshot(node, cap)
+
+    def add_stream(self, stream):
+        """A page opened: pictures that changed while nobody looked are read now."""
+        first = not self.watched()
+        self.streams.add(stream)
+        if first and self.connected:
+            self._spawn(self.resync())
 
     # ------------------------------------------------------------------ 事件
 
@@ -513,6 +555,9 @@ class Workbench:
                 and isinstance(ev.get("value"), (int, float)):
             self.values[(ev["name"], ev["cap"])] = ev["value"]
             self._notify_nodes()
+        if kind == "publish" and not replay and ev.get("status") in (None, "ACCEPTED") and self.cap_kind(ev.get("name"), ev.get("cap")) == "sim.control" \
+                and ev.get("data") == "frame" and (ev["name"], ev.get("value")) in self.screens and self.watched():
+            self._read_changed(ev["name"], ev["value"])
         self._track_shows(ev, replay)
         item = narrate.narrate(ev, self.ctx())
         if item["rejected"] is not None and item["rejected"] not in self.rejected:

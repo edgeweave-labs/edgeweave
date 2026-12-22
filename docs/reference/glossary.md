@@ -22,6 +22,10 @@ workbench and the CLI.
 | **My devices** | **我的裝置** | The devices that were added to this Hub. |
 | **Physical device** | **實體裝置** | A real board. Opposite: *simulated device* / 模擬裝置. |
 | **Simulated device** | **模擬裝置** | A board that exists only as a program. |
+| **Engine** | **引擎** | What draws the picture of a simulated device: *Appearance* or *Real firmware*. |
+| **Appearance** | **外觀** | The platform draws the pictures of apps from the model's description; the board's firmware does not run. |
+| **Real firmware** | **真韌體** | The board's own firmware runs in an emulator on the computer. Not a check of radio, power use or the panel. |
+| **Long press** | **長按** | Holding a button (about 0.8 s) instead of clicking it. |
 | **Device not added yet** | **還沒加入的裝置** | The Hub sees it, but nobody added it yet. Has an **Add** / 「加入」 button. |
 | **Add** | **加入** | Make a device one of *my devices* through the three steps: choose a model, connect, check (`docs/guides/add-a-device.md`). |
 | **Pairing key** | **配對金鑰** | The secret that lets one device connect to the Hub over the network; made when a device is added by network pairing or USB. |

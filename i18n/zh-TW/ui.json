@@ -470,5 +470,12 @@
  "devices.debug_log": "除錯 log（來自 flash，Hub 已收存）",
  "devices.debug_log_none": "還沒有收存下來的除錯 log（打開除錯模式、讓裝置重開機一次之後會出現在這裡）。",
  "devices.debug_download": "下載",
- "devices.debug_unsupported": "這台的韌體沒有除錯模式；新版韌體才有。"
+ "devices.debug_unsupported": "這台的韌體沒有除錯模式；新版韌體才有。",
+ "ctrl.power_cycle": "斷電重開",
+ "ctrl.hold_hint": "按住按鈕＝長按",
+ "engine.scene": "外觀",
+ "engine.firmware": "真韌體",
+ "engine.scene.hint": "由平台畫出 App 的畫面，不跑板子的韌體",
+ "engine.firmware.hint": "板子自己的韌體在電腦上執行；無線、耗電和面板效果仍要看實體板",
+ "screen.view_only": "顯示裝置自己的頁面，不能安裝 App"
 }

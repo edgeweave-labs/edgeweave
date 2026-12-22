@@ -470,5 +470,12 @@
  "devices.debug_log": "Debug log (from flash, collected by the Hub)",
  "devices.debug_log_none": "No collected debug log yet (turn Debug Mode on, let the device reboot once, then it appears here).",
  "devices.debug_download": "Download",
- "devices.debug_unsupported": "This device firmware has no Debug Mode; the newest firmware adds it."
+ "devices.debug_unsupported": "This device firmware has no Debug Mode; the newest firmware adds it.",
+ "ctrl.power_cycle": "Power off and on",
+ "ctrl.hold_hint": "Hold a button for a long press",
+ "engine.scene": "Appearance",
+ "engine.firmware": "Real firmware",
+ "engine.scene.hint": "The platform draws the pictures of apps; the board's firmware does not run",
+ "engine.firmware.hint": "The board's own firmware runs in an emulator; radio, power use and the panel still need the real board",
+ "screen.view_only": "Shows the device's own pages; apps cannot be installed"
 }
