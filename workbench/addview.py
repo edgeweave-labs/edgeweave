@@ -21,6 +21,7 @@ import uuid
 import i18n
 from cli import adddevice as ad
 from contract import boardlib
+from hub import msg
 from plugins import library
 from workbench.httpd import HttpError, Response, json_response
 
@@ -84,7 +85,7 @@ def mount(wb, get, post):
                 job.error, job.status = ad.AddError("other"), "failed"
                 raise
             except Exception as e:  # noqa: BLE001  a plain failure for the page, not a hung job
-                job.error, job.status = ad.AddError("other", detail="%s: %s" % (type(e).__name__, e)), "failed"
+                job.error, job.status = ad.AddError("other", detail=msg.internal(e)), "failed"
             finally:
                 job.ended = time.time()
         wb._spawn(run())
@@ -188,7 +189,7 @@ def mount(wb, get, post):
         job = jobs.get(jid)
         if job is None:
             return refuse(ad.AddError("job_gone"), req.lang, 404)
-        since = int(req.arg("since", "0") or 0)
+        since = req.number("since")
         out = {"job": job.id, "kind": job.kind, "status": job.status, "next": len(job.events),
                "events": [dict(e, i=i, text=ad.progress_text(e, req.lang)) for i, e in enumerate(job.events) if i >= since]}
         if job.status == "done":

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import appicons, apptext
+from hub import appicons, apptext, msg
 from hub.apphost import AppError, AppHost, load_app
 from hub.appwatch import POLL as WATCH_POLL
 from hub.appwatch import QUIET as WATCH_QUIET
@@ -335,7 +335,7 @@ class HubControl:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=msg.internal(e))
 
     # ------------------------------------------------------------ 方法
 

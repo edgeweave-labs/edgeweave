@@ -53,7 +53,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
 
     @get("/api/timeline")
     async def timeline(req):
-        return json_response({"items": wb.timeline_view(int(req.arg("limit", "500")), req.lang)})
+        return json_response({"items": wb.timeline_view(req.number("limit", 500, least=1), req.lang)})
 
     @get(r"/api/event/(\d+)")
     async def event(req, n):

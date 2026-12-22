@@ -62,6 +62,8 @@
  "srv.bad_action": "Unknown action: {action}",
  "srv.bad_device_args": "A device name is needed",
  "srv.bad_host": "Unknown Host header (protects against DNS rebinding)",
+ "srv.bad_number": "{name} must be a whole number",
+ "srv.internal": "Something went wrong inside the workbench ({no}). The log of the program has the reason under this number.",
  "srv.bad_json": "The request body is not valid JSON",
  "srv.bad_method": "This address does not accept {method}",
  "srv.bad_origin": "The X-Weave-Wb header is missing, or the origin does not match",

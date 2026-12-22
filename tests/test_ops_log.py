@@ -95,7 +95,7 @@ class RecordTests(unittest.TestCase):
         async def run():
             async with OpsEnv() as env:
                 async def dev(source, req):
-                    raise RuntimeError("cannot join HomeNet with " + SECRET)
+                    raise RpcError("cannot join HomeNet with " + SECRET)     # how a device says why (hub/client.py)
                 d = await env.device_with(dev)
                 with self.assertRaises(Exception):
                     await env.tool.rpc(d.node_id, "wifi", "join", {"ssid": "HomeNet", "password": SECRET, "hidden": False})

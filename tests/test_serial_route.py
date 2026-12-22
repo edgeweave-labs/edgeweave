@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from hub.client import RpcError
 from tests.support import ROOT
 
 
@@ -138,7 +139,7 @@ class SerialRoute(unittest.TestCase):
         async def decode(text):
             seen.append(text)
             if text == "boom":
-                raise RuntimeError("disk broke")
+                raise RpcError("disk broke")                   # what a call of the Hub fails with (hub/client.py)
             return {"state": "ok", "reason": None, "app": None, "elf": None, "addrs": ["0x42001234"],
                     "frames": [{"addr": "0x42001234", "func": "app_main", "file": "main.c", "line": 10, "inlined": False}]}
 

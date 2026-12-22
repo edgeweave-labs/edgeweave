@@ -148,7 +148,7 @@ class Client:
         except RpcError as e:
             rep = {"id": req["id"], "ok": False, "error": str(e)}
         except Exception as e:  # noqa: BLE001
-            rep = {"id": req["id"], "ok": False, "error": "internal: %s: %s" % (type(e).__name__, e)}
+            rep = {"id": req["id"], "ok": False, "error": msg.internal(e)}
         try:
             try:
                 await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)

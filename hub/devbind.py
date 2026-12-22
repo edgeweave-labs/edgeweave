@@ -16,7 +16,7 @@ the answer, so the next bind carries it). A request of a node that has no bound 
 """
 from hub import binding
 from hub import deployplan as P
-from hub import perms
+from hub import msg, perms
 from hub.directory import CapRef, match_where
 from link import message as M
 
@@ -142,7 +142,7 @@ class DeviceBinder:
         try:
             result = getattr(self, "m_" + req["method"])(ep, args)
         except Exception as e:  # noqa: BLE001  a request that the rule cannot take must not take the Hub down
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=msg.internal(e))
             return M.ACK_ACCEPTED
         h._send_reply(ep.node_id, req["id"], h.hub_id, True, result)
         return M.ACK_ACCEPTED

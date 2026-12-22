@@ -14,6 +14,7 @@ import uuid
 import i18n
 from boardai import research
 from cli import boards as board_cli
+from hub import msg
 from i18n import boardtext
 from plugins import offers
 from vibe import config as vconfig
@@ -73,7 +74,7 @@ class BoardJobs:
         except asyncio.CancelledError:
             job.result, job.status = {"ok": False, "code": "stopped", "params": {}, "problems": []}, "stopped"
         except Exception as e:  # noqa: BLE001  the page gets a plain failure, not a hung job
-            job.result, job.status = {"ok": False, "code": "other", "params": {}, "problems": [], "detail": "%s: %s" % (type(e).__name__, e)}, "failed"
+            job.result, job.status = {"ok": False, "code": "other", "params": {}, "problems": [], "detail": msg.internal(e)}, "failed"
         job.ended = time.time()
 
     def stop(self, jid):

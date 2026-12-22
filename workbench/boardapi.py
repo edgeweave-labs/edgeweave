@@ -169,7 +169,7 @@ def mount(wb, get, post, jobs=None):
     async def generate_view(req, jid):
         lang = lang_of(req)
         try:
-            return json_response(jobs.view(jid, lang, int(req.arg("since", "0") or 0)))
+            return json_response(jobs.view(jid, lang, req.number("since")))
         except research.ResearchError as e:
             return gen_refuse(e, lang, 404)
 

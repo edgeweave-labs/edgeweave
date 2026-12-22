@@ -62,6 +62,8 @@
  "srv.bad_action": "不認得的動作：{action}",
  "srv.bad_device_args": "要有裝置名稱",
  "srv.bad_host": "不認得的 Host 標頭（擋 DNS rebinding）",
+ "srv.bad_number": "{name} 必須是整數",
+ "srv.internal": "工作台裡面出錯了 ({no})。程式的紀錄裡用這個編號找得到原因。",
  "srv.bad_json": "內容不是合法的 JSON",
  "srv.bad_method": "這個網址不接受 {method}",
  "srv.bad_origin": "缺少 X-Weave-Wb 標頭，或來源不符",

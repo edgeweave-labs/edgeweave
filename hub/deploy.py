@@ -96,17 +96,17 @@ class _Caller(Endpoint):
         st = self.hub.publish(self, self.hub.T["rpc_request"], cbor.dumps(req))
         if st != M.ACK_ACCEPTED:
             self.futs.pop(rid, None)
-            raise RuntimeError(msg.M("rpc.refused", status=M.ACK_NAMES[st]))
+            raise msg.Failure(msg.M("rpc.refused", status=M.ACK_NAMES[st]))
         try:
             rep = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             self.futs.pop(rid, None)
-            raise RuntimeError(msg.M("rpc.silent", seconds="%.0f" % timeout)) from None
+            raise msg.Failure(msg.M("rpc.silent", seconds="%.0f" % timeout)) from None
         except BaseException:
             self.futs.pop(rid, None)           # cancelled by the caller (for example a read that ran out of time)
             raise
         if not rep.get("ok"):
-            raise RuntimeError(str(rep.get("error", "unknown")).split(": ", 1)[-1])
+            raise msg.Failure(str(rep.get("error", "unknown")).split(": ", 1)[-1])
         return rep.get("result") or {}
 
 
@@ -1341,4 +1341,4 @@ class Deployer:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=msg.internal(e))

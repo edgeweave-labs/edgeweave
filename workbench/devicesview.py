@@ -139,7 +139,7 @@ def mount(wb, get, post):
             return json_response({"ok": False, "error": i18n.t("dev.debug.unsupported", req.lang, node=node)}, 409)
         try:
             r = await c.rpc(info["node_id"], caps[0]["id"], method, args, timeout=20.0)
-        except Exception as e:  # noqa: BLE001 節點睡著／連不上：白話回絕，不讓工作台掛掉
+        except (RpcError, TimeoutError, ConnectionError) as e:      # 節點睡著／連不上：白話回絕；其他的是這個程式自己的錯 (workbench/httpd.py)
             return json_response({"ok": False, "error": i18n.t("dev.debug.failed", req.lang, node=node, why=str(e)[:120])}, 409)
         return json_response({"ok": True, "result": r})
 

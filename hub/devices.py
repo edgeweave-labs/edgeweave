@@ -461,4 +461,4 @@ class Devices:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=msg.internal(e))

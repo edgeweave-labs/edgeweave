@@ -11,8 +11,11 @@
 import asyncio
 import ipaddress
 import json
+import logging
+import math
 import mimetypes
 import re
+import secrets
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -26,6 +29,9 @@ MAX_BODY = 2 * 1024 * 1024
 UPLOAD_BODY = 24 * 1024 * 1024                 # documents given to the AI (base64 in JSON): only on these paths
 UPLOAD_PATHS = ("/api/models/generate",)
 WB_HEADER = "x-weave-wb"
+MAX_DEPTH = 100                                # lists and tables in each other in a body: more than any request has, less than what a function that walks them can take
+INT_MIN, INT_MAX = -(1 << 63), (1 << 64) - 1   # what a message to a device can carry (hub/msg.py packs them)
+log = logging.getLogger("edgeweave.workbench")
 
 
 class HttpError(Exception):
@@ -44,14 +50,50 @@ class Request:
         self.lang = i18n.normalize(chosen) or i18n.pick(headers.get("accept-language"))
 
     def json(self):
+        """The body: always a table, with only what a message can carry. No body is an empty table. Everything else is a mistake of the caller (400), said here once and not by whoever reads
+        a field: a list or a word where a table belongs, Infinity and NaN (JSON has neither), a number too large, half a character, more levels than MAX_DEPTH."""
         try:
-            return json.loads(self.body.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError):
+            v = json.loads(self.body.decode("utf-8") or "{}")
+            if not isinstance(v, dict):
+                raise ValueError("not a table")
+            _carried(v)
+        except (ValueError, RecursionError):                    # a UnicodeError is a ValueError
             raise HttpError(400, "srv.bad_json") from None
+        return v
 
     def arg(self, name, default=None):
         v = self.query.get(name)
         return v[0] if v else default
+
+    def number(self, name, default=0, least=0):
+        """A whole number in the address, `least` or more."""
+        v = self.arg(name)
+        if v is None:
+            return default
+        if not re.fullmatch(r"[0-9]{1,15}", v) or int(v) < least:
+            raise HttpError(400, "srv.bad_number", name=name)
+        return int(v)
+
+
+def _carried(v):
+    todo = [(v, 1)]
+    while todo:
+        x, depth = todo.pop()
+        if isinstance(x, str):
+            x.encode("utf-8")                                   # half of a surrogate pair is no text
+        elif isinstance(x, float):
+            if not math.isfinite(x):
+                raise ValueError("not a number")
+        elif isinstance(x, int):
+            if not INT_MIN <= x <= INT_MAX:
+                raise ValueError("too large")
+        elif isinstance(x, (dict, list)):
+            if depth > MAX_DEPTH:
+                raise ValueError("too deep")
+            if isinstance(x, dict):
+                todo += [(k, depth) for k in x]
+                x = x.values()
+            todo += [(y, depth + 1) for y in x]
 
 
 class Response:
@@ -60,8 +102,24 @@ class Response:
 
 
 def json_response(obj, status=200):
-    return Response(json.dumps(obj, ensure_ascii=False, default=_default).encode("utf-8"), status,
-                    "application/json; charset=utf-8")
+    return Response(json_bytes(obj), status, "application/json; charset=utf-8")
+
+
+def json_bytes(obj):
+    """The one writer of what a page reads. A device may send Infinity or NaN (its messages have them, JSON does not, and one of them makes the whole answer unreadable): null."""
+    try:
+        text = json.dumps(obj, ensure_ascii=False, default=_default, allow_nan=False)
+    except ValueError:
+        text = json.dumps(_finite(obj), ensure_ascii=False, default=_default, allow_nan=False)
+    return text.encode("utf-8", "replace")
+
+
+def _finite(v):
+    if isinstance(v, dict):
+        return {str(k) if isinstance(k, float) else k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return None if isinstance(v, float) and not math.isfinite(v) else v
 
 
 def _default(o):
@@ -71,11 +129,12 @@ def _default(o):
 
 
 class Stream:
-    """Server-Sent Events 的回應：路由回傳它，伺服器就一直開著連線，直到 close()。"""
+    """Server-Sent Events 的回應：路由回傳它，伺服器就一直開著連線，直到 close()。`headers`: more of them, as in a Response."""
 
     def __init__(self, lang=i18n.DEFAULT):
         self.q = asyncio.Queue(2000)
         self.closed = False
+        self.headers = {}
         self.lang = lang                # the language of this browser tab: texts in events are written in it
 
     def send(self, obj, event=None):
@@ -157,7 +216,7 @@ class Server:
         except (asyncio.CancelledError, ConnectionError, asyncio.IncompleteReadError, TimeoutError):
             pass
         except Exception:  # noqa: BLE001  一個連線出事不能影響別人
-            pass
+            log.exception("a connection of the workbench ended with an error")
         finally:
             self._conns.discard(task)
             try:
@@ -195,15 +254,24 @@ class Server:
             origin = headers.get("origin")
             if WB_HEADER not in headers or (origin and urlsplit(origin).netloc.lower() != headers.get("host", "").lower()):
                 return await self._send(writer, Response(i18n.t("srv.bad_origin", req.lang).encode(), 403, "text/plain; charset=utf-8"))
-        try:
-            res = await (self._dispatch(req) if self.front is None else self.front(req, self._dispatch))
-        except HttpError as e:
-            res = json_response({"ok": False, "error": i18n.t(e.message, req.lang, **e.params)}, e.status)
-        except Exception as e:  # noqa: BLE001
-            res = json_response({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}, 500)
+        if self.front is None:
+            res = await self._safely(req, self._dispatch)
+        else:
+            res = await self._safely(req, lambda req: self.front(req, lambda req: self._safely(req, self._dispatch)))
         if isinstance(res, Stream):
             return await self._stream(writer, res)
         await self._send(writer, res)
+
+    async def _safely(self, req, fn):
+        """What `fn` answers, with a refusal or an error as a Response too: a front sees them like every other answer. An error of this program is told by a number, and its log has the rest."""
+        try:
+            return await fn(req)
+        except HttpError as e:
+            return json_response({"ok": False, "error": i18n.t(e.message, req.lang, **e.params)}, e.status)
+        except Exception:  # noqa: BLE001
+            no = secrets.token_hex(4)
+            log.exception("%s: %s %s", no, req.method, req.path)
+            return json_response({"ok": False, "error": i18n.t("srv.internal", req.lang, no=no)}, 500)
 
     async def _dispatch(self, req):
         allowed = []
@@ -223,8 +291,12 @@ class Server:
         if path in ("", "/"):
             path = "/index.html"
         rel = path.lstrip("/")
-        p = (self.static_dir / rel).resolve()
-        if self.static_dir.resolve() not in p.parents or not p.is_file():
+        try:
+            p = (self.static_dir / rel).resolve()
+            found = self.static_dir.resolve() in p.parents and p.is_file()
+        except (ValueError, OSError):            # no name of a file: a zero byte in it, or too long
+            found = False
+        if not found:
             raise HttpError(404, "srv.not_found", path=path)
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
@@ -245,7 +317,7 @@ class Server:
         self.streams.add(stream)
         try:
             writer.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n"
-                          "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\n").encode())
+                          "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n%s\r\n" % "".join("%s: %s\r\n" % h for h in stream.headers.items())).encode("latin-1"))
             writer.write(b"retry: 2000\n\n")
             await writer.drain()
             while not stream.closed:
@@ -257,8 +329,7 @@ class Server:
                     continue
                 if event is None and obj is None:
                     break
-                payload = json.dumps(obj, ensure_ascii=False, default=_default)
-                writer.write(("event: %s\ndata: %s\n\n" % (event, payload)).encode("utf-8"))
+                writer.write(b"event: %s\ndata: %s\n\n" % (str(event).encode("utf-8"), json_bytes(obj)))
                 await writer.drain()
         finally:
             stream.closed = True
