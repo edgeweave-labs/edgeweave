@@ -142,6 +142,27 @@ class OnePlannerTests(unittest.TestCase):
         print("one planner: %d apps x %d models = %d questions, three routes each; left out (cannot be read here): %s"
               % (asked // len(self.models), len(self.models), asked, sorted(left_out) or "none"))
 
+    def test_the_store_counts_what_the_device_reported_as_its_own(self):
+        """The microphone of a board whose system layer records for its own apps is not declared to the Hub (it cannot stream); the device tells of it when it binds an app. From then on the store
+        gives the answer the launch gives, also after a restart of the Hub, until the device reports something else."""
+        need = {"screen": {"kind": "display.scene", "count": "all", "optional": False, "where": {}}, "mic": {"kind": "audio.mic", "count": "one", "optional": False, "where": {}}}
+        spec = {"id": "recorder", "needs": need, "settings": {}, "summary": "", "tags": []}
+
+        async def go():
+            async with Rig("waveshare-esp32-c6-touch-lcd-1.83", [self.mine.root]) as rig:
+                self.assertFalse(rig.store_fit(spec)["fits"])                       # nothing says that it has one
+                self.assertTrue(rig.launch(spec)[0])
+                self.assertTrue(rig.store_fit(spec)["fits"])
+                saved = rig.env.deployer.state.load()                                # what a Hub that starts again reads
+                self.assertIn({"id": "own-audio.mic", "kind": "audio.mic"}, saved["nodes"]["dev"]["own"])
+                picky = dict(spec, needs=dict(need, mic=dict(need["mic"], where={"rate": 16000})))
+                self.assertFalse(rig.store_fit(picky)["fits"])                       # nothing is known of it but that it is there
+                hub = rig.env.hub
+                ep = hub.registry[rig.env.nodes["dev"].client.node_id].ep
+                hub.devbind.m_bind(ep, {"app": {"id": "x", "version": "1", "contract_version": 1}, "needs": [], "own": [], "perms": {}})
+                self.assertFalse(rig.store_fit(spec)["fits"])                       # this boot has no driver for it
+        run(go())
+
     def test_a_where_that_a_model_does_not_meet_is_refused_by_all_three_routes(self):
         """The old `fit` only asked whether the kind exists, so the store said "fits" for an app that the launch then stopped."""
         async def go():

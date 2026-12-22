@@ -26,6 +26,7 @@ import time
 
 from sdk_path import SDK_ROOT
 from hub import apppack, deploysrc as SRC
+from hub import binding
 from hub import deployplan as P
 from hub.apphost import AppError
 from link import message as M
@@ -66,6 +67,9 @@ class AppInstaller:
         self.d = deployer                         # the Deployer: its `data` is the state, `save()` writes it, `caller` talks to devices
         self.c = deployer.c
         self.ck = deployer.ck
+        binder = getattr(self.hub, "devbind", None)
+        if binder is not None:
+            binder.own_hooks.append(self._note_own)
         self._locks = {}                          # node name -> the lock of the one action running on it
         self._dicts = {}                          # (app, version) -> app dictionary (hub/apppack.py load_app_dict)
         self._meta = {}                           # (app, version) -> {"at": commit time, "bytes": size of the package}: facts of a version, they never change
@@ -102,6 +106,23 @@ class AppInstaller:
                              "storage": self.record.get(node, {}).get("storage")}
         self.d.save()
         return apps
+
+    def _note_own(self, name, own):
+        """What the system layer of a device provides to its own apps, as the device said when it last bound one (hub/devbind.py). Kept, because the store asks when no app is bound."""
+        own = sorted(own, key=lambda c: c["id"])
+        if self.d.data is None:                   # the state file cannot be read: nothing is recorded (hub/deploy.py says so)
+            return
+        info = self.d.data["nodes"].setdefault(name, {})
+        if info.get("own") != own:
+            info["own"] = own
+            self.d.save()
+
+    def _own(self, name, caps):
+        """The entries of that list the device does not declare to the Hub, for the rule."""
+        declared = {c.id for c in caps if c.node_name == name}
+        rows = [c for c in self.d.data["nodes"].get(name, {}).get("own", []) if c["id"] not in declared]
+        nid = next((c.node_id for c in caps if c.node_name == name), 0)
+        return [P.known_of(c) for c in binding.own_refs(nid, name, "", rows)]
 
     # ------------------------------------------------------------------ the device
 
@@ -181,10 +202,11 @@ class AppInstaller:
 
     def fit(self, spec, name, package_bytes=None):
         """Can this device take the app? A dry run of the one rule (hub/deployplan.py `verdict`): the same answer the workbench and the launch give. The world it is asked in is everything the Hub
-        knows plus what the Hub itself lends to apps (hub.apps: the store app needs it); the device's free room is what it reported last (`storage` of its record)."""
+        knows, what the device told of its own system layer, and what the Hub itself lends to apps (hub.apps: the store app needs it); the device's free room is what it reported last (`storage` of its record)."""
         binder = getattr(self.hub, "devbind", None)
         lent = [P.known_of(p) for p in binder.provided()] if binder is not None else []
-        return P.verdict(spec, name, self.d._known(), lent, self.record.get(name, {}).get("storage"), package_bytes, self.d.contract_of(name))
+        caps = self.d._known()
+        return P.verdict(spec, name, caps, self._own(name, caps) + lent, self.record.get(name, {}).get("storage"), package_bytes, self.d.contract_of(name))
 
     def permissions_used(self, spec, name):
         """The permission classes the app will use on this device (derived from its needs, like the Hub's own permission rule: the app never lists them twice)."""

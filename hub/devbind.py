@@ -67,6 +67,7 @@ class DeviceBinder:
         self.c = hub.c
         self.ck = hub.ck
         self.bound = {}                    # node_id -> Bound
+        self.own_hooks = []                # called with (node name, [{id, kind}]) when a device tells what its system layer provides
         hub.devbind = self
         hub.node_down_hooks.append(self.node_down)
 
@@ -180,6 +181,8 @@ class DeviceBinder:
         h = self.hub
         app = a["app"]
         own_kinds = {c["id"]: c["kind"] for c in a["own"]}
+        for hook in self.own_hooks:
+            hook(ep.name, [{"id": k, "kind": v} for k, v in own_kinds.items()])
         perms = {k: v for k, v in (a.get("perms") or {}).items() if k in CLASSES and v in MODES}
         out, known, skipped = [], [], []
         for need in a["needs"]:
