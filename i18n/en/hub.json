@@ -249,6 +249,7 @@
  "hub.src.too_big": "File too large ({size} bytes): {name}",
  "hub.src.unreadable_toml": "(app.toml cannot be read)",
  "hub.state.locked": "The state folder {path} is already used by a Live Hub (process {who})",
+ "hub.state.keys_not_stored": "The keys of the devices could not be stored in {path} ({err}), so nothing was changed.",
  "hub.state.not_stored": "The change could not be stored in {path} ({err}). It is lost with the next start of the Hub unless a later write succeeds.",
  "hub.state.schema": "The state file {path} has format version {found}; this program only knows {known}",
  "hub.state.unknown": "unknown",

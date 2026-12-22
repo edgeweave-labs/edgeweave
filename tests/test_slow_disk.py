@@ -150,7 +150,7 @@ class SlowDiskTests(unittest.TestCase):
                     disk.error = OSError(28, "No space left on device")
                     with self.assertRaisesRegex(RpcError, "No space left"):
                         await env.dev("rename", node="a", name="Kitchen")
-                    with self.assertRaisesRegex(RpcError, "No space left"):
+                    with self.assertRaisesRegex(RpcError, "No space left.*nothing was changed"):       # the reason, in words for the person who asked
                         await env.dev("pair", node="new-1")
                     self.assertNotIn("new-1", env.hub.keys.by_name)
                     seen = {Path(e["file"]).name for e in env.events("storage_error")}

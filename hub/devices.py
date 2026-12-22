@@ -33,6 +33,7 @@ import shutil
 from pathlib import Path
 
 from hub import ids, msg
+from hub.deploystate import StateError
 from hub.nodehealth import node_dir
 from link import message as M
 from link.ble_bridge import norm_addr
@@ -405,9 +406,13 @@ class Devices:
         return _reply(True, None, "%s is paired: put this key in the device's settings" % name, node=name, key=key.hex(),
                       node_id="0x%016x" % ids.node_id_for(name), listening=host is not None, hub_host=host, hub_port=port)
 
-    def _save_pairing(self, keys):
-        """The ticket of the key file. A key counts only when it is on the disk: a device that got one that is lost with the next start could never connect again."""
-        return self.d.state.storage.put(Path(self.d.state.path) / PAIRING_FILE, json.dumps({n: k.hex() for n, k in sorted(keys.items())}))
+    async def _save_pairing(self, keys):
+        """Returns when the key file is on the disk. A key counts only then: a device that got one that is lost with the next start could never connect again."""
+        path = Path(self.d.state.path) / PAIRING_FILE
+        try:
+            await self.d.state.storage.put(path, json.dumps({n: k.hex() for n, k in sorted(keys.items())}))
+        except OSError as e:
+            raise StateError(msg.M("state.keys_not_stored", path=path, err=e)) from e
 
     async def m_unpair(self, a):
         """Withdraw a key made by `pair` for a device that never connected."""
