@@ -197,7 +197,7 @@ class Server:
     def host_ok(self, host_header):
         if not host_header:
             return False
-        h = host_header.strip().lower()
+        h = host_header.lower()
         m = re.match(r"^\[([^\]]+)\](?::\d+)?\Z", h)        # [::1]:8080
         name = m.group(1) if m else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
         if name in ("localhost", "127.0.0.1") or name in self.allow_hosts:
@@ -234,21 +234,23 @@ class Server:
         lines = head.decode("latin-1").split("\r\n")
         try:
             method, target, _ = lines[0].split(" ", 2)
+            if target[:1] != "/" or target[:2] == "//":        # one way of writing an address: what a proxy in front counts or refuses by its path is the path here, too
+                raise ValueError("not a path")
         except ValueError:
             return await self._send(writer, Response(b"bad request", 400, "text/plain"))
         headers = {}
         for ln in lines[1:]:
             if ":" in ln:
                 k, v = ln.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
-        u = urlsplit(target)
+                headers[k.strip(" \t").lower()] = v.strip(" \t")      # nothing else is a space in HTTP: another character is part of the name or the value
+        path, _, query = target.partition("?")
         if "transfer-encoding" in headers:                    # a body in pieces is not read here: said, and not taken for an empty one
             return await self._send(writer, Response(b"length required", 411, "text/plain"))
         n = int(headers.get("content-length", "0") or 0) if headers.get("content-length", "0").isdigit() else -1
-        if n < 0 or n > (UPLOAD_BODY if u.path in UPLOAD_PATHS and offers.offered("agent") else MAX_BODY):
+        if n < 0 or n > (UPLOAD_BODY if path in UPLOAD_PATHS and offers.offered("agent") else MAX_BODY):
             return await self._send(writer, Response(b"body too large", 413, "text/plain"))
         body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
-        req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)
+        req = Request(method.upper(), unquote(path), parse_qs(query), headers, body)
         msg.use(req.lang)                       # what a module of hub/ says during this request (a connection is a task of its own)
         if not self.host_ok(headers.get("host")):
             return await self._send(writer, Response(i18n.t("srv.bad_host", req.lang).encode(), 403, "text/plain; charset=utf-8"))
