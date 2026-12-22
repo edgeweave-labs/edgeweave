@@ -99,13 +99,13 @@ class RemoveTests(Base):
                 store = env.state_path / "appdata" / "a.json"
                 await env.deploy("a", ["e1", "e2"])
                 self.assertTrue(store.is_file())
-                r = await env.call("remove", app="a", nodes=["e1"], data=True)              # still used on e2: nothing happens
+                r = await env.call("remove", app="a", nodes=["e1"], delete_data=True)              # still used on e2: nothing happens
                 self.assertEqual((r["ok"], r["code"]), (False, "data_in_use"))
                 self.assertEqual(len((await env.status("a"))["targets"]), 2)
                 await env.call("remove", app="a")
                 self.assertTrue(store.is_file())
                 await env.deploy("a", ["e1"])
-                self.assertTrue((await env.call("remove", app="a", data=True))["ok"])
+                self.assertTrue((await env.call("remove", app="a", delete_data=True))["ok"])
                 self.assertFalse(store.exists())
         run(go())
 

@@ -532,11 +532,11 @@ class RemoveTests(Base):
                 await t.payload(lambda x: x["deploy"]["deployments"])
                 st, r = await t.http.post("/api/deploy/remove?lang=en", {"app": "hello", "nodes": ["busy"]})
                 self.assertEqual((st, r["ok"], r["code"], r["message"]), (200, False, "scheduled", "en: change the schedule first"))
-                st, r = await t.http.post("/api/deploy/remove", {"app": "hello", "data": True})
+                st, r = await t.http.post("/api/deploy/remove", {"app": "hello", "delete_data": True})
                 self.assertEqual((st, r["ok"], r["deployment"]), (200, True, None))
-                self.assertEqual(calls, [{"app": "hello", "nodes": ["busy"]}, {"app": "hello", "data": True}])
+                self.assertEqual(calls, [{"app": "hello", "nodes": ["busy"]}, {"app": "hello", "delete_data": True}])
                 await t.payload(lambda x: not x["deploy"]["deployments"])                       # the pages see it at once
-                for body in ({"nodes": ["e1"]}, {"app": "hello", "nodes": "e1"}, {"app": "hello", "data": "yes"}):
+                for body in ({"nodes": ["e1"]}, {"app": "hello", "nodes": "e1"}, {"app": "hello", "delete_data": "yes"}):
                     self.assertEqual((await t.http.post("/api/deploy/remove", body))[0], 400, body)
                 self.assertEqual(len(calls), 2)
         run(go())

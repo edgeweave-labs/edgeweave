@@ -20,7 +20,7 @@ REFRESH_SECONDS = 5.0
 ARGS = {"check": ("app", "version", "nodes", "recheck", "sim"),
         "deploy": ("app", "version", "nodes", "replace", "confirm", "recheck", "wait"),
         "rollback": ("app", "to", "replace", "wait"), "stop": ("app",), "retry": ("app", "wait"),
-        "set_settings": ("app", "values", "reset"), "remove": ("app", "nodes", "data")}
+        "set_settings": ("app", "values", "reset"), "remove": ("app", "nodes", "delete_data")}
 
 
 def hide_secrets(reply):
@@ -192,7 +192,7 @@ def mount(wb, get, post):
             raise HttpError(400, "srv.settings_values")
         if not (isinstance(out.get("reset", []), list) and all(isinstance(x, str) for x in out.get("reset", []))):
             raise HttpError(400, "srv.settings_reset")
-        if not isinstance(out.get("data", False), bool):
+        if not isinstance(out.get("delete_data", False), bool):
             raise HttpError(400, "srv.data_flag")
         return out
 

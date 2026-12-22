@@ -55,12 +55,6 @@ def cap_label(c):
     return c.get("label") or c.get("kind") if v is None or v == "cli.cap." + c["kind"] else v
 
 
-def cap_label(c):
-    """Capability label from the kind (so it follows the language); a plugin's own kind keeps the label the Hub sent."""
-    v = T("cli.cap." + c["kind"]) if c.get("kind") else None
-    return c.get("label") or c.get("kind") if v is None or v == "cli.cap." + c["kind"] else v
-
-
 def kind_label(n):
     """Device kind code (sim / fw-host / device / unknown) -> glossary words; a kind this CLI does not know shows the Hub's label."""
     k = n.get("kind")
@@ -483,7 +477,7 @@ async def _dispatch(a, sub, rest, rep):
         if a.to:
             args["nodes"] = a.to
         if a.delete_data:
-            args["data"] = True
+            args["delete_data"] = True
         return _show_reply(rep, await rpc(a, "remove", args), now)
     if sub in ("stop", "retry"):
         args = {"app": _need(rest, T("cli.deploy.need.app"))}

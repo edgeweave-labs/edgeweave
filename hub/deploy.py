@@ -1034,7 +1034,7 @@ class Deployer:
             if keys:
                 return self._fail("scheduled", msg.M("remove.scheduled", app=app, screens=keys))
             left = [t for t in rec["targets"] if t not in nodes]
-            if left and a.get("data"):
+            if left and a.get("delete_data"):
                 return self._fail("data_in_use", msg.M("remove.data_in_use", app=app, nodes=left))
             await self._take_off(app, nodes, "removed", rec["subject"], keep_empty=False)
             if not left:
@@ -1043,9 +1043,9 @@ class Deployer:
                     await asyncio.to_thread(shutil.rmtree, d, ignore_errors=True)
                 for key in [k for k in self._specs if k[0] == app]:
                     del self._specs[key]
-                if a.get("data"):
+                if a.get("delete_data"):
                     store.unlink(missing_ok=True)
-            self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("data")))
+            self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("delete_data")))
             return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
                     "deployment": self._describe(app) if left else None}
 

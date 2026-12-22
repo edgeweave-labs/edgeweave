@@ -202,7 +202,7 @@ class CliTests(unittest.TestCase):
         async def rpc(a, method, args, **kw):
             sent.append((method, args))
             return {"ok": True, "message": "done", "reasons": [], "conflicts": [], "needs_confirm": [], "deployment": None}
-        for words, want in ((["remove", "a"], {"app": "a"}), (["remove", "a", "--to", "e1", "--to", "e2"], {"app": "a", "nodes": ["e1", "e2"]}), (["remove", "a", "--delete-data"], {"app": "a", "data": True})):
+        for words, want in ((["remove", "a"], {"app": "a"}), (["remove", "a", "--to", "e1", "--to", "e2"], {"app": "a", "nodes": ["e1", "e2"]}), (["remove", "a", "--delete-data"], {"app": "a", "delete_data": True})):
             with mock.patch.object(deploy, "rpc", rpc), mock.patch("builtins.print"):
                 a = ap.parse_args(["deploy", *words])
                 a.json = True

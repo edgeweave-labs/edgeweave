@@ -190,8 +190,7 @@ class TableTests(unittest.TestCase):
     def test_no_shown_argument_can_hold_a_secret_or_bulk(self):
         never = {"password", "ssid", "key", "value", "values", "settings", "data", "scene", "text", "token", "files", "perms", "address", "opts"}
         for kind, names in opslog.SHOWN.items():
-            self.assertEqual(names & (never - ({"data"} if kind == "hub.deploy" else set())), set(), kind)       # hub.deploy.remove's `data` is a yes or no
-        self.assertEqual(contract.load()["capabilities"]["hub.deploy"]["methods"]["remove"]["args"]["data"].rstrip("?"), "bool")
+            self.assertEqual(names & never, set(), kind)
 
     def test_bytes_and_long_texts_are_not_shown(self):
         got = opslog.summarize("hub.deploy", {"app": "str", "version": "str"}, {"app": "a" * 500, "version": b"\x00" * 9, "surprise": SECRET})

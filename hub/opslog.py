@@ -44,7 +44,7 @@ SHOWN = {
     "node.sleep": {"next_wake_seconds", "seconds"}, "host.actions": {"id"}, "ha.control": {"domain", "service", "entity_id"},
     "sys.firmware": {"version", "size", "confirmed", "id"}, "sys.install": {"id", "rev", "target", "offset"}, "sys.debug": {"minutes", "id"},
     "ui.widget": {"app", "size", "delta", "shown"}, "sim.control": {"cap"},
-    "hub.deploy": {"app", "version", "to", "replace", "node", "kind", "cap", "keep", "data", "page_sound"},
+    "hub.deploy": {"app", "version", "to", "replace", "node", "kind", "cap", "keep", "delete_data", "page_sound"},
     "hub.devices": {"name"}, "hub.apps": {"app", "version", "target"},
 }
 PERMISSION_CHOICES = ("auto", "ask", "deny")

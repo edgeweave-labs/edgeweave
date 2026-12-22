@@ -142,7 +142,7 @@ function removeDialog(dep) {
     put(err);
     const body = { app: dep.app };
     if (pick !== 'all') body.nodes = [pick];
-    if (data.checked) body.data = true;
+    if (data.checked) body.delete_data = true;
     try {
       const r = await api('/api/deploy/remove', body);
       if (!r.ok) throw new Error(r.message);
