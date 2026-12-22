@@ -24,7 +24,9 @@ WAIT_SECONDS = 3.0
 TIMEOUT_SECONDS = 6.0
 MAX_TIMEOUT_SECONDS = 8.0           # Hub 的 RPC 逾時是 10 秒；run 的整體預算也是這個數字
 RUN_BUDGET_SECONDS = 8.0
-MAX_CAPTURE = 65536                 # status 最多讀這麼多 byte 的 stdout
+MAX_CAPTURE = 65536                 # a captured text keeps at most this many bytes of stdout; more raises OutputTooLong
+DISCARD_SECONDS = 1.0
+CHUNK = 65536                       # a consumer gets stdout in pieces of at most this many bytes
 SUB_MAX = 8
 
 ID_RE = re.compile(r"^[a-z0-9-]{1,24}$")
@@ -47,6 +49,17 @@ class ActionTimeout(Exception):
 
 class SpawnError(Exception):
     pass
+
+
+class OutputTooLong(OSError):
+    """The command printed more than MAX_CAPTURE bytes. `text` is the part that was kept, `returncode` how the command ended.
+
+    A cut text is never returned like a whole one: a caller that can work with the beginning says so by catching this. It is an OSError,
+    so a caller that only knows "the command could not be read" treats it as that. The message does not contain any of the output."""
+
+    def __init__(self, text, returncode):
+        super().__init__("the command printed more than %d bytes" % MAX_CAPTURE)
+        self.text, self.returncode = text, returncode
 
 
 # ---------------------------------------------------------------- 設定
@@ -196,13 +209,54 @@ def normalize_config(raw):
 
 # ---------------------------------------------------------------- 命令執行
 
+class _Text:
+    """The consumer behind `capture=True`: keeps the first MAX_CAPTURE bytes, drops the rest, and remembers that it did."""
+
+    def __init__(self):
+        self.kept, self.cut = bytearray(), False
+
+    def feed(self, data):
+        room = MAX_CAPTURE - len(self.kept)
+        self.cut = self.cut or len(data) > room
+        self.kept += data[:room]
+
+    def result(self, returncode):
+        text = self.kept.decode("utf-8", "replace")
+        if self.cut:
+            raise OutputTooLong(text, returncode)
+        return returncode, text
+
+
+async def _discard_rest(proc):
+    """After the group was killed: read what is left in the pipe, so that its end is seen and the descriptor is closed. A process that left the
+    group could still hold the pipe open; it is not waited for longer than DISCARD_SECONDS."""
+    async def drain():
+        while await proc.stdout.read(CHUNK):
+            pass
+        await proc.wait()
+    try:
+        await asyncio.wait_for(drain(), DISCARD_SECONDS)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def subprocess_runner(argv, timeout, capture):
-    """真的跑命令。不經 shell；stdin 接 /dev/null；stderr 丟掉；capture 時回傳 stdout 文字（最多 MAX_CAPTURE byte），否則丟掉。
-    回傳 (結束碼, stdout)。逾時就砍掉整個行程群組並丟 ActionTimeout。"""
+    """Runs a command for real: no shell, stdin from /dev/null, stderr discarded. Returns (exit code, stdout text).
+
+    capture says what happens to stdout:
+    - False: discarded, the text is "".
+    - True: returned as text; more than MAX_CAPTURE bytes raise OutputTooLong (the command still runs to its end).
+    - a callable: called with each piece of bytes as it arrives (never more than CHUNK bytes, cut anywhere, also inside a character); the
+      text is "". Nothing is kept here, so the output may have any length and the consumer decides what to keep. An exception it raises
+      ends the command and goes to the caller. It runs in the event loop, so it must not block.
+
+    On a timeout, a cancellation or a refusing consumer the whole process group is killed; a timeout raises ActionTimeout."""
+    text = _Text() if capture is True else None
+    consume = text.feed if text is not None else capture
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE if capture else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE if consume else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
     except (FileNotFoundError, PermissionError, NotADirectoryError):
         raise SpawnError() from None
@@ -212,8 +266,14 @@ async def subprocess_runner(argv, timeout, capture):
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+
+    async def finish():
+        if consume:
+            while data := await proc.stdout.read(CHUNK):
+                consume(data)
+        return await proc.wait()
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        rc = await asyncio.wait_for(finish(), timeout)
     except asyncio.TimeoutError:
         kill()
         await proc.wait()
@@ -221,15 +281,17 @@ async def subprocess_runner(argv, timeout, capture):
     except asyncio.CancelledError:
         kill()
         raise
-    finally:
-        if proc.returncode is None:
-            kill()
-    return proc.returncode, (out or b"")[:MAX_CAPTURE].decode("utf-8", "replace")
+    except BaseException:                 # the consumer refused
+        kill()
+        await _discard_rest(proc)
+        raise
+    return text.result(rc) if text is not None else (rc, "")
 
 
 class FixtureRunner:
     """測試與模擬場用：不跑任何真的命令。replies 是 {argv 的 tuple: (結束碼, stdout) 或 "timeout" 或 "spawn_failed"}，
-    或一個 callable(argv)；沒有登記的 argv 回 (0, "")。calls 記錄每次呼叫（argv, capture）。delay 讓回覆慢一點（秒）。"""
+    或一個 callable(argv)；沒有登記的 argv 回 (0, "")。calls 記錄每次呼叫（argv, capture）。delay 讓回覆慢一點（秒）。
+    `capture` means the same as for subprocess_runner: a callable gets the reply as bytes, and a text over MAX_CAPTURE raises OutputTooLong."""
 
     def __init__(self, replies=None, delay=0.0):
         self.replies = replies or {}
@@ -248,7 +310,13 @@ class FixtureRunner:
             raise ActionTimeout()
         if r == "spawn_failed":
             raise SpawnError()
-        return r
+        rc, out = r
+        if callable(capture):
+            capture(out.encode("utf-8"))
+            return rc, ""
+        text = _Text()
+        text.feed(out.encode("utf-8"))
+        return text.result(rc)
 
 
 # ---------------------------------------------------------------- 狀態解析
@@ -327,6 +395,8 @@ class Catalog:
                 return None
         try:
             rc, out = await self._runner(act["status"], act["timeout_seconds"], True)
+        except OutputTooLong as e:        # a status is read from the first MAX_CAPTURE bytes (docs/reference/host-actions.md)
+            rc, out = e.returncode, e.text
         except (ActionTimeout, SpawnError, OSError):
             return None
         if rc != 0:
