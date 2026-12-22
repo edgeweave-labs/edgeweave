@@ -24,6 +24,7 @@ file > default. `weave config set` edits the file only; an environment variable 
 | `ha_secrets` | Home Assistant credentials (`HA_URL`, `HA_TOKEN`) | `EDGEWEAVE_HA_ENV` | `<secrets_dir>/ha.env` |
 | `addr2line` | the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to decode a device crash against the saved ELF of that firmware version (see [firmware](../design/deploy-and-ota.md#firmware)) | `EDGEWEAVE_ADDR2LINE` | searched on `PATH`, then in the ESP-IDF tools folder (`$IDF_TOOLS_PATH` or `~/.espressif/tools/xtensa-esp-elf`) |
 | `permissions` | how the Live Hub treats each permission class: `auto`, `ask` or `deny`, see [Permission classes](#permission-classes) | | `auto` for every class |
+| `owner_apps` | the apps that may decide in your name, each `<device>/<app id>`, see [Apps that may decide for you](#apps-that-may-decide-for-you) | | none |
 | `clean_deny` | list of deny list files for `make check-clean` (see [Deny lists](#deny-lists-for-make-check-clean)) | `EDGEWEAVE_CLEAN_DENY` (files separated by `:`) | none |
 
 The platform's code contains no other location of the workspace or of my models: the defaults above are the only ones. `~` in a value is expanded when it is read.
@@ -48,6 +49,22 @@ bin/weave config unset permissions                             # every class is 
 - A Hub for trying things out (`weave hub` without `--production`) does not use it: apps are tried there from the working folder, without an install that could hold a yes.
 - An app that was installed while the class was `auto` had its classes listed and recorded at install, so it counts as approved when you change the class to `ask`. `deny` stops it.
 - Who counts as you, as an app and as a device: [the permission checkpoint](production-hub.md#the-permission-checkpoint).
+
+## Apps that may decide for you
+
+Some methods are your own decision: to answer a question that was put to you, to approve what a program wants to do, to send words in your name. A contract marks them (`owner_decision = true`,
+[write a plugin](../guides/write-a-plugin.md#methods-that-are-the-owners-decision)). The Live Hub refuses such a call to everybody except your own tools (command line, workbench) and the apps you name here,
+one entry for each device and app:
+
+```
+bin/weave config set owner_apps desk-1/notes desk-1/helper     # writes: owner_apps = ["desk-1/notes", "desk-1/helper"]
+bin/weave config unset owner_apps                              # nobody but your own tools again
+```
+
+- `<device>` is a physical device that connects with its key ([auth.md](auth.md)). A simulated device, or anything else that comes in with the Hub's token under that name, does not count.
+- The list does not depend on `permissions`: `control = "auto"` does not open these methods. It does not replace them either: `deny` still refuses, and the device still asks for the app's permission.
+- Apps that run on the Hub, and devices that call for themselves, cannot be named.
+- The whole list is replaced by `config set`. It is read when the Live Hub starts: restart it after a change. An entry that is not `<device>/<app id>` stops the start with the reason.
 
 ## Deny lists for `make check-clean`
 

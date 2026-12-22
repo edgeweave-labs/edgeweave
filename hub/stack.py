@@ -37,7 +37,7 @@ class Stack:
         return info
 
     async def start(self):
-        modes = plugins.permission_modes()                   # a mistake in the setting stops the start: it must not turn into "auto"
+        modes, owner_apps = plugins.permission_modes(), plugins.owner_apps()      # a mistake in a setting stops the start: it must not turn into "auto"
         self.state = StateDir(self.state_dir)
         self.state.lock()
         self._locked = True
@@ -53,7 +53,7 @@ class Stack:
             self.trace_path = self.state.new_trace_path()
             self.trace = Trace(self.trace_path, max_events=5000)
             from hub.nightwash import NightWash
-            self.hub = Hub(self.token, trace=self.trace, port=self.port, policy=Policy(modes, modes), night_wash=NightWash.from_env(state_path=self.state.path / "nightwash.json"), **lan_kw)   # once a night the screens that can are washed white (hub/nightwash.py)
+            self.hub = Hub(self.token, trace=self.trace, port=self.port, policy=Policy(modes, modes, owner_apps), night_wash=NightWash.from_env(state_path=self.state.path / "nightwash.json"), **lan_kw)   # once a night the screens that can are washed white (hub/nightwash.py)
             await self.hub.start()
             self.control = HubControl(self.hub, self.state.path / "no-dev-apps")      # the live Hub runs no app of a development folder: installed versions, and drafts on simulated devices
             from plugins import sources as plugin_sources

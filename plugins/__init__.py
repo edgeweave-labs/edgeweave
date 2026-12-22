@@ -9,7 +9,7 @@ environment variable, and everything a plugin adds goes through the same registr
 """
 import sdk_path  # noqa: F401  (the SDK submodule on sys.path, EDGEWEAVE_BUILD)
 from plugins.loader import (Discovery, Plugin, PluginError, config_path, configure, discover, ensure_workspace, loaded_ids, read_config, reset, secrets_dir, secrets_file,  # noqa: F401
-                            workspace_dir, boards_dir, board_pack_paths, effective_settings, permission_modes, set_setting, unset_setting, SETTINGS)
+                            workspace_dir, boards_dir, board_pack_paths, effective_settings, owner_apps, permission_modes, set_setting, unset_setting, SETTINGS)
 
 
 # hub.serial（hub/serialdecode.py）：工作台把序列埠當機文字交給 Hub 解。平台自己的片段，不是外掛，也不動 SDK 的契約。

@@ -194,6 +194,9 @@ by the name or anything else a peer says about itself:
 | An app on a device | the request names the app the device has bound (`hub.bind`) | the owner's answer on the device is the yes, for the classes a device asks about (`control`, `network`, `overlay`, `mic`); the other classes are refused |
 | A device, a provider or a simulated device for itself | anything else, also a device that declares nothing but came in with its key | refused: nobody can approve a device, so set the class to `auto` |
 
+A method that is the owner's own decision (`owner_decision` in the contract) is a second question at the same point, whatever the mode: only the first row passes, and an app on a device when
+`owner_apps` names it and the device proved its key on this connection ([setting](configuration.md#apps-that-may-decide-for-you)). The refusal is `denied: ...`; its `perm` event has the mode `owner_only`.
+
 The per-app answer of a device app is checked on top in every mode. `hub.bind` itself works in mode `ask`, because it is how those answers reach the Hub; everything the app then uses is checked by itself.
 Why a device or an app cannot pose as the owner's tool: a physical device comes in through the network listener, which takes a device key and never the token; an app has no connection of its own, its
 process only has a pipe to the Hub. The token is new at every start and stands in `hub.json` (mode 0600). A program that runs under your account and reads that file **is** you for the Hub; the modes do not

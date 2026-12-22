@@ -15,6 +15,7 @@ from hub.client import Client
 from hub.control import HubControl
 from hub.deploy import Deployer
 from hub.hub import Hub
+from hub.perms import DEVICE_APP, Policy
 from hub.trace import Trace
 from sim.node import SimNode
 from tests.support import ROOT
@@ -140,6 +141,14 @@ class Repo:
         return self.commit(app, msg or ("%s: %s" % (app, word)), toml=toml or SHOW_TOML % app, lua=SHOW_LUA % (word, word))
 
 
+class AppsOfTheTest(Policy):
+    """The apps under test run on a simulated device, which has no key to prove, and nothing they reach is real: here an app on any device may make a decision that is the owner's. What the live Hub
+    does with such a call is in test_owner_decisions.py; a test that needs that puts a hub.perms.Policy in this one's place."""
+
+    def speaks_for_owner(self, subject):
+        return subject.kind == DEVICE_APP or super().speaks_for_owner(subject)
+
+
 class ProdEnv:
     """正式場。repo＝None 用暫存工作區；repo＝工作區資料夾，或 ROOT（只有平台的範例 app）；取出的是 commit，不是工作目錄。"""
 
@@ -159,6 +168,7 @@ class ProdEnv:
 
     async def _boot(self):
         self.hub = Hub(TOKEN, trace=Trace())
+        self.hub.policy = AppsOfTheTest(self.hub.policy.modes)
         await self.hub.start()
         self.control = HubControl(self.hub, Path(self.tmp) / "no-dev-apps")
         kw = dict(self.kw)

@@ -241,5 +241,24 @@ already keeps the platform's text.
 ## Contract of a plugin
 
 `contract.toml` uses the same syntax as `contract/capabilities.toml` (types, enums, `[capability."<id>.<name>"]` with `permission`, `spec`, `methods`, `data`),
-plus an optional `label` (the name shown in the workbench and in deploy plans). See `tests/plugin_demo/` for a complete small plugin and
+plus an optional `label` (the name shown in the workbench and in deploy plans) and the mark of the next section. See `tests/plugin_demo/` for a complete small plugin and
 `tests/test_plugins.py` for what is guaranteed.
+
+### Methods that are the owner's decision
+
+A permission class says what a method touches, not whose decision it is: switching a lamp and approving somebody's work are both `control`. Mark a method that answers, approves, sends or orders
+something in the owner's name:
+
+```toml
+[capability."acme.requests".methods.approve]
+owner_decision = true
+args   = { id = "text" }
+result = { ok = "bool" }
+```
+
+The Hub then refuses it to everybody except the owner's own tools and the apps the owner named in [`owner_apps`](../reference/configuration.md#apps-that-may-decide-for-you), before the request
+reaches the provider. The caller gets `denied: ` and a sentence that an app can show as it is. Reading (`list`) is not marked; neither is a method that only converts what the caller brought.
+A key the platform does not know in a method is an error, so a misspelled mark does not leave the method open.
+
+A Hub that is older than this mark does not know it and forwards the call. A provider whose method must never run without the check finds out by calling the method itself through the Hub when it has
+connected: `denied:` means that this Hub holds such calls back; when the call arrives at the provider instead, it does not. (A provider names no app, so a Hub with the check always refuses it.)

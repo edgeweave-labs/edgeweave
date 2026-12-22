@@ -129,6 +129,7 @@
  "tl.node_replaced": "{name} 重新連線（舊連線作廢）",
  "tl.perm_allow": "{who} 要用「{category}」：允許",
  "tl.perm_deny": "{who} 要用「{category}」：不允許（模式 {mode}）",
+ "tl.perm_owner": "{who} 不能用 {cap}.{action}：這是代替你做決定，而它不在你准許的名單裡（owner_apps）",
  "tl.publish_other": "{node} 發布了數據 {data}",
  "tl.publish_rejected": "{node} 的數據被拒絕：{why}",
  "tl.reject": "第 {n} 個元素{rule}",

@@ -14,6 +14,7 @@ import re
 
 from i18n import Tr
 from i18n import text as _text
+from hub.perms import OWNER_ONLY
 from workbench import labels
 
 WB_NAME = "workbench"
@@ -177,6 +178,8 @@ def narrate(ev, ctx):
         return _rpc_reply(ev, item, put, ctx)
     if e == "perm":
         allow = ev.get("decision") == "allow"
+        if ev.get("mode") == OWNER_ONLY:
+            return put(Tr("tl.perm_owner", who=who(ev.get("subject"))[0], cap=ev.get("cap"), action=ev.get("action")), "error")
         return put(Tr("tl.perm_allow", who=who(ev.get("subject"))[0], category=ev.get("category")) if allow else
                    Tr("tl.perm_deny", who=who(ev.get("subject"))[0], category=ev.get("category"), mode=ev.get("mode")),
                    "info" if allow else "error", main=not allow)
