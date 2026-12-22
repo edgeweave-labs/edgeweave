@@ -47,6 +47,7 @@ from link import message as M
 PREFIX = "schedule "             # the name of the owner (used_by of claims/conflicts): "schedule e1002-1/screen"
 WAKE_GRACE = 30                  # 會深睡的節點比交界早醒這麼多秒，仍算新時段（它的計時器不準）
 WAKE_REPLAY_DELAY = 4.0          # 節點醒來後等 app 自己畫這麼久；還是沒畫目前這頁，平台把記住的最後一張重畫
+APP_QUIET_SECONDS = 1.0          # an app whose last call was answered less than this ago is still at work: between two calls there is a moment without one
 WAKE_ANSWER_WINDOW = 20.0        # 節點自己的回答窗（契約 20 秒，sim 的 WAKE_WAIT_SECONDS）：平台 hold 續延的總上限，不越過它
 HOLD_ON_SWITCH = 40              # 會深睡的節點被按鍵換頁後，請它多醒這麼久讓新頁畫完
 # 換頁提示音（audio.tone.play 的 hz、ms；契約範圍 hz 20–20000、ms 1–2000）：上一頁低、下一頁高，短短一聲
@@ -676,7 +677,7 @@ class Scheduler:
                     pass
 
     def _app_busy(self, app):
-        """當頁 app 手邊還有在途的 rpc（請求已送出、答覆未到）：它不是「行程活著但已閒下」，是真的還在這輪醒來裡工作。
+        """當頁 app 手邊還有在途的 rpc（請求已送出、答覆未到），或上一個答覆才剛到（APP_QUIET_SECONDS 內，兩個請求之間的空檔）：它不是「行程活著但已閒下」，是真的還在這輪醒來裡工作。
         app 發出的請求 Hub 都記在 pending（caller 是它的 AppEndpoint）——只看行程在不在，分不出慢 app 和真靜默。"""
         run = self.d.runs.get(app) if app else None
         host = run.host if run else None
@@ -684,7 +685,10 @@ class Scheduler:
         if nid is None:
             return False
         pending = getattr(self.hub, "pending", None) or {}
-        return any(getattr(p, "caller_id", None) == nid for p in pending.values())
+        if any(getattr(p, "caller_id", None) == nid for p in pending.values()):
+            return True
+        done = self.hub.rpc_done.get(nid)
+        return done is not None and self.hub.clock() - done < APP_QUIET_SECONDS
 
     async def _extend_wake(self, key, node, nid, app):
         """寬限（wake_replay_delay）到時當頁 app 還沒回答、但它的行程還活著：回答可能只是在路上（慢 app）。

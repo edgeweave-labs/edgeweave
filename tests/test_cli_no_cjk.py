@@ -16,7 +16,7 @@ from tests.test_cli_i18n import clean_env, every_parser
 from tests.test_wording import py_strings
 
 CJK = re.compile(r"[　-ヿ㐀-鿿＀-￯]")
-SKIP_FILES = {"cli/health.py": "moved to the catalogs by a change of its own"}
+SKIP_FILES = {}
 ALLOWED = {
     ("cli/device.py", "/* 由 bin/weave device build 產生"): "comment inside the generated C header of a build, not shown to anybody",
     ("cli/describe.py", "。"): "cuts the summary a plugin wrote after its first sentence",

@@ -170,6 +170,7 @@ class Hub:
         self._tasks = set()
         self.listeners = []                # 目錄變動的 callback（apphost 用）
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
+        self.rpc_done = {}                 # node id of a caller (an app, a device, a tool) -> when it last got the answer of a call to a device (self.clock); hub/deployschedule.py asks whether an app is still at work
         self.rpc_last = {}                 # 節點 id → 最近一次對它轉送請求、或它回覆完成的時間（self.clock）；hub/settle.py 用它判斷「沒有更多東西要送」
         self.night_wash = night_wash
         self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
@@ -474,6 +475,7 @@ class Hub:
 
     def unregister_app(self, ep):
         self.broker.link_down(ep.node_id)
+        self.rpc_done.pop(ep.node_id, None)
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
             self.pending.pop(hid).timer.cancel()
         r = self.registry.get(ep.node_id)
@@ -500,6 +502,7 @@ class Hub:
         # 還在等這個節點回覆的 RPC：回報「離線」
         for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
             self._finish_pending(hid, ok=False, error="offline: " + WENT_AWAY)
+        self.rpc_done.pop(ep.node_id, None)
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
             p = self.pending.pop(hid)
             p.timer.cancel()
@@ -810,7 +813,7 @@ class Hub:
         if p is None:
             return
         p.timer.cancel()
-        self.rpc_last[p.target_id] = self.clock()
+        self.rpc_last[p.target_id] = self.rpc_done[p.caller_id] = self.clock()
         self.trace.emit("rpc_reply", node_id=p.target_id, caller=self._name_of(p.caller_id),
                         target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
                         hub_rpc=hid, ok=ok, result=result if ok else None, error=error)

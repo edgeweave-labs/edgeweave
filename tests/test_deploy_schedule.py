@@ -975,13 +975,13 @@ class UnansweredWakeTests(Base):
         from types import SimpleNamespace
         from hub.deployschedule import Scheduler
 
-        def make(pending, host=True, answered=False, delay=1.0, window=3.0):
+        def make(pending, host=True, answered=False, delay=1.0, window=3.0, done=None):
             holds, emitted = [], []
             async def call(nid, cap, method, args):
                 holds.append(args)
             hub = SimpleNamespace(
                 directory=SimpleNamespace(nodes={"nid1": {"name": "e1", "boot_id": "b1"}}),
-                pending=pending,
+                pending=pending, clock=lambda: 100.0, rpc_done={} if done is None else {"app-pa": done},
                 trace=SimpleNamespace(emit=lambda ev, **kw: emitted.append((ev, kw))))
             run = SimpleNamespace(host=SimpleNamespace(ep=SimpleNamespace(node_id="app-pa")) if host else None,
                                   stopping=False)
@@ -1008,6 +1008,13 @@ class UnansweredWakeTests(Base):
         self.assertTrue(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
         self.assertFalse(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
         self.assertEqual(len(holds), 1)
+        # Between two calls: nothing in flight at this very moment, the last answer 0.3 s old. The app works on; it is not silent
+        sched, holds, _ = make({}, done=99.7)
+        got = [_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")) for _ in range(4)]
+        self.assertEqual(got, [True, True, True, False], got)                    # the same upper bound
+        # The last answer is long ago: it is silent
+        sched, holds, _ = make({}, done=95.0)
+        self.assertEqual([_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")) for _ in range(2)], [True, False])
         # 行程不在：一次都不延
         sched, holds, _ = make(busy, host=False)
         self.assertFalse(_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")))
