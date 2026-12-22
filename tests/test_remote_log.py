@@ -1,4 +1,4 @@
-"""sys.log（遠端 log）：契約、模擬節點、C 節點（Linux 平台層）、CLI 游標。
+"""sys.log（遠端 log）：契約、假裝置、C 節點（Linux 平台層）、CLI 游標。
 
 環形緩衝本身（Molt 的 logring.c）的行為在 tests/test_logring.py。這裡驗接線：
 Hub 的契約檢查、節點回覆的形狀、序號／epoch／dropped／reset 經 RPC 走得通、CLI 的游標邏輯。
@@ -15,7 +15,7 @@ from hub import ids
 from hub.client import Client, RpcError
 from hub.firmware import _Caller
 from hub.hub import Hub
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_env import TOKEN
 from tests.support_async import TOKEN as ATOKEN, asynctest
 from tests.support_fw import FwNode
@@ -63,7 +63,7 @@ class Contract(unittest.TestCase):
 class SimLog(unittest.TestCase):
     @asynctest
     async def test_sim_node_tail_follows_sequence_numbers(self, env):
-        n = SimNode(EPAPER, "e", ATOKEN)
+        n = FakeDevice(EPAPER, "e", ATOKEN)
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = await tool(env)
@@ -80,7 +80,7 @@ class SimLog(unittest.TestCase):
 
     @asynctest
     async def test_a_different_epoch_means_the_node_rebooted(self, env):
-        n = SimNode(EPAPER, "e", ATOKEN)
+        n = FakeDevice(EPAPER, "e", ATOKEN)
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = await tool(env)
@@ -206,14 +206,14 @@ class Cursor(unittest.TestCase):
 
 class ReadLogViaHub(unittest.TestCase):
     def test_read_log_prints_lines_and_stops_without_follow(self):
-        # 端到端：hub.json 連線檔 → tool client → RPC → 印出。用模擬節點，不碰序列埠。
+        # 端到端：hub.json 連線檔 → tool client → RPC → 印出。用假裝置，不碰序列埠。
         from cli import hubfile
 
         async def go():
             with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
                 hub = Hub(TOKEN)
                 await hub.start()
-                n = SimNode(EPAPER, "logsim", TOKEN)
+                n = FakeDevice(EPAPER, "logsim", TOKEN)
                 await n.connect("127.0.0.1", hub.port)
                 n.log("hello from the node")
                 hf = Path(td) / "hub.json"
@@ -241,7 +241,7 @@ class ReadLogViaHub(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
                 hub = Hub(TOKEN)
                 await hub.start()
-                n = SimNode("waveshare-esp32-c6-touch-lcd-1.83", "old", TOKEN)     # 這塊板子沒宣告 sys.log
+                n = FakeDevice("waveshare-esp32-c6-touch-lcd-1.83", "old", TOKEN)     # 這塊板子沒宣告 sys.log
                 await n.connect("127.0.0.1", hub.port)
                 hf = Path(td) / "hub.json"
                 import os
@@ -257,7 +257,7 @@ class ReadLogViaHub(unittest.TestCase):
 
 
 class ReadFirmwareIdentityViaHub(unittest.TestCase):
-    """weave device fw：經 Hub 問節點現在跑的槽、版號、映像版本、待確認、回滾痕跡（端到端，模擬節點，不碰序列埠）。"""
+    """weave device fw：經 Hub 問節點現在跑的槽、版號、映像版本、待確認、回滾痕跡（端到端，假裝置，不碰序列埠）。"""
 
     def test_prints_the_five_facts_and_explains_a_missing_node(self):
         from cli import hubfile
@@ -267,7 +267,7 @@ class ReadFirmwareIdentityViaHub(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
                 hub = Hub(TOKEN)
                 await hub.start()
-                n = SimNode(EPAPER, "fwsim", TOKEN)
+                n = FakeDevice(EPAPER, "fwsim", TOKEN)
                 await n.connect("127.0.0.1", hub.port)
                 hf = Path(td) / "hub.json"
                 import os
@@ -303,7 +303,7 @@ class ReadLogWait(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir="/var/tmp") as td:
                 hub = Hub(TOKEN)
                 await hub.start()
-                n = SimNode(board, "waitsim", TOKEN)
+                n = FakeDevice(board, "waitsim", TOKEN)
                 if no_sleep:
                     n.caps = [c for c in n.caps if c["kind"] != "node.sleep"]
                 events = []

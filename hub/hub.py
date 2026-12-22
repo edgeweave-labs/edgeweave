@@ -523,8 +523,7 @@ class Hub:
     def unregister_app(self, ep):
         self.broker.link_down(ep.node_id)
         self.rpc_done.pop(ep.node_id, None)
-        for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
-            self.pending.pop(hid).timer.cancel()
+        self._drop_calls_of(ep)
         r = self.registry.get(ep.node_id)
         if r and r.ep is ep:
             r.ep = None
@@ -550,10 +549,17 @@ class Hub:
         for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
             self._finish_pending(hid, ok=False, error="offline: " + WENT_AWAY)
         self.rpc_done.pop(ep.node_id, None)
+        self._drop_calls_of(ep)
+
+    def _drop_calls_of(self, ep):
+        """The caller is gone: the device got its calls, but nobody hears the answers any more. The trace says so (`rpc_dropped`), so that every call that was
+        passed on ends with an event: whoever counts what is still under way (hub/quiet.py) would wait for these for ever."""
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
             p = self.pending.pop(hid)
             p.timer.cancel()
-            if self.ops is not None:                     # the device got the call, but nobody hears the answer any more
+            self.trace.emit("rpc_dropped", node_id=p.target_id, caller=ep.name, target=self._name_of(p.target_id), cap=p.cap, method=p.method, rpc=p.caller_rpc,
+                            hub_rpc=hid, reason="the caller left before the answer")
+            if self.ops is not None:
                 self.ops.finish(p.caller_id, p.caller_rpc, None, error="the caller left before the answer")
 
     def _after_directory_change(self):

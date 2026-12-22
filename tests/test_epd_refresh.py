@@ -1,10 +1,10 @@
-"""電子紙的「沒變就不刷新」與局部刷新（firmware/node_core/node_refresh.c ＋ node_core.c 的 present_cycle；模擬節點 sim/node.py 同一份決策與記帳）。
+"""電子紙的「沒變就不刷新」與局部刷新（firmware/node_core/node_refresh.c ＋ node_core.c 的 present_cycle；假裝置 tests/fake_device/node.py 同一份決策與記帳）。
 
 決策與帳本本身的規則（純函式）在 tests/test_ghost_debt.py；這裡驗的是接起來之後：
 - 差異外框（逐像素、打包的存檔格式）；
 - 節點核心：沒變不刷新也不寫存檔、局部外框、局部刷新記殘影債、大更新搭便車整頁（why＝piggyback）、小更新碰到債高的格子才整頁（why＝debt）、
   refresh=full 洗白、refresh=partial 強制、債跨深睡與斷電保存、離線標記只驅動那一小塊；
-- 模擬節點（Python）和 Linux 版 C 節點對同一串 show 做出同樣的決定（模式、外框、這次之後全螢幕最大的債）；
+- 假裝置（Python）和 Linux 版 C 節點對同一串 show 做出同樣的決定（模式、外框、這次之後全螢幕最大的債）；
 - 不支援局部的板子（epd154g）只有「沒變就不刷新」；發光螢幕（lcd349）完全照舊。
 這裡的結果是模擬與 Linux 上的 C 節點，不是真機（面板、SPI、BUSY 都沒有驗）。
 """
@@ -17,8 +17,8 @@ import unittest
 from hub import ids
 from hub.client import Client
 from hub.hub import Hub
-from sim import refresh as R
-from sim.node import SimNode
+from tests.fake_device import refresh as R
+from tests.fake_device.node import FakeDevice
 from tests.support import build, e1002_ghost_board
 from tests.support_env import TOKEN
 from tests.support_fw import FwNode
@@ -80,7 +80,7 @@ class Diff(unittest.TestCase):
         self.assertEqual(R.marker_rect(W, H), (W - 12, 2, 10, 10))
 
 
-# ---------------------------------------------------------------- 同一串 show 在模擬節點與 C 節點上各跑一次
+# ---------------------------------------------------------------- 同一串 show 在假裝置與 C 節點上各跑一次
 
 class Rig:
     def __init__(self, hub_port=0, **kw):
@@ -141,7 +141,7 @@ class Rig:
 class SimRig(Rig):
     async def open(self):
         extra = {"clock": self.clock} if self.clock is not None else {}
-        self.node = SimNode(self.board(), "e1002", TOKEN, deep=True, **extra)
+        self.node = FakeDevice(self.board(), "e1002", TOKEN, deep=True, **extra)
         self.first = True
 
     def __init__(self, ghost_hard=HARD, ghost_low=LOW, partial_clean=False, spec=None, clock=None, **kw):
@@ -386,7 +386,7 @@ def piggy_steps():
 
 
 class Piggyback(unittest.TestCase):
-    """清殘影搭真正的更新：大更新搭便車整頁、小更新碰到債高的格子才整頁，沒有獨立的清殘影刷新。模擬節點和 C 節點同樣的決定，原因與 fast 記進 log。"""
+    """清殘影搭真正的更新：大更新搭便車整頁、小更新碰到債高的格子才整頁，沒有獨立的清殘影刷新。假裝置和 C 節點同樣的決定，原因與 fast 記進 log。"""
 
     def test_both_nodes_piggyback_a_large_update_and_only_wash_a_small_one_when_its_own_tiles_are_dirty(self):
         steps = piggy_steps()
@@ -731,14 +731,14 @@ def _e1002_old_spec():
 
 
 class CountRig(SimRig):
-    """模擬節點的螢幕規格來自裝置宣告（display_specs），不是板子描述。"""
+    """假裝置的螢幕規格來自裝置宣告（display_specs），不是板子描述。"""
 
     def __init__(self, display_spec, **kw):
         super().__init__(**kw)
         self._display_spec = display_spec
 
     async def open(self):
-        self.node = SimNode(E1002, "e1002", TOKEN, deep=True, display_specs=[self._display_spec])
+        self.node = FakeDevice(E1002, "e1002", TOKEN, deep=True, display_specs=[self._display_spec])
         self.first = True
 
 
@@ -775,7 +775,7 @@ class CountGenerationTests(unittest.TestCase):
     def test_mixed_generation_spec_is_refused(self):
         mixed = {**_e1002_old_spec(), "ghost_hard": 1}
         with self.assertRaises(ValueError):
-            SimNode(E1002, "e1002", TOKEN, display_specs=[mixed])
+            FakeDevice(E1002, "e1002", TOKEN, display_specs=[mixed])
 
 
 if __name__ == "__main__":

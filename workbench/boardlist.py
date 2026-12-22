@@ -1,7 +1,7 @@
 """The models the workbench offers (add a simulated device, the pages that name a model): id, name and a summary of the screen."""
 import contract
 from contract import boardlib
-from sim.node import load_board
+from plugins.library import load_board
 
 
 def screen_spec(board):

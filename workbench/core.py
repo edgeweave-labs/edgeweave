@@ -567,6 +567,8 @@ class Workbench:
             self.pending_shows[ev["hub_rpc"]] = {"scene": (ev.get("args") or {}).get("scene") or {}, "t": ev["t"]}
             while len(self.pending_shows) > 300:
                 self.pending_shows.popitem(last=False)
+        elif kind == "rpc_dropped":                                  # the app is gone: no answer will come
+            self.pending_shows.pop(ev.get("hub_rpc"), None)
         elif kind == "rpc_reply":
             p = self.pending_shows.pop(ev.get("hub_rpc"), None)
             who_name, app = narrate.who(ev.get("caller"))

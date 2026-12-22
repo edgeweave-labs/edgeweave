@@ -106,7 +106,7 @@ class HubfileOwnershipTests(unittest.TestCase):
         """正式提供者（host-services 的 photo.library）照正式 unit 的做法讀 hubfile 連入：
         它必須落在正式 Hub 的目錄裏、且綁得到 photo.library——不是連到別的 Hub 實例。"""
         async def go():
-            from sim.node import SimNode
+            from tests.fake_device.node import FakeDevice
             token = secrets.token_hex(16)
             trace = Trace(str(self.tmp / "prod-trace.jsonl"))
             hub = Hub(token, trace=trace)
@@ -117,7 +117,7 @@ class HubfileOwnershipTests(unittest.TestCase):
                              "pid": os.getpid(), "mode": "production", "state_dir": str(self.tmp)}
                 hubfile.write(prod_info, str(self.hub_file))
                 info = hubfile.read(str(self.hub_file))                # 提供者程序就是這樣讀的
-                node = SimNode("host-services", "host", info["token"])
+                node = FakeDevice("host-services", "host", info["token"])
                 await node.connect(info["host"], info["port"])
                 await until(lambda: "host" in {n["name"] for n in hub.directory.snapshot()["nodes"]},
                             what="provider manifesting on the production Hub")

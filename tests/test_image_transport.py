@@ -10,7 +10,7 @@ from cli import imageconv
 from hub.client import Client
 from hub.hub import Hub
 from link import session
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_photos import landscape
 
 BIG = "sim-spectra6-800x480"
@@ -32,7 +32,7 @@ class ImageTransportTests(unittest.TestCase):
         async def go():
             hub = Hub("tok")
             await hub.start()
-            node = SimNode(BIG, "big", "tok")
+            node = FakeDevice(BIG, "big", "tok")
             await node.connect("127.0.0.1", hub.port)
             tool = Client("tool", "cli", [], "tok")
             try:

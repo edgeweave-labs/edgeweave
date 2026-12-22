@@ -133,6 +133,7 @@
  "tl.publish_rejected": "Data from {node} was refused: {why}",
  "tl.reject": "Element {n} {rule}",
  "tl.rpc_call": "{caller} called {method} on {target}",
+ "tl.rpc_dropped": "{caller} left before {target} answered {method}",
  "tl.rpc_failed": "{caller} called {method} on {target}: failed ({why})",
  "tl.rpc_inject": "{caller} injected {cap} on {target}",
  "tl.rpc_reply": "{target} answered {method}: done",

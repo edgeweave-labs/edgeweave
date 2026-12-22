@@ -1,5 +1,5 @@
 # A simulated 800x480 six-color e-paper (the specification follows the panel of the reTerminal E1002: 7.3" E Ink Spectra 6, full-page refresh).
-# Only for the simulator, tests and the photo-frame demo; it has no pins. The profile of the physical board is seeed-reterminal-e1002.toml.
+# Only for tests and for trying things out; it has no pins. The profile of the physical board is seeed-reterminal-e1002.toml.
 id   = "sim-spectra6-800x480"
 name = "Simulated board: 800x480 six-color e-paper"
 chip = "none"

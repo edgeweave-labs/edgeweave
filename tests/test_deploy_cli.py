@@ -1,4 +1,4 @@
-"""bin/weave hub --production 與 bin/weave deploy：真的起一個正式場行程、用指令操作（裝置是在測試行程裡的模擬節點）。
+"""bin/weave hub --production 與 bin/weave deploy：真的起一個正式場行程、用指令操作（裝置是在測試行程裡的假裝置）。
 只管自己起的行程；Hub 只聽 127.0.0.1、port 自動分配；狀態目錄在 /var/tmp 的暫存目錄。"""
 import asyncio
 import json
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from hub import platformid
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_env import FakeClock
 from tests.support_deploy import HOST, photos_for
@@ -84,11 +84,11 @@ class CliTests(unittest.TestCase):
     async def nodes(self, prod, names=("e1",)):
         out = []
         clock = FakeClock()
-        host = SimNode(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
+        host = FakeDevice(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
         await host.connect("127.0.0.1", prod.info["port"])
         out.append(host)
         for n in names:
-            node = SimNode(EPAPER, n, prod.info["token"], clock=clock)
+            node = FakeDevice(EPAPER, n, prod.info["token"], clock=clock)
             await node.connect("127.0.0.1", prod.info["port"])
             out.append(node)
         await asyncio.sleep(0.4)
@@ -215,9 +215,9 @@ class CliTests(unittest.TestCase):
             try:
                 await prod.start()
                 clock = FakeClock()
-                host = SimNode(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
+                host = FakeDevice(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
                 await host.connect("127.0.0.1", prod.info["port"])
-                e1 = SimNode("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
+                e1 = FakeDevice("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
                 await e1.connect("127.0.0.1", prod.info["port"])
                 nodes = [host, e1]
                 await asyncio.sleep(0.4)
@@ -276,9 +276,9 @@ class CliTests(unittest.TestCase):
             try:
                 await prod.start()
                 clock = FakeClock()
-                host = SimNode(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
+                host = FakeDevice(HOST, "host", prod.info["token"], clock=clock, photos=usage_for(clock))
                 await host.connect("127.0.0.1", prod.info["port"])
-                e1 = SimNode("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
+                e1 = FakeDevice("seeed-reterminal-e1002", "e1", prod.info["token"], clock=clock, deep=False)
                 await e1.connect("127.0.0.1", prod.info["port"])
                 nodes = [host, e1]
                 await asyncio.sleep(0.4)
