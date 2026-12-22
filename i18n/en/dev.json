@@ -97,6 +97,8 @@
  "dev.add.pair.go": "Make the key",
  "dev.add.pair.settings": "Put these in the device's settings",
  "dev.add.pair.key_once": "The key is shown only now. The Hub keeps it too, so the device can connect right away.",
+ "dev.add.pair.leaving": "Leave this page only after the device has connected: leaving earlier withdraws the key.",
+ "dev.add.pair.withdrawn": "The unused key for {name} was withdrawn.",
  "dev.add.pair.hub": "Hub address",
  "dev.add.pair.waiting": "Waiting for {name} to connect…",
  "dev.add.sim.go": "Add simulated device",

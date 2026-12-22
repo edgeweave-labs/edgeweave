@@ -58,7 +58,8 @@ screen, for example text rendering or the photo folder). A card shows:
   watched.
 
 "Add a simulated device" starts another simulated board from the model list and a trash button removes it. "Add a device" is the three-step guide of
-[add-a-device.md](add-a-device.md) (choose a model, connect, check).
+[add-a-device.md](add-a-device.md) (choose a model, connect, check). When you cancel or leave the guide before a device with a new pairing key has
+connected, the key is withdrawn.
 
 Click a card to open the device page: a large picture, the **picture history** (every picture the screen showed; drag the slider or step to look at an
 earlier update), what the device offers, its controls and the events about it. On the Live Hub the list also supports rename, remove and restore

@@ -70,8 +70,9 @@ function toast(msg, bad) {
 }
 /* 伺服器用請求的語言寫錯誤訊息和時間軸：每個 API 呼叫都帶 ?lang= */
 const withLang = path => path + (path.includes('?') ? '&' : '?') + 'lang=' + encodeURIComponent(I18N.lang);
-async function api(path, body) {
-  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Weave-Wb': '1' }, body: JSON.stringify(body) };
+/* keepalive: the request is finished even when the page is being closed */
+async function api(path, body, keepalive) {
+  const opt = body === undefined ? {} : { keepalive: !!keepalive, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Weave-Wb': '1' }, body: JSON.stringify(body) };
   let r;
   try { r = await fetch(withLang(path), opt); } catch (e) { throw new Error(T('common.cannot_reach')); }
   let j = {};
@@ -861,6 +862,7 @@ function route() {
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
   else if (parts[0] === 'design') { V = Design; group = 'design'; }
   else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'home'; args = [parts[1]]; }
+  if (view && view.leave) view.leave();         // the page that is left may have something to put back (add.js: an unused pairing key)
   fitters.clear();
   ro.disconnect();
   view = V;

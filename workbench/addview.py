@@ -3,7 +3,8 @@
     GET  /api/add/options?model=<id>    {model, live, usb: {supported, key}, pending: [devices the Hub sees but nobody added]}
     POST /api/add/sim      {model, name?}                   -> {ok, node}            a simulated device in this workbench
     POST /api/add/pair     {name}                           -> {ok, node, key, listening, hub_host, hub_port}   a key for a network device
-    POST /api/add/unpair   {name}                           -> {ok}                  withdraw it (the guide was cancelled)
+    POST /api/add/unpair   {name}                           -> {ok, withdrawn}       take back a key nobody used (the guide was left); withdrawn is false
+                                                             when the device has connected already (its key stays) or there is no such key
     POST /api/add/usb      {model, name, ssid, password}    -> {ok, job}             key + secrets file + build + backup + write
     POST /api/add/check    {node, model?}                   -> {ok, job}             online, test screen read back, a button press
     GET  /api/add/job/<id>?since=N      {job, status: running|done|failed, events: [{step, text}], next, result?}
@@ -150,10 +151,10 @@ def mount(wb, get, post):
     async def unpair(req):
         try:
             need_live()
-            await ad.unpair(hub(), text_arg(body(req), "name"))
+            r = await hub().call("devices", "unpair", node=text_arg(body(req), "name"))
         except ad.AddError as e:
             return refuse(e, req.lang)
-        return json_response({"ok": True})
+        return json_response({"ok": True, "withdrawn": bool(r.get("ok"))})
 
     @post("/api/add/usb")
     async def usb(req):

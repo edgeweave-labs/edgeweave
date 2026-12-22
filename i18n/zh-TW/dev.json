@@ -97,6 +97,8 @@
  "dev.add.pair.go": "做出金鑰",
  "dev.add.pair.settings": "把這些填進裝置的設定",
  "dev.add.pair.key_once": "金鑰只有現在看得到。Hub 也記著它，所以裝置馬上就能連上來。",
+ "dev.add.pair.leaving": "裝置連上之前請不要離開這一頁：提早離開會收回這把金鑰。",
+ "dev.add.pair.withdrawn": "沒用到的 {name} 金鑰已收回。",
  "dev.add.pair.hub": "Hub 位址",
  "dev.add.pair.waiting": "等 {name} 連上來…",
  "dev.add.sim.go": "加入模擬裝置",
