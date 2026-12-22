@@ -532,6 +532,7 @@
  "cli.doctor.warn": "[note]",
  "cli.error_prefix": "Error: ",
  "cli.fetch.err.bad_resolution": "The resolution of host {host} is not valid: {ip}",
+ "cli.fetch.err.port": "Port {port} is not one of a web server ({ports})",
  "cli.fetch.err.bad_url": "The URL is not valid",
  "cli.fetch.err.connect": "Connection failed: {err}",
  "cli.fetch.err.ext_mismatch": "The extension (.{ext}) does not match the content ({kind})",

@@ -532,6 +532,7 @@
  "cli.doctor.warn": "[注意]",
  "cli.error_prefix": "錯誤：",
  "cli.fetch.err.bad_resolution": "主機 {host} 解析結果不正常：{ip}",
+ "cli.fetch.err.port": "連接埠 {port} 不是網頁伺服器用的（{ports}）",
  "cli.fetch.err.bad_url": "網址格式不對",
  "cli.fetch.err.connect": "連線失敗：{err}",
  "cli.fetch.err.ext_mismatch": "副檔名（.{ext}）和內容（{kind}）不符",
