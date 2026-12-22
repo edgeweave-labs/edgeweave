@@ -194,6 +194,28 @@ class CapabilitySummaryTests(unittest.TestCase):
 
 
 @unittest.skipIf(NODE is None, "這台沒有 node")
+class AppGroupTests(unittest.TestCase):
+    """The App page: what comes where. What a card says comes from the row (hub/apptext.py); there is no table of apps in the page."""
+    DEPS = [{"app": a, "title": t, "mark": t[0], "summary": "s", "state": s, "targets": [{"node": "n1"}, {"node": "n1"}]}
+            for a, t, s in (("b", "Bee", "running"), ("s", "Sleepy", "waiting_wake"), ("a", "Ant", "running"), ("x", "Xylo", "faulted"), ("o", "Old", "stopped"))]
+
+    def test_apps_that_need_care_come_first_and_are_counted(self):
+        got = js("IA.appGroups(D).map(g => [g.key, g.bad, g.items.map(x => x.title + ':' + x.tone)])", deployments=self.DEPS, available=[{"id": "new", "version": None}, {"id": "ok", "version": "1"}])
+        self.assertEqual(got, [["installed", 1, ["Xylo:bad", "Ant:on", "Bee:on", "Sleepy:idle", "Old:off"]], ["available", 0, ["new:off", "ok:off"]]])
+        self.assertEqual(js("IA.appGroups(D).flatMap(g => g.items.map(x => x.state))", available=[{"id": "new", "version": None}, {"id": "ok", "version": "1"}]), ["no_version", "not_installed"])
+
+    def test_a_row_without_words_is_shown_with_its_id_and_a_device_counts_once(self):
+        x = js("IA.appGroups(D)[0].items[0]", deployments=[{"app": "room-temp", "state": "running", "targets": [{"node": "n1"}, {"node": "n1"}]}])
+        self.assertEqual((x["title"], x["mark"], x["summary"], x["nodes"]), ("room-temp", "R", "", ["n1"]))
+
+    def test_an_app_in_development_whose_picture_was_refused_needs_care_until_it_restarts(self):
+        app = {"id": "a", "state": "running", "since": 10, "needs": []}
+        tone = lambda t: js("IA.appGroups(D)[0].items[0].tone", apps=[dict(app, last_error={"t": t, "msg": "x"})])      # noqa: E731
+        self.assertEqual((tone(12), tone(8)), ("bad", "on"))
+        self.assertEqual(js("IA.appGroups(D)"), [])
+
+
+@unittest.skipIf(NODE is None, "這台沒有 node")
 class DrawingWordingTests(unittest.TestCase):
     def test_one_sentence_pattern_for_who_is_drawing_on_what(self):
         self.assertEqual(js("IA.drawing(['comfort'])"), "Showing: comfort")

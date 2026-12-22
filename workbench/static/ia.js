@@ -143,7 +143,25 @@ function homeModel({ home, devices, now, date }) {
   return { order: [todo ? 'todo' : 'today', bad ? 'trouble' : null, 'make'].filter(Boolean), todo, trouble: bad, today };
 }
 
-const IA = { homeModel, fitScreens, SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
+/* The App page: apps by what can be done with them (installed on devices / in development / not installed yet), the ones that need care first, then by title.
+   tone: how the state is painted. on = running, warn = on its way, idle = nothing is wrong and it waits, bad = needs somebody, off = not running on purpose. */
+const APP_TONE = { running: 'on', applying: 'warn', waiting_wake: 'idle', faulted: 'bad', not_running: 'bad', stopped: 'off', waiting: 'warn', failed: 'bad', not_installed: 'off', no_version: 'off' };
+const TONE_ORDER = ['bad', 'warn', 'on', 'idle', 'off'];
+function appGroups({ deployments = [], available = [], apps = [] }) {
+  // an app in development that runs, but whose last error is newer than its start (a refused picture), needs somebody as much as one that failed
+  const broken = row => !!row.last_error && !(row.since != null && row.last_error.t < row.since);
+  const item = (group, row, id, state, nodes) => ({ group, id, state, tone: group === 'dev' && state === 'running' && broken(row) ? 'bad' : APP_TONE[state] || 'off', title: row.title || id, mark: row.mark || id[0].toUpperCase(), summary: row.summary || '',
+    source: row.source || null, nodes: [...new Set(nodes)], row });
+  const rank = x => TONE_ORDER.indexOf(x.tone);
+  const group = (key, items) => ({ key, items: items.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id)), bad: items.filter(x => x.tone === 'bad').length });
+  return [
+    group('installed', deployments.map(d => item('installed', d, d.app, d.state, d.targets.map(t => t.node)))),
+    group('dev', apps.map(a => item('dev', a, a.id, a.state, a.needs.flatMap(n => n.bound.map(b => b.split('/')[0]))))),
+    group('available', available.map(a => item('available', a, a.id, a.version ? 'not_installed' : 'no_version', []))),
+  ].filter(g => g.items.length);
+}
+
+const IA = { homeModel, appGroups, fitScreens, SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
 if (typeof module !== 'undefined' && module.exports) module.exports = IA;
 else root.IA = IA;
 })(typeof window !== 'undefined' ? window : globalThis);

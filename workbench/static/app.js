@@ -161,7 +161,7 @@ function screenView(node, scr, opts = {}) {
     frame.classList.toggle('touchable', !!touch);
     const want = src || (s.ver ? `${base}/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(s.cap)}.png?v=${s.ver}` : BLANK);
     if (view.cur !== want) { view.cur = want; img.src = want; }
-    img.style.background = s.ver ? '' : '#1b1c1f';
+    img.style.background = s.ver ? '' : 'var(--panel-2)';
   };
   img.addEventListener('click', ev => {
     const n = view.node;
@@ -240,11 +240,17 @@ function nameOf(id) {
   const d = store.devices && store.devices.enabled ? store.devices.devices.find(x => x.name === id) : null;
   return (d && d.label) || id;
 }
+/* An app as people know it: its title. The words come from the app (app.toml); the workbench has no names of its own. */
+function appName(id) {
+  const d = store.deploy && store.deploy.enabled ? store.deploy : { deployments: [], available: [] };
+  const hit = d.deployments.find(x => x.app === id) || d.available.find(x => x.id === id) || store.apps.find(a => a.id === id);
+  return (hit && hit.title) || id;
+}
 function screenMeta(n, s) {
   const bits = [];
   if (s.ver) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, 'screen.updated')));
-    if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
+    if (s.app) bits.push(h('span', {}, IA.drawing([appName(s.app)])));
   } else if (s.readable !== false) bits.push(h('span', {}, T('screen.none')));
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.epaper') : T('screen.lcd')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
@@ -290,16 +296,18 @@ async function loadReject(id, into) {
 }
 
 // ------------------------------------------------------------------ 頁面：裝置
-function addBoardDialog() {
+/* Pick a model and start a simulated device of it. `base`: the workbench core that gets it ('' = this one, '/f/<app>' = the simulated environment of one App);
+   `intro`: what happens then; `screens`: only models with a screen; `added(name)`: what else to do. */
+function addBoardDialog({ base = '', intro = T('addsim.intro'), title = T('addsim.title'), screens = false, added = null } = {}) {
   const sel = { board: null };
   const nameIn = h('input', { type: 'text', placeholder: T('addsim.name_ph'), maxlength: 32, style: { width: '100%' } });
   const list = h('div', { class: 'boards' }, T('common.loading'));
   const go = h('button', { class: 'btn primary', disabled: true }, icon('plus'), T('addsim.go'));
-  const box = modal(T('addsim.title'), h('div', {}, h('div', { class: 'muted', style: { marginBottom: '10px', fontSize: '13.5px' } }, T('addsim.intro')), list, nameIn),
+  const box = modal(title, h('div', {}, h('div', { class: 'muted', style: { marginBottom: '10px', fontSize: '13.5px' } }, intro), list, nameIn),
     h('div', { style: { marginTop: '16px', display: 'flex', justifyContent: 'flex-end' } }, go));
   (async () => {
     store.boards = store.boards || (await api('/api/boards')).boards;
-    list.replaceChildren(...store.boards.map(b => {
+    list.replaceChildren(...store.boards.filter(b => b.screen || !screens).map(b => {
       const r = h('input', { type: 'radio', name: 'board' });
       const lab = h('label', { class: 'boardpick' }, r, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
         h('div', { class: 'muted', style: { fontSize: '12.5px' } }, b.screen ? T('model.screen_line', { w: b.screen.width, h: b.screen.height, colors: b.screen.palette.length, type: b.screen.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd') }) : T('model.no_screen'))));
@@ -309,8 +317,8 @@ function addBoardDialog() {
   })().catch(e => { list.textContent = e.message; });
   go.addEventListener('click', async () => {
     go.disabled = true;
-    const r = await act(() => api('/api/sim/add', { board: sel.board, name: nameIn.value }));
-    if (r) { box.remove(); toast(T('addsim.added', { name: r.name })); } else go.disabled = false;
+    const r = await act(() => api(base + '/api/sim/add', { board: sel.board, name: nameIn.value }));
+    if (r) { box.remove(); toast(T('addsim.added', { name: r.name })); if (added) added(r.name); } else go.disabled = false;
   });
 }
 
@@ -403,9 +411,8 @@ const Home = {
     this.secs = new Map();          // 分區 key -> {el, title, grid}
     this.venueEl = h('span', { class: 'pill venue', id: 'venue' });
     this.wrap = h('div', { class: 'sections' });
-    if (window.Vibe) main.append(window.Vibe.home());       // 首頁最上面：想做什麼？＋最近的 App
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('home.devices')), this.venueEl, h('div', { class: 'grow' }),
-      h('button', { class: 'btn primary', onclick: addBoardDialog }, icon('plus'), T('home.add_sim'))), this.wrap);
+    main.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, icon('left'), T('nav.devices')), h('h1', {}, T('home.screens')), this.venueEl, h('div', { class: 'grow' }),
+      h('button', { class: 'btn primary', onclick: () => addBoardDialog() }, icon('plus'), T('home.add_sim'))), this.wrap);
     this.empty = h('div', { class: 'empty' }, h('h3', {}, T('home.empty_title')), T('home.empty_text'));
     this.paintVenue();
     this.sync();
@@ -558,7 +565,7 @@ const Device = {
       e.range.max = fl.length - 1;
       const isLast = idx === fl.length - 1;
       e.sv.update(n, live, isLast ? null : `/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(e.s.cap)}/${f.i}.png`);
-      e.now.replaceChildren(isLast ? T('history.at_latest', { i: idx + 1, n: fl.length }) : T('history.at', { i: idx + 1, n: fl.length }), ' · ', clock(f.wall), f.app ? ' · ' + T('history.drawn_by', { app: f.app }) : '');
+      e.now.replaceChildren(isLast ? T('history.at_latest', { i: idx + 1, n: fl.length }) : T('history.at', { i: idx + 1, n: fl.length }), ' · ', clock(f.wall), f.app ? ' · ' + T('history.drawn_by', { app: appName(f.app) }) : '');
       e.latestBtn.style.visibility = isLast ? 'hidden' : 'visible';
       e.thumbs.replaceChildren(...fl.map((x, i) => h('button', { class: i === idx ? 'on' : '', title: clock(x.wall), onclick: () => { st.follow = i === fl.length - 1; st.idx = i; this.updateHistory(); } },
         h('img', { src: `/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(e.s.cap)}/${x.i}.png`, alt: T('history.step_alt', { i: i + 1 }) }))));
@@ -614,35 +621,6 @@ function errLine(a) {
   const stale = a.since != null && a.last_error.t < a.since;
   return h('div', { class: 'err', style: stale ? { color: 'var(--muted)' } : {} }, icon('alert'), h('span', {}, T('app.last_error'), stale ? ' ' + T('app.before_restart') : '', ': ', a.last_error.msg, ' · ', agoEl(when)));
 }
-const Apps = {
-  render(main) {
-    this.list = h('div', { class: 'apps' });
-    const sw = h('input', { type: 'checkbox' });
-    this.sw = sw;
-    sw.addEventListener('change', () => act(() => api('/api/watch', { on: sw.checked }), sw.checked ? T('apps.watch_on') : T('apps.watch_off')));
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.apps'))),
-      h('div', { class: 'toolbar' }, h('label', { class: 'switch' }, sw, h('span', { class: 'track' }), h('span', {}, T('apps.watch'))),
-        h('span', { class: 'muted', style: { fontSize: '13.5px' } }, T('apps.watch_hint'))), this.list);
-    this.sync();
-  },
-  sync() {
-    this.sw.checked = !!store.hub.watch;
-    this.sw.disabled = !store.hub.control;
-    const online = window.Deploy && store.hub.deploy ? window.Deploy.appsSection() : null;       // 接正式場：先列線上的
-    if (!store.hub.control) { this.list.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, T('apps.no_control_title')), T('apps.no_control_text'))); return; }
-    if (!store.apps.length) { this.list.replaceChildren(...[online, store.hub.deploy ? h('div', { class: 'empty' }, h('h3', {}, T('apps.live_title')), T('apps.live_text')) : h('div', { class: 'empty' }, h('h3', {}, T('apps.none_title')), T('apps.none_text'))].filter(Boolean)); return; }
-    this.list.replaceChildren(...[online].filter(Boolean), ...store.apps.map(a => h('div', { class: 'card app' },
-      h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/apps/' + encodeURIComponent(a.id) }, a.id), statePill(a), a.source ? h('span', { class: 'pill', title: T('app.source', { label: a.source.label }) }, a.source.label) : null),
-        h('div', { class: 'sum' }, a.summary || T('app.no_summary'))),
-      h('div', { class: 'acts' }, appButtons(a, true)),
-      h('div', { class: 'more' }, h('div', { class: 'hint', style: { gap: '10px' } }, h('span', {}, T('app.uses')), boundChips(a)),
-        a.state === 'waiting' && a.problem ? h('div', { class: 'note' }, icon('clock'), a.problem) : null,
-        errLine(a),
-        a.unused && a.unused.length ? h('div', { class: 'note' }, icon('info'), T('app.unused', { names: nodesOf(a.unused).map(nameOf).join(T('sep')) })) : null))));
-  },
-  onData(kind) { if (kind === 'apps' || kind === 'hub' || kind === 'hello' || kind === 'deploy') this.sync(); },
-};
-
 const App = {
   render(main, id) {
     this.id = id;
@@ -661,9 +639,9 @@ const App = {
     const a = d.app;
     const dp = window.Deploy ? window.Deploy.headerButton(a.id) : null;
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/apps' }, icon('left'), T('nav.apps'))),
-      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
-      dp && dp.note,
-      h('p', { class: 'muted', style: { margin: '-6px 0 18px' } }, a.summary || ''));
+      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.title), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
+      h('div', { class: 'ap-about' }, h('p', {}, a.summary || T('app.no_summary')), a.title !== a.id ? h('span', { class: 'mono' }, a.id) : null),
+      dp && dp.note);
     if (window.Deploy) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.Deploy.panel(a.id, null).el));
     const err = errLine(a);
     if (err) this.root.append(h('div', { class: 'card panel', style: { marginBottom: '16px' } }, err));
@@ -715,7 +693,7 @@ const Debug = {
     const nodeSel = h('select', { 'aria-label': T('debug.device') }, h('option', { value: '' }, T('debug.all_devices')));
     const fill = () => {
       const apps = [...new Set([...store.apps.map(a => a.id), ...store.timeline.map(i => i.app).filter(Boolean)])];
-      appSel.replaceChildren(h('option', { value: '' }, T('debug.all_apps')), ...apps.map(a => h('option', { value: a }, a)));
+      appSel.replaceChildren(h('option', { value: '' }, T('debug.all_apps')), ...apps.map(a => h('option', { value: a }, appName(a) === a ? a : appName(a) + ' (' + a + ')')));
       nodeSel.replaceChildren(h('option', { value: '' }, T('debug.all_devices')), ...store.nodes.map(n => h('option', { value: n.name }, nameOf(n.name))));
       appSel.value = evFilters.app; nodeSel.value = evFilters.node;
     };
@@ -747,7 +725,7 @@ const Debug = {
       n.caps.length ? n.caps.map(c => {
         const u = [...(users[n.name + '/' + c.id] || [])];
         return h('div', { class: 'cap', title: c.id }, h('div', {}, I18N.kind(c.kind)), h('div', {}, specText(c.kind, c.spec) || sensorText(n, c) || h('span', { class: 'muted' }, '—')),
-          h('div', {}, u.length ? h('div', { class: 'chips' }, u.map(x => h('span', { class: 'chip' }, T('debug.in_use_by', { app: x })))) : h('span', { class: 'muted' }, T('debug.not_used'))));
+          h('div', {}, u.length ? h('div', { class: 'chips' }, u.map(x => h('span', { class: 'chip' }, T('debug.in_use_by', { app: appName(x) })))) : h('span', { class: 'muted' }, T('debug.not_used'))));
       }) : h('div', { class: 'muted' }, T('node.no_caps'))))));
   },
   timeView() {
@@ -805,7 +783,7 @@ function route() {
   else if (parts[0] === 'devices' && parts[1] === 'launcher' && window.Launcher) { V = window.Launcher.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
   else if (parts[0] === 'devices' && window.Devs) { V = window.Devs.Page; group = 'devices'; }
   else if (parts[0] === 'models' && window.Boards) { group = 'models'; if (parts[1]) { V = window.Boards.Detail; args = [parts.slice(1).join('/')]; } else V = window.Boards.Library; }
-  else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }
+  else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = window.AppsPage; }
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
   else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'home'; args = [parts[1]]; }
   if (view && view.leave) view.leave();         // the page that is left may have something to put back (add.js: an unused pairing key)
@@ -853,7 +831,7 @@ function connect() {
   es.onerror = () => { store.connected = false; paintChrome(''); };
 }
 
-window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, screenPicture, controlsView, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
+window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, screenPicture, controlsView, addBoardDialog, store, nowS, nameOf, appName, modePill, onlinePill, specText, dispatch };
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
 connect();
