@@ -187,6 +187,8 @@ def narrate(ev, ctx):
     if e == "rpc_dropped":
         caller, app = who(ev.get("caller"))
         return put(Tr("tl.rpc_dropped", caller=caller, target=who(ev.get("target"))[0], method=ev.get("method")), main=False, app=app, nodes=[ev.get("target")])
+    if e == "rpc_late":
+        return put(Tr("tl.rpc_late", target=who(ev.get("target"))[0], caller=who(ev.get("caller"))[0], method=ev.get("method")), main=False, nodes=[ev.get("target")])
     if e == "perm":
         allow = ev.get("decision") == "allow"
         return put(Tr("tl.perm_allow", who=who(ev.get("subject"))[0], category=ev.get("category")) if allow else

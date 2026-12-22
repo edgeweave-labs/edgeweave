@@ -69,7 +69,8 @@ class FwNode:
         self.state_dir = state_dir
         args = [str(self.binary), "--host", host, "--port", str(port), "--name", name, "--state-dir", state_dir,
                 "--wake", wake, "--linger-ms", str(linger_ms)]
-        args += ["--key-hex", key_hex] if key_hex else ["--token", token]
+        # A node without a key gives a Hub that proved nothing neither its firmware nor Debug Mode. This Hub is the test's own, and the tests are about these methods too.
+        args += ["--key-hex", key_hex] if key_hex else ["--token", token, "--trust-unproven-hub"]
         if deep:
             args.append("--deep")
         for flag, v in (("--temp", temp), ("--humidity", humidity), ("--battery", battery),

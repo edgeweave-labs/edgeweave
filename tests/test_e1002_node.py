@@ -182,9 +182,9 @@ class Picture(unittest.TestCase):
 
 
 class OtherBoardsKeepTheirBehaviour(unittest.TestCase):
-    def test_a_screen_without_save_scratch_says_so_once_per_boot_not_on_every_show(self):
-        """3.49（lcd349）的畫面存不起來（打包後 110,080 bytes、framebuffer 沒有多給暫存區）。核心提醒一次就好：
-        每個醒來的循環結尾都會存一次畫面，每次都印會把它只有 4KB 的遠端 log 環形緩衝塞滿。"""
+    def test_a_screen_that_lights_itself_keeps_no_picture_and_says_nothing_about_it(self):
+        """The 3.49 is dark after a restart, so the board's description says that its picture is not kept: the node neither tries to store one nor fills its 4 KB remote log with a line for
+        every round that it could not."""
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
@@ -198,7 +198,7 @@ class OtherBoardsKeepTheirBehaviour(unittest.TestCase):
                 await n.wait_in_pool(hub)
                 await tool.connect("127.0.0.1", hub.port)
                 await tool.watch_directory()
-                for i in range(4):                                         # 每個循環結尾存一次畫面：四個循環、三次 show
+                for i in range(4):                                         # four rounds, three shows
                     before = hub.directory.nodes.get(nid, {}).get("boot_id")
                     cyc = None if i == 0 else asyncio.ensure_future(n.cycle("timer"))
                     for _ in range(600):
@@ -214,7 +214,7 @@ class OtherBoardsKeepTheirBehaviour(unittest.TestCase):
                         tail = await tool.rpc(nid, "log", "tail", {"after": -1, "epoch": 0, "lines": 40})
                         await cyc
                 said = [l["text"] for l in tail["lines"] if "no room for the baseline" in l["text"]]
-                self.assertEqual(len(said), 1, said)
+                self.assertEqual(said, [])
             finally:
                 await tool.close()
                 await n.close()

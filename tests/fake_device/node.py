@@ -154,7 +154,7 @@ BATTERY_IDLE_CAP = 300              # 電池上 display.backlight.idle＝0（永
 class DisplayBacklight(Provider):
     """display.backlight：記下亮度（這裡沒有背光，只回讀），加上螢幕的亮滅（和真機韌體同一套規則）：
     off 馬上關；idle 秒數沒有接觸就自己關；關著時下一次接觸只叫醒（觸控那邊吃掉整段接觸，見 InputTouch）；亮滅都發布 state。
-    閒置要有人去問才會到時：測試撥完節點的時鐘後呼叫 FakeDevice.check_idle()（AiqEnv.tick 會做），接觸進來時也會先檢查一次。
+    閒置要有人去問才會到時：測試撥完節點的時鐘後呼叫 FakeDevice.check_idle()，接觸進來時也會先檢查一次。
     亮度範圍 spec.min_level 到 100，超出是錯誤、不夾限、現值不變。"""
 
     def __init__(self, *a):
@@ -688,7 +688,7 @@ class FakeDevice(HostNode):
         deep：True 時 node.sleep 宣告 deep＝true（板子描述裡的值被蓋掉）：這個節點由「醒了」驅動，要用 cycle() 一輪一輪跑。
         battery：電池模式（firmware/node_core 的 cfg.battery_mode）。None＝不啟用（舊行為）；True／False＝啟用，值是現在有沒有靠電池（沒有外部供電）。
         啟用後不管供電來源：螢幕亮著，cycle() 結束後連線不關、這一輪一直開著（held），螢幕滅了（閒置到時或 off）才關線；只有靠電池時閒置永不（0）封頂 BATTERY_IDLE_CAP 秒。
-        節點時鐘撥完呼叫 check_idle()（AiqEnv.tick 會做）才會看到閒置到時；一輪結束之後 client 是 None。
+        節點時鐘撥完呼叫 check_idle()才會看到閒置到時；一輪結束之後 client 是 None。
         display_specs：以裝置實際宣告的螢幕規格覆寫板子描述裡的 display.scene 規格（依序配對），安裝前的檢查用——
         裝置韌體可能比板子描述舊（刷新政策世代不同），必須照裝置宣告的規格跑，契約欄位檢查照常做。"""
         self.clock = clock

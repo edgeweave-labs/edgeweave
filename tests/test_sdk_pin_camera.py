@@ -1,7 +1,6 @@
-"""The SDK pin (the gitlink deps/edgeweave-sdk) carries the camera: camera.still and the permission class `camera` (SDK 48453a5, 0a145a9).
+"""The SDK pin (the gitlink deps/edgeweave-sdk) carries the camera: camera.still, its permission class `camera` and the firmware behind it.
 
-Reads the gitlink the platform records (the index, which is what a commit pins) and asks the SDK checkout whether that commit contains the camera merge;
-then reads the contract of the pinned SDK. Both fail while the pin is 8af0eec (before the camera)."""
+Reads what the commit that the platform records holds, not which commits came before it: the SDK's history can be written again, and what a device can do is in the files."""
 import subprocess
 import tomllib
 import unittest
@@ -9,8 +8,6 @@ import unittest
 from tests.paths import ROOT
 
 SDK = ROOT / "deps" / "edgeweave-sdk"
-CAMERA_MERGE = "48453a5"        # Merge 306fdb9 (sense.motion) into integration/metalio-v0.3: brings 0a145a9 camera.still
-CAMERA_KIND = "0a145a9"         # camera.still: one JPEG picture from a board camera (permission class camera)
 
 
 def _git(*args, cwd=ROOT):
@@ -23,23 +20,28 @@ def pinned_sha():
 
 
 class SdkPinCarriesCamera(unittest.TestCase):
-    def test_the_recorded_pin_contains_the_camera_commits(self):
+    def pinned(self, path):
+        """The text of a file of the SDK in the commit the platform records."""
         pin = pinned_sha()
         self.assertIsNotNone(pin, "deps/edgeweave-sdk is not recorded as a gitlink")
-        for c in (CAMERA_MERGE, CAMERA_KIND):
-            r = _git("merge-base", "--is-ancestor", c, pin, cwd=SDK)
-            self.assertEqual(r.returncode, 0, "the SDK pin %s does not contain %s (%s)" % (pin[:7], c, r.stderr.strip()))
+        r = _git("show", "%s:%s" % (pin, path), cwd=SDK)
+        self.assertEqual(r.returncode, 0, "the SDK pin %s has no %s (%s)" % (pin[:7], path, r.stderr.strip()))
+        return r.stdout
 
     def test_the_checked_out_sdk_is_the_recorded_pin(self):
         head = _git("rev-parse", "HEAD", cwd=SDK).stdout.strip()
         self.assertEqual(head, pinned_sha(), "deps/edgeweave-sdk is checked out at a commit other than the one the platform records")
 
-    def test_the_pinned_contract_has_the_camera(self):
-        with open(SDK / "contract" / "capabilities.toml", "rb") as f:
-            raw = tomllib.load(f)
+    def test_the_contract_of_the_pin_has_the_camera(self):
+        raw = tomllib.loads(self.pinned("contract/capabilities.toml"))
         self.assertIn("camera", raw.get("permissions", {}))
-        self.assertIn("camera.still", raw.get("capability", {}))
-        self.assertEqual(raw["capability"]["camera.still"].get("permission"), "camera")
+        self.assertEqual(raw.get("capability", {}).get("camera.still", {}).get("permission"), "camera")
+        self.assertLessEqual({"take", "get", "cancel"}, set(raw["capability"]["camera.still"]["methods"]))
+
+    def test_the_firmware_of_the_pin_has_the_camera(self):
+        gate = tomllib.loads(self.pinned("firmware/ew_system/CAPGATE.toml"))["capability"]
+        self.assertIn("camera_still.c", gate.get("camera.still", {}).get("sources", []))
+        self.assertIn("ew_prov_camera", self.pinned("firmware/ew_system/camera_still.c"))
 
 
 if __name__ == "__main__":

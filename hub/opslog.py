@@ -132,7 +132,7 @@ class OpsLog:
         self.hub, self.dir, self.clock, self.max_bytes = hub, Path(state_dir), clock, max_bytes
         self.read_only = {**READ_ONLY, "hub.deploy": deploy.READ_ONLY, "hub.devices": devices.READ_ONLY, "hub.apps": appinstall.READ_ONLY}      # each interface owns its list
         self._last = {}                  # device -> (what the file looked like, its last operation)
-        self.open = {}                   # (caller node id, its rpc id) -> (monotonic start, devices, arguments, the entry)
+        self.open = {}                   # (the endpoint that asked, its rpc id) -> (monotonic start, devices, arguments, the entry)
         hub.ops = self
 
     def changes(self, kind, method):
@@ -165,13 +165,13 @@ class OpsLog:
             return
         args = req["args"] if isinstance(req["args"], dict) else {}
         by = args.get("by") if kind == "sys.debug" else None
-        self.finish(ep.node_id, req["id"], None, error="no answer")       # a tool that connected again starts its numbers over: the old call will not be answered any more
-        self.open[(ep.node_id, req["id"])] = (time.monotonic(), names, args, {
+        self.finish(ep, req["id"], None, error="no answer")       # the same connection uses a number again: the old call will not be answered any more
+        self.open[(ep, req["id"])] = (time.monotonic(), names, args, {
             "at": round(self.clock(), 3), "from": ep.tool, "client": ep.name, "by": _text(by) if isinstance(by, str) and by else None,
             "cap": kind, "method": req["method"], "args": summarize(kind, mdef.get("args") or {}, args)})
 
-    def finish(self, caller_id, rpc_id, ok, result=None, error=None):
-        got = self.open.pop((caller_id, rpc_id), None)
+    def finish(self, caller, rpc_id, ok, result=None, error=None):
+        got = self.open.pop((caller, rpc_id), None)
         if got is None:
             return
         t0, names, args, entry = got

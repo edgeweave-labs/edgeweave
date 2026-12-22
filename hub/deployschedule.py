@@ -685,7 +685,7 @@ class Scheduler:
         if nid is None:
             return False
         pending = getattr(self.hub, "pending", None) or {}
-        if any(getattr(p, "caller_id", None) == nid for p in pending.values()):
+        if any(p.caller.node_id == nid for p in pending.values()):
             return True
         done = self.hub.rpc_done.get(nid)
         return done is not None and self.hub.clock() - done < APP_QUIET_SECONDS

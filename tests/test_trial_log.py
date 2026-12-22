@@ -518,7 +518,7 @@ class EndToEndWithTheRealNode(unittest.TestCase):
     def fail_trial_boot(self):
         """新映像試用（--trial-pending 1）：連不上 Hub（埠是關的），行程結束＝計畫內的重開機，沒有 panic、沒有 core dump。"""
         r = subprocess.run([str(host_binary()), "--host", "127.0.0.1", "--port", "1", "--name", "tnode", "--state-dir", str(self.td / "node-state"), "--wake", "first_boot",
-                            "--token", "tok", "--trial-file", str(self.flash), "--trial-pending", "1"], capture_output=True, text=True, timeout=30)
+                            "--token", "tok", "--trust-unproven-hub", "--trial-file", str(self.flash), "--trial-pending", "1"], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 3, r.stderr)                 # 3: it never reached the hub
         self.assertTrue(self.flash.exists())
 
@@ -668,7 +668,7 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
     """A new image on trial is sent back by evidence (node_config.trial_windows), not by rounds and minutes (SDK 0-5, owner's decision 2026-11-27: the old rule sent a good image back an hour after it was pushed). A failed round is
     evidence only when the network was there and the image could not use it (a join of a seen access point that was not the password, no IP, the session, the authentication, the announcement); a Hub that is not there at all,
     nothing in range and a round of unknown step are not. The real node_core (Linux build, deep mode: one round per `wake`). The SDK's own tests of the rule are tests/test_node_trial_evidence.py; what is kept here is what the
-    platform's Hub and CLI rely on: a node that cannot reach the Hub is NOT restarted by this rule (the old three-rounds-and-minutes rule is gone), a valid image is never sent back, and no trial means nothing to send back."""
+    platform's Hub and CLI rely on: a node on trial that cannot reach the Hub stays awake for some rounds before it goes back, a valid image is never sent back, and no trial means nothing to send back."""
 
     def setUp(self):
         self.td = tmpdir(self)
@@ -699,15 +699,21 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
             if e["event"] == "cycle":
                 return events, e
 
-    def test_a_hub_that_is_not_there_is_no_evidence_and_does_not_send_the_image_back(self):
+    def test_a_hub_that_is_not_there_sends_the_image_back_only_after_rounds_awake_and_says_why(self):
+        """A sleep is a restart, and the bootloader answers a restart of an image on trial with the old one. So the node stays awake and tries again; the Linux node cannot wait between
+        two rounds, so there are three of them. Then it goes back by a planned restart, with the word for a Hub that nobody answered for."""
         async def run_it():
-            n = self.node(1)                                   # a closed port: the Hub is not there (not evidence: the image may be fine, the host may be off)
+            n = self.node(1)                                   # a closed port: the Hub is not there (the image may be fine, the host may be off)
             await n.start()
             try:
-                events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(5)]
+                events, cycle = await self.round(n, first=True)
             finally:
                 await n.close()
-            self.assertEqual(events, [["cycle"]] * 6)
+            self.assertEqual(events, ["restart", "cycle"])
+            self.assertFalse(cycle["connected"], cycle)
+            said = self.flash.read_bytes()
+            self.assertIn(b"3 rounds in ", said)
+            self.assertEqual(said.count(b"staying awake"), 2, "two pauses between three rounds, all in one boot")
         self.go(run_it())
 
     def test_an_image_that_connected_in_time_is_marked_valid_and_never_rolled_back(self):
@@ -728,16 +734,15 @@ class TrialRollbackWithTheRealNode(unittest.TestCase):
             self.assertEqual(after, [["cycle"]] * 5, "an image that is valid is never sent back by failed rounds")
         self.go(run_it())
 
-    def test_an_image_that_is_not_on_trial_and_a_node_without_the_setting_are_left_alone(self):
+    def test_an_image_that_is_not_on_trial_is_left_alone(self):
         async def run_it():
-            for args in ({"pending": 0}, {"windows": 0}):
-                n = self.node(1, flash=False, **args)
-                await n.start()
-                try:
-                    events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(4)]
-                finally:
-                    await n.close()
-                self.assertEqual(events, [["cycle"]] * 5, args)
+            n = self.node(1, flash=False, pending=0)
+            await n.start()
+            try:
+                events = [(await self.round(n, first=True))[0]] + [(await self.round(n))[0] for _ in range(4)]
+            finally:
+                await n.close()
+            self.assertEqual(events, [["cycle"]] * 5)
         self.go(run_it())
 
 
