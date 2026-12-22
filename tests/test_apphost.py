@@ -7,7 +7,7 @@ from pathlib import Path
 from hub import msg
 from hub.apphost import AppError, AppHost, load_app
 from hub.perms import DENY
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
 
@@ -24,7 +24,7 @@ def make_app(tmp, toml, lua, name="t"):
 
 
 async def sim(env, board, name):
-    n = SimNode(board, name, TOKEN)
+    n = FakeDevice(board, name, TOKEN)
     await n.connect("127.0.0.1", env.hub.port)
     env.clients.append(n.client)
     return n

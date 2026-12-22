@@ -18,7 +18,7 @@ import i18n
 from cli import hubfile
 from hub.control import HubControl
 from scene import binding
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
 from workbench import boardlist, labels, narrate, outline, server
@@ -297,7 +297,7 @@ class WorkbenchServerTests(WbCase):
     async def test_screens_come_from_the_node_and_follow_button_presses(self, env):
         write_app(self.tmp, "pager", LUA_GOOD)
         for b, n in ((EPAPER, "epaper"), (C6, "c6")):
-            node = SimNode(b, n, TOKEN)
+            node = FakeDevice(b, n, TOKEN)
             await node.connect("127.0.0.1", env.hub.port)
             env.clients.append(node.client)
 
@@ -335,7 +335,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_rejected_scene_shows_up_with_outline(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
         write_app(self.tmp, "bad", LUA_SHOW % "hi")
@@ -375,7 +375,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_sse_pushes_timeline_and_nodes(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
 
@@ -403,7 +403,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_offline_node_stays_listed_as_offline(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
 
         async def go():
@@ -418,7 +418,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_app_actions_and_watch_through_http(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
         d = write_app(self.tmp, "pager", LUA_GOOD)
@@ -444,7 +444,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_language_follows_the_request(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
 
@@ -506,7 +506,7 @@ class WorkbenchServerTests(WbCase):
 
     @asynctest
     async def test_hub_without_control_still_shows_devices(self, env):
-        node = SimNode(EPAPER, "epaper", TOKEN)
+        node = FakeDevice(EPAPER, "epaper", TOKEN)
         await node.connect("127.0.0.1", env.hub.port)
         env.clients.append(node.client)
         wb = Workbench({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN}, TEST_BOARDS, "attached")
@@ -629,7 +629,7 @@ class WeaveUiProcessTests(unittest.TestCase):
             await env.__aenter__()
             ctl = HubControl(env.hub, ROOT / "examples")
             hubfile.write({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN, "pid": os.getpid()}, self.hubfile)
-            node = SimNode(EPAPER, "preexisting", TOKEN)
+            node = FakeDevice(EPAPER, "preexisting", TOKEN)
             await node.connect("127.0.0.1", env.hub.port)
             env.clients.append(node.client)
             try:

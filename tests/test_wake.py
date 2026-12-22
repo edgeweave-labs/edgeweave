@@ -1,4 +1,4 @@
-"""會深度睡眠的節點：「醒了」驅動（node.sleep 的 woke）。Python 模擬節點版；C 節點版在 tests/test_node_fw.py，兩邊用同一組情境。
+"""會深度睡眠的節點：「醒了」驅動（node.sleep 的 woke）。Python 假裝置版；C 節點版在 tests/test_node_fw.py，兩邊用同一組情境。
 
 時間：app 用虛擬時鐘（tests/support_env.py；app 是 tests/apps/wake-ticker）；節點「睡多久」是回傳值，測試用 tick() 把虛擬時鐘撥過去，不真的等。
 只有「沒人理我」的逾時用真實時間（0.3 秒的短窗口）。
@@ -9,7 +9,7 @@ import unittest
 
 import contract
 from hub.hub import Hub
-from sim.node import (BACKOFF_BASE, BACKOFF_MAX, DEFAULT_INTERVAL, MAX_HOLD, OFFLINE_AFTER, SimNode)
+from tests.fake_device.node import (BACKOFF_BASE, BACKOFF_MAX, DEFAULT_INTERVAL, MAX_HOLD, OFFLINE_AFTER, FakeDevice)
 from tests.support_env import EPAPER, C6, TICKER, TOKEN, Env
 from tests.support_async import TOKEN as PLAIN_TOKEN, asynctest
 
@@ -123,7 +123,7 @@ class WokeDrivenAppTests(unittest.TestCase):
         async def go():
             hub = Hub(PLAIN_TOKEN)
             await hub.start()
-            n = SimNode(EPAPER, "diag", PLAIN_TOKEN, deep=True)
+            n = FakeDevice(EPAPER, "diag", PLAIN_TOKEN, deep=True)
             try:
                 await n.cycle("127.0.0.1", hub.port, "first_boot", wait=0.2)
                 n.boot_info = {"reset": "brownout", "boot": 3}
@@ -141,7 +141,7 @@ class WokeDrivenAppTests(unittest.TestCase):
         async def go():
             hub = Hub(PLAIN_TOKEN)
             await hub.start()
-            n = SimNode(EPAPER, "lonely", PLAIN_TOKEN, deep=True)
+            n = FakeDevice(EPAPER, "lonely", PLAIN_TOKEN, deep=True)
             try:
                 r1 = await n.cycle("127.0.0.1", hub.port, "first_boot", wait=0.3)
                 self.assertEqual((r1["answered"], r1["missed"], r1["sleep_seconds"]), (False, 1, DEFAULT_INTERVAL))
@@ -156,7 +156,7 @@ class WokeDrivenAppTests(unittest.TestCase):
 
     def test_unreachable_hub_backs_off_exponentially_and_marks_offline_only_after_a_threshold(self):
         async def go():
-            n = SimNode(EPAPER, "lonely", PLAIN_TOKEN, deep=True)
+            n = FakeDevice(EPAPER, "lonely", PLAIN_TOKEN, deep=True)
             port = closed_port()
             seen = []
             for _ in range(5):
@@ -215,7 +215,7 @@ class HoldTests(unittest.TestCase):
     async def test_hold_validates_and_records(self, env):
         from tests.support_env import FakeClock
         clock = FakeClock()
-        n = SimNode(EPAPER, "d", PLAIN_TOKEN, clock=clock)
+        n = FakeDevice(EPAPER, "d", PLAIN_TOKEN, clock=clock)
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         tool = await env.client("tool")

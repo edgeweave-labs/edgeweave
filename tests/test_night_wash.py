@@ -1,6 +1,6 @@
 """夜間整頁洗白（hub/nightwash.py ＋ hub/hub.py 的 _night_wash）：每天一次、時段內、對宣告了 ghost_hard 的螢幕，Hub 把 show 的 refresh 改成 full。
 
-節點端的反應用模擬節點驗（一直醒著的模式：show 完馬上處理面板，present_log 記每次是整頁、局部還是跳過）。這裡不碰真機。
+節點端的反應用假裝置驗（一直醒著的模式：show 完馬上處理面板，present_log 記每次是整頁、局部還是跳過）。這裡不碰真機。
 """
 import asyncio
 import tempfile
@@ -12,7 +12,7 @@ from hub import ids
 from hub.client import Client
 from hub.hub import Hub
 from hub.nightwash import NightWash, declares_partial, parse_window
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import e1002_ghost_board, e1002_legacy_board
 from tests.support_env import EPAPER, TOKEN
 
@@ -90,7 +90,7 @@ class Rig:
     async def __aenter__(self):
         self.hub = Hub(TOKEN, night_wash=NightWash(wall=self.clock) if self.use_wash else None)
         await self.hub.start()
-        self.node = SimNode(self.board, "n1", TOKEN)
+        self.node = FakeDevice(self.board, "n1", TOKEN)
         await self.node.connect("127.0.0.1", self.hub.port)
         self.tool = Client("tool", "cli", [], TOKEN)
         await self.tool.connect("127.0.0.1", self.hub.port)

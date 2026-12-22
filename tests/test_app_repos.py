@@ -1,5 +1,5 @@
 """An app is a git repository of its own, from `weave app new` through a vibe round to what goes live: the new app is a repository with a first commit,
-a vibe round adds a commit to that repository (and only to it), and the version that goes live is that commit. Fake agent, simulated node (not a device)."""
+a vibe round adds a commit to that repository (and only to it), and the version that goes live is that commit. Fake agent, fake device (not a device)."""
 import asyncio
 import os
 import subprocess

@@ -2,14 +2,14 @@
 so in plain words; a screen that declares it is read back as before."""
 import unittest
 
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_deploy import EPAPER, TOKEN, FakeWall
 from tests.test_workbench_deploy import WOKE_LUA, WOKE_TOML, Base, WbProd, run
 
 
 async def add_blind(env, name, **kw):
     """A simulated device whose screen has only `show`."""
-    n = SimNode(EPAPER, name, TOKEN, **kw)
+    n = FakeDevice(EPAPER, name, TOKEN, **kw)
     n.caps = [dict(c, methods=[m for m in c["methods"] if m != "snapshot"]) if c["kind"] == "display.scene" else c for c in n.caps]
     env.nodes[name] = n
     if not kw.get("deep"):

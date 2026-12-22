@@ -17,7 +17,7 @@ from contract import boardlib
 from hub import deployplan as P
 from hub.appinstall import AppInstaller
 from plugins import sources as plugin_sources
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 from tests.support_deploy import HOST, ProdEnv, Repo
 
@@ -48,7 +48,7 @@ def models():
 
 
 def board_caps(model):
-    return SimNode(model, "probe", "t").caps
+    return FakeDevice(model, "probe", "t").caps
 
 
 def kind_exists(model, kind):

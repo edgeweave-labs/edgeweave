@@ -3,7 +3,7 @@ import asyncio
 import unittest
 
 from hub.client import RpcError
-from sim.node import MAX_NEXT_WAKE, SimNode
+from tests.fake_device.node import MAX_NEXT_WAKE, FakeDevice
 from tests.support_env import EPAPER, FakeClock
 from tests.support_async import TOKEN, asynctest
 
@@ -13,7 +13,7 @@ BAD = {"background": "white", "elements": [{"kind": "rect", "x": 0, "y": 0, "w":
 
 async def setup(env, board=EPAPER):
     clock = FakeClock()
-    n = SimNode(board, "d", TOKEN, clock=clock)
+    n = FakeDevice(board, "d", TOKEN, clock=clock)
     await n.connect("127.0.0.1", env.hub.port)
     env.clients.append(n.client)
     tool = await env.client("tool")

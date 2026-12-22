@@ -7,7 +7,7 @@ in one wake-up, what an app has to do about it, and how to look at the screen of
 | --- | --- |
 | Capability | `node.sleep` in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml): data point `woke`, methods `hint`, `status`, `hold`; the optional `next_wake_seconds` argument of `display.scene.show` |
 | Device side | `firmware/node_core/node_core.c` (`node_run_cycle`) |
-| Stand-in for tests | `sim/node.py` (`SimNode.cycle`): the same rules, in Python |
+| Fake device for tests (the stand-in on this page) | `tests/fake_device/node.py` (`FakeDevice.cycle`): the same rules, in Python |
 | Tests | `tests/test_wake.py` (the stand-in), `tests/test_node_fw.py` (the C core, same scenarios) |
 
 Related: [auth](auth.md) (the device authenticates on every wake-up), [battery](battery.md), [production Hub](production-hub.md),
@@ -56,7 +56,7 @@ The C core and the stand-in use the same values.
 
 | | value | name in code |
 | --- | --- | --- |
-| wait for an app after waking (`wait`) | 20 s | `node_config.wait_ms`, `sim.node.WAKE_WAIT_SECONDS` |
+| wait for an app after waking (`wait`) | 20 s | `node_config.wait_ms`, `tests.fake_device.node.WAKE_WAIT_SECONDS` |
 | sleep when nobody ever gave an interval | 900 s | `default_interval_s`, `DEFAULT_INTERVAL` |
 | back-off after a failed connection | 60 s, doubled each time, at most 3600 s | `backoff_base_s`, `backoff_max_s` |
 | failures before the offline marker | 3 in a row | `offline_after` |
@@ -215,7 +215,7 @@ Further rules:
   make the battery voltage sag has not been checked on hardware.
 
 The result of every round is in `node_result` (`present_mode` = none / skip / full / partial, `present_rect`, `ghost_max` = the highest tile debt after the round). The Linux C node's
-`cycle` log line and `SimNode.cycle()` return the same fields (`present`, `rect`, `ghost_max`), so tests compare them round by round
+`cycle` log line and `FakeDevice.cycle()` return the same fields (`present`, `rect`, `ghost_max`), so tests compare them round by round
 (`tests/test_epd_refresh.py`).
 
 ## Safe mode

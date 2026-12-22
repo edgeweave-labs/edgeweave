@@ -1,11 +1,11 @@
 """驗收「裝到裝置」介面用的場地（不是單元測試，make test 不會跑它）。
 
 起一個正式場 Hub（只聽 127.0.0.1、port 自動分配、狀態放 /var/tmp）：
-  - 模擬節點：客廳電子紙、書桌彩色屏、窗邊電子紙（會深睡）、mono（小螢幕）、host（沒有螢幕）
+  - 假裝置：客廳電子紙、書桌彩色屏、窗邊電子紙（會深睡）、mono（小螢幕）、host（沒有螢幕）
   - Linux 版 C 節點 c-host（不是真機）
   - 小專案 countdown（vibe，用假 agent 做出三個版本）、weather（佔著客廳電子紙）、clock（佔著窗邊電子紙）、flaky（已經故障）
 再起兩個工作台：一個接在正式場上（印在 "prod"），一個接在普通的模擬場 Hub 上（印在 "plain"，用來看按鈕停用與「null」的修正）。
-全部都是模擬節點或主機版節點，不是真機。
+全部都是假裝置或主機版節點，不是真機。
 
   /usr/bin/python3 tests/accept_deploy_ui.py --out /var/tmp/ew-accept/info.json
 等到收到 SIGTERM／SIGINT 才收乾淨。額外的控制網址（只有這個場地有）：
@@ -26,7 +26,7 @@ from tests.paths import TEST_BOARDS  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sim.node import SimNode  # noqa: E402
+from tests.fake_device.node import FakeDevice  # noqa: E402
 from tests.support import ROOT, build  # noqa: E402
 from tests.support_deploy import HOST, BAD_LUA, C6, EPAPER, REJECT_LUA, SHOW_LUA, SHOW_TOML, TOKEN, ProdEnv, Repo  # noqa: E402
 from tests.support_fw import FwNode  # noqa: E402
@@ -150,7 +150,7 @@ async def main(out):
         plain_ctl = HubControl(plain_hub, ws, watch=False)
         stack.append(_Closer(plain_ctl.shutdown))
         for board, name in ((EPAPER, "epaper"), (C6, "c6")):
-            n = SimNode(board, name, "plain-token")
+            n = FakeDevice(board, name, "plain-token")
             await n.connect("127.0.0.1", plain_hub.port)
             stack.append(_Closer(n.close))
         wb2 = Workbench({"host": "127.0.0.1", "port": plain_hub.port, "token": "plain-token"}, TEST_BOARDS, "attached")

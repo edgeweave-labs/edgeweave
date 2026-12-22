@@ -237,7 +237,7 @@ class TransportTuning(unittest.TestCase):
         self.assertGreaterEqual(RPC_TIMEOUT, KIND_RPC_TIMEOUT["sys.firmware"])  # 讓 Hub 先逾時，才讀得到原因
 
     def test_slow_firmware_rpc_survives_where_an_ordinary_one_would_time_out(self):
-        from sim.node import SysFirmware
+        from tests.fake_device.node import SysFirmware
 
         async def go(timeouts):
             hub = Hub(TOKEN, rpc_timeout=0.4, rpc_timeouts=timeouts)
@@ -250,8 +250,8 @@ class TransportTuning(unittest.TestCase):
                 await asyncio.sleep(1.0)            # 像是第一塊要抹整個槽
                 return orig(self, args)
             SysFirmware.m_status = slow
-            from sim.node import SimNode
-            n = SimNode(EPD_BOARD_NAME, "slow1", TOKEN)
+            from tests.fake_device.node import FakeDevice
+            n = FakeDevice(EPD_BOARD_NAME, "slow1", TOKEN)
             await n.connect("127.0.0.1", hub.port)
             try:
                 return await caller.call(n.client.node_id, "fw", "status", {}, timeout=5.0)
@@ -635,7 +635,7 @@ class FirmwareIdentity(unittest.TestCase):
 
     def test_contract_and_sim_agree_on_the_status_fields(self):
         import contract
-        from sim.node import SysFirmware
+        from tests.fake_device.node import SysFirmware
         spec = contract.load()["capabilities"]["sys.firmware"]["methods"]["status"]["result"]
         self.assertEqual(set(spec), {"version", "slot", "pending", "image", "rejected"})
         sim = SysFirmware(None, "fw", "sys.firmware", None).m_status({})
@@ -882,7 +882,7 @@ class PublishReachesConnectedNodes(unittest.TestCase):
             gone, sim = self.Node(len(data)), self.Node(len(data))
             hub, mgr = self.setup_hub(td, {1: gone, 2: sim})
             hub.registry[1].ep = None                                               # 離線（等它下次連上，node_up 會比對）
-            hub.registry[2].caps[0]["methods"] = ["status"]                         # 模擬節點只有 status
+            hub.registry[2].caps[0]["methods"] = ["status"]                         # 假裝置只有 status
 
             async def go():
                 publish_latest(Path(td) / "fw", data, "v2")

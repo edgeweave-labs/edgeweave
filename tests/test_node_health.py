@@ -1,6 +1,6 @@
 """weave device health ＋ Hub 的 nodehealth：重開機次數（以 boot 序號算）、異常原因、異常前的 log。
 
-CLI 的部分用假 trace 檔（格式同 tests/test_timeline.py）；Hub 記錄的部分用假 RPC（不連網），最後一個測試接真的 Hub＋模擬節點。
+CLI 的部分用假 trace 檔（格式同 tests/test_timeline.py）；Hub 記錄的部分用假 RPC（不連網），最後一個測試接真的 Hub＋假裝置。
 """
 import asyncio
 import io
@@ -17,7 +17,7 @@ from cli import health
 from hub import nodehealth
 from hub.hub import Hub
 from hub.trace import Trace
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.test_timeline import Fixture, at, checkin
 
 def setUpModule():
@@ -995,7 +995,7 @@ class WithRealHub(unittest.TestCase):
             hub = Hub("tok")
             await hub.start()
             nodehealth.NodeHealth(hub, tmp)
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
             try:
                 for i in range(3):
                     n.log("before crash %d" % i)

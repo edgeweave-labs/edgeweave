@@ -12,8 +12,8 @@ from http.server import HTTPServer
 import contract
 from contract import boardprofile
 from hub.launcher import Launcher
-from sim import launchersim
-from sim.node import SimNode
+from tests.fake_device import launcher
+from tests.fake_device.node import FakeDevice
 from tests.paths import FIXTURE_BOARDS
 from tests.support_deploy import ProdEnv
 
@@ -21,11 +21,11 @@ GRID = 3 * 4096          # 註冊表和玩具一樣 4K 對齊：一個 1000 byte
 
 
 class FakeToy:
-    """照 lan_api.c 合約的假啟動器：狀態機是 sim/launchersim 共用的註冊表。"""
+    """照 lan_api.c 合約的假啟動器：狀態機是 tests/fake_device/launcher 共用的註冊表。"""
 
     def __init__(self):
-        self.registry = launchersim.LauncherRegistry(grid_size=GRID)
-        base = launchersim.make_handler(self.registry)
+        self.registry = launcher.LauncherRegistry(grid_size=GRID)
+        base = launcher.make_handler(self.registry)
 
         class H(base):
             def do_POST(self):
@@ -153,7 +153,7 @@ class LauncherTests(unittest.TestCase):
 
 class SimTests(unittest.TestCase):
     def test_sim_node_builds_and_runs_the_launcher_registry(self):
-        n = SimNode(str(PACK), "x", "t")
+        n = FakeDevice(str(PACK), "x", "t")
         kinds = {c["kind"]: c for c in n.caps}
         self.assertIn("sys.launcher", kinds)
         self.assertEqual(kinds["sys.launcher"]["methods"], [])
