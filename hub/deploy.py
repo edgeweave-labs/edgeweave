@@ -33,7 +33,7 @@ from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources
 from hub import ids, msg, settingsdecl, simcheck
-from hub.apphost import RT_PATH, AppError, AppHost, load_app
+from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
@@ -204,6 +204,15 @@ class Deployer:
     def _online(self):
         return {n["name"]: nid for nid, n in self.hub.directory.nodes.items()}
 
+    def _declared_contract(self, nid):
+        rec = self.hub.registry.get(nid)
+        return (getattr(rec.ep, "contract_version", None) if rec is not None else None) or 0
+
+    def contract_of(self, name):
+        """The contract_version this device declared (its last connection when it is asleep or offline). A device that declared nothing is version 0: firmware of version 0 omits the field."""
+        nid = self._online().get(name)
+        return self._declared_contract(nid) if nid is not None else self.data["nodes"].get(name, {}).get("contract_version") or 0
+
     def _known(self):
         """所有已知能力：在線的用目錄裡的，離線（睡覺中）的用狀態檔記住的上一次宣告。"""
         out, online = [], self._online()
@@ -241,6 +250,7 @@ class Deployer:
                 if not n["caps"]:
                     continue
                 info = self.data["nodes"].setdefault(n["name"], {})
+                info["contract_version"] = self._declared_contract(nid)
                 if info.get("board") != n["board"] or info.get("caps") != n["caps"]:
                     info["board"], info["caps"] = n["board"], _clean(n["caps"])
                 prev = info.get("boot_id")
@@ -687,7 +697,7 @@ class Deployer:
             return out
         except AppError as e:
             out["code"], out["_hard"] = "blocked", True
-            hard.append(msg.M("check.bad_app_toml", err=e))
+            hard.append(str(e) if isinstance(e, ContractTooOld) else msg.M("check.bad_app_toml", err=e))
             out["message"] = hard[-1]
             return out
         if spec["id"] != app:

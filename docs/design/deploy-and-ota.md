@@ -50,7 +50,12 @@ affect a physical device. The Live Hub keeps its state outside the repository, s
 
 The checks are a gate: if one fails nothing is installed, and the reason is stated in plain words with the option that would allow it, when there is one.
 
-1. **Version and manifest**: the commit exists, `app.toml` is valid and its `id` matches the folder name.
+1. **Version and manifest**: the commit exists, `app.toml` is valid and its `id` matches the folder name. An app may say `requires_contract = N`, the lowest `contract_version` it works with. The
+   rule is one function (`contract_gap` in `hub/deployplan.py`) and it is asked before anything else about the app, so a Hub that is too old answers with that sentence and both numbers, not with
+   "unknown capability". It holds wherever an app is read: the check and the install, the app host, the catalogue for devices, the packager. For an app that lives **on a device** the version the device
+   declared counts too, because the app's code runs there: a device that declared nothing is version 0 (firmware of version 0 omits the field, see
+   [the evolution rule](../../deps/edgeweave-sdk/docs/capability-contract.md#evolution-rule)). For an app that runs on the Hub only the Hub's version counts; what it uses of a device is judged by capability fit.
+   One limit: `hub.bind` does not carry `requires_contract`, so an app that somebody copied onto the card by hand is not judged by version at launch, only by its needs.
 2. **Capability fit**: every required need can be bound in the current capability pool, including its spec conditions (screen size, palette). A device
    that lacks what the app requires of that device (for example a screen) is refused with the reason; needs of a different kind (usage data,
    Chinese text rendering) are borrowed from other providers such as host services. A required need nobody provides stops the install.
@@ -156,8 +161,6 @@ from the Linux build of the device program are marked as not physical.
 
 - **Distributing apps to other people.** An app folder is already a self-contained unit, but there is no signing and no source trust model, so the
   platform does not offer a public catalogue. That needs a decision on trust and signatures first.
-- **Contract version in the app.** The install gate does not yet compare a contract version declared by the app with the Hub's `contract_version`; it
-  binds needs against the capabilities actually present.
 - **Refusing a device with an incompatible contract version.** The intent is that the Hub names "this device needs a firmware update" instead of speaking a
   wrong format; there is no such check yet.
 - **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class

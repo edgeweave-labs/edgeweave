@@ -165,7 +165,7 @@ Each row was checked against the code. Two faults repeat: one thing has two owne
 id = "countdown"
 name = "Countdown"
 version = "1.2"
-min_contract = 2              # new: the lowest contract version (a plugin has requires_contract; an app gets the same)
+requires_contract = 2         # exists: the lowest contract version (the same word as in plugin.toml)
 
 [shapes]                      # new: the shapes this app offers
 app    = true                 # interactive: the foreground of one device
@@ -554,7 +554,7 @@ Each stage can ship and be accepted by itself.
 | Stage | What | Done when |
 |---|---|---|
 | 0 Clean | The rows of [What is not clean today](#what-is-not-clean-today), the one planner first. No new feature | For every existing app and every model the answer is the same from the workbench, the device store and the launch; the SDK boundary test keeps one device's numbers out of the contract |
-| 1 Decide | One catalogue for both ways, the device description, screen traits, the three verdicts with where the app runs, shapes, `min_contract`, `weave app fit` | The command line lists the verdict and the codes for any app on every model; the store and the workbench show the same list and what is missing |
+| 1 Decide | One catalogue for both ways, the device description, screen traits, the three verdicts with where the app runs, shapes, `requires_contract` (exists), `weave app fit` | The command line lists the verdict and the codes for any app on every model; the store and the workbench show the same list and what is missing |
 | 2 Operate | Intents, focus, the table of keys, soft key slots | With touch switched off in the simulator, every system app can be used to the end with keys only |
 | 3 Picture | The stack container, sizes, semantic colours, scrolling becomes paging, limited updates | Two existing apps draw a valid picture on two other simulated boards without a change to the apps |
 | 4 Evidence | The simulated check for both ways and against every model, pictures in the catalogue | Packing produces the result for every model; the store shows the picture for its own device |

@@ -55,6 +55,8 @@
  "hub.perm.network": "借網路",
  "hub.perm.read": "讀數據",
  "hub.plan.bad_where": "where 不合法：{err}",
+ "hub.plan.contract_device": "這個 App 需要契約版本 {need} 以上的裝置，{node} 是版本 {have}，要先更新它的韌體",
+ "hub.plan.contract_hub": "這個 App 需要契約版本 {need} 以上的 Hub，這台 Hub 是版本 {have}，要先更新 Hub",
  "hub.plan.lacks": "這台裝置沒有{what}",
  "hub.plan.no_provider": "能力池裡現在沒有{what}的提供者",
  "hub.plan.no_room": "這台裝置的空間不夠：這個 App 要在其中一個儲存空間留出約 {need} KB（套件兩份再多一點）",

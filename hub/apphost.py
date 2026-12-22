@@ -12,7 +12,8 @@ from pathlib import Path
 
 import contract
 from contract import cbor
-from hub import binding, ids
+from contract.types import is_version
+from hub import binding, deployplan, ids
 from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
@@ -30,6 +31,10 @@ class AppError(Exception):
     pass
 
 
+class ContractTooOld(AppError):
+    """The app says it needs a newer contract than this Hub's (`requires_contract`); the message is the whole sentence for the user (hub/deployplan.py `contract_gap`)."""
+
+
 def load_app(app_dir):
     """讀 app.toml 並檢查。回傳 {id, dir, needs:{name: {kind,count,optional,where}}, unknown_optional:{need 名: kind}}。
     契約裡沒有的 kind：optional 的不進 needs、記在 unknown_optional；非 optional 的是錯。"""
@@ -45,6 +50,12 @@ def load_app(app_dir):
     app_id = raw.get("id")
     if not isinstance(app_id, str) or not app_id.replace("_", "").replace("-", "").isalnum():
         raise AppError("app.toml 的 id 要是英數字（可含 - _）")
+    requires = raw.get("requires_contract", 0)      # the lowest contract_version the app works with; judged before the needs: a kind this Hub does not know is then explained by the version
+    if not is_version(requires):
+        raise AppError("app.toml 的 requires_contract 要是 0 以上的整數（這個 App 能用的最低 contract_version）")
+    gap = deployplan.contract_gap(requires, contract.version())
+    if gap:
+        raise ContractTooOld(gap)
     needs, unknown_optional = {}, {}
     for name, n in raw.get("needs", {}).items():
         extra = set(n) - NEED_KEYS
@@ -79,7 +90,7 @@ def load_app(app_dir):
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:
             raise AppError("app.toml 的 interval_minutes 要是正數（分鐘）")
         settings["interval_minutes"] = iv
-    return {"id": app_id, "dir": app_dir, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
+    return {"id": app_id, "dir": app_dir, "requires_contract": requires, "needs": needs, "unknown_optional": unknown_optional, "summary": summary, "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
             "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
 

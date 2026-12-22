@@ -184,7 +184,7 @@ class AppInstaller:
         knows plus what the Hub itself lends to apps (hub.apps: the store app needs it); the device's free room is what it reported last (`storage` of its record)."""
         binder = getattr(self.hub, "devbind", None)
         lent = [P.known_of(p) for p in binder.provided()] if binder is not None else []
-        return P.verdict(spec, name, self.d._known(), lent, self.record.get(name, {}).get("storage"), package_bytes)
+        return P.verdict(spec, name, self.d._known(), lent, self.record.get(name, {}).get("storage"), package_bytes, self.d.contract_of(name))
 
     def permissions_used(self, spec, name):
         """The permission classes the app will use on this device (derived from its needs, like the Hub's own permission rule: the app never lists them twice)."""

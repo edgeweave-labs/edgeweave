@@ -55,6 +55,8 @@
  "hub.perm.network": "borrow the network",
  "hub.perm.read": "read data",
  "hub.plan.bad_where": "invalid where: {err}",
+ "hub.plan.contract_device": "This app needs a device with contract version {need} or newer; {node} has version {have}, so its firmware needs an update",
+ "hub.plan.contract_hub": "This app needs a Hub with contract version {need} or newer; this Hub has version {have}, so the Hub needs an update",
  "hub.plan.lacks": "This device has no {what}",
  "hub.plan.no_provider": "Nothing in the pool provides {what} right now",
  "hub.plan.no_room": "There is not enough room on this device: the app needs about {need} KB free in one storage (the package twice and a little more)",

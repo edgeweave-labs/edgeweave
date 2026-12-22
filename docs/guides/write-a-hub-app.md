@@ -63,6 +63,7 @@ id = "room-temp"                 # must equal the folder name
 summary = "Shows the room temperature on every screen."
 tags = ["display", "sensor"]
 version = "0.1"                  # optional; shown to people next to the update date
+requires_contract = 5            # optional; the lowest contract version the app works with
 
 [settings]
 title = "Room"
@@ -84,6 +85,11 @@ Each `[needs.<name>]` section is a **need**. `<name>` is the name you use in `ma
 | `count` | `"one"` (default): one capability, you get a single object. `"all"`: every matching one, you get an array. |
 | `optional` | `true`: when nothing matches, the app still starts and `weave.need` returns `nil`. Without it, a missing capability keeps the app from starting (the reason is in the trace). |
 | `where` | Narrow the choice by the capability's `spec`: `where = { label = "BOOT" }`, or for numbers `{ min = 200 }`. |
+
+`requires_contract` is the **lowest** `contract_version` the app works with (the same word and meaning as in a plugin's `plugin.toml`; a whole number, `0` when it is not written). Write it when the app uses
+something a newer contract added. A Hub that is older does not install or start the app and says so with both numbers; without the line the same Hub could only say that it does not know a capability. The
+version of the platform you are on is `contract_version` in [capabilities.toml](../../deps/edgeweave-sdk/contract/capabilities.toml); what each version added is in
+[Versioning](../../deps/edgeweave-sdk/docs/capability-contract.md#versioning).
 
 The app starts when every **required** capability is in the capability pool (`weave pool` prints the pool). Binding happens once, at start;
 an optional capability that comes online later is not picked up, so optional ones have to be there first.

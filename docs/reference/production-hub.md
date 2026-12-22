@@ -79,7 +79,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
   (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
   first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
-  `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
+  `contract_version` (what the device declared), `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
 - `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
@@ -118,7 +118,7 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 
 `weave deploy check <app> --to <device>` (`weave deploy <app> ...` runs the same checks first):
 
-1. The version exists, `app.toml` is valid and its `id` equals the folder name.
+1. The version exists, `app.toml` is valid, its `id` equals the folder name, and the Hub's contract version is not lower than the app's `requires_contract` (when it is, that is the reason given, with both numbers).
 2. **Does the device fit.** Each device reports `fits` and `reasons`. Every required `count = "all"` need (a screen, for example) must be provided by the
    device itself, and at least one need must be something it can supply. A `count = "one"` need (usage, a thermometer) prefers this device and borrows from
    another device in the capability pool when it has none.
@@ -180,7 +180,8 @@ check point.
 [apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the command line is `weave app install|remove|rollback|on`.
 
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
-  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
+  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out, and so are
+  apps whose `requires_contract` is above the Hub's contract version or the one this device declared (none declared: 0; `nodes.<device>.contract_version` keeps the last one); `install` says which of the two is too old;
   the device's built-in apps are not offered. Sorted with `update` first, then by name; each row also has `at` (when that version was made) and `bytes` (the package size).
   Whether a device can take an app is the one rule of `hub/deployplan.py` (`verdict`), the same answer the workbench's check and the launch (`hub.bind`) give: `where` conditions are honoured, and the
   system layer's kinds count as provided only when asked for without a condition. When the device has reported its free room (`sys.status.storage`, if it declares `sys.status` to the Hub), each row has
