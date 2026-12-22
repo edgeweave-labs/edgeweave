@@ -14,7 +14,8 @@ import tomllib
 from pathlib import Path
 
 import contract
-from hub import appicons, apptext
+from contract import cbor
+from hub import appicons, apptext, msg
 from hub.apphost import AppError, AppHost, load_app
 from hub.appwatch import POLL as WATCH_POLL
 from hub.appwatch import QUIET as WATCH_QUIET
@@ -26,6 +27,7 @@ from plugins import sources as plugin_sources
 from link import message as M
 
 TRACE_LIMIT_MAX = 2000
+TRACE_PAGE_BYTES = 512 * 1024       # events in one answer of trace_since: it is one message (hub/hub.py MAX_PAYLOAD), and an event has a limit of its own (hub/trace.py)
 WAIT_MAX = 25.0
 
 
@@ -333,7 +335,7 @@ class HubControl:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))
 
     # ------------------------------------------------------------ 方法
 
@@ -366,7 +368,17 @@ class HubControl:
         scope = getattr(ep, "scope", None) if ep is not None else None
         if scope is not None:                              # the agent of vibe mode sees the events of its own app only (hub/scope.py)
             evs = [e for e in evs if scope.sees(e)]
-        return {"events": evs, "first": first, "last": last}
+        return {"events": self._page(evs), "first": first, "last": last}
+
+    @staticmethod
+    def _page(evs):
+        """As many of the events, from the first, as one answer holds; the caller asks on from the last one it got."""
+        room = TRACE_PAGE_BYTES
+        for i, e in enumerate(evs):
+            room -= len(cbor.dumps(e))
+            if room < 0 and i:
+                return evs[:i]
+        return evs
 
     async def m_apps_list(self, a):
         return {"apps": [self.describe(e) for e in self.scan().values()]}

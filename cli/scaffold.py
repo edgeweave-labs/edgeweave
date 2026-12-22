@@ -10,7 +10,7 @@ import plugins
 from cli.lang import T
 
 ROOT = Path(__file__).resolve().parent.parent
-NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 RESERVED = {"bin", "out"}        # these two names in the workspace belong to vibe mode (links to the platform tools, verification output)
 GITIGNORE = ".vibe/\n"            # the workbench's conversation and version records (vibe mode) are not versioned
 

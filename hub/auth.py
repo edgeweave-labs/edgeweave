@@ -28,7 +28,7 @@ def default_env():
 WILDCARD_HOSTS = {"", "0.0.0.0", "::", "0:0:0:0:0:0:0:0", "*"}
 
 
-class AuthError(ConnectionError):
+class AuthError(msg.Worded, ConnectionError):
     pass
 
 

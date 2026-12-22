@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from hub.client import RpcError
 from tests.support import ROOT
 
 
@@ -53,6 +54,33 @@ class ReaderLanguage(unittest.TestCase):
         self.assertIn("沒有位址", zh["reason"])
         self.assertIn("The connection ended", en_gone["error"])
         self.assertIn("連線結束", zh_gone["error"])
+
+
+class SizeOfTheText(unittest.TestCase):
+    def test_a_text_that_would_not_fit_into_one_message_is_refused_here(self):
+        """Counted in bytes, with room for what goes around it: what passes here can be sent to the Hub."""
+        from contract import cbor
+        from hub import crashdecode
+        from link import session
+        from workbench import serialview
+        from workbench.httpd import Server
+        got = []
+
+        async def decode(text):
+            got.append(len(cbor.dumps({"id": 1, "to": 1, "cap": "serial", "method": "decode", "args": {"text": text}})))
+            return crashdecode.decode_panic("/nonexistent", ["x"])
+
+        async def go():
+            srv = Server("127.0.0.1", 0)
+            serialview.mount(srv, decode)
+            port = await srv.start()
+            try:
+                return [(await asyncio.to_thread(post, port, {"text": t}))[0] for t in ("x" * serialview.MAX_TEXT, "x" * (serialview.MAX_TEXT + 1), "\u4e2d" * (serialview.MAX_TEXT // 3 + 1))]
+            finally:
+                await srv.stop()
+        self.assertEqual(asyncio.run(go()), [200, 400, 400])
+        self.assertEqual(len(got), 1)
+        self.assertLess(got[0], session.DEFAULT_MAX_MESSAGE - 1000)
 
 
 class SerialContract(unittest.TestCase):
@@ -111,7 +139,7 @@ class SerialRoute(unittest.TestCase):
         async def decode(text):
             seen.append(text)
             if text == "boom":
-                raise RuntimeError("disk broke")
+                raise RpcError("disk broke")                   # what a call of the Hub fails with (hub/client.py)
             return {"state": "ok", "reason": None, "app": None, "elf": None, "addrs": ["0x42001234"],
                     "frames": [{"addr": "0x42001234", "func": "app_main", "file": "main.c", "line": 10, "inlined": False}]}
 

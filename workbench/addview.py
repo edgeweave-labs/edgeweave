@@ -12,7 +12,7 @@
 
 Writing to a device happens only in the `usb` job, through the flasher (`wb.flasher`, default cli.adddevice.CliFlasher): a backup of the factory
 firmware first, as the `weave device flash` command demands. A refusal is {ok: false, code, error} with a sentence in the page's language that
-says what happened and what to do next (catalog dev.add.err.*). One job at a time.
+says what happened and what to do next (catalog dev.add.err.*). One step per device at a time, one USB write at a time.
 """
 import asyncio
 import time
@@ -21,6 +21,7 @@ import uuid
 import i18n
 from cli import adddevice as ad
 from contract import boardlib
+from hub import msg
 from plugins import library
 from workbench.httpd import HttpError, Response, json_response
 
@@ -42,8 +43,9 @@ def refuse(e, lang, status=409):
 def mount(wb, get, post):
     jobs = {}
 
-    def running():
-        return next((j for j in jobs.values() if j.status == "running"), None)
+    def busy(kind, node):
+        """Whether a step like this has to wait: there is one USB port, and a device takes part in one step at a time. Whoever adds another device does not wait."""
+        return any(j.status == "running" and (j.node == node or (kind == "usb" and j.kind == "usb")) for j in jobs.values())
 
     def gc():
         for k in [k for k, j in jobs.items() if j.ended and time.time() - j.ended > KEEP_SECONDS]:
@@ -69,7 +71,7 @@ def mount(wb, get, post):
     def start(kind, node, work):
         """Run `work(emit)` in the background as a job; its AddError becomes the job's error."""
         gc()
-        if running() is not None:
+        if busy(kind, node):
             raise ad.AddError("busy")
         job = Job(kind, node)
         jobs[job.id] = job
@@ -84,7 +86,7 @@ def mount(wb, get, post):
                 job.error, job.status = ad.AddError("other"), "failed"
                 raise
             except Exception as e:  # noqa: BLE001  a plain failure for the page, not a hung job
-                job.error, job.status = ad.AddError("other", detail="%s: %s" % (type(e).__name__, e)), "failed"
+                job.error, job.status = ad.AddError("other", detail=msg.internal(e)), "failed"
             finally:
                 job.ended = time.time()
         wb._spawn(run())
@@ -188,7 +190,7 @@ def mount(wb, get, post):
         job = jobs.get(jid)
         if job is None:
             return refuse(ad.AddError("job_gone"), req.lang, 404)
-        since = int(req.arg("since", "0") or 0)
+        since = req.number("since")
         out = {"job": job.id, "kind": job.kind, "status": job.status, "next": len(job.events),
                "events": [dict(e, i=i, text=ad.progress_text(e, req.lang)) for i, e in enumerate(job.events) if i >= since]}
         if job.status == "done":

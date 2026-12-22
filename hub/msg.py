@@ -16,12 +16,16 @@ The command line (cli/main.py) chooses the language of its process at its start,
 """
 import contextlib
 import contextvars
+import logging
+import secrets
 
 import i18n
 
 PREFIX = "hub."
+log = logging.getLogger("edgeweave.hub")
 # Why a call got no answer, as the Hub writes it into the reply. It can end up in a stored record (nodehealth's log_error), so cli/health.py recognizes these formats to say them in the reader's language.
 NOT_CONNECTED, WENT_AWAY, NO_ANSWER = "沒有這個節點，或它目前離線", "節點在回覆前離線了", "節點在 %.1f 秒內沒有回覆"
+TOO_LARGE = "too_large: "                # how the error of a call begins when its request or its answer is more than one message holds (link/session.py)
 _lang = contextvars.ContextVar("weave_hub_lang", default=i18n.DEFAULT)
 
 
@@ -52,12 +56,39 @@ def M(code, /, **params):
     return i18n.text(i18n.Tr(PREFIX + code, **params), _lang.get())
 
 
+def too_large(size, limit):
+    """The error of a call whose request or answer (`size` bytes) is longer than one message (`limit` bytes), or of a device whose declaration is."""
+    return TOO_LARGE + "%d kB, the limit is %d kB" % (-(-size // 1024), limit // 1024)
+
+
+Worded = i18n.Worded
+
+
+class Failure(Worded, RuntimeError):
+    """A failure whose text is for whoever asked: a device refused, did not answer or said why not."""
+
+
+def noted(e):
+    """Write an exception that no rule expected into the log of the program (call this while it is being handled). Returns the number under which it is there. Its text may hold a path, a value
+    of somebody else or a piece of a file, and whoever asked cannot do anything with it: they get the number."""
+    no = secrets.token_hex(4)
+    log.error("internal error %s", no, exc_info=e)
+    return no
+
+
+def internal(e):
+    """What a program answers when a call ended in an exception: the words of one that was written for people, the number of any other."""
+    if isinstance(e, Worded):
+        return "internal: %s" % e
+    return "internal: something went wrong in the program (%s), its log has the reason under this number" % noted(e)
+
+
 def T(code, /, **params):
     """The same message, not yet in words (for text that is stored or built before the language is known). Of a `Said` parameter the message is kept, not the words."""
     return i18n.Tr(PREFIX + code, **{k: v.args[0] if isinstance(v, Said) else v for k, v in params.items()})
 
 
-class Said(Exception):
+class Said(Worded):
     """An exception raised with a T() message; str() gives its text in the current language."""
 
     def __str__(self):

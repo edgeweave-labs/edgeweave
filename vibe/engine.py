@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from cli import hubfile, scaffold
+from hub import msg
 from hub.client import RpcError
 from hub.apphost import AppError, load_app
 from vibe import agent as agent_mod
@@ -37,15 +38,20 @@ def tree_digest(app_dir):
     return h.hexdigest()
 
 
-PREV_RE = re.compile(r"^\s*(回到上一版|上一版|回上一版|undo)\s*[。.!！]?\s*$", re.I)
-VER_RE = re.compile(r"^\s*回到第\s*(\d+)\s*版\s*[。.!！]?\s*$")
+PREV_RE = re.compile(r"^\s*(回到上一版|上一版|回上一版|undo)\s*(?:[。.!！]\s*)?\Z", re.I)         # one run of blanks is asked for once: two in a row try every way to share it
+VER_RE = re.compile(r"^\s*回到第\s*(\d{1,9})\s*版\s*(?:[。.!！]\s*)?\Z")
 SLUG_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+){0,3}")
 
 
-class EngineError(Exception):
+class EngineError(msg.Worded):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+def _why(e):
+    """Why a round ended, for the chat: an error written for people in its words, any other as a number (the chat is a page, and the text of an exception can hold a path)."""
+    return str(e) if isinstance(e, msg.Worded) else "程式的紀錄裡用編號 %s 找得到原因" % msg.noted(e)
 
 
 class Proj:
@@ -341,7 +347,7 @@ class Engine:
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:  # noqa: BLE001  一輪出事不能讓整個工作台掛掉
-                        e2 = p.store.add("result", status="failed", text="工作台自己出錯了：%s: %s" % (type(e).__name__, e))
+                        e2 = p.store.add("result", status="failed", text="工作台自己出錯了：%s" % _why(e))
                         self._emit_entry(p, e2)
                         self._set_status(p, "failed")
         finally:
@@ -649,7 +655,7 @@ class Engine:
             self._emit_entry(p, e)
             self._set_status(p, "idle" if verdict["ok"] else "failed")
         except Exception as ex:  # noqa: BLE001
-            e = st.add("result", round=rnd, status="failed", text="回到第 %d 版失敗：%s" % (n, ex))
+            e = st.add("result", round=rnd, status="failed", text="回到第 %d 版失敗：%s" % (n, _why(ex)))
             self._emit_entry(p, e)
             self._set_status(p, "failed")
         finally:

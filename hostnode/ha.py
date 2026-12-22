@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from hostnode import wsclient
+from plugins import offers
 
 MAX_ENTITIES = 64                  # 一次 get／subscribe 最多幾個
 MAX_WATCH = 256                    # 同時訂閱的實體上限
@@ -47,9 +48,9 @@ MAX_FORECAST_DAYS = 16
 FORECAST_STR_MAX = 40              # datetime（ISO 字串）與 condition 的長度上限
 FORECAST_NUMS = ("temperature", "templow", "precipitation")
 
-ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
-PATTERN_RE = re.compile(r"^[a-z0-9_*?]+\.[a-z0-9_*?]+$")
-NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+PATTERN_RE = re.compile(r"^[a-z0-9_*?]+\.[a-z0-9_*?]+\Z")
+NAME_RE = re.compile(r"^[a-z0-9_]{1,64}\Z")
 TARGET_KEYS = {"entity_id", "area_id", "device_id", "floor_id", "label_id"}
 SECRETISH = re.compile(r"token|password|secret|key|auth", re.I)
 DROP_ATTRS = {"entity_picture", "entity_picture_local", "icon", "friendly_name", "unit_of_measurement", "supported_features",
@@ -80,8 +81,7 @@ class HaError(Exception):
 # ---------------------------------------------------------------- 設定與憑證
 
 def default_config_path():
-    env = os.environ.get("EDGEWEAVE_HA_CONFIG")
-    return Path(env) if env else Path.home() / ".config" / "edgeweave" / "ha.toml"
+    return offers.own_path("EDGEWEAVE_HA_CONFIG", "~/.config/edgeweave/ha.toml", "ha.toml")
 
 
 def default_env_path():

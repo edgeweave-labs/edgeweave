@@ -23,7 +23,7 @@ const Page = {
   render(main, preselect) {
     const { h } = E();
     this.main = main;
-    this.preselect = preselect ? decodeURIComponent(preselect) : null;
+    this.preselect = preselect || null;
     this.s = { step: 1, model: null, mode: null, node: null, label: '', name: '', ssid: '', password: '', pair: null, job: null, models: null, options: null, done: false, busy: false, error: null };
     this.body = h('div', {});
     main.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, E().icon('left'), T('nav.devices')), h('h1', { style: { marginLeft: '8px' } }, T('dev.add.title'))),

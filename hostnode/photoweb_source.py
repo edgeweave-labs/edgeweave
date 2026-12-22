@@ -22,6 +22,7 @@ from PIL import Image, UnidentifiedImageError
 
 from cli import imageconv
 from hostnode import photoscore, photoweb
+from plugins import offers
 
 log = logging.getLogger("edgeweave.photoweb")
 
@@ -38,7 +39,7 @@ MAX_PIXELS = 100_000_000
 
 
 def cache_dir():
-    return Path(os.environ.get("EDGEWEAVE_PHOTO_WEB_DIR") or DEFAULT_CACHE).expanduser()
+    return offers.own_path("EDGEWEAVE_PHOTO_WEB_DIR", DEFAULT_CACHE, "photo-web")
 
 
 def _unlink(path):

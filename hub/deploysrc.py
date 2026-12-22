@@ -9,7 +9,7 @@ import re
 from hub import msg
 from plugins.appsource import SourceError, check_app_name   # noqa: F401  (the Hub's code and tests take them from here)
 
-VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")     # a version id becomes a folder name in the state folder: nothing else is accepted from a source
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")     # a version id becomes a folder name in the state folder: nothing else is accepted from a source
 
 
 def _version_ok(version):

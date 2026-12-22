@@ -56,6 +56,22 @@ class Case(unittest.IsolatedAsyncioTestCase):
             return e.status
 
 
+class HostSettings(Case):
+    async def test_the_host_services_read_nothing_of_the_person_who_runs_it(self):
+        from hostnode import ha, hostactions, photoinbox, photos, photoweb_source
+        places = {"EDGEWEAVE_HOST_ACTIONS_CONFIG": hostactions.default_config_path, "EDGEWEAVE_HA_CONFIG": ha.default_config_path, "EDGEWEAVE_HA_ENV": ha.default_env_path,
+                  "EDGEWEAVE_PHOTOS_DIR": photos.photos_dir, "EDGEWEAVE_PHOTO_WEB_DIR": photoweb_source.cache_dir, photoinbox.ENV: photoinbox.inbox_dir}
+        with mock.patch.dict(os.environ, {k: str(self.dir / "theirs" / k) for k in places}):
+            for k, f in places.items():
+                self.assertEqual(f(), self.dir / "theirs" / k)
+            self.only()
+            for k, f in places.items():
+                self.assertTrue(f().is_relative_to(self.dir / "own"), k)
+        with mock.patch.dict(os.environ, {k: "" for k in places}):
+            for k, f in places.items():
+                self.assertTrue(f().is_relative_to(self.dir / "own"), k)
+
+
 class Routes(Case):
     def test_every_route_is_in_the_table_and_the_table_has_no_others(self):
         have = {(m, rx.pattern[1:-1]) for m, rx, _ in self.workbench().routes}

@@ -23,7 +23,7 @@ from boardai import research
 from cli import modelfetch
 from contract import boardlib, boardprofile as bp
 from i18n import boardtext
-from plugins import library, sources
+from plugins import library, offers, sources
 from workbench.boardjobs import BoardJobs
 from workbench.httpd import HttpError, json_response
 
@@ -88,14 +88,14 @@ def mount(wb, get, post, jobs=None):
     @get("/api/models")
     async def models(req):
         rows = library.list_models()
-        return json_response({"models": rows, "boards_dir": str(plugins.boards_dir()),
-                              "ai_generate": {"available": jobs.available()}, "import_link": {"available": True}})
+        return json_response(offers.told({"models": [offers.told(r, "path") for r in rows], "boards_dir": str(plugins.boards_dir()),
+                                          "ai_generate": {"available": jobs.available()}, "import_link": {"available": True}}, "boards_dir"))
 
     @get(r"/api/models/([^/]+)")
     async def model(req, model_id):
         lang = lang_of(req)
         try:
-            return json_response({"model": model_view(model_id, lang)})
+            return json_response({"model": offers.told(model_view(model_id, lang), "path")})
         except boardlib.LibraryError as e:
             raise HttpError(404, boardtext.error_dict(e, lang)["message"]) from None
 
@@ -123,7 +123,7 @@ def mount(wb, get, post, jobs=None):
             r = library.import_text(text_of(a, lang), a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
-        return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})
+        return json_response(offers.told({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])}, "path"))
 
     # ------------------------------------------------------------ import from a link, AI generation
 
@@ -131,14 +131,12 @@ def mount(wb, get, post, jobs=None):
     async def import_link(req):
         lang, a = lang_of(req), req.json()
         url = a.get("url")
-        if not isinstance(url, str) or not url.strip():
-            return refuse(boardlib.LibraryError("url_refused"), lang, 400)
         try:
-            text = await asyncio.to_thread(modelfetch.fetch_text, url.strip())
+            text = await asyncio.to_thread(modelfetch.fetch_text, url.strip() if isinstance(url, str) else "")
             r = library.import_text(text, a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
-        return json_response({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])})
+        return json_response(offers.told({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])}, "path"))
 
     def gen_refuse(e, lang, status=400):
         params = dict(e.params)
@@ -169,7 +167,7 @@ def mount(wb, get, post, jobs=None):
     async def generate_view(req, jid):
         lang = lang_of(req)
         try:
-            return json_response(jobs.view(jid, lang, int(req.arg("since", "0") or 0)))
+            return json_response(jobs.view(jid, lang, req.number("since")))
         except research.ResearchError as e:
             return gen_refuse(e, lang, 404)
 

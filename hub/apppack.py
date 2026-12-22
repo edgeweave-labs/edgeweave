@@ -21,7 +21,7 @@ FILES_MAX = app_manifest.FILES_MAX
 PACKAGE_MAX = app_manifest.PACKAGE_MAX
 
 
-class PackError(Exception):
+class PackError(msg.Worded):
     pass
 
 

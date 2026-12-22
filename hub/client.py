@@ -11,8 +11,12 @@ from link import session
 RPC_TIMEOUT = 10.0
 
 
-class RpcError(Exception):
+class RpcError(msg.Worded):
     pass
+
+
+class TooLarge(RpcError):
+    """The request, or what the other side has to answer, does not fit into one message. Asking again gives the same."""
 
 
 class Client:
@@ -144,9 +148,12 @@ class Client:
         except RpcError as e:
             rep = {"id": req["id"], "ok": False, "error": str(e)}
         except Exception as e:  # noqa: BLE001
-            rep = {"id": req["id"], "ok": False, "error": "internal: %s: %s" % (type(e).__name__, e)}
+            rep = {"id": req["id"], "ok": False, "error": msg.internal(e)}
         try:
-            await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)
+            try:
+                await self.publish(self.T["rpc_reply"], cbor.dumps(rep), wait=False)
+            except session.MessageTooLarge as e:
+                await self.publish(self.T["rpc_reply"], cbor.dumps({"id": req["id"], "ok": False, "error": msg.too_large(e.size, e.limit)}), wait=False)
         except ConnectionError:
             pass                                # the caller's connection ended while we worked: nobody is waiting for the reply
 
@@ -184,10 +191,14 @@ class Client:
             self._acks.pop(rid, None)
             raise
 
-    async def watch_directory(self, timeout=5.0):
+    async def subscribe_directory(self, timeout=5.0):
+        """The Hub sends the directory now and at every change (`directory`, `dir_event`, `on_directory`)."""
         st = await self.subscribe(self.hub_id, self.T["directory"], None, 0, M.QUEUE_LATEST, timeout)
         if st != M.ACK_ACCEPTED:
             raise ConnectionError(msg.M("client.no_directory", why=M.ACK_NAMES[st]))
+
+    async def watch_directory(self, timeout=5.0):
+        await self.subscribe_directory(timeout)
         await asyncio.wait_for(self.dir_event.wait(), timeout)
         return self.directory
 
@@ -196,17 +207,18 @@ class Client:
         fut = asyncio.get_running_loop().create_future()
         self._rpcs[rid] = fut
         req = {"id": rid, "to": to_id, "cap": cap, "method": method, "args": args or {}}
-        st = await self.publish(self.T["rpc_request"], cbor.dumps(req), timeout=timeout)
-        if st != M.ACK_ACCEPTED:
-            self._rpcs.pop(rid, None)
-            raise RpcError(msg.M("client.refused", why=M.ACK_NAMES[st]))
         try:
+            st = await self.publish(self.T["rpc_request"], cbor.dumps(req), timeout=timeout)
+            if st != M.ACK_ACCEPTED:
+                raise RpcError(msg.M("client.refused", why=M.ACK_NAMES[st]))
             rep = await asyncio.wait_for(fut, timeout)
-        except BaseException:           # 逾時或被取消：不要把等不到的 future 留在表裡（長時間執行的工作台會一直累積）
+        except session.MessageTooLarge as e:
+            raise TooLarge(msg.too_large(e.size, e.limit)) from None
+        finally:                        # 沒送出、逾時或被取消：不要把等不到的 future 留在表裡（長時間執行的工作台會一直累積）
             self._rpcs.pop(rid, None)
-            raise
         if not rep["ok"]:
-            raise RpcError(rep.get("error", "unknown"))
+            why = rep.get("error", "unknown")
+            raise TooLarge(why) if why.startswith(msg.TOO_LARGE) else RpcError(why)
         return rep.get("result")
 
     def find_node(self, ref):

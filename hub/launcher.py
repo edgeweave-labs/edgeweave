@@ -11,6 +11,7 @@ import json
 import urllib.error
 import urllib.request
 
+from hub import msg
 from link import message as M
 
 READ_ONLY = {"list"}
@@ -113,7 +114,7 @@ class Launcher:
             out = await asyncio.to_thread(self._call, req["method"], args)
             h._send_reply(ep, req["id"], h.hub_id, True, result=out)
         except Exception as e:  # noqa: BLE001  玩具不通不能讓 Hub 掛掉
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s" % e)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))
 
     def _call(self, method, args):
         base = args["launcher"].rstrip("/")

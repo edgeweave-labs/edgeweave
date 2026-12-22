@@ -76,7 +76,7 @@ def resolve(loc, version=None):
         if not sha:
             raise SourceError(_m("src.no_commit", app=loc.app))
     else:
-        if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}$", str(version)) or str(version).startswith("-"):
+        if not re.match(r"^[A-Za-z0-9._/@~^-]{1,200}\Z", str(version)) or str(version).startswith("-"):
             raise SourceError(_m("src.bad_version", version=repr(version)))
         try:
             sha = git(loc.repo, "rev-parse", "--verify", "--quiet", str(version) + "^{commit}").strip()
@@ -89,9 +89,12 @@ def resolve(loc, version=None):
     return sha
 
 
+SUBJECT_MAX = 200               # the first line of a commit has no limit; it is in every answer about the installed apps
+
+
 def subject(loc, sha):
     try:
-        return git(loc.repo, "log", "-1", "--format=%s", sha).strip()
+        return git(loc.repo, "log", "-1", "--format=%s", sha).strip()[:SUBJECT_MAX]
     except SourceError:
         return ""
 
@@ -112,7 +115,7 @@ def log(loc, limit=20):
     for line in out.splitlines():
         parts = line.split("\x1f", 2)
         if len(parts) == 3:
-            rows.append({"version": parts[0], "short": parts[0][:8], "at": int(parts[1]), "subject": parts[2]})
+            rows.append({"version": parts[0], "short": parts[0][:8], "at": int(parts[1]), "subject": parts[2][:SUBJECT_MAX]})
     return rows
 
 

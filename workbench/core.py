@@ -10,6 +10,7 @@
 import asyncio
 import base64
 import io
+import logging
 import time
 from collections import OrderedDict, deque
 
@@ -18,13 +19,15 @@ import i18n
 import plugins.offers as offers
 from cli import imaging
 from hub import appicons, apptext, platformid
-from hub.client import Client, RpcError
+from hub.client import Client, RpcError, TooLarge
 from hub.directory import view_only
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
 from workbench.launcherview import LauncherView
 from workbench.narrate import Ctx
+
+log = logging.getLogger("edgeweave.workbench")
 
 FRAMES_MAX = 80
 TIMELINE_MAX = 4000
@@ -44,6 +47,19 @@ class WorkbenchError(Exception):
         self.status, self.params = status, params
 
 
+def hub_failed(method, e):
+    """The WorkbenchError for a call to the Hub that gave no result (RpcError, no answer in time, no connection)."""
+    if isinstance(e, TooLarge):
+        return WorkbenchError("srv.too_large", 413)
+    return WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout")
+
+
+def not_there(e):
+    """Whether a failed call to the Hub itself says that this Hub does not have what was asked for (one that is not the Live Hub; a bare one says `offline`, for it answers no call itself). Any other
+    failure is one of the moment."""
+    return isinstance(e, RpcError) and str(e).startswith(("no_such_capability", "no_such_method", "offline"))
+
+
 class Frame:
     __slots__ = ("i", "wall", "app", "sha", "png")
 
@@ -58,7 +74,7 @@ class Screen:
         self.seq = 0
         self.boot = None            # 上一次讀回時節點的開機編號（重開機就重新讀回）
         self.checked = 0.0          # 最近一次從節點讀回的時間
-        self.ok = True              # 讀回的身分（node_id／boot_id／雜湊）對得上
+        self.wrong = None           # what is wrong with the last read: "identity" (node_id, boot_id or the hash do not match), "picture" (it cannot be drawn); None = nothing
 
     def add(self, wall, app, sha, png):
         if self.frames and self.frames[-1].sha == sha:
@@ -83,6 +99,8 @@ class Screen:
 class Workbench:
     RECONNECT_MIN = 1.0                       # seconds before the first attempt to connect back to the Hub
     RECONNECT_MAX = 30.0                      # the wait doubles after each failed attempt, up to this
+
+    DIRECTORY_WAIT = 5.0                      # how long the first list of devices is waited for before the workbench goes on without it (it is shown when it comes)
 
     def __init__(self, info, boards_dir, hub_label="own"):
         self.info = info                      # {host, port, token, platform}
@@ -139,7 +157,12 @@ class Workbench:
         client = Client("workbench", "workbench", [], info["token"])
         await client.connect(info["host"], info["port"])
         try:
-            await client.watch_directory()
+            await client.subscribe_directory()
+            client.on_directory = lambda d: self._refresh_nodes() if client is self.client else None
+            try:
+                await asyncio.wait_for(client.dir_event.wait(), self.DIRECTORY_WAIT)
+            except asyncio.TimeoutError:
+                pass                             # the Hub sends the directory when it has it (on_directory): the devices come late, everything else is there
         except BaseException:
             await client.close()
             raise
@@ -152,12 +175,11 @@ class Workbench:
                 self.has_control, self.wall0, self.watch = True, r["wall0"], r["watch"]
             except RpcError:
                 self.has_control = False
-            if await self.deploy.refresh() and "deploy" not in self._loops_started:
-                self._loops_started.add("deploy")
-                self._spawn(self.deploy.loop())
-            if await self.devices.refresh() and "devices" not in self._loops_started:
-                self._loops_started.add("devices")
-                self._spawn(self.devices.loop())
+            for name, view in (("deploy", self.deploy), ("devices", self.devices)):
+                await view.refresh()
+                if not view.absent and name not in self._loops_started:       # also when this first look failed: the next one may not
+                    self._loops_started.add(name)
+                    self._spawn(view.loop())
             self._refresh_nodes()
             if self.has_control:
                 await self._refresh_apps()
@@ -225,6 +247,13 @@ class Workbench:
     async def _hub(self, method, timeout=15.0, **args):
         return await self.client.rpc(self.client.hub_id, "hub", method, args, timeout=timeout)
 
+    async def _ask(self, method, **args):
+        """A call that somebody at the page is waiting for: a Hub that is away or silent is said as that, not as an error of the workbench."""
+        try:
+            return await self._hub(method, **args)
+        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
+            raise hub_failed(method, e) from None
+
     async def app_icon(self, key):
         """The PNG of an app icon: this process has it when it read the app itself (the projects of vibe mode), otherwise the Hub that listed the app does. None = nobody has it
         (also a Hub from before app icons)."""
@@ -247,7 +276,7 @@ class Workbench:
         method = {"start": "app_start", "stop": "app_stop", "restart": "app_restart"}.get(action)
         if method is None:
             raise WorkbenchError("srv.bad_action", action=action)
-        r = await self._hub(method, id=app_id)
+        r = await self._ask(method, id=app_id)
         if not r.get("ok"):
             raise WorkbenchError(r.get("error") or "srv.failed", 409)
         await self._refresh_apps()
@@ -256,7 +285,7 @@ class Workbench:
     async def set_watch(self, on):
         if not self.has_control:
             raise WorkbenchError("srv.no_control_short", 409)
-        r = await self._hub("watch", on=bool(on))
+        r = await self._ask("watch", on=bool(on))
         self.watch = r["on"]
         self._broadcast("hub", lambda lang: self.hub_view())
         return r
@@ -314,7 +343,7 @@ class Workbench:
                                 "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
                                 "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
-                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True,
+                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc is None or sc.wrong is None, "readback_wrong": sc.wrong if sc else None,
                                 "readable": self.readable(name, c["id"]), "draws": not view_only(kind, c["methods"])})
             elif kind == "input.button":
                 buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
@@ -357,9 +386,9 @@ class Workbench:
         return out
 
     def state_payload(self, lang=i18n.DEFAULT):
-        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
-                "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
-                "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}
+        return offers.told({"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
+                            "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
+                            "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}, "platform")
 
     # ------------------------------------------------------------------ 廣播
 
@@ -414,9 +443,14 @@ class Workbench:
             sc.checked = time.time()
             ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
             ok_id = s["node_id"] == info["node_id"] and s["boot_id"] == info["boot_id"]
-            sc.ok = ok_hash and ok_id
+            sc.wrong = None if ok_hash and ok_id else "identity"
             buf = io.BytesIO()
-            imaging.to_image(s["width"], s["height"], s["palette"], s["pixels"]).save(buf, "PNG")
+            try:
+                imaging.to_image(s["width"], s["height"], s["palette"], s["pixels"]).save(buf, "PNG")
+            except ValueError:                   # this device's answer is no picture: its page says so, and whoever reads the other screens goes on
+                sc.wrong = "picture"
+                self._notify_nodes()
+                return None
             f = sc.add(wall or time.time(), app, s["sha256"], buf.getvalue())
             if f is None:
                 f = sc.last
@@ -500,7 +534,7 @@ class Workbench:
                 continue
             batch = []
             for ev in evs:
-                item = self._ingest(ev, replay=ev["n"] <= live_from)
+                item = self._take(ev, replay=ev["n"] <= live_from)
                 if item is not None:
                     batch.append(item)
             if evs:
@@ -515,6 +549,17 @@ class Workbench:
 
     def ctx(self):
         return Ctx(self.wall0, self.cap_kind, self.cap_label, lambda rid: (self.rejected.get(rid) or {}).get("error"))
+
+    def _take(self, ev, replay=False):
+        """One event of the Hub. Its fields come from devices, apps and callers; one that this code cannot make sense of is a plain line of the timeline and an entry in the log of this
+        process, and the events behind it are read on."""
+        try:
+            return self._ingest(ev, replay)
+        except Exception:  # noqa: BLE001
+            log.exception("event %s (%s) of the Hub could not be read", ev["n"], ev["ev"])
+            item = narrate.unread(ev, self.ctx())
+            self.timeline.append(item)
+            return item
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]
@@ -618,7 +663,7 @@ class Workbench:
     def raw_event(self, n):
         for i in reversed(self.timeline):
             if i["n"] == n:
-                return i["raw"]
+                return offers.told(i["raw"], "host", "port", "platform")
         return None
 
     def rejection(self, rid, lang=i18n.DEFAULT):

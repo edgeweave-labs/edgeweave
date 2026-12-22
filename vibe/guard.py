@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 WEAVE_SUBS = {"doctor", "vibe", "icon"}
 VIBE_SUBS = {"check", "designs", "choice", "needs", "title"}
-APP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+APP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 SECRET_NAMES = {"hub.json", ".env", "id_rsa", "id_ed25519"}
 CODE_READABLE = ("AGENTS.md", ".agents", "build/gen", "examples", "boards")   # 平台 repo 裡 agent 可以讀的部分（工作區和平台 repo 分開時）
 SHELL_META = ";|&<>(){}$`\\!#*?[]~"

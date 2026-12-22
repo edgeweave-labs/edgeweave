@@ -81,11 +81,20 @@ def plain_msg(msg):
     return Tr("", parts=parts + [msg[last:]])
 
 
+def _item(ev, ctx):
+    return {"n": ev["n"], "t": ev["t"], "wall": ctx.wall0 + ev["t"], "lvl": "info", "main": True, "msg": None, "text": "",
+            "app": ev.get("app"), "nodes": [], "rejected": None, "raw": ev}
+
+
+def unread(ev, ctx):
+    """The line of an event that could not be put into words: its name, and what it holds when the line is opened."""
+    return dict(_item(ev, ctx), msg=str(ev["ev"]), text=str(ev["ev"]), main=False)
+
+
 def narrate(ev, ctx):
     name = ev.get("name")
     e = ev["ev"]
-    item = {"n": ev["n"], "t": ev["t"], "wall": ctx.wall0 + ev["t"], "lvl": "info", "main": True, "msg": None, "text": "",
-            "app": ev.get("app"), "nodes": [], "rejected": None, "raw": ev}
+    item = _item(ev, ctx)
 
     def put(msg, lvl="info", main=True, app=None, nodes=None):
         item.update(msg=msg, text=_text(msg, "en"), lvl=lvl, main=main)

@@ -16,6 +16,7 @@ From then on, in this process:
 
 The setting belongs to the process, like plugins.configure(), and there is no way to widen it from a request.
 """
+import os
 from pathlib import Path
 
 PLAIN = "plain"                  # the workbench itself: always offered
@@ -66,6 +67,11 @@ def folder():
     return _folder
 
 
+def own_path(env, default, name):
+    """A file or folder of the person who runs this process: the environment variable `env`, else `default`. When the process serves other people: <folder>/<name>, whatever the environment says."""
+    return _folder / name if _folder else Path(os.environ.get(env) or default).expanduser()
+
+
 def offered(kind):
     """`kind`: one of KINDS or PLAIN. None (nobody has said what it is) is offered only when nothing is held back."""
     return _only is None or kind == PLAIN or kind in _only
@@ -74,6 +80,12 @@ def offered(kind):
 def need(kind):
     if not offered(kind):
         raise NotOffered("not offered here: %s" % KINDS.get(kind, kind))
+
+
+def told(d, *mine):
+    """`d` for a page: the keys `mine` (where a file is on this computer, how its Hub is reached, which commit runs) are for the person who runs this process. When it serves other people they are
+    left out."""
+    return {k: v for k, v in d.items() if k not in mine} if limited() else d
 
 
 def check_hub(info):

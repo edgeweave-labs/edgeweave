@@ -33,13 +33,13 @@ import secrets
 import shutil
 from pathlib import Path
 
-from hub import ids, msg
+from hub import ids, msg, private
 from hub.nodehealth import node_dir
 from link import message as M
 from link.ble_bridge import norm_addr
 
 RETENTION_DAYS = 30
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")      # a device id that is safe in file names, firmware config and the command line
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}\Z")      # a device id that is safe in file names, firmware config and the command line
 PAIRING_FILE = "pairing.json"
 LABEL_MAX = 40
 FIRMWARE_TTL = 60.0          # seconds a remembered firmware version is trusted before an online device is asked again
@@ -346,12 +346,12 @@ class Devices:
         record = self.d.data["nodes"].pop(name, {})
         entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": True}
         src, dst = node_dir(self.d.state.path, name), self._stash(name)
-        dst.parent.mkdir(parents=True, exist_ok=True)
+        private.folder(dst.parent)
         shutil.rmtree(dst, ignore_errors=True)
         if src.is_dir():
             shutil.move(str(src), str(dst))
         else:
-            dst.mkdir()                               # a device without records yet: this removal is its first one (hub/opslog.py)
+            private.folder(dst)                               # a device without records yet: this removal is its first one (hub/opslog.py)
         self.removed[name] = entry
         self.hub.refusals.clear(name)
         self.d.save()
@@ -375,7 +375,7 @@ class Devices:
         if entry.get("stash"):
             dst = node_dir(self.d.state.path, name)
             if not dst.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
+                private.folder(dst.parent)
                 shutil.move(str(self._stash(name)), str(dst))
         del self.removed[name]
         self.d.save()
@@ -418,6 +418,7 @@ class Devices:
         _save_pairing(self.d.state.path, keys)
         self.hub.keys.by_name.pop(name, None)
         self.hub.keys.by_id.pop(ids.node_id_for(name), None)
+        shutil.rmtree(node_dir(self.d.state.path, name), ignore_errors=True)      # the record of making the key: the device never was
         return _reply(True, None, "the key of %s was withdrawn" % name)
 
     def _one(self, name):
@@ -461,4 +462,4 @@ class Devices:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))

@@ -2,16 +2,19 @@
 runs, the result in both languages, one job at a time, the refusals, stop. No real agent, no network."""
 import asyncio
 import base64
+import http.server
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from cli import modelfetch
+from cli import fetch, modelfetch
 from tests.support import build
 from tests.support_boardai import GOOD_CALL, WIKI, BoardAiCase, fixture, test_config
 from tests.test_workbench_boards import Client
+from vibe import agent as vagent
 from workbench import boardapi
 from workbench.boardjobs import BoardJobs
 from workbench.core import WorkbenchError
@@ -170,6 +173,58 @@ class Api(BoardAiCase, unittest.IsolatedAsyncioTestCase):
         st, v = await self.c.post("/api/models/generate/deadbeef/stop", {})
         self.assertEqual(st, 404)
 
+    async def test_a_pasted_link_is_downloaded_and_its_document_is_what_the_agent_gets(self):
+        """The whole way, nothing in between replaced: the request of the page, the check and the download, the document in the agent's folder and in its task. Only the name server is not asked:
+        the name of the link is this test's own server."""
+        pdf = b"%PDF-1.7 the schematic of the board"
+        files = {"/wiki": (b'<a href="/files/sch_v1.pdf">schematic</a>', "text/html"), "/files/sch_v1.pdf": (pdf, "application/pdf")}
+        asked, given = [], []
+
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                body, kind = files[self.path]
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (site.shutdown(), site.server_close()))
+
+        class Agent(vagent.Runner):
+            async def run(self, argv, stdin, env, cwd, *a, **kw):
+                given.append((stdin, {p.name: p.read_bytes() for p in (Path(cwd) / "uploads").iterdir()}))
+                return await super().run(argv, stdin, env, cwd, *a, **kw)
+        self.jobs.cfg, self.jobs.runner_factory = test_config(max_prefetch=4), Agent
+        self.script([{"read": "uploads/sch_v1.pdf"}, {"write_fixture": "complete.toml"}, {"result": "ok"}])
+        with mock.patch.object(fetch, "check_url", autospec=True, return_value=("wiki.example.com", site.server_address[1], ["127.0.0.1"])):
+            st, r = await self.c.post("/api/models/generate", {"name": "ACME ePaper 2.9", "urls": ["http://wiki.example.com/wiki"]})
+            self.assertEqual((st, r["ok"]), (200, True), r)
+            v = await self.finish(r["job"], "en")
+        self.assertEqual(v["status"], "done", v)
+        self.assertEqual(asked, ["/wiki", "/files/sch_v1.pdf"])
+        self.assertEqual(given[0][1], {"sch_v1.pdf": pdf})
+        self.assertIn("uploads/sch_v1.pdf  (from http://wiki.example.com/files/sch_v1.pdf)", given[0][0])
+        self.assertIn("http://wiki.example.com/files/sch_v1.pdf", v["result"]["docs"])
+
+    async def test_stopping_while_a_document_is_downloaded_does_not_start_the_agent(self):
+        started = []
+
+        def slow(urls, n, size):
+            self.jobs.stop(next(iter(self.jobs.jobs)))
+            return []
+        self.jobs.cfg, self.jobs.runner_factory = test_config(max_prefetch=4), lambda: started.append(1) or vagent.Runner()
+        self.script(GOOD_CALL)
+        with mock.patch("boardai.prefetch.prefetch", slow):
+            st, r = await self.c.post("/api/models/generate", {"urls": [WIKI]})
+            v = await self.finish(r["job"], "en")
+        self.assertEqual((v["status"], started), ("stopped", []))
+
     async def test_import_from_a_link_is_the_same_import(self):
         with mock.patch.object(modelfetch, "fetch_text", return_value=fixture("complete.toml")) as f:
             st, r = await self.c.post("/api/models/import-link", {"url": "https://example.com/acme.toml"})
@@ -178,8 +233,9 @@ class Api(BoardAiCase, unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(modelfetch, "fetch_text", return_value=fixture("complete.toml")):
             st, r = await self.c.post("/api/models/import-link", {"url": "https://example.com/acme.toml"})
         self.assertEqual((st, r["code"]), (409, "exists"))
-        st, r = await self.c.post("/api/models/import-link", {"url": "http://127.0.0.1/x.toml"})
+        st, r = await self.c.post("/api/models/import-link?lang=zh-TW", {"url": "http://127.0.0.1/x.toml"})
         self.assertEqual((st, r["code"]), (400, "url_refused"))
+        self.assertIn("不連內網位址", r["error"])
         st, r = await self.c.post("/api/models/import-link", {})
         self.assertEqual((st, r["code"]), (400, "url_refused"))
 

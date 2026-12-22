@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from contract import cbor
-from hub import ids, perms, nodehealth, triallog
+from hub import ids, msg, nodehealth, perms, private, triallog
 from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
@@ -84,14 +84,14 @@ class _Caller(Endpoint):
         st = self.hub.publish(self, self.hub.T["rpc_request"], cbor.dumps(req))
         if st != M.ACK_ACCEPTED:
             self.futs.pop(rid, None)
-            raise RuntimeError("Hub 拒絕了請求（%s）" % M.ACK_NAMES[st])
+            raise msg.Failure("Hub 拒絕了請求（%s）" % M.ACK_NAMES[st])
         try:
             rep = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             self.futs.pop(rid, None)
-            raise RuntimeError("節點在 %.0f 秒內沒有回覆" % timeout) from None
+            raise msg.Failure("節點在 %.0f 秒內沒有回覆" % timeout) from None
         if not rep.get("ok"):
-            raise RuntimeError(str(rep.get("error", "unknown")))
+            raise msg.Failure(str(rep.get("error", "unknown")))
         return rep.get("result") or {}
 
 
@@ -181,7 +181,7 @@ class FirmwareManager:
         self.max_retries = max_retries
         self.hub = hub
         self.dir = Path(firmware_dir)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        private.folder(self.dir)
         self.state_dir = Path(state_dir) if state_dir else self.dir.parent
         self.caller = _Caller(hub)
         self.busy = set()
@@ -292,7 +292,7 @@ class FirmwareManager:
 
     def _write_status(self, name, d):
         try:
-            (self.dir / ("ota-status-%s.json" % name)).write_text(json.dumps(d, ensure_ascii=False, indent=1))
+            private.replace(self.dir / ("ota-status-%s.json" % name), json.dumps(d, ensure_ascii=False, indent=1))
         except OSError:
             pass
 
@@ -381,7 +381,7 @@ class FirmwareManager:
                 err = r.get("error") or "begin 被拒絕"
                 if err.startswith(DEFERRED):
                     raise OtaDeferred(err, ask=r.get("defer") == DEFER_ASK)
-                raise RuntimeError(err)
+                raise msg.Failure(err)
             self._signal(node_id, "started")
             chunk = self.chunk or chunk_for(getattr(getattr(rec.ep, "session", None), "peer_max_rx", None))
             off, retries, last_status = 0, 0, -1
@@ -402,7 +402,7 @@ class FirmwareManager:
                         retries += 1
                         off = got           # 節點說它真正收到哪：從那裡接
                         continue
-                    raise RuntimeError(r.get("error") or "chunk 被拒絕")
+                    raise msg.Failure(r.get("error") or "chunk 被拒絕")
                 off += len(part)
                 if off - last_status >= chunk * 16 or off == len(data):
                     last_status = off
@@ -410,7 +410,7 @@ class FirmwareManager:
                                  **{"from": cur, "to": latest["version"]})
             r = await self.caller.call(node_id, cap, "finish", {}, timeout=t)
             if not r.get("ok"):
-                raise RuntimeError(r.get("error") or "finish 被拒絕")
+                raise msg.Failure(r.get("error") or "finish 被拒絕")
             self._confirmed.pop(node_id, None)
             self._status(name, board=rec.board, state="rebooting", received=off, total=len(data),
                          **{"from": cur, "to": latest["version"]})
@@ -555,4 +555,4 @@ class FirmwareManager:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))

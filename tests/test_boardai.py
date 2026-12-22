@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from boardai import guard as bguard
-from cli import fetch
+from cli import boards as board_cli, fetch
 from boardai import post, prompt, research
 from contract import boardlib, boardprofile as bp
 from plugins import library
@@ -211,24 +211,33 @@ class FakeConn:
         pass
 
 
-def fake_web(pages):
-    """check, getter for prefetch: `pages` maps url -> FakeResponse; no socket is opened, every address is "public"."""
-    seen = []
+class Web:
+    """The network below cli/fetch.py `download`: `pages` maps url -> FakeResponse. No socket is opened, every address is "public", and `seen` are the addresses asked for."""
 
-    def check(url):
+    def __init__(self, case):
+        self.pages, self.seen = {}, []
+        for name, fake in (("check_url", self.check), ("_get", self.get)):
+            p = mock.patch.object(fetch, name, autospec=True, side_effect=fake)              # autospec: a call that the real one would not take fails here too
+            p.start()
+            case.addCleanup(p.stop)
+
+    def check(self, url, resolve=None):
         if "intranet" in url:
-            raise fetch.FetchError("internal")
+            raise fetch.Refused("cli.fetch.err.internal", host="intranet")
         return "h", 443, ["93.184.216.34"]
 
-    def getter(url, host, port, ip):
-        seen.append(url)
-        return FakeConn(), pages.get(url, FakeResponse(404))
-    return check, getter, seen
+    def get(self, url, *a):
+        self.seen.append(url)
+        return FakeConn(), self.pages.get(url, FakeResponse(404))
 
 
 class Prefetch(Base):
     PAGE = (b'<a href="/files/sch_v1.2.pdf">schematic</a> <a href=https://files.example.com/res/datasheet.pdf?v=2>ds</a> '
             b'<a href="https://ads.other.org/x.pdf">ad</a> <a href="docs/sch_v1.2.pdf">again</a> <a href="https://wiki.example.com/page2">more</a>')
+
+    def setUp(self):
+        super().setUp()
+        self.net = Web(self)
 
     def web(self, **extra):
         pages = {"https://wiki.example.com/start": FakeResponse(body=self.PAGE),
@@ -236,41 +245,41 @@ class Prefetch(Base):
                  "https://files.example.com/res/datasheet.pdf?v=2": FakeResponse(body=b"%PDF-1.4 datasheet", ctype="application/octet-stream"),
                  "https://ads.other.org/x.pdf": FakeResponse(body=b"%PDF-1.4 ad", ctype="application/pdf")}
         pages.update(extra)
-        return fake_web(pages)
+        self.net.pages = pages
 
     def test_it_finds_the_pdfs_a_page_links_to_on_the_same_site_only(self):
         from boardai import prefetch
-        check, getter, seen = self.web()
-        got = prefetch.prefetch(["https://wiki.example.com/start"], 4, 1024, check, getter)
+        self.web()
+        got = prefetch.prefetch(["https://wiki.example.com/start"], 4, 1024)
         self.assertEqual([(f, u) for f, u, _ in got], [("sch_v1.2.pdf", "https://wiki.example.com/files/sch_v1.2.pdf"),
                                                       ("datasheet.pdf", "https://files.example.com/res/datasheet.pdf?v=2")])
         self.assertEqual(got[0][2], b"%PDF-1.7 schematic")
-        self.assertNotIn("https://ads.other.org/x.pdf", seen)              # another site is never fetched
+        self.assertNotIn("https://ads.other.org/x.pdf", self.net.seen)              # another site is never fetched
 
     def test_a_start_link_that_is_a_pdf_is_taken_as_it_is_and_the_count_is_capped(self):
         from boardai import prefetch
-        check, getter, seen = self.web()
-        got = prefetch.prefetch(["https://files.example.com/res/datasheet.pdf?v=2", "https://wiki.example.com/start"], 2, 1024, check, getter)
+        self.web()
+        got = prefetch.prefetch(["https://files.example.com/res/datasheet.pdf?v=2", "https://wiki.example.com/start"], 2, 1024)
         self.assertEqual(len(got), 2)
         self.assertEqual(got[0][1], "https://files.example.com/res/datasheet.pdf?v=2")
 
     def test_what_cannot_be_fetched_is_skipped_quietly(self):
         from boardai import prefetch
-        check, getter, seen = self.web(**{"https://wiki.example.com/files/sch_v1.2.pdf": FakeResponse(404),
-                                           "https://files.example.com/res/datasheet.pdf?v=2": FakeResponse(body=b"not a pdf")})
-        self.assertEqual(prefetch.prefetch(["https://wiki.example.com/start", "https://intranet.example.com/x"], 4, 1024, check, getter), [])
+        self.web(**{"https://wiki.example.com/files/sch_v1.2.pdf": FakeResponse(404),
+                    "https://files.example.com/res/datasheet.pdf?v=2": FakeResponse(body=b"not a pdf")})
+        self.assertEqual(prefetch.prefetch(["https://wiki.example.com/start", "https://intranet.example.com/x"], 4, 1024), [])
         big = {"https://files.example.com/res/datasheet.pdf?v=2": FakeResponse(body=b"%PDF-" + b"x" * 5000, ctype="application/pdf")}
-        check, getter, seen = self.web(**big)
-        got = prefetch.prefetch(["https://wiki.example.com/start"], 4, 1024, check, getter)
+        self.web(**big)
+        got = prefetch.prefetch(["https://wiki.example.com/start"], 4, 1024)
         self.assertEqual([f for f, _, _ in got], ["sch_v1.2.pdf"])           # over the size limit: skipped
 
     def test_redirects_are_followed_with_the_check_each_time(self):
         from boardai import prefetch
-        check, getter, seen = fake_web({"https://a.example.com/x.pdf": FakeResponse(302, location="https://intranet.example.com/x.pdf")})
-        self.assertEqual(prefetch.prefetch(["https://a.example.com/x.pdf"], 4, 1024, check, getter), [])
-        check, getter, seen = fake_web({"https://a.example.com/x.pdf": FakeResponse(302, location="/real.pdf"),
-                                        "https://a.example.com/real.pdf": FakeResponse(body=b"%PDF-1", ctype="application/pdf")})
-        self.assertEqual([u for _, u, _ in prefetch.prefetch(["https://a.example.com/x.pdf"], 4, 1024, check, getter)], ["https://a.example.com/x.pdf"])
+        self.net.pages = {"https://a.example.com/x.pdf": FakeResponse(302, location="https://intranet.example.com/x.pdf")}
+        self.assertEqual(prefetch.prefetch(["https://a.example.com/x.pdf"], 4, 1024), [])
+        self.net.pages = {"https://a.example.com/x.pdf": FakeResponse(302, location="/real.pdf"),
+                          "https://a.example.com/real.pdf": FakeResponse(body=b"%PDF-1", ctype="application/pdf")}
+        self.assertEqual([u for _, u, _ in prefetch.prefetch(["https://a.example.com/x.pdf"], 4, 1024)], ["https://a.example.com/x.pdf"])
 
     def test_the_agent_gets_them_in_uploads_with_their_address_and_progress_shows_the_address(self):
         self.script([{"read": "uploads/sch_v1.2.pdf"}, {"write_fixture": "complete.toml"}, {"result": "ok"}])
@@ -447,10 +456,14 @@ class Post(Base):
         with mock.patch("boardai.post.finalize", side_effect=boardlib.LibraryError("edit_failed", key="todo")):
             r, res = self.go()
         self.assertEqual((res["ok"], res["code"], res["problems"][0]["code"]), (False, "invalid", "unsafe_edit"))
-        with mock.patch("boardai.post.finalize", side_effect=RuntimeError("boom")):
+        with mock.patch("boardai.post.finalize", side_effect=RuntimeError("boom in /home/someone")), self.assertLogs("edgeweave.hub", "ERROR") as log:
             r, res = self.go()
-        self.assertEqual((res["ok"], res["code"]), (False, "other"))
-        self.assertIn("boom", res["detail"])
+        self.assertEqual((res["ok"], res["code"]), (False, "internal"))
+        self.assertNotIn("boom", json.dumps(res))                       # a page shows it: a number, and the log has the rest under it
+        no = res["params"]["no"]
+        self.assertTrue(any(no in x and "boom in /home/someone" in x for x in log.output))
+        for lang in ("en", "zh-TW"):
+            self.assertIn(no, board_cli.error_text(res, lang))
 
     def test_a_syntax_error_comes_back_as_a_problem(self):
         text, rep = post.finalize("id = = 1", "x")

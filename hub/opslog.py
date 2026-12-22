@@ -16,11 +16,11 @@ the values that came in as arguments before it is kept.
 One line is written when the call is answered; `ok` is null when the answer is not known (the tool went away, the Hub stopped).
 """
 import json
-import os
 import re
 import time
 from pathlib import Path
 
+from hub import private
 from hub.nodehealth import node_dir
 
 FILE = "ops.jsonl"
@@ -179,7 +179,7 @@ class OpsLog:
             ok, error = False, result.get("error") or ": ".join(str(x) for x in (result.get("code"), result.get("message")) if x) or "refused"
         entry.update(ok=ok, error=None if ok or error is None else clean_error(error, args, entry["args"]["shown"], names), ms=int((time.monotonic() - t0) * 1000))
         for name in names:
-            if ok or self._known(name):                                    # a mistyped name leaves no folder behind
+            if (ok and entry["method"] != "unpair") or self._known(name):     # a mistyped name leaves no folder behind, and neither does a device that never was
                 try:
                     self._append(name, entry)
                 except OSError as e:                                       # a full disk must not take the answer away from the tool; it is reported where the Hub reports everything
@@ -209,9 +209,8 @@ class OpsLog:
 
     def _append(self, name, entry):
         p = path_of(self.dir, name)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        private.folder(p.parent)
+        with private.open_file(p, "a") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
             size = f.tell()
         if size > self.max_bytes:
@@ -221,8 +220,4 @@ class OpsLog:
                 if room < 0:
                     break
                 keep.append(line)
-            tmp = p.with_suffix(".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.writelines(reversed(keep))
-            os.replace(tmp, p)
+            private.replace(p, b"".join(reversed(keep)))

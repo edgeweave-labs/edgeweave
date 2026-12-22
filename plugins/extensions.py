@@ -18,8 +18,8 @@ import importlib
 import re
 import sys
 
-COMMAND_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9_-]{0,63}$")
+COMMAND_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
+ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9_-]{0,63}\Z")
 
 
 class ExtensionError(Exception):

@@ -28,13 +28,12 @@ Hub 經契約的 sys.firmware.last_crash 讀摘要（當機的 task、例外原�
 """
 import asyncio
 import json
-import os
 import re
 import time
 from pathlib import Path
 
 import contract
-from hub import crashdecode, debuglog, triallog
+from hub import crashdecode, debuglog, private, triallog
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
@@ -154,8 +153,8 @@ class NodeHealth:
 
     async def idle(self):
         """等所有進行中的記錄做完（測試用）。"""
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        while going := [t for t in self._tasks if not t.done()]:      # one that ended leaves the set a turn of the loop later
+            await asyncio.gather(*going, return_exceptions=True)
 
     def _seen_for(self, name):
         if name not in self._seen:
@@ -303,11 +302,7 @@ class NodeHealth:
     def _append(self, name, entry):
         rows = read_resets(self.dir, name) + [entry]
         rows = rows[-self.max_entries:]
-        p = resets_path(self.dir, name)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-        os.replace(tmp, p)
+        private.replace(resets_path(self.dir, name), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
     def _update(self, name, key, **fields):
@@ -316,10 +311,7 @@ class NodeHealth:
         for r in rows:
             if r.get("key") == key:
                 r.update(fields)
-                p = resets_path(self.dir, name)
-                tmp = p.with_suffix(".tmp")
-                tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
-                os.replace(tmp, p)
+                private.replace(resets_path(self.dir, name), "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows))
                 return
 
 

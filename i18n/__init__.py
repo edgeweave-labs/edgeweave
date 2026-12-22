@@ -105,6 +105,10 @@ def t(key, lang=None, /, **params):
     return text
 
 
+class Worded(Exception):
+    """An error whose text was written for whoever asked: it goes out as it is. Every class that is raised with a sentence of the catalog is one; every other exception is told by a number (hub/msg.py `internal`)."""
+
+
 class Tr:
     """A message that is not written yet: a catalog key with parameters (which may be Tr, lists of them, or plain values).
     Pure code builds these; the surface that knows the language turns them into text with `text()`."""

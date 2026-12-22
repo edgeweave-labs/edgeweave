@@ -46,8 +46,8 @@ class HubSettle:
 
     async def idle(self):
         """等進行中的都做完（測試用）。"""
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        while going := [t for t in self._tasks if not t.done()]:      # one that ended leaves the set a turn of the loop later
+            await asyncio.gather(*going, return_exceptions=True)
 
     def _busy(self, node_id):
         if self.firmware is not None and node_id in self.firmware.busy:

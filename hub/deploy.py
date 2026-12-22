@@ -46,6 +46,7 @@ KEEP_VERSIONS = 5            # how many installed versions of an app are kept
 HOLD_SECONDS = 30            # a deep-sleeping device is asked to stay awake this long on its first wake, so the picture can be read back
 WAKE_READ_SECONDS = 5.0      # on every other wake the read-back must be done within this (the device is not held; it sleeps again on its own)
 DEFAULT_WAIT = 15.0
+MAX_WAIT = 120.0             # nobody waits longer for a first picture; what they asked for goes on without them
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
@@ -96,17 +97,17 @@ class _Caller(Endpoint):
         st = self.hub.publish(self, self.hub.T["rpc_request"], cbor.dumps(req))
         if st != M.ACK_ACCEPTED:
             self.futs.pop(rid, None)
-            raise RuntimeError(msg.M("rpc.refused", status=M.ACK_NAMES[st]))
+            raise msg.Failure(msg.M("rpc.refused", status=M.ACK_NAMES[st]))
         try:
             rep = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             self.futs.pop(rid, None)
-            raise RuntimeError(msg.M("rpc.silent", seconds="%.0f" % timeout)) from None
+            raise msg.Failure(msg.M("rpc.silent", seconds="%.0f" % timeout)) from None
         except BaseException:
             self.futs.pop(rid, None)           # cancelled by the caller (for example a read that ran out of time)
             raise
         if not rep.get("ok"):
-            raise RuntimeError(str(rep.get("error", "unknown")).split(": ", 1)[-1])
+            raise msg.Failure(str(rep.get("error", "unknown")).split(": ", 1)[-1])
         return rep.get("result") or {}
 
 
@@ -249,9 +250,9 @@ class Deployer:
     def _is_service_board(self, board_id):
         """Whether a model is a service node of this computer (chip = "host"), not a device."""
         if board_id not in self._service_boards:
-            from plugins.library import load_board
+            from plugins.library import load_model
             try:
-                self._service_boards[board_id] = load_board(board_id).get("chip") == "host"
+                self._service_boards[board_id] = load_model(board_id).get("chip") == "host"
             except (OSError, ValueError):
                 return False                    # not in the library now: asked again the next time
         return self._service_boards[board_id]
@@ -398,10 +399,16 @@ class Deployer:
         finally:
             self._waking.pop(node, None)
 
+    def _current(self, run):
+        """The record of the app while `run` is what runs of it. None once it was stopped, removed or replaced (another version, other settings): what was read of a screen for it is not
+        evidence of what runs now, and the record is the same one."""
+        rec = self.data["deployments"].get(run.app)
+        return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run else None
+
     async def _read_wake(self, run, node):
         def live():
-            rec = self.data["deployments"].get(run.app)
-            return rec if rec is not None and not run.stopping and self.runs.get(run.app) is run and rec["state"] == "active" else None
+            rec = self._current(run)
+            return rec if rec is not None and rec["state"] == "active" else None
         nid, screen = self._online().get(node), self._cap(node, "display.scene")
         if live() is None or nid is None or screen is None or "snapshot" not in screen["methods"]:        # not readable: _capture has noted it
             return
@@ -419,7 +426,7 @@ class Deployer:
 
     async def _capture(self, run, node, attempts=3):
         """從節點即時讀回畫面當證據（display.scene.snapshot）：存 PNG、記 node id／boot id／sha256。"""
-        rec = self.data["deployments"].get(run.app)
+        rec = self._current(run)
         if rec is None:
             return None
         ev, last, code = None, "", None
@@ -438,10 +445,12 @@ class Deployer:
                 last, code = str(e), None
                 await asyncio.sleep(0.2)
                 continue
-            if self.data["deployments"].get(run.app) is not rec:       # taken off the devices while the screen was read: nothing of it is written any more
+            if self._current(run) is None:
                 return None
             ev = self._evidence(rec, node, nid, s)
             break
+        if self._current(run) is None:
+            return None
         if ev is None:
             ev = {"readback": "unavailable", "reason": msg.say(last or msg.T("evidence.none"), "en"), "reason_code": code or ("none" if not last else None),
                   "node": node, "at": self.clock()}
@@ -480,10 +489,15 @@ class Deployer:
         return out
 
     async def _wait_pictures(self, run, timeout):
-        """等在線的（不深睡的）裝置各畫出第一張並讀回；睡覺中的不等。"""
-        end = time.monotonic() + timeout
-        rec = self.data["deployments"][run.app]
+        """等在線的（不深睡的）裝置各畫出第一張並讀回；睡覺中的不等。
+        Only the one who asked waits: call this without `_mut`. The app may be stopped, replaced or removed meanwhile, and that ends the wait."""
+        if not timeout > 0:                     # also when it is no number
+            return
+        end = time.monotonic() + min(timeout, MAX_WAIT)
         while time.monotonic() < end and not run.stopping:
+            rec = self.data["deployments"].get(run.app)
+            if rec is None:
+                return
             online = self._online()
             want = [t for t in run.targets if t in online and not self._sleepy(t)]
             if not want or (all(t in rec["evidence"] for t in want) and run.host is not None):
@@ -702,9 +716,9 @@ class Deployer:
             return "sleeping"
         return "overdue" if now - info["hint_at"] <= 2 * secs else "lost"
 
-    def _validate_settings(self, spec, values):
-        """weave deploy set 與上線檢查用的設定值驗證：有宣告的照宣告（hub/settingsdecl.py，裝置端同一份規則），舊寫法只比型別。"""
-        return settingsdecl.check_values(spec, values)
+    def _validate_settings(self, spec, values, stored=None):
+        """weave deploy set 與上線檢查用的設定值驗證：有宣告的照宣告（hub/settingsdecl.py，裝置端同一份規則），舊寫法只比型別。`stored`: the overrides it already has."""
+        return settingsdecl.check_values(spec, values, stored)
 
     async def _check_core(self, app, version, nodes, rec, settings=None, recheck=False, sim=True, why_sim_skipped=None):
         """上線前檢查的完整結果。ok＝照這個條件現在上線會成功（有人佔用或要確認權限也算不成功，deploy 再依 replace／confirm 放行）。"""
@@ -739,7 +753,7 @@ class Deployer:
             out["message"] = hard[-1]
             return out
         overrides = dict((rec or {}).get("settings", {}))
-        bad = self._validate_settings(spec, settings)
+        bad = self._validate_settings(spec, settings, overrides)
         if bad:
             out["code"], out["_hard"] = "bad_settings", True
             hard.extend(bad)
@@ -851,17 +865,26 @@ class Deployer:
 
     async def _deploy(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
         async with self._mut:
-            return await self._deploy_locked(app, version, nodes, replace, confirm, settings, recheck, wait, action)
+            r = await self._deploy_locked(app, version, nodes, replace, confirm, settings, recheck, action)
+            run = self.runs.get(app) if r["ok"] else None
+        return await self._with_pictures(r, run, wait)
 
-    async def _deploy_locked(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
-        """上線的本體（呼叫端已經拿著 _mut；螢幕排程一次上好幾頁時也走這裡）。"""
+    async def _with_pictures(self, r, run, wait):
+        """The answer `r` of an install that has begun, once its first pictures are there or the wait is over. Everybody's installs share `_mut`, so it is not held here."""
+        if run is not None:
+            await self._wait_pictures(run, wait)
+            r["deployment"] = self._describe(run.app) if run.app in self.data["deployments"] else None
+        return r
+
+    async def _deploy_locked(self, app, version, nodes, replace, confirm, settings, recheck, action):
+        """上線的本體（呼叫端已經拿著 _mut；螢幕排程一次上好幾頁時也走這裡）。Waits for no picture."""
         rec = self.data["deployments"].get(app)
         if nodes is None:
             nodes = list(rec["targets"]) if rec else []
         nodes = list(dict.fromkeys(nodes))
         c = await self._check_core(app, version, nodes, rec, settings, recheck, sim=(action == "deploy"),
                                    why_sim_skipped=msg.M("sim.rollback"))
-        pub = {k: v for k, v in c.items() if k != "_hard"}
+        pub = {**{k: v for k, v in c.items() if k != "_hard"}, "settings": settingsdecl.shown(c["settings"])}
         if c["_hard"]:
             return self._fail(c.get("code", "blocked"), c["message"], c["reasons"], check=pub)
         if c["conflicts"] and not replace:
@@ -895,9 +918,7 @@ class Deployer:
         self._prune(app, rec)
         self.save()
         self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
-        run = await self._launch(app)
-        if wait and wait > 0:
-            await self._wait_pictures(run, wait)
+        await self._launch(app)
         return {"ok": True, "message": msg.M("deploy.rolled_back" if action == "rollback" else "deploy.done", app=app, short=sha[:8], subject=c["subject"] or msg.M("deploy.no_subject")),
                 "reasons": [], "conflicts": [], "needs_confirm": [], "check": pub, "deployment": self._describe(app)}
 
@@ -984,7 +1005,7 @@ class Deployer:
                                    sim=a.get("sim") is not False)
         c.pop("_hard", None)
         c.pop("code", None)
-        return c
+        return {**c, "settings": settingsdecl.shown(c["settings"])}
 
     async def m_deploy(self, a):
         return await self._deploy(a["app"], a.get("version"), a.get("nodes"), bool(a.get("replace")), a.get("confirm") or [],
@@ -1088,10 +1109,9 @@ class Deployer:
             self.save()
             self.hub.trace.emit("deploy_retry", app=app, version=rec["short"])
             run = await self._launch(app)
-            if a.get("wait", DEFAULT_WAIT) > 0:
-                await self._wait_pictures(run, a.get("wait", DEFAULT_WAIT))
-            return {"ok": True, "message": msg.M("retry.done", app=app, short=rec["short"]), "reasons": [], "conflicts": [],
-                    "needs_confirm": [], "deployment": self._describe(app)}
+            r = {"ok": True, "message": msg.M("retry.done", app=app, short=rec["short"]), "reasons": [], "conflicts": [],
+                 "needs_confirm": [], "deployment": self._describe(app)}
+        return await self._with_pictures(r, run, a.get("wait", DEFAULT_WAIT))
 
     async def m_set_settings(self, a):
         async with self._mut:
@@ -1100,7 +1120,7 @@ class Deployer:
             if rec is None:
                 return self._fail("not_deployed", msg.M("settings.not_installed", app=app))
             spec = self._spec(app, rec["version"])
-            bad = self._validate_settings(spec, a.get("values"))
+            bad = self._validate_settings(spec, a.get("values"), {k: v for k, v in rec["settings"].items() if k not in (a.get("reset") or [])})
             unknown = [k for k in (a.get("reset") or []) if k not in spec["settings"]]
             bad += [msg.M("settings.unknown_short", key=k) for k in unknown]
             if bad:
@@ -1260,8 +1280,8 @@ class Deployer:
                "subject": rec["subject"], "deployed_at": rec["deployed_at"], "state": state,
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},
-               "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
-                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}},
+               "settings": settingsdecl.shown({"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
+                                               "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}}),
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}
@@ -1341,4 +1361,4 @@ class Deployer:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))

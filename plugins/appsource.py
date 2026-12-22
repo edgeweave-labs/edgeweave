@@ -21,6 +21,8 @@ source calls one (a git commit for the built-in sources) and never changes: the 
 import re
 from pathlib import Path
 
+from i18n import Worded
+
 # What a plugin that provides an app source imports: nothing from hub/ or the rest of the platform. These names are the public surface
 # of this extension point and are kept together so that they can move to the public API module as one piece.
 __all__ = ["AppSource", "AppLoc", "SourceError", "TAG_EXAMPLE", "TAG_MINE", "TAG_OTHER", "TAGS"]
@@ -28,10 +30,10 @@ __all__ = ["AppSource", "AppLoc", "SourceError", "TAG_EXAMPLE", "TAG_MINE", "TAG
 EXAMPLE, WORKSPACE = "example", "workspace"            # kinds of the built-in sources
 TAG_EXAMPLE, TAG_MINE, TAG_OTHER = "example", "mine", "other"
 TAGS = (TAG_EXAMPLE, TAG_MINE, TAG_OTHER)
-APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+APP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
 
-class SourceError(Exception):
+class SourceError(Worded):
     """A source cannot do what was asked (no such app or version, files unreadable...). The text is for people, in the language of the request."""
 
 

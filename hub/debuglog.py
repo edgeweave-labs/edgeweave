@@ -9,9 +9,10 @@ Hub 經契約的 sys.debug.log 分頁讀（不清除任何東西），**存好�
 """
 import asyncio
 import json
-import os
 import re
 import time
+
+from hub import private
 from pathlib import Path
 
 MAX_ENTRIES = 20             # 每個節點最多留幾段除錯 log
@@ -66,20 +67,12 @@ def read_log(state_dir, name, key):
 
 
 def _write_index(state_dir, name, rows):
-    p = index_path(state_dir, name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    os.replace(tmp, p)
+    private.replace(index_path(state_dir, name), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
 def _store(state_dir, name, entry, text, max_entries):
     """存 log 檔與索引（整份檔原子地換掉）；超過上限的舊紀錄連它的 log 檔一起刪。在執行緒裡跑。"""
-    lp = log_path(state_dir, name, entry["key"])
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    tmp = lp.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, lp)
+    private.replace(log_path(state_dir, name, entry["key"]), text)
     rows = [r for r in read_sessions(state_dir, name) if r.get("key") != entry["key"]] + [entry]
     for gone in rows[:-max_entries]:
         try:

@@ -9,10 +9,15 @@ from cli.lang import T
 
 
 def to_image(width, height, palette, pixels):
+    """The picture of a screen. ValueError when it is none (a device says what it likes): no size, a colour nobody knows, another number of pixels, a pixel that is not in the palette."""
     colors = contract.load()["colors"]
+    if width < 1 or height < 1:
+        raise ValueError(T("cli.device.img.size"))
     rgb = []
     for name in palette:
-        h = colors[name]
+        h = colors.get(name)
+        if h is None:
+            raise ValueError(T("cli.device.img.color", name=name))
         rgb.append((int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)))
     if len(pixels) != width * height:
         raise ValueError(T("cli.device.img.count"))

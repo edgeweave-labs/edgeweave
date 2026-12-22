@@ -28,6 +28,9 @@ REPLAY_FREE_KINDS = ("input.",)       # 輸入裝置（觸控、實體鍵）的 
 STORE_MAX_BYTES = 256 * 1024          # 一個 app 的 weave.store 整份 JSON 最大這麼多
 
 
+TOML_MAX = 64 * 1024                # what an app says about itself is in every answer that lists the apps
+
+
 class AppError(msg.Said):
     """Raised with a T() message: the words come when somebody reads it, also from the state file."""
 
@@ -45,6 +48,8 @@ def load_app(app_dir):
         raise AppError(msg.T("app.no_toml", path=toml_path))
     if not (app_dir / "main.lua").exists():
         raise AppError(msg.T("app.no_main", path=app_dir))
+    if toml_path.stat().st_size > TOML_MAX:
+        raise AppError(msg.T("app.toml_long", kb=TOML_MAX // 1024))
     with open(toml_path, "rb") as f:
         try:
             raw = tomllib.load(f)
@@ -92,6 +97,8 @@ def load_app(app_dir):
         settings, decls = settingsdecl.split_settings(raw_settings)   # 宣告式（[settings.<鍵>] 有 kind）與舊的 key = value 寫法混著寫
     except settingsdecl.DeclError as e:
         raise AppError(e.args[0]) from None
+    if settingsdecl.too_long(settings):
+        raise AppError(msg.T("settings.too_long", kb=settingsdecl.TOTAL_MAX // 1024))
     if "interval_minutes" in raw:
         iv = raw["interval_minutes"]
         if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv <= 0:

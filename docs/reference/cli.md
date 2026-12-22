@@ -188,7 +188,7 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 
 | Command | What it does |
 | --- | --- |
-| `weave deploy APP --to DEVICE [--to ...]` | Install the latest version (or `--version COMMIT`) on exactly these devices. Installs (after a trial of the version, when a plugin brings devices to try apps on), waits up to `--wait` seconds (default 15; `0` = do not wait) for the first picture and reads it back. |
+| `weave deploy APP --to DEVICE [--to ...]` | Install the latest version (or `--version COMMIT`) on exactly these devices. Installs (after a trial of the version, when a plugin brings devices to try apps on), waits up to `--wait` seconds (default 15, at most 120; `0` = do not wait) for the first picture and reads it back. |
 | `weave deploy check APP [--to ...]` | Everything that would be checked, without installing. `--no-sim` skips that trial; `--recheck` repeats it. |
 | `weave deploy status [APP] [--readback]` | What runs where. `--readback` reads the online screens back as evidence. |
 | `weave deploy rollback APP [--version COMMIT]` | Go back to the previous (or a recently installed) version. |
@@ -196,7 +196,7 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 | `weave deploy remove APP [--to DEVICE ...] [--delete-data]` | Take an app off these devices (no `--to`: all of them). Without a device left its install record, kept versions and pictures go; the devices keep their last picture and are free for another app, or to be removed. `--delete-data` also deletes what the app stored. Refused while the app is a page of a screen schedule. |
 | `weave deploy devices` | The devices the Live Hub knows: kind, online or not, which app uses them. |
 | `weave deploy versions APP [--limit N]` | Installable versions and recently installed ones. |
-| `weave deploy set APP KEY=VALUE ... [--reset KEY]` | Override an app's settings without a new version. |
+| `weave deploy set APP KEY=VALUE ... [--reset KEY]` | Override an app's settings without a new version. All settings of one app together may take 16 KB. |
 | `weave deploy device-kind DEVICE KIND` | Register what kind of device it is (`fw-host`, `device`, `unknown`). |
 | `weave deploy schedule DEVICE/CAPABILITY` | Change app by time of day on one screen: `--slot HH:MM-HH:MM=PAGE,PAGE` (repeatable; the slots must cover 24 hours; page `freeze` stops refreshing), `--prev-key`, `--next-key`, `--page-sound on\|off`; no `--slot` shows the schedule; `--clear [--keep APP]` goes back to one app. |
 
@@ -353,7 +353,7 @@ The model library: built-in models (the host services and the boards of the test
 | --- | --- |
 | `list` | Every model with its origin, draft or verified, and fields still to confirm |
 | `validate FILE` | What is wrong with a model file; exit `1` when it is not valid |
-| `import SOURCE [--id ID] [--force] [--trust-status]` | Import a `.toml` file or an `http(s)` link as a **draft** |
+| `import SOURCE [--id ID] [--force] [--trust-status]` | Import a `.toml` file or an `http(s)` link (at most 256 KB; the address rules of [`weave fetch`](#weave-fetch-url--o-appassetsname)) as a **draft** |
 | `verify ID` | Mark one of your models verified (nothing may be left to confirm) |
 | `generate [ITEMS...] [--name N] [--file F] [--id ID] [--keep-work]` | Draft a model with AI from a board name, links and your own documents; saved as a draft |
 
@@ -366,7 +366,8 @@ bin/weave board import https://example.org/boards/my-board.toml
 
 ### `weave fetch URL -o <app>/assets/NAME`
 
-Downloads a picture (SVG, PNG, JPEG, WebP; at most 2 MB, `http` or `https`, no internal addresses, redirects checked) into the app's `assets/` folder and
+Downloads a picture (SVG, PNG, JPEG, WebP; at most 2 MB and 30 seconds, `http` or `https` on port 80, 443, 8080 or 8443, no internal
+addresses, redirects checked) into the app's `assets/` folder and
 notes the source in `SOURCES.md`.
 
 ### `weave icon IMAGE [-o PREVIEW.png]`

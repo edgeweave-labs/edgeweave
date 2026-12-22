@@ -886,7 +886,7 @@ class Scheduler:
                 if rec is not None and rec["state"] == "active" and node in rec["targets"]:
                     continue
                 targets = list(dict.fromkeys(((rec or {}).get("targets") or []) + [node]))
-                r = await d._deploy_locked(app, None, targets, bool(a.get("replace")), a.get("confirm") or [], None, False, 0, "deploy")
+                r = await d._deploy_locked(app, None, targets, bool(a.get("replace")), a.get("confirm") or [], None, False, "deploy")
                 if not r["ok"]:
                     if old is None:
                         self.table.pop(key, None)

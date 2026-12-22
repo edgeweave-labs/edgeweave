@@ -184,12 +184,7 @@ def parse_panic(lines):
 def addresses(parsed):
     """要解的位址：pc 在最前面，回溯接在後面，去掉重複（回溯第一個通常就是 pc）、最多 MAX_ADDRS 個。"""
     seq = ([parsed["pc"]] if parsed["pc"] else []) + parsed["bt"]
-    out = []
-    for a in seq:
-        a = "0x%08x" % int(a, 16)
-        if a not in out and int(a, 16) != 0:
-            out.append(a)
-    return out[:MAX_ADDRS]
+    return ["0x%08x" % a for a in dict.fromkeys(int(a, 16) for a in seq) if a][:MAX_ADDRS]
 
 
 def _split_location(text):

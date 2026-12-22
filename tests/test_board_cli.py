@@ -74,6 +74,25 @@ class Folders(Case):
         self.assertEqual(board_path("my-test-board"), self.mine / "my-test-board.toml")
         self.assertEqual(load_board("my-test-board")["name"], "My test board")
 
+    def test_a_model_that_was_called_like_the_file_of_a_pack_does_not_hide_the_others(self):
+        self.mine.mkdir()
+        (self.mine / "my-test-board.toml").write_text(CLEAN, encoding="utf-8")
+        (self.mine / "board.toml").write_text(CLEAN.replace('"my-test-board"', '"board"'), encoding="utf-8")
+        self.assertEqual(board_path("my-test-board"), self.mine / "my-test-board.toml")
+        self.src.write_text(CLEAN, encoding="utf-8")
+        rc, _, err = weave("board", "import", str(self.src), "--id", "board")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Choose another id", err)
+
+    def test_a_model_that_a_device_names_is_looked_up_and_not_opened_as_a_file(self):
+        """A person may type a path; what a device calls itself is only ever an id."""
+        from hub.deploy import Deployer
+        self.src.write_text(CLEAN.replace('chip = "none"', 'chip = "host"'), encoding="utf-8")
+        self.assertEqual(load_board(str(self.src))["chip"], "host")
+        hub_side = mock.Mock(_service_boards={})
+        self.assertFalse(Deployer._is_service_board(hub_side, str(self.src)))
+        self.assertTrue(Deployer._is_service_board(hub_side, "host-services"))
+
     def test_the_setting_is_in_weave_config(self):
         self.assertEqual(plugins.boards_dir(), self.mine)
         row = next(r for r in plugins.effective_settings() if r["key"] == "boards_dir")
@@ -219,7 +238,7 @@ class Import(Case):
         for url in ("file:///etc/passwd", "ftp://example.com/x.toml"):
             rc, _, err = weave("board", "import", url)
             self.assertEqual(rc, 2, url)
-            self.assertIn("only public http or https addresses", err)
+            self.assertIn("Only http/https", err)
 
     def test_import_error_language(self):
         rc, _, err = weave("board", "import", "ftp://example.com/x.toml", lang="zh-TW")
@@ -277,7 +296,7 @@ class FromLink(Case):
         base = self.serve(CLEAN.encode())
         rc, _, err = weave("board", "import", base + "/ok.toml")
         self.assertEqual(rc, 2)
-        self.assertIn("only public http or https addresses", err)
+        self.assertIn("Internal addresses are not fetched", err)
         self.assertFalse(self.mine.exists())
 
     def test_import_from_a_link(self):

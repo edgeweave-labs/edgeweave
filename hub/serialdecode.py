@@ -4,7 +4,7 @@
 """
 import asyncio
 
-from hub import crashdecode
+from hub import crashdecode, msg
 from link import message as M
 
 FAIL = {"state": "failed", "app": None, "elf": None, "addrs": [], "frames": []}
@@ -57,4 +57,4 @@ class SerialDecode:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))

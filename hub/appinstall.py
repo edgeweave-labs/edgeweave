@@ -26,7 +26,7 @@ import time
 
 from sdk_path import SDK_ROOT
 from hub import apppack, deploysrc as SRC
-from hub import binding
+from hub import binding, msg
 from hub import deployplan as P
 from hub.apphost import AppError
 from link import message as M
@@ -143,7 +143,7 @@ class AppInstaller:
         while True:
             r = await self._call(nid, cap, "list", {"offset": offset})
             if not r.get("ok"):
-                raise RuntimeError(r.get("error", "list failed"))
+                raise msg.Failure(r.get("error", "list failed"))
             sd = bool(r.get("sd"))
             page = r.get("apps") or []
             rows += page
@@ -574,7 +574,7 @@ class AppInstaller:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error=msg.internal(e))
 
 
 def _sha(data):
