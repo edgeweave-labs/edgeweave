@@ -92,6 +92,7 @@ class SentenceTests(unittest.TestCase):
         with in_language("en_US.UTF-8"):
             self.assertEqual(health.read_error("something new"), "something new")
             self.assertEqual(health.not_decoded({"state": "newer", "reason": "something new"}), "something new")
+            self.assertEqual(health.not_decoded({"state": "failed", "reason": crashdecode.BAD_CHIP}), "This chip is not supported: there is no addr2line for it (the addresses are kept)")
             self.assertEqual(health.reason_text("newer"), "newer")
 
 
@@ -124,7 +125,7 @@ class CommandTests(unittest.TestCase):
         self.assertIsNone(CJK.search(en), en)
         self.assertIn("Reboots: 4 (2 seen, 2 missed in between)", en)
         self.assertIn("firmware crash (panic)", en)
-        self.assertIn("ui crashed (ran an illegal instruction, IllegalInstruction), pc=0x42001234 (not decoded: there is no ELF for app=1a2b3c4d", en)
+        self.assertIn("ui crashed (ran an illegal instruction, IllegalInstruction), pc=0x42001234 (not decoded: There is no ELF file for app=1a2b3c4d", en)
         code, zh, _ = self.health("zh_TW.UTF-8")
         self.assertEqual(code, 0)
         for want in ("共 3 次 check-in", "重開機：4 次（看到 2 次，中間漏看 2 次）", "程式當機（panic）", "ui 當機（執行了不合法的指令，IllegalInstruction），pc=0x42001234（沒有解碼：沒有 app=1a2b3c4d 的 ELF",

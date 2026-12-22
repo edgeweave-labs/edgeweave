@@ -290,6 +290,8 @@ def reason_text(decoded, lang=None):
         return msg.say(msg.T("crash." + state, app=decoded.get("app") or "?", tool=TOOL), lang)
     if stored in (NO_FRAMES, BAD_CHIP):
         return msg.say(msg.T("crash.no_frames" if stored == NO_FRAMES else "crash.bad_chip"), lang)
+    if state != FAILED:                       # a state of a newer Hub: its text is shown as it was stored
+        return stored or None
     why = (_after(FAILED_WHY, stored) or (stored or str(state),))[0]
     tool = _after(TOOL_EXIT, why)
     return msg.say(msg.T("crash.failed", why=msg.T("crash.tool_exit", code=tool[0], why=tool[1]) if tool else why), lang)

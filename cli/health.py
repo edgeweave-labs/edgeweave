@@ -18,6 +18,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from i18n import cli_lang
 from cli import timeline
 from cli.lang import T
 from cli.mydevices import ble_problem_text
@@ -67,22 +68,10 @@ def read_error(text):
 
 
 def not_decoded(dec, app=None):
-    """Why a crash was not decoded (`app`: what its summary says about the image): from the state of the record; its stored `reason` is only for a person who reads the file."""
+    """Why a crash was not decoded (`app`: what its summary says about the image): hub/crashdecode.py has the words."""
     if not isinstance(dec, dict):
         return T("cli.health.decode.not_yet")
-    state, stored = dec.get("state"), str(dec.get("reason") or "")
-    if state != crashdecode.FAILED:
-        key = "cli.health.decode.%s" % state
-        text = T(key, app=dec.get("app") or app or "?", tool=crashdecode.TOOL)
-        return text if text != key else stored or T("cli.health.decode.unknown")
-    if stored == crashdecode.NO_FRAMES:
-        return T("cli.health.decode.no_frames")
-    got = _after(crashdecode.FAILED_WHY, stored)
-    why = got[0] if got else stored
-    ended = _after(crashdecode.TOOL_EXIT, why)
-    if ended:
-        why = T("cli.health.decode.exit", code=ended[0], text=ended[1])
-    return T("cli.health.decode.failed", why=why) if why else T("cli.health.decode.unknown")
+    return crashdecode.reason_text(dict(dec, app=dec.get("app") or app), cli_lang()) or T("cli.health.decode.unknown")
 
 
 def short_frame(f):
