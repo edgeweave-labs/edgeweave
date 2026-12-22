@@ -12,6 +12,7 @@
 第一次看到的那次開機不算（不知道它在視窗之前多久就開了）。
 """
 import json
+import re
 import sys
 import time
 import unicodedata
@@ -20,22 +21,14 @@ from pathlib import Path
 from cli import timeline
 from cli.lang import T
 from cli.mydevices import ble_problem_text
-from hub import crashdecode, deployschedule, devices, nodehealth, triallog
+from hub import crashdecode, deployschedule, devices, msg, nodehealth, triallog
 
 LOOKBACK_S = 30 * 86400          # 往視窗之前找基準 check-in 與「這次開機從什麼時候開始」最多看多久
 LOG_SHOWN = 10                   # 最近一次異常顯示幾行 log
 
-REASON_ZH = {
-    "power_on": "斷電後重新上電", "external": "外部重置", "software": "軟體要求重開機", "panic": "程式當機",
-    "int_wdt": "中斷看門狗逾時", "task_wdt": "工作看門狗逾時", "other_wdt": "看門狗逾時", "deep_sleep": "從深睡醒來",
-    "brownout": "電壓掉太低", "sdio": "SDIO 重置", "usb": "USB 重置", "jtag": "除錯器重置", "efuse": "efuse 錯誤",
-    "pwr_glitch": "電源突波", "cpu_lockup": "CPU 鎖死", "unknown": "原因不明",
-}
-
-
-CAUSE_ZH = {"IllegalInstruction": "執行了不合法的指令", "LoadProhibited": "讀了不能讀的位址", "StoreProhibited": "寫了不能寫的位址", "IntegerDivideByZero": "整數除以零",
-            "LoadStoreAlignment": "存取的位址沒有對齊", "InstFetchProhibited": "執行了不能執行的位址", "InstructionFetchError": "取指令出錯", "LoadStoreError": "存取出錯"}
-NO_CRASH_RECORD = "沒有當機紀錄（可能是連不上主機、看門狗或斷電）"
+TIERS = ("clock", "sync", "user", "maintenance")         # what kept the device awake: the order of PowerRecord.awake_ms
+PHASES = ("draw", "queue", "epd")
+WHYS = ("partial", "debt", "piggyback", "page")
 CHAIN = 3                    # 一句話裡最多放幾層「檔:行號」
 ABORT_FUNCS = ("panic_abort", "esp_system_abort", "__assert_func", "abort")     # 主動中止的處理流程（Xtensa 的 abort 用一條非法指令停下來）：真正的原因在它們的呼叫者
 
@@ -44,9 +37,52 @@ class HealthError(Exception):
     pass
 
 
+def word(group, code):
+    """The catalog's words for a code of the contract or the Hub (cli.health.<group>.<code>); a code nobody has words for yet is shown as it is."""
+    key = "cli.health.%s.%s" % (group, code)
+    text = T(key)
+    return text if text != key else str(code)
+
+
 def reason_text(reset):
-    z = REASON_ZH.get(reset, str(reset))
-    return "%s（%s）" % (z, reset) if reset in nodehealth.ABNORMAL else z
+    z = word("reset", reset)
+    return T("cli.health.code", text=z, code=reset) if reset in nodehealth.ABNORMAL else z
+
+
+def _after(fmt, text):
+    """What a stored sentence holds in the places of the format it was written with, or None when it is another sentence."""
+    m = re.fullmatch("(.*)".join(re.escape(x) for x in re.split(r"%(?:\.\d)?[sdf]", fmt)), str(text), re.S)
+    return m.groups() if m else None
+
+
+def read_error(text):
+    """Why the log could not be read, as the Hub stored it (entry["log_error"]), in the reader's language; an error nobody has words for is shown as it is."""
+    got = _after(nodehealth.NO_CAP, text)
+    if got:
+        return T("cli.health.read.no_cap", kind=got[0])
+    if text in (msg.NOT_CONNECTED, msg.WENT_AWAY):
+        return T("cli.health.read.offline")
+    got = _after(msg.NO_ANSWER, text)
+    return T("cli.health.read.timeout", s=got[0]) if got else str(text)
+
+
+def not_decoded(dec, app=None):
+    """Why a crash was not decoded (`app`: what its summary says about the image): from the state of the record; its stored `reason` is only for a person who reads the file."""
+    if not isinstance(dec, dict):
+        return T("cli.health.decode.not_yet")
+    state, stored = dec.get("state"), str(dec.get("reason") or "")
+    if state != crashdecode.FAILED:
+        key = "cli.health.decode.%s" % state
+        text = T(key, app=dec.get("app") or app or "?", tool=crashdecode.TOOL)
+        return text if text != key else stored or T("cli.health.decode.unknown")
+    if stored == crashdecode.NO_FRAMES:
+        return T("cli.health.decode.no_frames")
+    got = _after(crashdecode.FAILED_WHY, stored)
+    why = got[0] if got else stored
+    ended = _after(crashdecode.TOOL_EXIT, why)
+    if ended:
+        why = T("cli.health.decode.exit", code=ended[0], text=ended[1])
+    return T("cli.health.decode.failed", why=why) if why else T("cli.health.decode.unknown")
 
 
 def short_frame(f):
@@ -79,16 +115,16 @@ def what_crashed(entry):
     解不出來就留原始位址並說為什麼；紀錄沒有當機摘要（看門狗、電壓不足、舊韌體）就說原因。"""
     p = crashdecode.parse_panic(entry.get("panic"))
     if not p["task"]:
-        return "重開機原因是 %s，裝置沒有留下當機摘要" % reason_text(entry.get("reset"))
+        return T("cli.health.crash.no_summary", reset=reason_text(entry.get("reset")))
     cause = p["cause_name"] if p["cause_name"] and p["cause_name"] != "cause" else "cause=%s" % p["cause"]
     dec = entry.get("decoded")
-    zh = "abort 或 assert 失敗" if aborted(dec) else CAUSE_ZH.get(p["cause_name"])
-    text = "%s 當機（%s）" % (p["task"], "%s，%s" % (zh, cause) if zh else cause)
+    name = word("cause", p["cause_name"])
+    what = T("cli.health.cause_abort") if aborted(dec) else name if name != str(p["cause_name"]) else None
+    text = T("cli.health.crash.task", task=p["task"], cause=T("cli.health.crash.cause", text=what, cause=cause) if what else cause)
     chain = frame_chain(dec) if isinstance(dec, dict) and dec.get("state") == crashdecode.OK else []
     if chain:
-        return "%s，%s" % (text, " ← ".join(chain))
-    why = dec.get("reason") if isinstance(dec, dict) else "還沒解碼"
-    return "%s，pc=%s（沒有解碼：%s）" % (text, p["pc"] or "?", why or "原因不明")
+        return T("cli.health.crash.at", crash=text, chain=" ← ".join(chain))
+    return T("cli.health.crash.raw", crash=text, pc=p["pc"] or "?", why=not_decoded(dec, p["app"]))
 
 
 TRIAL_TAIL = 2               # 一句話裡放試開機 log 的最後幾行
@@ -103,22 +139,27 @@ def clip(text, n=CLIP):
 def trial_cause(row):
     """一次試開機的 log（hub/triallog.py 存的索引那一筆）→ 一句話：log 最後幾行說了什麼、之後是怎麼結束的（接下來那次開機的重置原因）。沒有當機紀錄時，原因只能從這裡看。"""
     ended = row.get("reset")
-    how = "之後以「%s」重開機、被退回舊版" % reason_text(ended) if ended else "之後重開機、被退回舊版（結束的原因裝置不知道）"
+    how = T("cli.health.trial.ended", reset=reason_text(ended)) if ended else T("cli.health.trial.ended_unknown")
     tail = [clip(t) for t in row.get("tail") or [] if str(t).strip()][-TRIAL_TAIL:]
     if not tail:
-        return "試開機沒有留下任何 log 行，%s" % how
-    return "試開機的 log（共 %d 行）最後是「%s」，%s" % (row.get("lines") or len(tail), "」「".join(tail), how)
+        return T("cli.health.trial.no_lines", how=how)
+    return T("cli.health.trial.tail", n=row.get("lines") or len(tail), tail=T("cli.health.trial.quotes").join(tail), how=how)
 
 
 def failure_sentence(version, entry, trial=None):
     """韌體更新失敗的一句話。entry 是連上的當機紀錄（沒有就是 None）；trial 是連上的試開機 log（沒有就是 None）。
     有當機摘要就說當機；沒有當機摘要但有試開機 log，就根據 log 說（最後幾行、怎麼結束的），不再只說「沒有當機紀錄」。"""
-    v = version or "新版"
     if entry and entry.get("panic"):
-        return "%s 開機失敗：%s" % (v, what_crashed(entry))
-    if trial:
-        return "%s 開機失敗：沒有當機紀錄；%s" % (v, trial_cause(trial))
-    return "%s 開機失敗：%s" % (v, what_crashed(entry) if entry else NO_CRASH_RECORD)
+        why = what_crashed(entry)
+    elif trial:
+        why = T("cli.health.ota.trial", why=trial_cause(trial))
+    else:
+        why = what_crashed(entry) if entry else T("cli.health.no_crash_record")
+    return _failed(version, why)
+
+
+def _failed(version, why):
+    return T("cli.health.ota.failed", version=version or T("cli.health.ota.new"), why=why)
 
 
 def ota_failure(state_dir, status):
@@ -132,9 +173,9 @@ def ota_failure(state_dir, status):
     trials = [trows[k] for k in tkeys if k in trows]
     tpick = trials[-1] if trials else None                       # 最近一次試開機（同一個版本被退回兩次時，最新的那一次說明現在的狀況）
     if keys and pick is None and tpick is None:
-        sentence = "%s 開機失敗：當機紀錄已被清掉（每個節點最多留 %d 筆）" % (status.get("to") or "新版", nodehealth.MAX_ENTRIES)
+        sentence = _failed(status.get("to"), T("cli.health.ota.crash_gone", n=nodehealth.MAX_ENTRIES))
     elif tkeys and tpick is None and not (pick and pick.get("panic")):
-        sentence = "%s 開機失敗：試開機的 log 已被清掉（每個節點最多留 %d 次）" % (status.get("to") or "新版", triallog.MAX_ENTRIES)
+        sentence = _failed(status.get("to"), T("cli.health.ota.trial_gone", n=triallog.MAX_ENTRIES))
     else:
         sentence = failure_sentence(status.get("to"), pick, tpick)
     return {"version": status.get("to"), "keys": keys, "crashes": crashes, "trial_keys": tkeys, "trials": trials, "sentence": sentence}
@@ -197,7 +238,7 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
         if r.get("boot") == boot:
             entry = r
     if entry is None:
-        out["log_note"] = "沒有留下重開機前的 log（那時 Hub 還沒開始記錄，或當時讀不到）"
+        out["log_note"] = T("cli.health.log.none_then")
         return out
     out["version"], out["slot"] = entry.get("version"), entry.get("slot")
     out["key"], out["decoded"] = entry.get("key"), entry.get("decoded")
@@ -207,34 +248,31 @@ def _abnormal_detail(state_dir, node, at, reset, boot):
     if st.get("state") == "rejected" and entry.get("key") in (st.get("crash_keys") or ()):
         out["conclusion"] = failure_sentence(st.get("to"), entry, trial)      # 這一筆就是韌體更新被退回的證據
     elif entry.get("panic"):
-        out["conclusion"] = "當機：" + what_crashed(entry)
+        out["conclusion"] = T("cli.health.concl.crash", why=what_crashed(entry))
     elif trial:
-        out["conclusion"] = "試開機沒有通過（沒有當機紀錄）：" + trial_cause(trial)
+        out["conclusion"] = T("cli.health.concl.trial", why=trial_cause(trial))
     out["panic_record"] = [_panic_text(t) for t in entry.get("panic") or []]
     out["panic_same_image"] = entry.get("crash_same_image")         # False：當機的是退回前的那一版（節點讀自己的 core dump 回報的）；None：不知道
     lines = entry.get("log") or []
     if entry.get("log_error"):
-        out["log_note"] = "沒有留下重開機前的 log：%s" % entry["log_error"]
+        out["log_note"] = T("cli.health.log.none_why", why=read_error(entry["log_error"]))
     elif not lines:
-        out["log_note"] = "沒有留下重開機前的 log（節點回的是空的）"
+        out["log_note"] = T("cli.health.log.none_empty")
     elif entry.get("boot_line_found", True):
         marker = nodehealth.BOOT_LINE % boot
         idx = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(marker)), len(lines))
         out["log_before_reboot"] = lines[:idx][-LOG_SHOWN:]
         if not out["log_before_reboot"]:
-            out["log_note"] = "重開機前沒有留下 log（斷電後緩衝是空的）"
+            out["log_note"] = T("cli.health.log.none_lost")
     else:
         out["log_before_reboot"] = lines[-LOG_SHOWN:]
-        out["log_note"] = "沒有讀到重開機前的 log（開機後寫得太多，舊的已被擠出）；下面是讀到的最後幾行"
+        out["log_note"] = T("cli.health.log.pushed_out")
     return out
 
 
 def _panic_text(line):
     """遠端 log 的一行 `W (812) lastpanic: task=ui …` 去掉時間與 tag，只留內容。"""
     return line.split(nodehealth.PANIC_TAG, 1)[-1].strip()
-
-
-TIER_NAMES = ("時鐘每分鐘", "同步", "使用者", "維護")
 
 
 def power_summary(rows, since):
@@ -277,10 +315,6 @@ def power_summary(rows, since):
             "current_ma_avg": (sum(currents) / len(currents)) if currents else None}
 
 
-KIND_ZH = {"tap": "輕點", "key": "按鍵", "swipe": "滑動", "unlock": "解鎖"}
-PHASE_ZH = {"draw": "輸入→畫完", "queue": "畫完→刷新開始", "epd": "刷新開始→結束"}
-
-
 def lat_summary(rows, since):
     """視窗內每次 check-in 帶的互動延遲直方圖（woke.power.lat，每筆是自上一次成功回報以來的量，不是累計值）相加，算每個種類、每個階段的 p50／p90／最長。
     視窗內沒有任何一筆帶 lat（韌體沒回報，或這段時間沒有互動）就回 None。"""
@@ -293,15 +327,9 @@ def lat_why_summary(rows, since):
     return nodehealth.summarize_lat_why(r["power"].get("lat_why") for r in rows if r["at"] >= since and isinstance(r.get("power"), dict))
 
 
-# Why a sync did not connect (contract FailCode), in the words of a person who stands in front of the device
-FAIL_ZH = {"wifi_no_ap": "找不到 Wi-Fi", "wifi_auth": "Wi-Fi 密碼不對", "no_ip": "連上 Wi-Fi 但沒拿到 IP", "hub_dns": "找不到主機的位址", "hub_refused": "主機拒絕連線",
-           "hub_timeout": "主機沒回應", "window_timeout": "同步窗口到了還沒連上", "session": "和主機的連線建不起來", "hub_auth": "主機認證沒過",
-           "hub_nak": "主機沒接受裝置的宣告", "link_lost": "連上之後中途斷線", "other": "原因不明"}
-
-
 def fail_causes(rows):
-    """[{"code", "count", "avg_ms"}] -> 「4 次找不到 Wi-Fi（平均等 6.0 秒）、1 次主機沒回應（平均等 5.0 秒）」。"""
-    return "、".join("%d 次%s（平均等 %.1f 秒）" % (r["count"], FAIL_ZH.get(r["code"], r["code"]), r["avg_ms"] / 1000.0) for r in rows)
+    """[{"code", "count", "avg_ms"}] -> "4x Wi-Fi not found (waited 6.0 s on average), 1x Hub did not answer (waited 5.0 s on average)". The codes are the contract's FailCode."""
+    return T("cli.list_sep").join(T("cli.health.sync.cause", n=r["count"], why=word("fail", r["code"]), s=r["avg_ms"] / 1000.0) for r in rows)
 
 
 def sync_failures(rows, since):
@@ -322,13 +350,13 @@ def render_sync_failures(sf):
         return []
     last, win = sf["last"], sf["window"]
     n = sum(r["count"] for r in last["causes"] or [])
-    head = "最近 %d 次同步沒連上" % n
+    head = T("cli.health.sync.last", n=n)
     if last["failures"] > n:
-        head = "連上之前連續 %d 次同步沒連上，裝置只記得最近 %d 次" % (last["failures"], n)
-    out = ["%s（%s 連上）：%s" % (head, timeline.fmt_time(last["at"]), fail_causes(last["causes"]))]
+        head = T("cli.health.sync.streak", total=last["failures"], n=n)
+    out = [T("cli.health.sync.line", head=head, when=timeline.fmt_time(last["at"]), causes=fail_causes(last["causes"]))]
     total = sum(r["count"] for r in win["causes"] or [])
     if win["checkins"] > 1:
-        out.append("  這段時間共記到 %d 次沒連上（%d 次 check-in 帶著原因）：%s" % (total, win["checkins"], fail_causes(win["causes"])))
+        out.append(T("cli.health.sync.window", n=total, checkins=win["checkins"], causes=fail_causes(win["causes"])))
     return out
 
 
@@ -360,26 +388,22 @@ def render_wake_health(wh):
         h = s.get("health") or {}
         if h.get("last_show_at"):
             last = timeline.fmt_time(h["last_show_at"])
-            if h.get("last_show_text") or h.get("last_show_app"):
-                last += "（%s%s）" % (h.get("last_show_app") or "", ("「%s」" % h["last_show_text"]) if h.get("last_show_text") else "")
+            if h.get("last_show_text"):
+                last += T("cli.health.wake.shown_text", app=h.get("last_show_app") or "", text=h["last_show_text"])
+            elif h.get("last_show_app"):
+                last += T("cli.health.wake.shown", app=h["last_show_app"])
         else:
-            last = "從未成功畫過"
-        out.append("深睡螢幕排程 %s：目前頁面 %s；已回答 %d 次、平台代送 sleep.hint（本來會 missed）%d 次、連續 missed %d 次；最後一次成功畫面：%s。"
-                   % (s["key"], s.get("current_app") or "？", h.get("answered") or 0, h.get("missed") or 0,
-                      h.get("consecutive_missed") or 0, last))
+            last = T("cli.health.wake.never")
+        out.append(T("cli.health.wake.line", screen=s["key"], app=s.get("current_app") or T("cli.health.wake.unknown"), answered=h.get("answered") or 0, missed=h.get("missed") or 0,
+                     streak=h.get("consecutive_missed") or 0, last=last))
         w = s.get("warning")
         if w:
-            held = (w.get("held_reason") or {}).get("reason") or "？"
-            how = "平台已代送 sleep.hint" if held.startswith("sleep_hint") else "平台已重畫最後一張圖（舊圖不是它這次的回答）"
-            out.append("警告：%s 已連續 missed %d 次（門檻 %d 次）——它醒來時沒有回答、%s 並記下 held_reason=%s；"
-                       "面板停在最後一次成功畫面%s。"
-                       "請用 weave deploy status 看它是否真的在跑（host_running／not_running）。"
-                       % (w.get("app") or "當頁 app", w.get("consecutive_missed") or 0, deployschedule.MISSED_WARN_N, how, held,
-                          ("（%s「%s」）" % (w.get("last_show_app") or "", w["last_show_text"])) if w.get("last_show_text") else "（內容未知）"))
+            held = (w.get("held_reason") or {}).get("reason") or T("cli.health.wake.unknown")
+            how = T("cli.health.wake.how_hint") if held.startswith("sleep_hint") else T("cli.health.wake.how_replay")
+            shown = T("cli.health.wake.shown_text", app=w.get("last_show_app") or "", text=w["last_show_text"]) if w.get("last_show_text") else T("cli.health.wake.not_known")
+            out.append(T("cli.health.wake.warn", app=w.get("app") or T("cli.health.wake.page"), n=w.get("consecutive_missed") or 0, limit=deployschedule.MISSED_WARN_N, how=how, held=held, shown=shown))
     if wh.get("node_missed_last") is not None:
-        out.append("節點回報：最近一次 woke 的 missed=%d，這段時間最高 %d%s。"
-                   % (wh["node_missed_last"], wh.get("node_missed_max") or 0,
-                      "（平台代送 hint 後節點的 missed 會歸零，所以這裡看不到代答次數，要看上面的計數）" if wh.get("schedules") else ""))
+        out.append(T("cli.health.wake.device", last=wh["node_missed_last"], most=wh.get("node_missed_max") or 0, note=T("cli.health.wake.device_note") if wh.get("schedules") else ""))
     return out
 
 
@@ -390,12 +414,12 @@ def build(state_dir, node, since, now=None):
     now = time.time() if now is None else now
     files = timeline.trace_files(state_dir / "logs")
     if not files:
-        raise HealthError("%s 裡沒有 trace 檔（trace-*.jsonl）：Hub 在別的狀態目錄嗎？用 --state-dir 指定" % (state_dir / "logs"))
+        raise HealthError(T("cli.timeline.err.no_trace", dir=state_dir / "logs"))
     cover = timeline.coverage(files)
     rows = timeline.checkins(timeline.node_events(files, node, since - LOOKBACK_S, now))
     if not rows:
         known = timeline.names_seen(files)
-        raise HealthError("trace 裡沒有節點 %s 的紀錄%s" % (node, ("（最近出現過的節點：%s）" % "、".join(known)) if known else ""))
+        raise HealthError(T("cli.health.err.not_in_trace", node=node, known=T("cli.timeline.err.known", list=T("cli.list_sep").join(known)) if known else ""))
     inwin = [r for r in rows if r["at"] >= since]
     boot_reported = any(r["boot"] is not None for r in inwin)
     res = {"node": node, "since": since, "until": now, "checkins": len(inwin), "boot_reported": boot_reported, "reboots": None,
@@ -445,19 +469,19 @@ def render_power(p):
         if "pct" in last:
             bits.append("%d%%" % last["pct"])
         if "vbus" in last:
-            bits.append("有外部供電" if last["vbus"] else "電池供電")
+            bits.append(T("cli.health.power.vbus") if last["vbus"] else T("cli.health.power.battery"))
         if "current_ma" in last:
             bits.append("%d mA" % last["current_ma"])
-        out.append("電源：最近一次 " + "、".join(bits))
+        out.append(T("cli.health.power.last", list=T("cli.list_sep").join(bits)))
     if p.get("current_ma_avg") is not None:
-        out.append("  這段視窗電池電流平均 %.0f mA" % p["current_ma_avg"])
+        out.append(T("cli.health.power.current", ma=p["current_ma_avg"]))
     if p["drain_pct_per_h"] is not None:
-        out.append("  電池上每小時掉 %.1f%%（只算沒有外部供電的 %.1f 小時）" % (p["drain_pct_per_h"], p["battery_hours"]))
+        out.append(T("cli.health.power.drain", pct=p["drain_pct_per_h"], h=p["battery_hours"]))
     elif p["pairs"]:
-        out.append("  電池上的資料不到 10 分鐘，算不出每小時掉多少")
+        out.append(T("cli.health.power.too_short"))
     if p["tier_share"] is not None:
-        parts = ["%s %.1f%%" % (n, s * 100) for n, s in zip(TIER_NAMES, p["tier_share"])]
-        out.append("  時間分配：睡著 %.1f%%；醒著 %s" % (p["asleep_share"] * 100, "、".join(parts)))
+        parts = ["%s %.1f%%" % (word("tier", n), s * 100) for n, s in zip(TIERS, p["tier_share"])]
+        out.append(T("cli.health.power.time", asleep=p["asleep_share"] * 100, awake=T("cli.list_sep").join(parts)))
     return out
 
 
@@ -474,29 +498,25 @@ def render_lat(lat):
     """互動延遲表：每個種類一列，次數，然後每個階段一格 p50/p90/最長（毫秒）。百分位是直方圖桶的上緣（不超過），最長是實際最長的一次。"""
     if not lat:
         return []
-    phases = [p for p in PHASE_ZH if any(p in row["phases"] for row in lat)]
-    cells = [[KIND_ZH.get(row["kind"], row["kind"]), str(row["count"])] + [
+    phases = [p for p in PHASES if any(p in row["phases"] for row in lat)]
+    cells = [[word("kind", row["kind"]), str(row["count"])] + [
         "%s/%s/%s" % tuple(row["phases"][p][x] for x in ("p50", "p90", "max")) if p in row["phases"] else "-" for p in phases] for row in lat]
-    head = ["種類", "次數"] + [PHASE_ZH[p] for p in phases]
+    head = [T("cli.health.lat.kind"), T("cli.health.lat.count")] + [word("phase", p) for p in phases]
     w = [max(_width(line[i]) for line in cells + [head]) for i in range(len(head))]
-    out = ["互動延遲（毫秒；每格是 p50／p90／最長，p50 與 p90 取直方圖桶的上緣，所以是「不超過」）："]
+    out = [T("cli.health.lat.head")]
     for line in [head] + cells:
         out.append("  " + "  ".join(_pad(c, w[i], right=i == 1) for i, c in enumerate(line)).rstrip())
     return out
-
-
-WHY_ZH = {"partial": "局部", "debt": "使用中多出來的整頁", "piggyback": "搭大更新清殘影", "page": "頁面自己要整頁"}
 
 
 def render_lat_why(rows):
     """Which refreshes an interaction caused: one row per kind, a cell per class. The "debt" column is the flash in the middle of use."""
     if not rows:
         return []
-    whys = list(WHY_ZH)
-    cells = [[KIND_ZH.get(row["kind"], row["kind"]), str(row["total"])] + [str(row[w]) for w in whys] for row in rows]
-    head = ["種類", "刷新"] + [WHY_ZH[w] for w in whys]
+    cells = [[word("kind", row["kind"]), str(row["total"])] + [str(row[w]) for w in WHYS] for row in rows]
+    head = [T("cli.health.lat.kind"), T("cli.health.lat.refreshes")] + [word("why", w) for w in WHYS]
     w = [max(_width(line[i]) for line in cells + [head]) for i in range(len(head))]
-    out = ["互動造成的刷新（次數）："]
+    out = [T("cli.health.lat.why_head")]
     for line in [head] + cells:
         out.append("  " + "  ".join(_pad(c, w[i], right=i >= 1) for i, c in enumerate(line)).rstrip())
     return out
@@ -516,7 +536,7 @@ def render_ble(ble):
     p = (ble or {}).get("ble_problem")
     if not p:
         return []
-    return ["%s（%s）" % (T("dev.ble.nohint"), ble_problem_text({"ble_problem": p}))]
+    return [T("cli.health.ble", text=T("dev.ble.nohint"), why=ble_problem_text({"ble_problem": p}))]
 
 
 def render(r):
@@ -527,75 +547,74 @@ def render(r):
 
 def _render(r):
     out = []
-    head = "%s：%s 到 %s" % (r["node"], timeline.fmt_time(r["since"]), timeline.fmt_time(r["until"]))
+    period = {"node": r["node"], "since": timeline.fmt_time(r["since"]), "until": timeline.fmt_time(r["until"])}
     if r["checkins"] == 0:
-        return [head + "，這段時間沒有 check-in（最後一次在 %s）" % timeline.fmt_time(r["last_seen"])]
-    out.append(head + "，共 %d 次 check-in" % r["checkins"])
+        return [T("cli.health.head_none", last=timeline.fmt_time(r["last_seen"]), **period)]
+    out.append(T("cli.health.head", n=r["checkins"], **period))
     out += render_power(r.get("power"))
     out += render_lat(r.get("lat"))
     out += render_lat_why(r.get("lat_why"))
     out += render_sync_failures(r.get("sync_failures"))
     out += render_wake_health(r.get("wake_health"))
     if not r["boot_reported"]:
-        out.append("這台節點的韌體沒有回報開機序號（reset／boot），數不出重開機次數；先更新到有回報的韌體。")
+        out.append(T("cli.health.no_boot"))
         return out
     rb = r["reboots"]
     if rb["total"] == 0:
-        out.append("重開機：0 次（開機序號都沒有增加；睡醒、重連 Hub 都不算）")
+        out.append(T("cli.health.reboots.none"))
     else:
-        line = "重開機：%d 次" % rb["total"]
+        line = T("cli.health.reboots.total", n=rb["total"])
         if rb["missed"]:
-            line += "（看到 %d 次，中間漏看 %d 次）" % (rb["seen"], rb["missed"])
+            line += T("cli.health.reboots.missed", seen=rb["seen"], missed=rb["missed"])
         out.append(line)
-        parts = ["%s %d 次" % (reason_text(k), v) for k, v in sorted(rb["by_reason"].items(), key=lambda kv: -kv[1])]
+        parts = [T("cli.health.reboots.reason", reason=reason_text(k), n=v) for k, v in sorted(rb["by_reason"].items(), key=lambda kv: -kv[1])]
         if rb["missed"]:
-            parts.append("沒看到原因 %d 次" % rb["missed"])
-        out.append("  " + "、".join(parts))
+            parts.append(T("cli.health.reboots.not_seen", n=rb["missed"]))
+        out.append("  " + T("cli.list_sep").join(parts))
     if r["uptime_s"] is not None:
         since = timeline.fmt_time(r["uptime_since"])
         if r["uptime_online"]:
-            out.append("目前已連續開機至少 %s（第一次看到是 %s）" % (timeline.fmt_span(r["uptime_s"]), since))
+            out.append(T("cli.health.uptime.online", span=timeline.fmt_span(r["uptime_s"]), since=since))
         else:
-            out.append("最後一次看到它時，已連續開機至少 %s（這次開機第一次看到是 %s；它現在不在線）" % (timeline.fmt_span(r["uptime_s"]), since))
+            out.append(T("cli.health.uptime.offline", span=timeline.fmt_span(r["uptime_s"]), since=since))
     la = r["last_abnormal"]
     if la is None:
-        out.append("異常重開機：沒有（沒有當機、看門狗或電壓不足）")
+        out.append(T("cli.health.abn.none"))
         return out
-    out.append("異常重開機：%d 次；最近一次 %s，%s" % (r["abnormal"], timeline.fmt_time(la["at"]), reason_text(la["reset"])))
+    out.append(T("cli.health.abn.line", n=r["abnormal"], when=timeline.fmt_time(la["at"]), reset=reason_text(la["reset"])))
     ver = []
     if la["version"]:
-        ver.append("韌體 %s" % la["version"])
+        ver.append(T("cli.health.abn.firmware", version=la["version"]))
     if la["slot"]:
-        ver.append("槽 %s" % la["slot"])
+        ver.append(T("cli.health.abn.slot", slot=la["slot"]))
     if ver:
-        out.append("  當時的" + "、".join(ver))
+        out.append(T("cli.health.abn.at_time", list=T("cli.list_sep").join(ver)))
     if la["conclusion"]:
-        out.append("  結論：" + la["conclusion"])
+        out.append(T("cli.health.abn.conclusion", text=la["conclusion"]))
     if la["panic_record"]:
-        out.append("  當機紀錄（節點重開機後自己讀 core dump 回報，不用接 USB）：")
+        out.append(T("cli.health.abn.record"))
         out += ["    " + t for t in la["panic_record"]]
         if la["panic_same_image"] is False:
-            out.append("    這份紀錄是退回前那一版的（新版開機就當機、bootloader 退回舊版）；上面的韌體版本是現在跑的那一版，不是當機的那一版")
+            out.append(T("cli.health.abn.other_image"))
         dec = la["decoded"]
         if isinstance(dec, dict) and dec.get("state") == crashdecode.OK:
-            out.append("    解碼（函式 檔案:行號；Hub 用那一版公告時存的 ELF 解的）：")
+            out.append(T("cli.health.abn.decoded"))
             for f in dec["frames"]:
-                out.append("      %s  %s %s%s" % (f["addr"], f["func"], short_frame(f), "（內聯）" if f.get("inlined") else ""))
+                out.append("      %s  %s %s%s" % (f["addr"], f["func"], short_frame(f), T("cli.health.abn.inlined") if f.get("inlined") else ""))
         else:
             if isinstance(dec, dict):
-                out.append("    沒有解碼：%s" % dec.get("reason"))
-            out.append("    解讀：用那個版本建置時留下的 ELF（app 欄是它的 sha256 前綴）跑 xtensa-esp32s3-elf-addr2line -pfiaC -e <ELF> <bt 的位址>")
+                out.append(T("cli.health.abn.not_decoded", why=not_decoded(dec, crashdecode.parse_panic(la["panic_record"])["app"])))
+            out.append(T("cli.health.abn.by_hand", tool=crashdecode.TOOL))
     elif la["reset"] in nodehealth.DUMP_RESETS:
-        out.append("  沒有當機紀錄（這個版本之前的韌體不會留；或 core dump 沒寫成）")
+        out.append(T("cli.health.abn.no_record"))
     t = la["trial"]
     if t:
-        out.append("  試開機的 log（韌體 %s，映像 %s；裝置在新版試用期間另外存的，不會被遠端 log 擠掉；%d 行%s，全文在 %s）：" % (
-            t.get("version") or "?", t.get("app") or "?", t.get("lines") or 0, "，中間有省略" if t.get("omitted") else "", t.get("file")))
+        out.append(T("cli.health.abn.trial", version=t.get("version") or "?", app=t.get("app") or "?", n=t.get("lines") or 0, omitted=T("cli.health.abn.omitted") if t.get("omitted") else "", file=t.get("file")))
         out += ["    " + x for x in t.get("tail") or []]
     if la["log_note"]:
         out.append("  " + la["log_note"])
     if la["log_before_reboot"]:
-        out.append("  重開機前的最後 %d 行 log：" % len(la["log_before_reboot"]))
+        out.append(T("cli.health.abn.log", n=len(la["log_before_reboot"])))
         out += ["    " + t for t in la["log_before_reboot"]]
     return out
 
@@ -623,7 +642,7 @@ def run(a, state_dir, now=None):
     try:
         r = build(state_dir, a.node, timeline.parse_time(a.since, now), now)
     except (HealthError, timeline.TimelineError) as e:
-        print("weave device health：%s" % e, file=sys.stderr)
+        print(T("cli.health.err.head", err=e), file=sys.stderr)
         return 1
     if getattr(a, "json", False):
         print(json.dumps(as_json(r), ensure_ascii=False, indent=2))

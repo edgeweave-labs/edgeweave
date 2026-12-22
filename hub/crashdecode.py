@@ -32,6 +32,11 @@ MAX_ADDRS = 24
 # decoded.state
 OK, NO_APP, NO_ELF, NO_TOOL, MISMATCH, FAILED, NO_ADDR = "ok", "no_app", "no_elf", "no_tool", "sha_mismatch", "failed", "no_addr"
 
+# The stored `reason` of the state "failed", the only one the state does not say in full: cli/health.py recognizes these formats to say them in the reader's language.
+FAILED_WHY = "解碼失敗：%s"
+TOOL_EXIT = "addr2line 結束碼 %d：%s"
+NO_FRAMES = "addr2line 一個位址都解不出來（ELF 的符號不含這些位址？）"
+
 
 def symbols_dir(firmware_dir):
     return Path(firmware_dir) / SYMBOLS
@@ -203,7 +208,7 @@ def run_addr2line(tool, elf, addrs, timeout=TOOL_TIMEOUT_S, runner=None):
     else:
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         if r.returncode != 0:
-            raise RuntimeError("addr2line 結束碼 %d：%s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
+            raise RuntimeError(TOOL_EXIT % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
         text = r.stdout
     out, cur = {}, None
     rows = [l for l in text.splitlines() if l.strip()]
@@ -261,10 +266,10 @@ def decode_panic(firmware_dir, lines, tool=None, timeout=TOOL_TIMEOUT_S, runner=
                 res["frames"].append(dict(f, addr=a))
         res["state"] = OK if res["frames"] else FAILED
         if not res["frames"]:
-            res["reason"] = "addr2line 一個位址都解不出來（ELF 的符號不含這些位址？）"
+            res["reason"] = NO_FRAMES
         return res
     except Exception as e:  # noqa: BLE001 解碼壞了不能讓當機紀錄不見
-        res.update(state=FAILED, reason="解碼失敗：%s" % str(e)[:200])
+        res.update(state=FAILED, reason=FAILED_WHY % str(e)[:200])
         return res
 
 

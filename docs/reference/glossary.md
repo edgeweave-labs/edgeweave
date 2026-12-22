@@ -42,6 +42,7 @@ workbench and the CLI.
 | **Operations record** | **操作紀錄** | What the owner's tools (command line, workbench) did to a device, kept by the Hub (`weave device ops`). What apps do is not in it. |
 | **Debug Mode** | **除錯模式** | A state of the device, switched by the owner: it stays awake, logs more and keeps the log of its key moments; it ends by itself (`weave device debug`). |
 | **Diagnosis bundle** | **診斷包** | The folder `weave device diagnose` makes: what is known about a device in one place, without secrets, with a one-sentence conclusion at the top. |
+| **Trial boot** | **試開機** | The first boots of a new firmware version, before the device accepts it; if it does not come up properly, the device goes back to the old version. |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |
 | **Contract version** | **契約版本** | The number of the capability contract a Hub, a device's firmware or an app was made for. When two do not match, the text names both numbers and says which side needs an update. |
 | **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
