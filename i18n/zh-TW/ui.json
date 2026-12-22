@@ -276,6 +276,7 @@
  "pill.fw_host": "Linux 版韌體（不是實體裝置）",
  "pill.not_added": "還沒加入",
  "pill.physical": "實體",
+ "pill.service": "主機服務",
  "pill.simulated": "模擬",
  "rej.alt": "被拒絕的畫面的輪廓圖",
  "rej.legend": "螢幕 {w}×{h}；紅框是出錯的元素，灰框是沒問題的（{ok} 個）。點圖放大。",

@@ -3,8 +3,8 @@
 app 不碰檔案系統（沙箱沒有 io）；資料夾由主機這一側設定：環境變數 EDGEWEAVE_PHOTOS_DIR，沒設就是
 ~/Pictures/edgeweave-frame/。轉圖的規則在 cli/imageconv.py（和 `weave image` 同一份）。
 
-來源（next 的 source 參數）：local（預設，上面的資料夾）或 web（網路來源，核心在 sim/photoweb_source.py，提供者在
-sim/photoweb.py，預設 Wikimedia Commons；query 是搜尋關鍵字，空字串＝精選風景）。web 斷網、API 錯誤或沒有可用的照片時
+來源（next 的 source 參數）：local（預設，上面的資料夾）或 web（網路來源，核心在 hostnode/photoweb_source.py，提供者在
+hostnode/photoweb.py，預設 Wikimedia Commons；query 是搜尋關鍵字，空字串＝精選風景）。web 斷網、API 錯誤或沒有可用的照片時
 退回本機資料夾，結果的 source 寫實際用的來源、note 寫原因。
 """
 import logging
@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from cli import imageconv
-from sim import photoweb, photoweb_source
+from hostnode import photoweb, photoweb_source
 
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
 DEFAULT_DIR = "~/Pictures/edgeweave-frame"

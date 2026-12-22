@@ -232,6 +232,7 @@ function controlsView(node, base = '') {
 function modePill(n) {
   const kind = (n.deploy && n.deploy.kind) || n.kind;
   if (kind === 'fw-host') return h('span', { class: 'pill' }, T('pill.fw_host'));
+  if (kind === 'service') return h('span', { class: 'pill' }, T('pill.service'));
   if (n.mode !== 'sim' && kind === 'unknown') return h('span', { class: 'pill warn' }, T('pill.not_added'));
   const fw = n.engine === 'firmware';
   return n.mode === 'sim' ? h('span', { class: 'pill' + (fw ? ' accent' : ''), title: fw ? T('engine.firmware.hint') : T('engine.scene.hint') }, T('pill.simulated') + '・' + (fw ? T('engine.firmware') : T('engine.scene'))) : h('span', { class: 'pill accent' }, T('pill.physical'));

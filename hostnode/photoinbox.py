@@ -1,4 +1,4 @@
-"""sim/photoinbox.py: the host side of photo.inbox. A whole JPEG that a device sent as a blob (hub/blob.py) is filed in one
+"""hostnode/photoinbox.py: the host side of photo.inbox. A whole JPEG that a device sent as a blob (hub/blob.py) is filed in one
 fixed folder on the host: EDGEWEAVE_PHOTO_INBOX_DIR, default ~/Pictures/edgeweave-inbox/. The app never names a path; the host
 picks the file name and never overwrites a file."""
 import hashlib

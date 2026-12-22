@@ -44,7 +44,7 @@ class DeadCodeRemovedTest(unittest.TestCase):
         self.assertTrue(hasattr(Plugin, "describe"))
 
     def test_provider_method_names_gone(self):
-        from sim.node import Provider
+        from plugins.provider import Provider
         self.assertFalse(hasattr(Provider, "method_names"))
 
     def test_touchstream_swallow_contact_gone(self):

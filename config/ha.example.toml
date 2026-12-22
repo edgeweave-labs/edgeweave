@@ -1,9 +1,9 @@
 # Settings of the Home Assistant (HA) bridge: copy this to ~/.config/edgeweave/ha.toml (EDGEWEAVE_HA_CONFIG overrides the path) and restart the host services device
-# (`bin/weave sim host-services`) for it to take effect.
+# (`bin/weave service host-services`) for it to take effect.
 # Credentials do not go here: HA_URL and HA_TOKEN are in ~/.config/edgeweave/ha.env (mode 0600; EDGEWEAVE_HA_ENV overrides the path).
 # (Reading = ha.entity, permission read; controlling = ha.control, permission control: when control is set to ask or deny, reading keeps working.)
 # The whole file is validated; anything wrong (a misspelled field, a string that is not an entity_id) rejects all of it, ha.entity is then unavailable for the moment and the reason is printed on stderr.
-# The code is in sim/ha.py.
+# The code is in hostnode/ha.py.
 
 # The entities an app may control with a ha.control call (exact entity_ids, no wildcards). Missing or empty = nothing can be controlled.
 # A call to anything that is not on the list is refused; do not put sensors, locks or cameras here.

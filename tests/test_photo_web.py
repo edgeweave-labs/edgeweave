@@ -15,7 +15,7 @@ from unittest import mock
 
 from PIL import Image
 
-from sim import photoscore, photos as photos_mod, photoweb, photoweb_source
+from hostnode import photoscore, photos as photos_mod, photoweb, photoweb_source
 from tests.support import ROOT
 from tests.support_photos import gradient, landscape
 from tests.support_photoweb import FakeCommons, flat, good, landscape_commons
@@ -421,7 +421,7 @@ class FallbackTests(TmpCase):
 
 
 class HttpTests(unittest.TestCase):
-    """真的 sim.photoweb.Http（只換掉 urllib 的 opener）：UA、maxlag、等待、網址限制。"""
+    """真的 hostnode.photoweb.Http（只換掉 urllib 的 opener）：UA、maxlag、等待、網址限制。"""
 
     class Resp:
         def __init__(self, body, headers=None):

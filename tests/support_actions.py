@@ -1,7 +1,7 @@
 """host.actions test helpers: a fake host (queue tool, wpctl output and mute state) and a catalogue built from the example config."""
 import time
 
-from sim import hostactions as H
+from hostnode import hostactions as H
 from tests.support import ROOT
 
 EXAMPLE_CONFIG = ROOT / "config" / "host-actions.example.toml"
@@ -12,7 +12,7 @@ QUEUE_OUT = ("tool 1.0\n"
 
 
 class FakeHost:
-    """Stands in for the real commands: implements the runner interface of sim.hostactions, async (argv, timeout, capture) -> (exit code, stdout).
+    """Stands in for the real commands: implements the runner interface of hostnode.hostactions, async (argv, timeout, capture) -> (exit code, stdout).
     muted / volume are a fake PipeWire state (set-mute really toggles it); queue is the queue length the tool reports.
     gate: {"mute": asyncio.Event}; when set, the run of that command waits until the event is set (to test the "running" state).
     fail: names of commands that answer a non-zero exit code ("queue-status", "get-volume", "set-mute")."""

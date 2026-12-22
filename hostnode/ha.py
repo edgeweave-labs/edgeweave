@@ -1,4 +1,4 @@
-"""ha.entity（唯讀：get／subscribe／forecast）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 sim/wsclient.py）。
+"""ha.entity（唯讀：get／subscribe／forecast）與 ha.control（call）的提供者核心：Home Assistant（HA）橋接。純標準函式庫（REST 用 urllib、WebSocket 用 hostnode/wsclient.py）。
 
 規矩（SPEC-E1002.md C 塊）：
 - 憑證（HA_URL、HA_TOKEN）只讀 ~/.config/edgeweave/ha.env（EDGEWEAVE_HA_ENV 或 edgeweave.toml 的 ha_secrets 可覆寫）。token 只放在 Authorization 標頭與 WebSocket 的 auth 訊息裡：
@@ -30,7 +30,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sim import wsclient
+from hostnode import wsclient
 
 MAX_ENTITIES = 64                  # 一次 get／subscribe 最多幾個
 MAX_WATCH = 256                    # 同時訂閱的實體上限
@@ -637,7 +637,7 @@ class HaSource:
         """節點連上 Hub 後呼叫：依設定把指定節點的感測值與按鍵送進 HA。設定裡沒有節點就什麼都不做。回傳 Exporter 或 None。"""
         if not self.cfg["export_nodes"] or self.error:
             return None
-        from sim import haexport
+        from hostnode import haexport
         if self.exporter is not None:
             self.exporter.stop()
         self.exporter = haexport.Exporter(self, client, self.cfg["export_nodes"], self.cfg["export_buttons"], clock=self.clock, log=self.log)
@@ -679,7 +679,7 @@ def from_environment(log=None, warn=True):
 
 
 SANDBOX_STATES = {
-    # 節點匯出的實體名稱規則：sensor.edgeweave_<節點名>_<temperature|humidity|battery>（sim/haexport.py）；這裡假裝有個叫 e1002-1 的節點
+    # 節點匯出的實體名稱規則：sensor.edgeweave_<節點名>_<temperature|humidity|battery>（hostnode/haexport.py）；這裡假裝有個叫 e1002-1 的節點
     "sensor.edgeweave_e1002_1_temperature": ("23.5", {"unit_of_measurement": "°C", "friendly_name": "EdgeWeave e1002-1 temperature", "device_class": "temperature"}),
     "sensor.edgeweave_e1002_1_humidity": ("52", {"unit_of_measurement": "%", "friendly_name": "EdgeWeave e1002-1 humidity", "device_class": "humidity"}),
     "light.desk": ("on", {"friendly_name": "Desk Light", "brightness": 180}),

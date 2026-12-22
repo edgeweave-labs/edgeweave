@@ -55,9 +55,9 @@ def cap_label(c):
 
 
 def kind_label(n):
-    """Device kind code (sim / fw-host / device / unknown) -> glossary words; a kind this CLI does not know shows the Hub's label."""
+    """Device kind code (sim / fw-host / device / service / unknown) -> glossary words; a kind this CLI does not know shows the Hub's label."""
     k = n.get("kind")
-    return T("cli.deploy.kind." + k) if k in ("sim", "fw-host", "device", "unknown") else n.get("kind_label", k)
+    return T("cli.deploy.kind." + k) if k in ("sim", "fw-host", "device", "service", "unknown") else n.get("kind_label", k)
 
 
 def add_parser(sub):

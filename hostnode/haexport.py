@@ -12,7 +12,7 @@ import asyncio
 import collections
 
 from link import message as M
-from sim import ha as H
+from hostnode import ha as H
 
 SENSORS = {"sense.temperature": ("temperature", "°C", "temperature"),
            "sense.humidity": ("humidity", "%", "humidity"),

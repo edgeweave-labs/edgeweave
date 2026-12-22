@@ -13,7 +13,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from sim import wsclient
+from hostnode import wsclient
 
 TOKEN = "fake-ha-token-0123456789"
 

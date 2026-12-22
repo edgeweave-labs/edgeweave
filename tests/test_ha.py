@@ -1,4 +1,4 @@
-"""ha.entity：WebSocket 客戶端（sim/wsclient.py）、HA 提供者（sim/ha.py）、節點送進 HA（sim/haexport.py）、掛在模擬節點上的樣子（SPEC-E1002 C1、C2）。
+"""ha.entity：WebSocket 客戶端（hostnode/wsclient.py）、HA 提供者（hostnode/ha.py）、節點送進 HA（hostnode/haexport.py）、掛在模擬節點上的樣子（SPEC-E1002 C1、C2）。
 
 全部打本機的假 HA（tests/support_ha.py），不碰真的 HA、不碰主機的設定與憑證檔（tests/__init__.py 把路徑指到不存在的地方）。
 """
@@ -18,9 +18,9 @@ from hub.client import Client, RpcError
 from hub.hub import Hub
 from hub.perms import Policy
 from link import message as M
-from sim import ha as H
-from sim import haexport
-from sim import wsclient as W
+from hostnode import ha as H
+from hostnode import haexport
+from hostnode import wsclient as W
 from sim.node import SimNode
 from tests.support_async import TOKEN
 from tests.support_ha import TOKEN as HA_TOKEN

@@ -324,7 +324,7 @@ weave.every(interval, draw)
 ```
 
 (`app.toml` for it: `interval_minutes = 30`, the `screen` and `clock` needs above.) Run it with
-`weave sim waveshare-esp32-s3-epaper-1.54g --name epaper` and `weave sim host-services --name host`: the host-services device offers `sys.clock`,
+`weave sim waveshare-esp32-s3-epaper-1.54g --name epaper` and `weave service host-services --name host`: the host-services device offers `sys.clock`,
 `raster.text` and the other host capabilities.
 
 ## Devices that sleep

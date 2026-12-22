@@ -1,4 +1,4 @@
-"""host.status 提供者（sim/hoststatus.py）：用假的 /proc 與 hwmon 目錄（寫在 /var/tmp 的暫存目錄），不碰主機真正的檔案、不跑真的命令。"""
+"""host.status 提供者（hostnode/hoststatus.py）：用假的 /proc 與 hwmon 目錄（寫在 /var/tmp 的暫存目錄），不碰主機真正的檔案、不跑真的命令。"""
 import asyncio
 import shutil
 import tempfile
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import contract
 from hub.client import Client, RpcError
-from sim import hostactions as H
-from sim import hoststatus as S
+from hostnode import hostactions as H
+from hostnode import hoststatus as S
 from sim.node import SimNode
 from tests.support_async import TOKEN, asynctest
 

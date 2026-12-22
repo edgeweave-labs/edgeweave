@@ -1,4 +1,4 @@
-"""sim/photoinbox.py: the host side of photo.inbox. A picture that a device sent as a blob (hub/blob.py: begin, chunk, commit, then the call that carries the handle) is filed in one fixed folder
+"""hostnode/photoinbox.py: the host side of photo.inbox. A picture that a device sent as a blob (hub/blob.py: begin, chunk, commit, then the call that carries the handle) is filed in one fixed folder
 on the host: EDGEWEAVE_PHOTO_INBOX_DIR, default ~/Pictures/edgeweave-inbox/. The app never names a path; the host decides the file name and never overwrites a file."""
 import hashlib
 import os
@@ -16,9 +16,9 @@ JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 40 + b"\xff\xd9"          # 10,
 
 def inbox_mod():
     try:
-        from sim import photoinbox
+        from hostnode import photoinbox
     except ImportError as e:
-        raise AssertionError("sim/photoinbox.py is missing: %s" % e) from None
+        raise AssertionError("hostnode/photoinbox.py is missing: %s" % e) from None
     return photoinbox
 
 

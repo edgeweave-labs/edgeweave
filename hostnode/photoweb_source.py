@@ -1,11 +1,11 @@
-"""photo.library 的網路來源核心：從提供者（sim/photoweb.py）挑一張、轉成螢幕的 image 元素。
+"""photo.library 的網路來源核心：從提供者（hostnode/photoweb.py）挑一張、轉成螢幕的 image 元素。
 
 重點：
 - 不存成相簿。暫存目錄（預設 ~/.cache/edgeweave/photo-web/，EDGEWEAVE_PHOTO_WEB_DIR 可換）頂層只留兩張圖：
   current（目前這張）和 next（預先抓好的下一張）；換圖時舊的 current 直接刪。分數太低被換掉的圖也立刻刪。
   候選清單（只有標題）快取一天，放在 candidates/ 子目錄；credits.jsonl 只記作者、授權、來源頁（最多 200 行）。
 - 每次換圖約 1–3 個請求：next 已經抓好就 0 個（轉圖後在背景預先抓下一張：1 次查資料＋1 次下載）。
-- 分數（sim/photoscore.py）低於門檻就換一張，最多嘗試 max_tries 次；都不到門檻就用其中最高分的。
+- 分數（hostnode/photoscore.py）低於門檻就換一張，最多嘗試 max_tries 次；都不到門檻就用其中最高分的。
 - 任何網路／API 問題都丟 WebPhotoError，由 PhotoLibrary 退回本機資料夾。
 """
 import hashlib
@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from cli import imageconv
-from sim import photoscore, photoweb
+from hostnode import photoscore, photoweb
 
 log = logging.getLogger("edgeweave.photoweb")
 

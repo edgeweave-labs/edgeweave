@@ -14,7 +14,7 @@ from pathlib import Path
 import contract
 from cli import imaging
 from hub import ids
-from sim.node import load_board
+from plugins.library import load_board
 from tests.support import ROOT, build
 from tests.support_env import C6, EPAPER, TOKEN, Env, shots_dir
 from tests.support_fw import FwNode

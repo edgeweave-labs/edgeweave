@@ -46,7 +46,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(d["methods"]["tail"]["result"]), {"lines", "epoch", "next", "dropped", "more", "reset"})
 
     def test_both_real_boards_declare_it(self):
-        from sim.node import load_board
+        from plugins.library import load_board
         for b in (EPAPER, LCD349):
             self.assertIn("sys.log", [x["kind"] for x in load_board(b)["capability"]], b)
 
@@ -69,7 +69,7 @@ class SimLog(unittest.TestCase):
         t = await tool(env)
         nid = n.client.node_id
         r = await t.rpc(nid, "log", "tail", {"after": -1, "epoch": 0, "lines": 5})
-        self.assertTrue(r["lines"][-1]["text"].startswith("sim: connected"))
+        self.assertTrue(r["lines"][-1]["text"].startswith("connected to hub"))
         for i in range(3):
             n.log("event %d" % i)
         r2 = await t.rpc(nid, "log", "tail", {"after": r["next"], "epoch": r["epoch"], "lines": 40})

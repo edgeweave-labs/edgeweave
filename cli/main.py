@@ -61,6 +61,12 @@ def parser():
     p.add_argument("--state-dir", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.hub.state_dir"))
     p.add_argument("--workspace", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.hub.workspace"))
 
+    p = sub.add_parser("service", help=T("cli.help.service"))
+    p.add_argument("board", help=T("cli.help.sim.board"))
+    p.add_argument("--name", help=T("cli.help.sim.name"))
+    p.add_argument("--sandbox", action="store_true", help=T("cli.help.sim.sandbox"))
+    p.add_argument("--fixture", action="append", default=[], metavar=T("cli.meta.kind_file"), help=T("cli.help.sim.fixture"))
+
     p = sub.add_parser("sim", help=T("cli.help.sim"))
     p.add_argument("board", help=T("cli.help.sim.board"))
     p.add_argument("--name", help=T("cli.help.sim.name"))
@@ -285,7 +291,7 @@ def cmd_app_new(a):
 def cmd_mock(a):
     ensure_built("build/libweave_scene.so")
     from scene.binding import lib
-    from sim.node import load_board
+    from plugins.library import load_board
     rep = Report("mock", a.json)
     try:
         board = load_board(a.board)
@@ -394,9 +400,26 @@ def cmd_app_run(a):
     return cmd_hub(a, apps=[a.dir], trace=a.trace)
 
 
+def cmd_service(a):
+    """weave service MODEL: a service node of this computer (a model with chip = "host"), in the foreground."""
+    from hostnode.node import HostNode
+    from plugins.library import load_board
+    try:
+        board = load_board(a.board)
+    except (FileNotFoundError, ValueError) as e:
+        return die(str(e), a.json, 2)
+    if board.get("chip") != "host":
+        return die(T("cli.service.not_a_service", id=board["id"]), a.json, 2)
+    return _run_node(a, HostNode)
+
+
 def cmd_sim(a):
     ensure_built("build/libweave_scene.so")
     from sim.node import SimNode
+    return _run_node(a, SimNode)
+
+
+def _run_node(a, cls_of_node):
     try:
         info = hubfile.read(a.hub_file)
     except hubfile.NoHub as e:
@@ -412,7 +435,7 @@ def cmd_sim(a):
             if cls is None or not hasattr(cls, "source_from_fixture"):
                 raise SystemExit(T("cli.sim.bad_fixture", item=item))
             sources[kind] = cls.source_from_fixture(path)
-        n = SimNode(a.board, a.name, info["token"], sources=sources, sandbox=a.sandbox)
+        n = cls_of_node(a.board, a.name, info["token"], sources=sources, sandbox=a.sandbox)
         await n.connect(info["host"], info["port"])
         print(T("cli.sim.connected", name=n.name, nid=n.client.node_id, boot=n.client.boot_id, caps=T("cli.list_sep").join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
         stop = asyncio.Event()
@@ -660,7 +683,7 @@ def _main(argv):
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test, "pack": cmd_app_pack,
                     "install": cmd_app_device, "remove": cmd_app_device, "rollback": cmd_app_device, "on": cmd_app_device}[a.app_cmd](a)
-        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
+        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "service": cmd_service, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
                 "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
                 "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins, "config": cmd_config}[a.cmd](a)
     except KeyboardInterrupt:

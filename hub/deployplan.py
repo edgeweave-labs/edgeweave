@@ -15,7 +15,7 @@ from hub import msg
 from hub.directory import CapRef, match_where, view_only
 
 REAL_KINDS = {"device"}
-DEVICE_KINDS = ("sim", "fw-host", "device", "unknown")
+DEVICE_KINDS = ("sim", "fw-host", "device", "service", "unknown")
 
 # Compile-gated kinds (the SDK's firmware/ew_system/CAPGATE.toml, docs/design/capability-gating.md):
 # a board that does not declare one does not compile its provider, so the device's system layer
@@ -45,7 +45,7 @@ def label_tr(kind):
 
 
 def kind_label(kind):
-    """What a device kind is called (sim, fw-host, device, unknown), in the current language."""
+    """What a device kind is called (sim, fw-host, device, service, unknown), in the current language."""
     return msg.M("kindlabel." + kind)
 
 

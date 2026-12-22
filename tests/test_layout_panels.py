@@ -6,7 +6,7 @@ import unittest
 
 import contract
 from scene.binding import lib as scene_lib
-from sim.node import load_board
+from plugins.library import load_board
 from tests.test_runtime import RuntimeCase, cap
 
 

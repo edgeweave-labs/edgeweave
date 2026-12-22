@@ -136,7 +136,7 @@ def parse_ewf(data):
 def find_bold_font(path=None):
     """回傳 (路徑, ttc 索引)：Noto Sans CJK TC Bold。找不到或不是 Bold 就報錯（Hub 的 raster.text 第一順位也是 Bold）。"""
     from PIL import ImageFont
-    from sim import raster
+    from hostnode import raster
     if path:
         cands = [(path, None)]
     else:
@@ -155,7 +155,7 @@ def find_bold_font(path=None):
 
 
 def render_glyph(font, ch, ascent, descent, px):
-    """一個字 → (adv, w, h, x_off, y_off, bits)。畫法與 sim/raster.py 相同（fontmode "1"、無反鋸齒），先畫在比字大的畫布再裁到墨的外框。"""
+    """一個字 → (adv, w, h, x_off, y_off, bits)。畫法與 hostnode/raster.py 相同（fontmode "1"、無反鋸齒），先畫在比字大的畫布再裁到墨的外框。"""
     from PIL import Image, ImageDraw
     adv = max(1, round(font.getlength(ch)))
     lh = ascent + descent

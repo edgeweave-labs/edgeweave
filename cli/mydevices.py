@@ -119,7 +119,7 @@ def table(rows):
 
 def board_name(board):
     try:
-        from sim.node import load_board
+        from plugins.library import load_board
         return load_board(board).get("name", board)
     except (OSError, ValueError, FileNotFoundError):
         return board

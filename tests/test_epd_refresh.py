@@ -723,7 +723,7 @@ class OfflineMarker(unittest.TestCase):
 
 def _e1002_old_spec():
     """E1002 板子描述改成舊世代宣告（partial_max＝1、去掉 ghost_*），即已出貨舊韌體實際宣告的規格。"""
-    from sim.node import load_board
+    from plugins.library import load_board
     spec = next(c.get("spec", {}) for c in load_board(E1002)["capability"] if c["kind"] == "display.scene")
     old = {k: v for k, v in spec.items() if k not in ("ghost_hard", "ghost_low")}
     old["partial_max"] = 1
@@ -762,7 +762,7 @@ class CountGenerationTests(unittest.TestCase):
         run(go())
 
     def test_same_shows_under_the_ghost_scheme_decide_differently(self):
-        from sim.node import load_board
+        from plugins.library import load_board
         ghost_spec = next(c.get("spec", {}) for c in load_board(E1002)["capability"] if c["kind"] == "display.scene")
         async def go():
             async with CountRig(ghost_spec, hub_port=free_port()) as rig:

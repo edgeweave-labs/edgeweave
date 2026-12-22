@@ -1,10 +1,10 @@
 """sys.log 的環形緩衝：C 版（Molt 的 deps/molt/src/logring.c，編成 build/libmolt_logring.so；Molt 自己的主機測試在它的 repo）的行為，
-以及它和 Python 版（sim/logring.py）在隨機輸入下逐一相同。純函式：沒有網路、沒有 Hub。"""
+以及它和 Python 版（hostnode/logring.py）在隨機輸入下逐一相同。純函式：沒有網路、沒有 Hub。"""
 import ctypes
 import random
 import unittest
 
-from sim.logring import LogRing
+from hostnode.logring import LogRing
 from tests.support import build
 
 MAX_LINE = 200

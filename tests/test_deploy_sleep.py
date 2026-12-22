@@ -6,7 +6,7 @@ import asyncio
 import unittest
 
 from hub import ids
-from sim.hoststatus import FixedHostStatus
+from hostnode.hoststatus import FixedHostStatus
 from tests.support import ROOT, build
 from tests.support_env import FakeClock
 from tests.support_deploy import HOST, EPAPER, MONO, SHOW_TOML, TOKEN, FakeWall, ProdEnv, commit_ticker, photos_for

@@ -14,8 +14,8 @@ from hub.apphost import AppHost
 from hub.client import Client
 from hub.hub import Hub
 from hub.trace import Trace
-from sim import hostactions as hostactions_mod
-from sim import hoststatus as hoststatus_mod
+from hostnode import hostactions as hostactions_mod
+from hostnode import hoststatus as hoststatus_mod
 from sim.node import SimNode
 from tests.support import ROOT
 
@@ -85,7 +85,7 @@ class Env:
         self.host_actions = host_actions
         # 主機狀態一樣：測試只放固定的假數字（hoststatus_mod.FixedHostStatus），不讀 /proc
         self.host_status = host_status or hoststatus_mod.sandbox_source()
-        self.ha = ha                          # 不給＝讀環境（測試把設定與憑證指到不存在的檔案，ha.entity 回 not_configured）；要 HA 就放假的（sim.ha.FixedHa 或接到假 HA 的 HaSource）
+        self.ha = ha                          # 不給＝讀環境（測試把設定與憑證指到不存在的檔案，ha.entity 回 not_configured）；要 HA 就放假的（hostnode.ha.FixedHa 或接到假 HA 的 HaSource）
 
     async def __aenter__(self):
         await self.hub.start()

@@ -46,7 +46,7 @@ def checks():
     make = shutil.which("make")
     out.append(("make", "ok" if make else "missing", (_ver(["make", "--version"]) or "") if make else T("cli.doc.not_found", tool="make"), T("cli.doc.install", tool="make")))
     try:
-        from sim.raster import find_font
+        from hostnode.raster import find_font
         f = find_font()
         out.append((T("cli.doc.font"), "ok" if f else "warn",
                     T("cli.doc.font_ok", path=f[0]) if f else T("cli.doc.font_missing"),

@@ -21,7 +21,7 @@ The capability is provided by the **host services** device (`boards/host-service
   plain one-line `message` for `run`.
 - **Untrusted apps never see the real catalogue.** Simulated devices in the workbench, the vibe mode, the simulated check before an install
   (`hub/simcheck.py`) and `weave demo` run the provider in a sandbox: a fixed demo catalogue (`queue`, `mute`) with fake commands. Only a host
-  services device started on purpose by the operator (`weave sim host-services`) reads the real configuration file.
+  services device started on purpose by the operator (`weave service host-services`) reads the real configuration file.
 
 ## The capability
 
@@ -121,7 +121,7 @@ other capabilities of the host services device down with it), prints the reason 
 
 ## How the provider runs commands
 
-The provider is `sim/hostactions.py` (standard library only).
+The provider is `hostnode/hostactions.py` (standard library only).
 
 - Commands are started with `asyncio.create_subprocess_exec` in a new session, stdin from `/dev/null`, stderr discarded. A `run` command's stdout is
   discarded; a `status` command's stdout is read (at most 64 KB) in memory only.
@@ -146,7 +146,7 @@ output through `sandbox_host_actions()`. A name that no provider claims reads as
 ## Where it is mounted
 
 - `boards/host-services.toml` declares `[[capability]] id = "actions" kind = "host.actions"`.
-- `sim/node.py` has the `HostActions` provider (`list`, `run`, the spec). `SimNode(host_actions=Catalog)` injects a fake catalogue and fake command
+- `hostnode/node.py` has the `HostActions` provider (`list`, `run`, the spec). `HostNode(host_actions=Catalog)` injects a fake catalogue and fake command
   runner for tests.
 - The workbench and the simulated check show the capability under a plain name ("host actions") through `workbench/labels.py`,
   `hub/deployplan.py` and `cli/describe.py`.

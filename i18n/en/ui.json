@@ -276,6 +276,7 @@
  "pill.fw_host": "Linux firmware build (not physical)",
  "pill.not_added": "Not added yet",
  "pill.physical": "Physical",
+ "pill.service": "Host service",
  "pill.simulated": "Simulated",
  "rej.alt": "Outline of the rejected picture",
  "rej.legend": "Screen {w}×{h}. Red boxes are the elements with a problem, gray boxes are fine ({ok}). Click the picture to enlarge.",

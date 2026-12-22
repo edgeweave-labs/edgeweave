@@ -22,7 +22,7 @@ from tests.support import ROOT
 
 def photos_for():
     """A photo library of generated pictures (no real photos, no network) for the host node of a test."""
-    from sim import photos as photos_mod
+    from hostnode import photos as photos_mod
     return photos_mod.sandbox_library()
 
 TOKEN = "deploy-test"

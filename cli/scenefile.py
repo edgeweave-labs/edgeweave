@@ -25,7 +25,7 @@ def load(path, width):
         if not isinstance(el, dict):
             continue
         if "raster_text" in el:         # 設計稿的捷徑：{"kind":"mask","raster_text":"中文","px":16,"x":..,"y":..,"color":..}
-            from sim.raster import RasterError, RasterText
+            from hostnode.raster import RasterError, RasterText
             try:
                 r = RasterText().render(el.pop("raster_text"), int(el.pop("px", 16)), int(el.pop("max_width", width)))
             except RasterError as e:

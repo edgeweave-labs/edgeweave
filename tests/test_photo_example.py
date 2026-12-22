@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sim import photos as photos_mod
+from hostnode import photos as photos_mod
 from tests.support import ROOT
 from tests.support_env import Env
 from tests.support_photos import blocks, gradient, landscape

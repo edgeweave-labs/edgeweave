@@ -1,6 +1,6 @@
 """Providers of the demonstration plugin: they use the same Provider base class and registry as the core's own."""
 from hub.client import RpcError
-from sim.node import Provider
+from plugins.provider import Provider
 
 
 class DemoCounter(Provider):

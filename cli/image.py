@@ -85,7 +85,7 @@ def run(a, die, Report):
                 return die(str(e), a.json, 1)
             spec = _screen_spec(caps, a.cap, T("cli.image.where.node", name=name))
         elif a.board:
-            from sim.node import load_board
+            from plugins.library import load_board
             b = load_board(a.board)
             spec = _screen_spec(b["capability"], a.cap, T("cli.image.where.board", name=b["id"]))
         if spec is not None:

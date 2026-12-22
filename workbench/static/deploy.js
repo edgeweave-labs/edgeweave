@@ -10,7 +10,7 @@ Object.assign(window.ICONS = window.ICONS || {}, {
   moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 });
 
-const KIND_PILL = { sim: 'pill.simulated', 'fw-host': 'pill.fw_host', device: 'pill.physical', unknown: 'pill.not_added' };
+const KIND_PILL = { sim: 'pill.simulated', 'fw-host': 'pill.fw_host', device: 'pill.physical', service: 'pill.service', unknown: 'pill.not_added' };
 const stateText = s => I18N.has('dstate.' + s) ? T('dstate.' + s) : s;
 const permText = p => I18N.has('perm.' + p) ? T('perm.' + p) : p;
 const NO_DEPLOY = () => T('deploy.not_live');

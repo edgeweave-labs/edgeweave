@@ -16,7 +16,7 @@ from cli import main as cli_main
 from contract import boardlib
 from plugins import library
 from plugins import sources
-from sim.node import board_path, load_board
+from plugins.library import board_path, load_board
 from tests.support import ROOT
 from tests.paths import TEST_BOARDS  # noqa: E402
 

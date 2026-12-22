@@ -217,10 +217,10 @@ Modules loaded with `require` run in this environment as well, so time rules are
 
 ### Data sources and fake data
 
-An app never runs commands or reaches the network by itself. New data becomes a capability (the platform's example: `photo.library`, core in `sim/photos.py`, contract in `contract/capabilities.toml`; your own capabilities belong in a plugin, see [`docs/guides/write-a-plugin.md`](../../../docs/guides/write-a-plugin.md)).
+An app never runs commands or reaches the network by itself. New data becomes a capability (the platform's example: `photo.library`, core in `hostnode/photos.py`, contract in `contract/capabilities.toml`; your own capabilities belong in a plugin, see [`docs/guides/write-a-plugin.md`](../../../docs/guides/write-a-plugin.md)).
 
 - Tests use fake data in `<app>/fixtures/`; a unit test never calls a real external program.
-- To look by hand: `bin/weave sim host-services --name host` (photo folder, Home Assistant and host actions read the host's real settings; add `--sandbox` to answer everything with fake data, or `--fixture kind=file` to give a plugin capability fake data).
+- To look by hand: `bin/weave service host-services --name host` (photo folder, Home Assistant and host actions read the host's real settings; add `--sandbox` to answer everything with fake data, or `--fixture kind=file` to give a plugin capability fake data).
 - Real data may contain account details: put real output only under `/var/tmp`, never commit it; an `@` in a picture or log means something leaked.
 - Acceptance pictures: read them back with `weave shot` and keep them under the app's own `shots/`.
 

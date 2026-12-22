@@ -1,6 +1,6 @@
 """網路照片來源的測試替身：假的 Wikimedia Commons（不打外網）。
 
-FakeCommons 的介面和 sim.photoweb.Http 一樣（get_json、get_bytes、requests），所以 CommonsProvider、WebPhotoSource、
+FakeCommons 的介面和 hostnode.photoweb.Http 一樣（get_json、get_bytes、requests），所以 CommonsProvider、WebPhotoSource、
 PhotoLibrary、整個 app 都跑真的程式，只有最底下的網路換成這個。縮圖用 Pillow 現畫（不放進 repo）。
 """
 import io
@@ -8,7 +8,7 @@ import urllib.parse
 
 from PIL import Image
 
-from sim import photoweb
+from hostnode import photoweb
 from tests.support_photos import gradient, landscape
 
 THUMB_HOST = "https://upload.wikimedia.org/wikipedia/commons/thumb/"

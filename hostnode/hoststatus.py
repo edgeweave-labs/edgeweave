@@ -1,6 +1,6 @@
 """host.status 的提供者核心：讀 /proc 與 hwmon，回主機現在的 CPU、記憶體、功耗、溫度，以及 Hub 服務已經執行多久。純標準函式庫。
 
-規矩（和 sim/hostactions.py 同一套）：
+規矩（和 hostnode/hostactions.py 同一套）：
 - 全是讀檔，很便宜；沒人問就什麼都不做（沒有背景輪詢）。讀不到的欄位省略，不用 0 或猜的值代替。
 - 唯一會跑命令的是 hub_up_s：`systemctl --user show` 用絕對路徑的 argv（systemd 起的服務 PATH 很短）、不經 shell，
   結果快取 UNIT_CACHE_SECONDS 秒；之後每次讀都用快取的「啟動時間點」重新算已執行秒數。命令的輸出不外傳。
@@ -17,7 +17,7 @@ import re
 import time
 from pathlib import Path
 
-from sim import hostactions as H
+from hostnode import hostactions as H
 
 SAMPLE_SECONDS = 0.25
 STALE_SAMPLE_SECONDS = 10.0
@@ -84,7 +84,7 @@ def parse_unit_show(text):
 
 
 class HostStatusSource:
-    """proc／hwmon：測試指到假的目錄。runner：和 sim/hostactions.py 同一個介面（async (argv, timeout, capture) -> (結束碼, stdout)）。
+    """proc／hwmon：測試指到假的目錄。runner：和 hostnode/hostactions.py 同一個介面（async (argv, timeout, capture) -> (結束碼, stdout)）。
     monotonic（和 systemd 的 ActiveEnterTimestampMonotonic 同一個時鐘，Linux 的 CLOCK_MONOTONIC）、sleep 讓測試不用真的等。"""
 
     def __init__(self, proc="/proc", hwmon="/sys/class/hwmon", runner=None, monotonic=time.monotonic, sleep=asyncio.sleep,

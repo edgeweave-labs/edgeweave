@@ -155,6 +155,7 @@ class Deployer:
         self._tasks = set()
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
+        self._service_boards = {}               # model id -> whether it is a service node
         self.fleet = SimFleet(self)             # the simulated devices of this Hub (hub/simfleet.py): started here, kept in the state file
         self.drafts = Drafts(self)              # apps from their working folders on simulated devices (hub/drafts.py)
 
@@ -244,7 +245,20 @@ class Deployer:
         if any(c.node_name == name and c.kind == "sim.control" for c in caps):
             return "sim"
         k = self.data["nodes"].get(name, {}).get("kind")
-        return k if k in NODE_KINDS else "unknown"
+        if k in NODE_KINDS and k != "unknown":
+            return k
+        board = next((c.board for c in caps if c.node_name == name), None)
+        return "service" if board and self._is_service_board(board) else "unknown"
+
+    def _is_service_board(self, board_id):
+        """Whether a model is a service node of this computer (chip = "host"), not a device."""
+        if board_id not in self._service_boards:
+            from plugins.library import load_board
+            try:
+                self._service_boards[board_id] = load_board(board_id).get("chip") == "host"
+            except (OSError, ValueError):
+                return False                    # not in the library now: asked again the next time
+        return self._service_boards[board_id]
 
     def _sleepy(self, name, caps=None):
         caps = self._known() if caps is None else caps
@@ -1165,6 +1179,8 @@ class Deployer:
             return self._fail("bad_node", msg.M("node.bad_kind", kinds=list(NODE_KINDS)))
         if self._kind_of(name) == "sim":
             return self._fail("bad_node", msg.M("node.is_sim", name=name))
+        if self._kind_of(name) == "service":
+            return self._fail("bad_node", msg.M("node.is_service", name=name))
         info = self.data["nodes"].setdefault(name, {})
         if kind == "unknown":
             info.pop("kind", None)

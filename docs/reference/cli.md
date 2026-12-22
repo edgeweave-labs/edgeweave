@@ -123,6 +123,12 @@ bin/weave pool                                 # terminal 3: what the Hub sees
 `weave sim MODEL` options: `--name NAME` (default: the model id), `--sandbox` (answer everything from fake data, never touch the host: for demos and
 acceptance runs), `--fixture KIND=FILE` (let a plugin's capability answer from a file).
 
+### `weave service`
+
+`weave service MODEL` runs a **host service** of this computer in the foreground: a model with `chip = "host"`, such as `host-services` (text pictures, photos,
+Home Assistant, the computer's state and actions). It joins the running Hub like a device, but it is not one and there is nothing on it to press. The
+options are those of `weave sim` above. A device model is refused.
+
 ### `weave pool`
 
 Prints the **capability pool** of the running Hub: every device and what it offers. `--demo` runs the demo script first.

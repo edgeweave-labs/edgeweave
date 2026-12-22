@@ -64,10 +64,10 @@ plugin provides a *source* of apps (next section) instead of putting apps into i
 
 ## Writing a provider
 
-A provider is a subclass of `sim.node.Provider`; methods are `m_<name>(args) -> result` (sync or async, raise `hub.client.RpcError` to fail).
+A provider is a subclass of `plugins.provider.Provider`; methods are `m_<name>(args) -> result` (sync or async, raise `hub.client.RpcError` to fail).
 
 ```python
-from sim.node import Provider
+from plugins.provider import Provider
 
 class Thermostat(Provider):
     @classmethod
@@ -88,12 +88,12 @@ def register(reg):
     reg.add("acme.thermostat", Thermostat)
 ```
 
-- `SimNode(..., sources={"acme.thermostat": fake})` injects a source (tests); `sandbox=True` (workbench simulated devices, the simulation field of vibe,
+- `HostNode(..., sources={"acme.thermostat": fake})` injects a source (tests); `sandbox=True` (workbench simulated devices, the simulation field of vibe,
   the pre-deploy simulation check, `weave demo`) makes `make_source` return fixture data and never touch the host.
-- `SimNode(..., options={...})` carries provider options (poll intervals) that the platform does not interpret.
+- `HostNode(..., options={...})` carries provider options (poll intervals) that the platform does not interpret.
 - A provider may offer named status sources to `host.actions` (`status_builtins()` returning `{name: async callable}`) and demo actions for the sandbox
   (`sandbox_host_actions()`); see [host-actions.md](../reference/host-actions.md).
-- A provider class may define `source_from_fixture(path)`; then `weave sim <board> --fixture <kind>=<file>` answers from that file.
+- A provider class may define `source_from_fixture(path)`; then `weave service <board> --fixture <kind>=<file>` answers from that file.
 
 ## App sources
 
@@ -144,7 +144,7 @@ def register_extensions(reg):
 
 ## Boards
 
-`boards/*.toml` of a plugin are found by `weave sim`, the workbench and the Hub next to the platform's own.
+`boards/*.toml` of a plugin are found by `weave service`, `weave sim`, the workbench and the Hub next to the platform's own.
 
 ## Contract of a plugin
 

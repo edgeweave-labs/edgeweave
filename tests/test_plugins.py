@@ -330,7 +330,7 @@ class RefusalTests(PluginCase):
         self.assertIn("board id", self.rejected_reason(d))
 
     def test_a_provider_outside_the_namespace_or_for_an_undefined_kind_is_refused_and_leaves_nothing_behind(self):
-        files = {"badmod/__init__.py": "", "badmod/p.py": "from sim.node import Provider\nclass P(Provider):\n    pass\n"
+        files = {"badmod/__init__.py": "", "badmod/p.py": "from plugins.provider import Provider\nclass P(Provider):\n    pass\n"
                  "def register(reg):\n    reg.add('mine.ok', P)\n    reg.add('display.scene', P)\n"}
         d = self.make("bad", PLUGIN_TOML % ("mine", 0, 'providers = ["badmod.p"]\n'), '[capability."mine.ok"]\npermission = "read"\n', files)
         plugins.configure(plugins=[d])
@@ -339,7 +339,7 @@ class RefusalTests(PluginCase):
         self.assertIn("may only register kinds starting with 'mine.'", str(cm.exception))
         self.assertIsNone(registry.get("mine.ok"))                                      # all or nothing
 
-        files2 = {"worse/__init__.py": "", "worse/p.py": "from sim.node import Provider\nclass P(Provider):\n    pass\n"
+        files2 = {"worse/__init__.py": "", "worse/p.py": "from plugins.provider import Provider\nclass P(Provider):\n    pass\n"
                   "def register(reg):\n    reg.add('mine.undefined', P)\n"}
         d2 = self.make("bad2", PLUGIN_TOML % ("mine2", 0, 'providers = ["worse.p"]\n'), None, files2)
         plugins.configure(plugins=[d2])
@@ -357,7 +357,7 @@ class RefusalTests(PluginCase):
     def _provider_module(self, mod, kinds):
         body = "".join("    reg.add(%r, P)\n" % k for k in kinds)
         return {"%s/__init__.py" % mod: "",
-                "%s/p.py" % mod: "from sim.node import Provider\nclass P(Provider):\n    pass\ndef register(reg):\n" + body}
+                "%s/p.py" % mod: "from plugins.provider import Provider\nclass P(Provider):\n    pass\ndef register(reg):\n" + body}
 
     def test_a_plugin_updated_after_discovery_loads_with_its_new_contract(self):
         """A long-running Hub snapshots contract.toml at discover() time; when the plugin's files are

@@ -24,7 +24,7 @@ PHYS = {"phys-epaper": EPAPER_ID, "phys-c6": C6_ID}                        # the
 
 def add_hardware(stack, name, board):
     """A physical device as the Hub remembers it (kind device, the capabilities of the board): enough to be copied; it is never connected."""
-    from sim.node import load_board
+    from plugins.library import load_board
     caps = [{"id": c["id"], "kind": c["kind"], "spec": c.get("spec") or {}, "data": {}, "methods": []} for c in load_board(board)["capability"]]
     stack.deployer.data["nodes"][name] = {"kind": "device", "board": board, "caps": caps}
 
