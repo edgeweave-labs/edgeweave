@@ -150,7 +150,7 @@ def add_arguments(q):
     vs = q.add_subparsers(dest="usb_cmd", required=True, metavar="ACTION")
 
     def mk(name, *args):
-        v = vs.add_parser(name, help=T("cli.usb.h_" + name))
+        v = vs.add_parser(name, help=T("cli.usb.act." + name))
         v.add_argument("--json", action="store_true", default=__import__("argparse").SUPPRESS)
         v.add_argument("--port", default=__import__("argparse").SUPPRESS, help=T("cli.usb.h_port"))
         for flags, kw in args:

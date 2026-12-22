@@ -343,6 +343,22 @@ Interaction latency (ms; each cell is p50/p90/max; p50 and p90 are the upper edg
 fetch (`weave device log DEVICE --session` prints what the Hub has stored). On battery it switches itself off after `--minutes` (default 30, at most 240) or when the battery is low; with external power the time does not run.
 `--wait S` waits up to that many seconds for a sleeping device to appear.
 
+`weave device reboot DEVICE [--wait S] [--json]` asks the device to restart (`sys.firmware.restart`), waits for it to come back (default 120 seconds) and compares its boot count and the identity of its log buffer with the ones from
+before. Those are the evidence, not the new boot id, which every connection gets. Exit `0` = it rebooted (`proof` in `--json` says what shows it), `1` = it is not connected, cannot be restarted through the Hub, refused, did not
+come back in time or is still the same boot, `2` = no such device. `--wait 0` only sends the request and claims nothing.
+
+`weave device ops DEVICE [--limit N] [--json]` lists the latest calls (default 50) with which the command line or the workbench changed something on the device: time, tool, method, arguments, result. The Live Hub writes the record
+(`<state>/nodes/<device>/ops.jsonl`); the command only reads the file, so it also works for an offline or removed device. Of the arguments it has the names and a few harmless values; a value that is not shown appears as `name=…`.
+What apps do, and calls that only read, are not in it. Exit `2` = no such device.
+
+`weave device diagnose DEVICE [--since TIME] [--out DIR] [--json]` writes a bundle to look at or hand on: `summary.md` (its first line is the conclusion), timeline, stability, errors, the last crash, stored trial and debug logs, the part of
+the Hub's trace about the device, the end of the operations record, and, when the device is connected, its log and its screens. It goes to `<state>/nodes/<device>/diagnose/<time>-manual/`, or to `--out DIR`, which has to be new or empty.
+It only reads: nothing on the device is changed, and Debug Mode is not turned on. For a device that is offline it uses what the Hub has stored, and says what is missing. It waits at most 45 seconds for the device.
+Known secrets and anything that looks like one are replaced by `[redacted]`; **pictures of the screens are not checked**, so look at them before you pass the bundle on.
+The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle was written, whatever it says; `2` = no such device, or the folder is in use.
+
+### `weave device usb`
+
 `weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (Metalio: Settings, `省電`, `打開除錯模式`; the mark at the top of the screen
 then says that USB can control it); opened from the Hub it is the log only, and the cable does not answer. The device ends it by itself on battery, and `off` ends it at once. `--port` is needed only when several devices are connected.
 What a device allows, and that passwords, keys and tokens are never readable, is in the SDK's [usb-debug.md](../../deps/edgeweave-sdk/docs/design/usb-debug.md).
@@ -361,20 +377,6 @@ What a device allows, and that passwords, keys and tokens are never readable, is
 | `call KIND METHOD [JSON]` | any other call on the device's list |
 
 Exit `0` = done, `1` = refused, not answering or no port; every action takes `--json`. Flashing is `weave device flash` over the same cable; one program at a time can have the port.
-
-`weave device reboot DEVICE [--wait S] [--json]` asks the device to restart (`sys.firmware.restart`), waits for it to come back (default 120 seconds) and compares its boot count and the identity of its log buffer with the ones from
-before. Those are the evidence, not the new boot id, which every connection gets. Exit `0` = it rebooted (`proof` in `--json` says what shows it), `1` = it is not connected, cannot be restarted through the Hub, refused, did not
-come back in time or is still the same boot, `2` = no such device. `--wait 0` only sends the request and claims nothing.
-
-`weave device ops DEVICE [--limit N] [--json]` lists the latest calls (default 50) with which the command line or the workbench changed something on the device: time, tool, method, arguments, result. The Live Hub writes the record
-(`<state>/nodes/<device>/ops.jsonl`); the command only reads the file, so it also works for an offline or removed device. Of the arguments it has the names and a few harmless values; a value that is not shown appears as `name=…`.
-What apps do, and calls that only read, are not in it. Exit `2` = no such device.
-
-`weave device diagnose DEVICE [--since TIME] [--out DIR] [--json]` writes a bundle to look at or hand on: `summary.md` (its first line is the conclusion), timeline, stability, errors, the last crash, stored trial and debug logs, the part of
-the Hub's trace about the device, the end of the operations record, and, when the device is connected, its log and its screens. It goes to `<state>/nodes/<device>/diagnose/<time>-manual/`, or to `--out DIR`, which has to be new or empty.
-It only reads: nothing on the device is changed, and Debug Mode is not turned on. For a device that is offline it uses what the Hub has stored, and says what is missing. It waits at most 45 seconds for the device.
-Known secrets and anything that looks like one are replaced by `[redacted]`; **pictures of the screens are not checked**, so look at them before you pass the bundle on.
-The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle was written, whatever it says; `2` = no such device, or the folder is in use.
 
 ### `weave ble-bridge [DEVICE]`
 
