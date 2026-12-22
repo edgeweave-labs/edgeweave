@@ -617,10 +617,10 @@ def add_arguments(q):
     q.add_argument("--state-dir", default=None, help=T("cli.health.h03"))
 
 
-def run(a, state_dir):
-    """印穩定度，回結束碼。state_dir 是已經解析好的狀態目錄。"""
+def run(a, state_dir, now=None):
+    """印穩定度，回結束碼。state_dir 是已經解析好的狀態目錄；now 只有測試會給（固定日期的假 trace 不能對著真的時鐘看）。"""
+    now = time.time() if now is None else now
     try:
-        now = time.time()
         r = build(state_dir, a.node, timeline.parse_time(a.since, now), now)
     except (HealthError, timeline.TimelineError) as e:
         print("weave device health：%s" % e, file=sys.stderr)

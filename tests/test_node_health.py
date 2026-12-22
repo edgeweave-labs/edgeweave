@@ -263,11 +263,12 @@ class HealthCli(unittest.TestCase):
         a = types.SimpleNamespace(node=NODE, since="2d", json=True, state_dir=str(self.fx.dir))
         out = io.StringIO()
         with redirect_stdout(out):
-            rc = health.run(a, self.fx.dir)
+            rc = health.run(a, self.fx.dir, now=at("12:00:00"))          # the trace has a fixed date: `2d` is counted from the same day
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out.getvalue())["node"], NODE)
+        r = json.loads(out.getvalue())
+        self.assertEqual((r["node"], r["checkins"]), (NODE, 1))
         a.node = "nobody"
-        self.assertEqual(health.run(a, self.fx.dir), 1)
+        self.assertEqual(health.run(a, self.fx.dir, now=at("12:00:00")), 1)
 
 
 def entry(kind, phase, *samples, bounds=None):
