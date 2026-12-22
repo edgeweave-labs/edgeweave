@@ -84,6 +84,9 @@ installed version with its value now, its default and whether it was changed, a 
 `app.toml`), **Save settings** and **Reset to default**. It is `weave deploy set`: the Hub checks the values, restarts the app and makes no new version.
 A text setting whose name ends in a word such as `token`, `password` or `secret` can be replaced, but its value is never sent to the browser.
 
+**Remove app** takes the app off one device or off all of them after a question in the page: the device keeps its last picture, and the app's data stays
+unless you tick "Also delete the app's data" (only possible when no device is left).
+
 **Restart on save** is on by default on the Hub that `weave ui` starts: when `main.lua` or `app.toml` changes, the app restarts and the picture
 follows. It is what makes vibe mode feel live: the agent or you change a file and the other side shows the result at once.
 

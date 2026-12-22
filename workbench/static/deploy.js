@@ -110,6 +110,48 @@ function confirmDialog(title, text, okLabel, fn, danger) {
     h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: async () => { d.close(); await fn(); } }, okLabel));
 }
 
+/* Take an app off one device or off all of them. The dialog stays open when the Hub refuses (for example: the app is a page of a screen schedule). */
+function removeDialog(dep) {
+  const { h, icon, api, toast } = E();
+  const d = dialog(T('remove.title', { app: dep.app }), 520);
+  const targets = dep.targets.map(t => t.node), one = targets.length < 2;
+  let pick = one ? 'all' : null;
+  const err = h('div', { role: 'alert' });
+  const data = h('input', { type: 'checkbox' });
+  const dataNote = h('div', { class: 'dp-fine', style: { marginTop: 0 } }, T('remove.data_kept'));
+  const go = h('button', { class: 'btn danger', disabled: !pick }, icon('trash'), T('remove.go'));
+  const sync = () => {                          // the data belongs to the app, not to one device: it can only go with the last device
+    data.disabled = pick !== 'all';
+    if (data.disabled) data.checked = false;
+    dataNote.hidden = pick === 'all' || pick === null;
+    go.disabled = !pick;
+  };
+  const option = (value, label) => {
+    const r = h('input', { type: 'radio', name: 'dp-remove' });
+    r.addEventListener('change', () => { pick = value; sync(); });
+    return h('label', { class: 'dp-node' }, r, h('div', { class: 'dp-ninfo' }, label));
+  };
+  put(d.body, one ? (targets.length ? h('div', {}, T('remove.from_one', { name: E().nameOf(targets[0]) })) : null)
+    : [h('div', { class: 'dp-sub' }, T('remove.which')), h('div', { class: 'dp-nodes' }, option('all', T('remove.all', { n: targets.length })), targets.map(t => option(t, E().nameOf(t))))],
+    h('p', { style: { margin: '6px 0 0' } }, T('remove.text')),
+    h('label', { class: 'dp-node' }, data, h('div', { class: 'dp-ninfo' }, h('div', {}, T('remove.data')), h('div', { class: 'dp-fine', style: { marginTop: 0 } }, T('remove.data_text')))), dataNote, err);
+  put(d.foot, h('button', { class: 'btn', onclick: d.close }, T('common.not_now')), go);
+  sync();
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    put(err);
+    const body = { app: dep.app };
+    if (pick !== 'all') body.nodes = [pick];
+    if (data.checked) body.data = true;
+    try {
+      const r = await api('/api/deploy/remove', body);
+      if (!r.ok) throw new Error(r.message);
+      d.close();
+      toast(r.message);
+    } catch (e) { put(err, h('div', { class: 'dp-note dp-bad' }, icon('alert'), e.message)); go.disabled = false; }
+  });
+}
+
 // ------------------------------------------------------------------ 裝到裝置（對話框）
 /* opts.vibe：{versions:[{n, commit, sentence, ok}]}（vibe 的版本，新的在後）。opts.version：預選的版本（commit 全碼或前 8 碼）。 */
 D.open = async function open(app, opts = {}) {
@@ -400,6 +442,7 @@ D.panel = function panel(app, ctx) {
       const r = await act(() => api('/api/deploy/stop', { app }));
       if (r) toast(r.message, !r.ok);
     }, true) }, icon('square'), T('panel.stop')));
+    acts.push(h('button', { class: 'btn small danger', onclick: () => removeDialog(dep) }, icon('trash'), T('remove.button')));
     const fault = dep.fault ? h('div', { class: 'dp-fault' }, icon('alert'), h('div', {}, h('div', {}, dep.fault.reason),
       (dep.fault.errors || []).slice(-2).map(e => h('div', { class: 'muted dp-err' }, e)))) : null;
     put(root, head(),

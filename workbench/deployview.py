@@ -4,7 +4,7 @@
 - 偵測：接上去的 Hub 有沒有 hub.deploy（Live Hub 才有）。沒有就整組停用，介面白話說明原因；
 - 狀態：定期（和有 deploy_* 事件時）把「Live Hub 知道的裝置」和「每個安裝著的 App 的狀態」抓下來，
   變了就用 SSE 的 deploy 事件推給瀏覽器，也併進每台裝置的卡片（哪個 App、哪一版、下次醒來）；
-- 動作：check／deploy／rollback／stop／retry／set_settings 原封不動轉給 Hub，結果（含為什麼不行）照樣回給瀏覽器；
+- 動作：check／deploy／rollback／stop／retry／set_settings／remove 原封不動轉給 Hub，結果（含為什麼不行）照樣回給瀏覽器；
 - 讀回的畫面：用 Hub 的 evidence 方法取 PNG，工作台不碰正式場的狀態目錄；
 - 螢幕排程：只讀顯示（schedule_get）——每個螢幕的時段、頁面、現在是哪一頁，併進裝置卡片；編輯用 weave deploy schedule，這裡先不做。
 """
@@ -20,7 +20,7 @@ REFRESH_SECONDS = 5.0
 ARGS = {"check": ("app", "version", "nodes", "recheck", "sim"),
         "deploy": ("app", "version", "nodes", "replace", "confirm", "recheck", "wait"),
         "rollback": ("app", "to", "replace", "wait"), "stop": ("app",), "retry": ("app", "wait"),
-        "set_settings": ("app", "values", "reset")}
+        "set_settings": ("app", "values", "reset"), "remove": ("app", "nodes", "data")}
 
 
 def hide_secrets(reply):
@@ -192,6 +192,8 @@ def mount(wb, get, post):
             raise HttpError(400, "srv.settings_values")
         if not (isinstance(out.get("reset", []), list) and all(isinstance(x, str) for x in out.get("reset", []))):
             raise HttpError(400, "srv.settings_reset")
+        if not isinstance(out.get("data", False), bool):
+            raise HttpError(400, "srv.data_flag")
         return out
 
     @get("/api/deploy/state")

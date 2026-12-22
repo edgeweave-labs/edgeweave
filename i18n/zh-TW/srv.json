@@ -66,6 +66,7 @@
  "srv.board_no_screen": "這個型號沒有螢幕",
  "srv.cannot_inject": "{name} 是實體裝置，只能看，不能注入",
  "srv.confirm_list": "confirm 要是權限類別的清單",
+ "srv.data_flag": "data 要是 true 或 false",
  "srv.design_note": "預覽：沒有經過 Hub，也不是裝置讀回的畫面，不能當驗收證據。",
  "srv.device_offline": "{name} 現在不在線上",
  "srv.event_gone": "這筆事件已經不在了",

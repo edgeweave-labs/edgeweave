@@ -268,7 +268,7 @@ Notes:
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);
 - the live state: whether it equals the vibe's current version, last update and read-back per device, faulted apps in red with retry, go back to the previous
-  version, stop; the app's settings (value, default, changed or not; save, reset to default);
+  version, stop, remove from one device or from all (optionally with the app's data); the app's settings (value, default, changed or not; save, reset to default);
 - on the home page: for every device the app and version it runs and the next wake time;
 - a shortcut on every version card in vibe.
 

@@ -511,6 +511,37 @@ class SettingsTests(Base):
         run(go())
 
 
+class RemoveTests(Base):
+    """The Hub side of hub.deploy.remove has its own tests; here it is a stub that records what the workbench sends."""
+
+    def test_remove_passes_devices_and_data_to_the_hub_and_brings_its_answer_back(self):
+        async def go():
+            async with WbProd() as t:
+                env, calls = t.env, []
+                env.repo.show_app("hello", "one")
+                await env.add_node("e1")
+                self.assertTrue((await env.deploy("hello", ["e1"]))["ok"])
+
+                async def m_remove(a):
+                    calls.append({k: v for k, v in a.items() if k != "lang"})
+                    if a.get("nodes") == ["busy"]:
+                        return env.deployer._fail("scheduled", "%s: change the schedule first" % a["lang"])
+                    env.deployer.data["deployments"].pop(a["app"], None)
+                    return {"ok": True, "message": "gone", "reasons": [], "conflicts": [], "needs_confirm": [], "deployment": None}
+                env.deployer.m_remove = m_remove
+                await t.payload(lambda x: x["deploy"]["deployments"])
+                st, r = await t.http.post("/api/deploy/remove?lang=en", {"app": "hello", "nodes": ["busy"]})
+                self.assertEqual((st, r["ok"], r["code"], r["message"]), (200, False, "scheduled", "en: change the schedule first"))
+                st, r = await t.http.post("/api/deploy/remove", {"app": "hello", "data": True})
+                self.assertEqual((st, r["ok"], r["deployment"]), (200, True, None))
+                self.assertEqual(calls, [{"app": "hello", "nodes": ["busy"]}, {"app": "hello", "data": True}])
+                await t.payload(lambda x: not x["deploy"]["deployments"])                       # the pages see it at once
+                for body in ({"nodes": ["e1"]}, {"app": "hello", "nodes": "e1"}, {"app": "hello", "data": "yes"}):
+                    self.assertEqual((await t.http.post("/api/deploy/remove", body))[0], 400, body)
+                self.assertEqual(len(calls), 2)
+        run(go())
+
+
 class NotAProductionHubTests(Base):
     def test_everything_is_switched_off_with_a_plain_reason_when_the_hub_is_not_production(self):
         async def go():

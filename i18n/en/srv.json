@@ -66,6 +66,7 @@
  "srv.board_no_screen": "This model has no screen",
  "srv.cannot_inject": "{name} is a physical device: you can only look at it, not inject into it",
  "srv.confirm_list": "confirm must be a list of permission categories",
+ "srv.data_flag": "data must be true or false",
  "srv.design_note": "Preview only: it did not go through the Hub and is not a device read-back, so it is no proof that it works on a device.",
  "srv.device_offline": "{name} is not online right now",
  "srv.event_gone": "That event is gone",
