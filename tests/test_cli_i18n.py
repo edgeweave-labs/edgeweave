@@ -54,8 +54,7 @@ class HelpTests(unittest.TestCase):
                 for word in RETIRED[lang]:
                     self.assertNotIn(word, text, "%s (%s) still says %r" % (name, lang, word))
         for name in en:
-            if name != "weave" and not name.startswith("weave device ") and not name.startswith("weave deploy"):
-                self.assertNotRegex(en[name], r"[一-鿿]", "%s: English help holds Chinese" % name)
+            self.assertNotRegex(en[name], r"[一-鿿]", "%s: English help holds Chinese" % name)
 
     def test_the_two_languages_really_differ(self):
         en, zh = help_texts("en"), help_texts("zh-TW")

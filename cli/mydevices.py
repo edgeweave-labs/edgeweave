@@ -309,7 +309,7 @@ def _list(rep, listing, now):
             rep.say("  " + line)
         for d in added:
             if d.get("ble_problem"):
-                rep.say("  %s: %s（%s）" % (shown_name(d), _t("dev.ble.nohint"), ble_problem_text(d)))
+                rep.say("  %s: %s%s" % (shown_name(d), _t("dev.ble.nohint"), _t("cli.device.paren", text=ble_problem_text(d))))
     if services:
         rep.say(_t("dev.cli.services", n=len(services)))
         for d in services:
@@ -342,7 +342,7 @@ def _show(rep, d, now):
     for k, v in rows:
         rep.say("  %s  %s" % (_pad(k, w), v))
     if d.get("ble_problem"):
-        rep.say("  %s（%s）" % (_t("dev.ble.nohint"), ble_problem_text(d)))
+        rep.say("  %s%s" % (_t("dev.ble.nohint"), _t("cli.device.paren", text=ble_problem_text(d))))
     if d.get("refused"):
         x = d["refused"]
         rep.say("  " + refused_text(d).replace("\n", "\n  "))

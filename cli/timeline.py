@@ -324,7 +324,7 @@ def run(a, state_dir):
         tl = build(state_dir / "logs", a.node, parse_time(a.since, now), parse_time(a.until, now) if a.until else None,
                    a.interval, now)
     except TimelineError as e:
-        print("weave device timeline：%s" % e, file=sys.stderr)
+        print("weave device timeline" + T("cli.device.colon") + str(e), file=sys.stderr)
         return 1
     if getattr(a, "json", False):
         print(json.dumps(as_json(tl), ensure_ascii=False, indent=2))

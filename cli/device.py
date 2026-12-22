@@ -29,6 +29,7 @@ IDF_VERSION = "v5.5.2"
 import plugins  # noqa: E402
 from plugins import sources as board_sources  # noqa: E402
 from cli import devboards  # noqa: E402
+from cli.lang import T  # noqa: E402
 from sdk_path import SDK_ROOT  # noqa: E402
 
 SECRETS_DIR = plugins.secrets_dir()                  # edgeweave.toml 的 secrets_dir；預設 ~/.config/edgeweave
@@ -53,8 +54,8 @@ def reboot_title(info, what):
     """最後一步（重開機）的標題：照實說這塊板子用哪種 reset，不再一律宣稱 hard reset 已驗證。"""
     mode = reset_after(info)
     if mode == DEFAULT_RESET_AFTER:
-        return "%s（免按鍵；已在真機驗證 hard reset 會正常開機不斷電）" % what
-    return "%s（免按鍵；這塊板子真機驗證過 hard_reset 會停在 ROM 下載模式，所以改用 %s 才會正常開機）" % (what, mode)
+        return T("cli.device.step.reboot_hard", what=what)
+    return T("cli.device.step.reboot_other", what=what, mode=mode)
 
 
 def same_port(a, b):
@@ -64,15 +65,20 @@ def same_port(a, b):
 
 def board_names():
     """板子清單（--help 與錯誤訊息用）：從 BOARDS 產生，加新板子不用改說明文字。"""
-    return "、".join(BOARDS)
+    return listed(BOARDS)
 
 
 def env_help():
-    return "secrets 檔路徑（預設按板子分流：%s）" % "、".join("%s 用 %s" % (k, v.get("env", SECRETS.name)) for k, v in BOARDS.items())
+    return T("cli.device.h_env", files=listed(T("cli.device.h_env_board", board=k, file=v.get("env", SECRETS.name)) for k, v in BOARDS.items()))
 
 
 class DeviceError(Exception):
     pass
+
+
+def listed(items):
+    """Several names in one text, with the list separator of the language."""
+    return T("cli.list_sep").join(items)
 
 
 # ---------------------------------------------------------------- 路徑與環境
@@ -81,7 +87,7 @@ def board_info(name):
     for k, v in BOARDS.items():
         if name in (k, v["board"]):
             return k, v
-    raise DeviceError("不認得的板子「%s」。目前有：%s" % (name, "、".join(BOARDS)))
+    raise DeviceError(T("cli.device.err.board", name=name, boards=board_names()))
 
 
 def idf_dir():
@@ -104,7 +110,7 @@ def project_dir(key):
     for pack in board_sources.board_packs():
         if board_sources.pack_board_id(pack) == want and (pack / "idf" / "CMakeLists.txt").is_file():
             return pack / "idf"
-    raise DeviceError("沒有 %s 的板子包（board.toml 的 id 是 %s、有 idf/ 資料夾）：把它的資料夾加進 `boards` 設定（weave config set boards <資料夾>）" % (key, want))
+    raise DeviceError(T("cli.device.err.no_pack", key=key, id=want))
 
 
 def build_root(key):
@@ -121,14 +127,14 @@ def sdk_of(pack):
     """板子包釘住的 SDK（deps/edgeweave-sdk）：韌體用它建，不用平台的。"""
     sdk = devboards.pack_sdk(pack)
     if sdk is None:
-        raise DeviceError("板子包 %s 沒有 SDK（deps/edgeweave-sdk 還沒簽出）：在那個資料夾跑 `git submodule update --init --recursive`" % pack)
+        raise DeviceError(T("cli.device.err.no_sdk", pack=pack))
     return sdk
 
 
 def check_rescue_size(app_bytes):
     """救援映像要放得進 factory（RESCUE_MAX_BYTES）；超過就是建置有問題（不該把系統層或字型帶進來）。"""
     if app_bytes > RESCUE_MAX_BYTES:
-        raise DeviceError("救援映像 %d bytes，放不進 factory 分區（上限 %d bytes）：救援映像不該帶 runtime、字型、系統層" % (app_bytes, RESCUE_MAX_BYTES))
+        raise DeviceError(T("cli.device.err.rescue_size", size=app_bytes, max=RESCUE_MAX_BYTES))
 
 
 def idf_run(args, cwd, log, timeout=1800, env_extra=None):
@@ -167,22 +173,22 @@ def load_values(test_values, env_path=None):
         raise DeviceError(str(e)) from None
     missing = [k for k in REQUIRED_FIELDS if not env.get(k)]
     if missing:
-        raise DeviceError("%s 缺少欄位：%s（範例見 config/edgeweave.env.example）" % (path, "、".join(missing)))
+        raise DeviceError(T("cli.device.err.env_missing", path=path, fields=listed(missing)))
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", env["EDGEWEAVE_NODE_NAME"]):
-        raise DeviceError("EDGEWEAVE_NODE_NAME 只能是 1–32 個英數字、. _ -")
+        raise DeviceError(T("cli.device.err.node_name"))
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", env["EDGEWEAVE_HUB_HOST"]):
-        raise DeviceError("EDGEWEAVE_HUB_HOST 要是 IP 位址或主機名稱")
+        raise DeviceError(T("cli.device.err.hub_host"))
     if not env["EDGEWEAVE_HUB_PORT"].isdigit() or not 0 < int(env["EDGEWEAVE_HUB_PORT"]) < 65536:
-        raise DeviceError("EDGEWEAVE_HUB_PORT 要是 1–65535")
+        raise DeviceError(T("cli.device.err.hub_port"))
     if not 1 <= len(env["EDGEWEAVE_WIFI_SSID"].encode()) <= 32 or not 8 <= len(env["EDGEWEAVE_WIFI_PASSWORD"].encode()) <= 63:
         if not test_values or len(env["EDGEWEAVE_WIFI_SSID"]) == 0:
-            raise DeviceError("Wi-Fi 名稱要 1–32 bytes、密碼要 8–63 bytes")
+            raise DeviceError(T("cli.device.err.wifi"))
     try:
         key = auth.parse_key(env["EDGEWEAVE_NODE_KEY"], "EDGEWEAVE_NODE_KEY")
     except auth.AuthError as e:
         raise DeviceError(str(e)) from None
     if not test_values and key == bytes(len(key)):
-        raise DeviceError("EDGEWEAVE_NODE_KEY 還是範例裡的全 0：用 `openssl rand -hex 32` 產生一把")
+        raise DeviceError(T("cli.device.err.zero_key"))
     return {"env": env, "key": key, "path": str(path)}
 
 
@@ -258,7 +264,7 @@ def check_sdk_opts(opts):
     """--sdk-opt 的格式（CONFIG_名字=y／n／數字／"字串"）；其他一律拒絕，不讓任意文字進 sdkconfig。"""
     for o in opts:
         if not SDK_OPT.fullmatch(o):
-            raise DeviceError("--sdk-opt 要寫成 CONFIG_名字=y（或 n、數字、\"字串\"），收到：%r" % (o,))
+            raise DeviceError(T("cli.device.err.sdk_opt", got=repr(o)))
     return list(opts)
 
 
@@ -270,7 +276,7 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     key, info = board_info(board)
     if rescue:
         if not info.get("rescue"):
-            raise DeviceError("板子 %s 沒有救援映像（只有有 factory 分區並做了救援畫面的板子：metalio）" % key)
+            raise DeviceError(T("cli.device.err.no_rescue_build", key=key))
         sdk_opts = list(sdk_opts) + ["CONFIG_EW_RESCUE_IMAGE=y"]
         fw_version = fw_version or "v0.0.0-rescue"
     sdk_opts = check_sdk_opts(sdk_opts)
@@ -280,14 +286,13 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     sdk = sdk_of(pack)                                   # 板子包釘住的 SDK：契約標頭、板子標頭、內嵌 runtime、CMake 的來源全部用它，不用平台的
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version(pack)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
-        raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
+        raise DeviceError(T("cli.device.err.fw_version"))
     if not idf_dir().joinpath("export.sh").exists():
-        raise DeviceError("找不到 ESP-IDF %s（%s）。執行電子紙專案的 scripts/bootstrap-idf.sh 安裝（會下載數 GB）。" % (IDF_VERSION, idf_dir()))
+        raise DeviceError(T("cli.device.err.no_idf", version=IDF_VERSION, path=idf_dir()))
     root = devboards.build_root(key, pack)
     out = build_dir(key, rescue)
     differs = bool(devboards.git_head(sdk) and devboards.git_head(SDK_ROOT) and devboards.git_head(sdk) != devboards.git_head(SDK_ROOT))
     if differs:                                          # 不擋：板子包釘的版本就是它要的版本
-        from cli.lang import T
         print(T("cli.device.sdk_differs", board=key, pack_sdk=devboards.git_head(sdk, short=True), platform_sdk=devboards.git_head(SDK_ROOT, short=True)), file=sys.stderr, flush=True)
     (out / "config").mkdir(parents=True, exist_ok=True)
     cfg = out / "config" / "edgeweave_config.h"
@@ -303,14 +308,14 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     root.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(["make", "-s", "-C", str(sdk), "BUILD=%s" % root, "gen", str(rt_embed)], capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
-        raise DeviceError("板子包的 SDK（%s）make gen rt_embed.c 失敗：%s%s" % (sdk, r.stdout[-300:], r.stderr[-300:]))
+        raise DeviceError(T("cli.device.err.sdk_make", sdk=sdk, output=r.stdout[-300:] + r.stderr[-300:]))
     # 節點韌體的 profile：有 node.toml 的板子包用它產生韌體板子標頭（board.toml 含韌體做不到的種類，
     # 例如啟動器板的 sys.launcher，gen_board.py 會拒絕）。verdict 閘門照舊看 board.toml。
     profile = pack / "node.toml" if (pack / "node.toml").is_file() else pack / "board.toml"
     r = subprocess.run([sys.executable, str(sdk / "firmware" / "tools" / "gen_board.py"), str(profile), str(gen / ("board_%s.h" % key))],
                        cwd=pack, capture_output=True, text=True, env=sdk_env)
     if r.returncode != 0:
-        raise DeviceError("產生板子標頭失敗：" + (r.stderr or r.stdout)[-300:])
+        raise DeviceError(T("cli.device.err.board_header", output=(r.stderr or r.stdout)[-300:]))
     overlay = out / "sdkconfig.overlay"
     overlay_text = "".join(o + "\n" for o in sdk_opts)
     if sdk_opts:
@@ -362,12 +367,12 @@ def doctor_checks():
     d = idf_dir()
     if (d / "export.sh").exists():
         tag = subprocess.run(["git", "-C", str(d), "describe", "--tags", "--exact-match"], capture_output=True, text=True).stdout.strip()
-        out.append(("ESP-IDF", "ok" if tag == IDF_VERSION else "missing", "%s（%s）" % (d, tag or "不是 tag"),
-                    "bash ~/Projects/esp32-s3-epaper-1.54/scripts/bootstrap-idf.sh（會下載數 GB）"))
+        out.append(("ESP-IDF", "ok" if tag == IDF_VERSION else "missing", T("cli.device.doc.idf", path=d, tag=tag or T("cli.device.doc.no_tag")),
+                    T("cli.device.doc.idf_fix")))
     else:
-        out.append(("ESP-IDF", "missing", "%s 不存在" % d, "bash ~/Projects/esp32-s3-epaper-1.54/scripts/bootstrap-idf.sh（會下載數 GB）"))
+        out.append(("ESP-IDF", "missing", T("cli.device.doc.absent", path=d), T("cli.device.doc.idf_fix")))
     tools = Path.home() / ".espressif" / "tools"
-    for name, exe in (("xtensa 工具鏈", "xtensa-esp-elf"), ("cmake", "cmake"), ("ninja", "ninja")):
+    for name, exe in ((T("cli.device.doc.toolchain"), "xtensa-esp-elf"), ("cmake", "cmake"), ("ninja", "ninja")):
         base = tools / exe
         found = None
         if base.is_dir():
@@ -375,23 +380,23 @@ def doctor_checks():
                 if p.is_file() and p.name in ("xtensa-esp32s3-elf-gcc", "cmake", "ninja") and os.access(p, os.X_OK):
                     found = p
                     break
-        out.append((name, "ok" if found else "missing", str(found) if found else "~/.espressif/tools/%s 裡找不到可執行的檔案" % exe,
-                    "python %s/tools/idf_tools.py install %s（裝在 ~/.espressif，不用 sudo）" % (d, exe)))
+        out.append((name, "ok" if found else "missing", str(found) if found else T("cli.device.doc.no_tool", tool=exe),
+                    T("cli.device.doc.tool_fix", idf=d, tool=exe)))
     esptool = Path.home() / ".espressif" / "python_env"
-    out.append(("IDF 的 python 環境", "ok" if esptool.is_dir() and any(esptool.iterdir()) else "missing", str(esptool),
+    out.append((T("cli.device.doc.idf_python"), "ok" if esptool.is_dir() and any(esptool.iterdir()) else "missing", str(esptool),
                 "%s/install.sh esp32s3" % d))
     ports = list_ports()
     if ports:
         bad = [p for p in ports if not os.access(p["path"], os.R_OK | os.W_OK)]
-        out.append(("序列埠", "warn" if bad else "ok", "%d 個：%s" % (len(ports), "、".join(p["path"] + ("（沒有讀寫權限）" if p in bad else "") for p in ports)),
-                    "把使用者加進 dialout／uucp 群組（需要人來做，不要自己 sudo）"))
+        out.append((T("cli.device.doc.ports"), "warn" if bad else "ok", T("cli.device.doc.ports_found", n=len(ports), ports=listed(p["path"] + (T("cli.device.doc.no_access") if p in bad else "") for p in ports)),
+                    T("cli.device.doc.ports_fix")))
     else:
-        out.append(("序列埠", "warn", "目前沒有任何 /dev/ttyACM*、/dev/ttyUSB*（沒有接板子；A 段正常）", "B 段把電子紙用 USB 接上"))
+        out.append((T("cli.device.doc.ports"), "warn", T("cli.device.doc.no_ports"), T("cli.device.doc.no_ports_fix")))
     for bkey, binfo in BOARDS.items():
         sec = SECRETS_DIR / binfo.get("env", SECRETS.name)
         if not sec.exists():
-            out.append(("secrets 檔（%s）" % bkey, "warn", "%s 不存在（A 段用 --test-values 的假值建置，不需要它）" % sec,
-                        "B 段前：複製 config/edgeweave.env.example 過去、填好、chmod 600"))
+            out.append((T("cli.device.doc.secrets", board=bkey), "warn", T("cli.device.doc.secrets_absent", path=sec),
+                        T("cli.device.doc.secrets_absent_fix")))
             continue
         mode = sec.stat().st_mode & 0o777
         try:
@@ -399,14 +404,14 @@ def doctor_checks():
             env = auth.load_env(sec, require_private=False)
             missing = [k for k in REQUIRED_FIELDS if not env.get(k)]
         except Exception as e:  # noqa: BLE001
-            env, missing = {}, ["（讀不了：%s）" % e]
+            env, missing = {}, [T("cli.device.doc.unreadable", error=e)]
         if mode & 0o077:
-            out.append(("secrets 檔（%s）" % bkey, "missing", "%s 權限 %o 太寬" % (sec, mode), "chmod 600 %s" % sec))
+            out.append((T("cli.device.doc.secrets", board=bkey), "missing", T("cli.device.doc.secrets_mode", path=sec, mode="%o" % mode), "chmod 600 %s" % sec))
         elif missing:
-            out.append(("secrets 檔（%s）" % bkey, "missing", "%s 缺欄位：%s" % (sec, "、".join(missing)), "照 config/edgeweave.env.example 補上"))
+            out.append((T("cli.device.doc.secrets", board=bkey), "missing", T("cli.device.doc.secrets_missing", path=sec, fields=listed(missing)), T("cli.device.doc.secrets_missing_fix")))
         else:
-            out.append(("secrets 檔（%s）" % bkey, "ok", "%s（權限 %o，欄位齊全；值不顯示）" % (sec, mode), ""))
-    out.append(("假值建置檔", "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout config/test-build.env"))
+            out.append((T("cli.device.doc.secrets", board=bkey), "ok", T("cli.device.doc.secrets_ok", path=sec, mode="%o" % mode), ""))
+    out.append((T("cli.device.doc.test_env"), "ok" if TEST_ENV.exists() else "missing", str(TEST_ENV), "git checkout config/test-build.env"))
     bi = None
     for k in BOARDS:                                  # 最近一次建置：各板子包自己的 build/ 裡最新的 build-info.json
         try:
@@ -417,10 +422,10 @@ def doctor_checks():
             bi = cand
     if bi is not None:
         m = json.loads(bi.read_text())
-        out.append(("最近一次建置", "ok", "%s，值＝%s，%s" % (m["board"], m["values"], m["built_at"]),
+        out.append((T("cli.device.doc.last_build"), "ok", T("cli.device.doc.build", board=m["board"], values=m["values"], at=m["built_at"]),
                     ""))
     else:
-        out.append(("最近一次建置", "warn", "還沒建過", "bin/weave device build <板子> --test-values"))
+        out.append((T("cli.device.doc.last_build"), "warn", T("cli.device.doc.no_build"), T("cli.device.doc.no_build_fix")))
     return out
 
 
@@ -459,13 +464,12 @@ def pick_port(ports, mac_prefix, by_id_hint=None):
     if len(matched) == 1:
         return matched[0]
     if matched:
-        raise DeviceError("看到多個像這塊板的序列埠（%s），請用 --port 指明是哪一個" % "、".join(matched))
+        raise DeviceError(T("cli.device.err.ports_many", ports=listed(matched)))
     with_id = [p["path"] for p in ports if p.get("by_id")]
     if len(ports) == 1 and not with_id:
         return ports[0]["path"]                    # 沒有任何序號資訊：只有一個埠就用它（身分後面 chip_id 會再驗）
     if with_id:
-        raise DeviceError("看到的序列埠都不是這塊板（要找 MAC 前綴 %s）：%s" %
-                          (mac_prefix, "、".join(with_id)))
+        raise DeviceError(T("cli.device.err.ports_other", mac=mac_prefix, ports=listed(with_id)))
     return None
 
 
@@ -495,19 +499,19 @@ def wait_and_enter_download(info, want, mac_prefix, timeout_s, log_path, say, po
         else:
             cand = real = pick_port(ports, mac_prefix, info.get("usb_by_id"))
         if cand is not None and real not in tried:
-            say("看到序列埠 %s，試著連進下載模式…" % cand)
+            say(T("cli.device.dl.try", port=cand))
             mac = read_mac_via_esptool(info, cand, log_path)
             if mac is not None and mac.startswith(mac_prefix.lower()):
-                say("已在下載模式（MAC %s）" % mac)
+                say(T("cli.device.dl.in", mac=mac))
                 return cand
             if mac is not None:
-                raise DeviceError("抓到的是別的板子（MAC %s，前綴不是 %s），不敢動：換 --port 指明" % (mac, mac_prefix))
+                raise DeviceError(T("cli.device.err.other_board", mac=mac, prefix=mac_prefix))
             tried.add(real)                       # 沒連上（可能剛好睡著）：繼續等下一次醒來
         now = time.monotonic()
         if now >= deadline:
-            raise DeviceError("等了 %.0f 秒沒看到板子：USB 線接著嗎（充電線不行要有傳輸）？板子在深睡約 15–30 分鐘醒一次" % timeout_s)
+            raise DeviceError(T("cli.device.err.no_board", s="%.0f" % timeout_s))
         if now - last_say >= 120:
-            say("等板子醒來出現序列埠…（深睡中 USB 不會出現）")
+            say(T("cli.device.dl.wait"))
             last_say = now
         time.sleep(min(poll_s, max(0, deadline - now)) or 0.1)
 
@@ -537,13 +541,13 @@ def backup_plan(key, port, out_dir):
     n = "0x%x" % info["flash_bytes"]
     size = "0x%x" % info["flash_bytes"]
     steps = [
-        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+        (T("cli.device.step.identity", mac=info["mac_prefix"]), esptool(info, port, "chip_id")),
+        (T("cli.device.step.flash_size", hex=size, n=info["flash_bytes"]),
          esptool(info, port, "flash_id")),
-        ("讀整顆 flash（第一次）→ %s" % a, esptool(info, port, "read_flash", "0x0", n, str(a))),
-        ("讀整顆 flash（第二次）→ %s" % b, esptool(info, port, "read_flash", "0x0", n, str(b))),
-        ("比對兩份的 sha256 與大小（%d bytes）、檢查分區表魔數 0xAA50 在 0x8000，通過才寫 <備份>.json（verified＝true）" % info["flash_bytes"], None),
-        (reboot_title(info, "重開機回到 app"),
+        (T("cli.device.step.read1", file=a), esptool(info, port, "read_flash", "0x0", n, str(a))),
+        (T("cli.device.step.read2", file=b), esptool(info, port, "read_flash", "0x0", n, str(b))),
+        (T("cli.device.step.compare", n=info["flash_bytes"]), None),
+        (reboot_title(info, T("cli.device.step.to_app")),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, a
@@ -554,10 +558,10 @@ def verify_backup_manifest(path):
     p = Path(path)
     m = p.with_suffix(".json")
     if not p.exists() or not m.exists():
-        raise DeviceError("沒有已驗證的備份：找不到 %s 或它旁邊的 %s。先 `weave device backup --execute`。" % (p, m.name))
+        raise DeviceError(T("cli.device.err.no_backup", path=p, json=m.name))
     meta = json.loads(m.read_text())
     if not meta.get("verified") or meta.get("sha256") != sha256_file(p) or meta.get("size") != p.stat().st_size:
-        raise DeviceError("備份 %s 沒有通過驗證（verified／sha256／大小對不上）：不寫入任何東西。" % p)
+        raise DeviceError(T("cli.device.err.bad_backup", path=p))
     return meta
 
 
@@ -578,12 +582,12 @@ def flash_plan(key, port, backup, rescue=False):
     if bi is None:
         pass
     elif not bi.exists():
-        problems.append("還沒有建置：先 `weave device build %s`" % key)
+        problems.append(T("cli.device.err.not_built", key=key))
     else:
         meta = json.loads(bi.read_text())
         extra.update(image_values=meta["values"], app_sha256=meta["app_sha256"])
         if meta["values"] != "real":
-            problems.append("最近一次建置用的是 --test-values 的假值（Wi-Fi 與金鑰是假的），不能燒；用真的 secrets 檔重新 `weave device build %s`" % key)
+            problems.append(T("cli.device.err.fake_build", key=key))
     try:
         extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
     except DeviceError as e:
@@ -594,13 +598,13 @@ def flash_plan(key, port, backup, rescue=False):
         verify = [t for line in fa.read_text().splitlines() if not line.startswith("--") for t in line.split()]
     size = "0x%x" % info["flash_bytes"]
     steps = [
-        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+        (T("cli.device.step.identity", mac=info["mac_prefix"]), esptool(info, port, "chip_id")),
+        (T("cli.device.step.flash_size", hex=size, n=info["flash_bytes"]),
          esptool(info, port, "flash_id")),
-        ("寫入 bootloader（0x0）、分區表（0x8000）、otadata（0x10000）、app（factory，0x20000）；esptool 寫完會用 MD5 驗證；不碰 nvs（0x9000）",
+        (T("cli.device.step.write"),
          esptool(info, port, "write_flash", "@flash_args")),
-        ("再驗一次：flash 內容和映像逐位元組比對", esptool(info, port, "verify_flash", *verify)),
-        (reboot_title(info, "重開機進新韌體"),
+        (T("cli.device.step.verify"), esptool(info, port, "verify_flash", *verify)),
+        (reboot_title(info, T("cli.device.step.to_new")),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
@@ -610,7 +614,7 @@ def rescue_flash_plan(key, port, backup):
     """flash_plan(rescue=True)：factory ← 救援映像、清 otadata、驗證、重開機（最後一步 reset_after）。"""
     info = BOARDS[key]
     if not info.get("rescue"):
-        raise DeviceError("板子 %s 沒有救援映像" % key)
+        raise DeviceError(T("cli.device.err.no_rescue", key=key))
     problems, extra = [], {}
     try:
         bd = build_dir(key, rescue=True)
@@ -620,35 +624,35 @@ def rescue_flash_plan(key, port, backup):
     bi = bd / "build-info.json"
     app = next(iter(sorted(bd.glob("edgeweave_*.bin"))), None)
     if not bi.exists() or app is None:
-        problems.append("還沒有建置救援映像：先 `weave device build %s --rescue`（要用真的 secrets 檔，救援映像也要連 Wi-Fi 與 Hub）" % key)
+        problems.append(T("cli.device.err.rescue_not_built", key=key))
     else:
         meta = json.loads(bi.read_text())
         extra.update(image_values=meta["values"], app_sha256=meta["app_sha256"], image_role=meta.get("role"))
         if meta.get("role") != "rescue":
-            problems.append("%s 不是救援映像（build-info.json 的 role 不是 rescue）" % bd)
+            problems.append(T("cli.device.err.not_rescue", path=bd))
         if meta["values"] != "real":
-            problems.append("救援映像是 --test-values 的假值建置（Wi-Fi 與金鑰是假的），不能燒；用真的 secrets 檔重新 `weave device build %s --rescue`" % key)
+            problems.append(T("cli.device.err.rescue_fake", key=key))
         if meta.get("app_sha256") != sha256_file(app):
-            problems.append("救援映像檔和 build-info.json 的 sha256 對不上（建置之後被動過）")
+            problems.append(T("cli.device.err.rescue_sha"))
         if app.stat().st_size > RESCUE_MAX_BYTES:
-            problems.append("救援映像 %d bytes 放不進 factory（上限 %d bytes）" % (app.stat().st_size, RESCUE_MAX_BYTES))
+            problems.append(T("cli.device.err.rescue_fit", size=app.stat().st_size, max=RESCUE_MAX_BYTES))
     try:
         extra["backup_sha256"] = verify_backup_manifest(backup)["sha256"]
     except DeviceError as e:
         problems.append(str(e))
-    img = str(app) if app else "<救援映像>"
+    img = str(app) if app else T("cli.device.step.rescue_file")
     size = "0x%x" % info["flash_bytes"]
     factory, otadata = "0x%x" % FACTORY_OFFSET, ("0x%x" % OTADATA_OFFSET, "0x%x" % OTADATA_SIZE)
     steps = [
-        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+        (T("cli.device.step.identity", mac=info["mac_prefix"]), esptool(info, port, "chip_id")),
+        (T("cli.device.step.flash_size", hex=size, n=info["flash_bytes"]),
          esptool(info, port, "flash_id")),
-        ("把救援映像寫進 factory（%s）；esptool 寫完會用 MD5 驗證；不碰 bootloader、分區表、nvs、OTA 槽" % factory,
+        (T("cli.device.step.write_rescue", at=factory),
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", factory, img)),
-        ("清掉 otadata（%s 起 %s bytes）：bootloader 在 otadata 空白時開 factory，這樣第一次開機就是救援映像；之後 Hub 推的版本寫進 OTA 槽" % (otadata[0], otadata[1]),
+        (T("cli.device.step.erase_otadata", at=otadata[0], n=otadata[1]),
          esptool(info, port, "erase_region", *otadata)),
-        ("再驗一次：factory 內容和救援映像逐位元組比對", esptool(info, port, "verify_flash", factory, img)),
-        (reboot_title(info, "重開機進救援映像（畫面應該是「救援模式」）"),
+        (T("cli.device.step.verify_rescue"), esptool(info, port, "verify_flash", factory, img)),
+        (reboot_title(info, T("cli.device.step.to_rescue")),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
@@ -663,13 +667,13 @@ def restore_plan(key, port, backup):
         problems.append(str(e))
     size = "0x%x" % info["flash_bytes"]
     steps = [
-        ("確認身分（唯讀；MAC 前綴要是 %s）" % info["mac_prefix"], esptool(info, port, "chip_id")),
-        ("確認 flash 大小（唯讀；要是 %s＝%d bytes，板子拿錯就停）" % (size, info["flash_bytes"]),
+        (T("cli.device.step.identity", mac=info["mac_prefix"]), esptool(info, port, "chip_id")),
+        (T("cli.device.step.flash_size", hex=size, n=info["flash_bytes"]),
          esptool(info, port, "flash_id")),
-        ("把整份備份寫回 0x0（還原成備份當時的產品韌體；會覆蓋 nvs 與其他分區，回到備份當時的狀態）",
+        (T("cli.device.step.restore"),
          esptool(info, port, "write_flash", "--flash_mode", "keep", "--flash_size", "keep", "0x0", str(backup))),
-        ("驗證：flash 內容和備份比對", esptool(info, port, "verify_flash", "0x0", str(backup))),
-        (reboot_title(info, "重開機"),
+        (T("cli.device.step.verify_restore"), esptool(info, port, "verify_flash", "0x0", str(backup))),
+        (reboot_title(info, T("cli.device.step.reboot")),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
     return steps, extra, problems
@@ -714,13 +718,13 @@ def finish_backup(a_path, b_path, flash_bytes, port_info=None):
     """比對兩份備份、寫 manifest。回傳 manifest；不合就丟 DeviceError。"""
     a, b = Path(a_path), Path(b_path)
     if a.stat().st_size != flash_bytes or b.stat().st_size != flash_bytes:
-        raise DeviceError("備份大小不對（要 %d bytes）" % flash_bytes)
+        raise DeviceError(T("cli.device.err.backup_size", n=flash_bytes))
     ha, hb = sha256_file(a), sha256_file(b)
     if ha != hb:
-        raise DeviceError("兩次讀出來的內容不同（%s… ≠ %s…）：備份不可信，不寫入任何東西" % (ha[:12], hb[:12]))
+        raise DeviceError(T("cli.device.err.backup_differs", a=ha[:12], b=hb[:12]))
     data = a.read_bytes()[0x8000:0x8002]
     if data != b"\xaa\x50":
-        raise DeviceError("0x8000 沒有分區表魔數：這可能不是正確的板子或讀取不完整")
+        raise DeviceError(T("cli.device.err.backup_magic"))
     b.unlink()
     meta = {"verified": True, "sha256": ha, "size": flash_bytes, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "read_twice_identical": True}
@@ -750,7 +754,7 @@ def hub_file_for(explicit=None):
     for c in cands:
         if c and Path(c).exists():
             return Path(c)
-    raise DeviceError("找不到在跑的 Hub 連線檔（試過 %s）" % "、".join(x for x in cands if x))
+    raise DeviceError(T("cli.device.err.no_hub_file", paths=listed(x for x in cands if x)))
 
 
 def hub_file_of(a):
@@ -789,7 +793,7 @@ async def _wake_verify(hub_file, name, timeout_s, hold_s):
                 break
             await asyncio.sleep(0.5)
         if node is None:
-            raise DeviceError("送出喚醒後 %.0f 秒內，Hub 的能力池沒有出現 %s" % (timeout_s, name))
+            raise DeviceError(T("cli.device.err.wake_pool", s="%.0f" % timeout_s, name=name))
         out = {"node": name, "node_id": node["node_id"], "boot_id": node.get("boot_id")}
         sleep_cap = next((x["id"] for x in node.get("caps", []) if x["kind"] == "node.sleep"), None)
         if sleep_cap and hold_s > 0:
@@ -819,10 +823,9 @@ def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
         if port:
             break
         if time.monotonic() >= deadline:
-            raise DeviceError("等了 %.0f 秒沒有看到板子的序列埠：它可能還在深睡（要先等它計時醒來一次，"
-                              "醒來後看到 USB 就會進有線待命，之後喚醒只要幾秒）" % wait_s)
+            raise DeviceError(T("cli.device.err.wake_port", s="%.0f" % wait_s))
         time.sleep(1.0)
-    say("序列埠 %s，送出喚醒…" % port)
+    say(T("cli.device.wake.sending", port=port))
     send_wake(port)
     import asyncio
     return asyncio.run(_wake_verify(hub_file_for(hub_file_arg), node_name_for(key), max(10, wait_s), hold_s))
@@ -841,16 +844,16 @@ def project_name_for(key):
     text = (project_dir(key) / "CMakeLists.txt").read_text()
     m = re.search(r"^project\(([A-Za-z0-9_]+)\)", text, re.M)
     if not m:
-        raise DeviceError("找不到 %s 的 project() 名稱" % key)
+        raise DeviceError(T("cli.device.err.no_project", key=key))
     return m.group(1)
 
 
 def _guard_build_of(src, bi, drill):
     """映像的建置資訊（build-info.json）說它不是一般版本時的拒絕條件：救援映像永遠不公告成 OTA 更新；帶 --sdk-opt 的試驗建置只准 --drill。"""
     if bi.get("role") == "rescue":
-        raise DeviceError("%s 是救援映像（role: rescue），只能用 `weave device flash <板子> --rescue` 燒進 factory，不能公告成 OTA 更新" % src)
+        raise DeviceError(T("cli.device.err.pub_rescue", src=src))
     if bi.get("sdk_opts") and not drill:
-        raise DeviceError("最近一次建置帶了 --sdk-opt（%s，試驗用的程式），不能公告給真機 OTA；演練用的映像加 --drill（版號 drill-…）" % "、".join(bi["sdk_opts"]))
+        raise DeviceError(T("cli.device.err.pub_sdk_opt", opts=listed(bi["sdk_opts"])))
 
 
 def ota_publish(image, version, state_dir, key="epd154g", drill=False, elf=None):
@@ -869,25 +872,25 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False, elf=None)
     if image is None or version is None:
         bi_path = build_dir(key) / "build-info.json"
         if not bi_path.exists():
-            raise DeviceError("還沒有建置：先 `weave device build %s`" % key)
+            raise DeviceError(T("cli.device.err.not_built", key=key))
         bi = json.loads(bi_path.read_text())
         if bi.get("values") != "real":
-            raise DeviceError("最近一次建置是假值（test），不能公告給真機 OTA")
-        _guard_build_of("最近一次建置", bi, drill)
+            raise DeviceError(T("cli.device.err.pub_fake"))
+        _guard_build_of(T("cli.device.pub_latest"), bi, drill)
         if image is None:
             apps = sorted(build_dir(key).glob("edgeweave_*.bin"))
             if not apps:
-                raise DeviceError("建置目錄裡找不到 app 映像")
+                raise DeviceError(T("cli.device.err.pub_no_app"))
             image = str(apps[0])
     src = Path(image)
     if not src.exists():
-        raise DeviceError("映像不存在：%s" % src)
+        raise DeviceError(T("cli.device.err.pub_no_image", src=src))
     data = src.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     if bi and bi.get("app_sha256") not in (None, sha):
         bi = {}                      # 明確給的映像不是最近一次建置的
         if version is None:
-            raise DeviceError("%s 不是最近一次建置的映像，不知道它的版本：用 --version 指定" % src)
+            raise DeviceError(T("cli.device.err.pub_which", src=src))
     if not bi:                       # 明確給了映像路徑：看映像旁邊的建置資訊（對得上 sha256 才算它的）
         side = src.parent / "build-info.json"
         if side.exists():
@@ -902,30 +905,28 @@ def ota_publish(image, version, state_dir, key="epd154g", drill=False, elf=None)
     if version is None:
         version = own
     if not version:
-        raise DeviceError("不知道版本：用 --version 或先建置")
+        raise DeviceError(T("cli.device.err.pub_no_version"))
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version):
-        raise DeviceError("韌體版本只能是 1–40 個英數字、. _ -")
+        raise DeviceError(T("cli.device.err.fw_version"))
     if drill and not DRILL_VERSION.fullmatch(version):
-        raise DeviceError("--drill 的版號必須以 drill- 開頭（例如 drill-bad-1）：演練映像不能占用正式版號")
+        raise DeviceError(T("cli.device.err.pub_drill_name"))
     if not drill and version.startswith("drill-"):
-        raise DeviceError("版號 drill-… 是演練專用，要加 --drill 才能公告")
+        raise DeviceError(T("cli.device.err.pub_drill_flag"))
     if not drill:
         rebuild = "bin/weave device build %s --fw-version <X>" % key
         if own and own != version:
-            raise DeviceError("--version %s 和映像自己的版號 %s 不一樣：公告的版號必須等於燒進映像的版號，否則裝置重開機後回報的是 %s，Hub 之後不會再推更新給它。"
-                              "請用 `%s` 重新建置，再公告" % (version, own, own, rebuild))
+            raise DeviceError(T("cli.device.err.pub_differs", version=version, own=own, rebuild=rebuild))
         if not is_release_version(version):
-            raise DeviceError("版號 %s 不是正式版號（要像 v0.2.8 的數字版號）：跑這個版號的裝置之後無法再用 OTA 更新（Hub 比不出新舊、不會推）。"
-                              "請用 `%s` 重新建置，再公告" % (version, rebuild))
+            raise DeviceError(T("cli.device.err.pub_not_release", version=version, rebuild=rebuild))
     if Path(str(src) + ".drill.json").exists() and not drill:
-        raise DeviceError("%s 是 tools/ota_drill.py 做的演練映像：要加 --drill（版號 drill-…）才能公告，不能當正式版推出去" % src)
+        raise DeviceError(T("cli.device.err.pub_drill_image", src=src))
     try:
         got, built = app_image_info(data)
     except MoltReleaseError as e:
-        raise DeviceError("%s：%s" % (src, e)) from None
+        raise DeviceError("%s: %s" % (src, e)) from None
     want = project_name_for(key)
     if got != want and not drill:
-        raise DeviceError("映像是專案「%s」，板子 %s 要的是「%s」：不公告" % (got, key, want))
+        raise DeviceError(T("cli.device.err.pub_project", got=got, key=key, want=want))
     meta = write_latest(sd / "firmware", version, data, info["board"], drill=drill)
     meta["project"] = got
     found = Path(elf) if elf else next((c for c in crashdecode.elf_candidates(src, got) if c.is_file()), None)
@@ -937,11 +938,11 @@ def symbols_text(sym):
     """公告後一行：符號檔（ELF）存了沒有。沒存的原因是警告，不是失敗（公告照常）。"""
     from hub import crashdecode
     if not sym:
-        return "沒有保存符號檔"
+        return T("cli.device.sym.none")
     if sym["state"] in ("stored", "exists"):
-        return "符號檔已保存：symbols/%s.elf（%.1f MB，%s；每種板子只留最近 %d 份，更舊的在公告新版時清掉）" % (
-            sym["sha256"], sym["size"] / 1048576.0, "已有同一份" if sym["state"] == "exists" else "新存", crashdecode.SYMBOLS_KEEP)
-    return "注意：沒有保存符號檔。%s" % sym["reason"]
+        return T("cli.device.sym.kept", sha=sym["sha256"], mb="%.1f" % (sym["size"] / 1048576.0),
+                 state=T("cli.device.sym.exists") if sym["state"] == "exists" else T("cli.device.sym.new"), keep=crashdecode.SYMBOLS_KEEP)
+    return T("cli.device.sym.warn", reason=sym["reason"])
 
 
 def ota_status(state_dir):
@@ -966,25 +967,25 @@ def ota_status(state_dir):
 
 
 OTA_IN_PROGRESS = ("downloading", "rebooting")
-OTA_VERDICT_TEXT = {
-    "up_to_date": "已經是公告版",
-    "update_pending": "公告版比較新，還沒推（Hub 運行中時幾秒內會推給已連線的節點；沒連線的等它下次連上）",
-    "differs": "版本和公告不同，但 Hub 不會推（裝置比較新、或是開發版、版號解析不出來）",
-    "downloading": "正在下載",
-    "rebooting": "已推完，等它重開機換版",
-    "waiting_battery": "裝置電量不夠（要高於 30% 或插電），晚點再推",
-    "waiting_user": "裝置的更新方式是「先問我」，等使用者在裝置上按「現在更新」",
-    "cancelled": "使用者在裝置上取消了這個版本，不再自動推（等他再按「現在更新」）",
-    "rejected": "{version} 被裝置退回（開機失敗），不會再自動推（公告換成別的版本才會再推；使用者在裝置上按「現在更新」可以手動再試）",
-    "failed": "上次推送失敗",
-    "skipped": "沒有推送",
-    "unknown": "沒有足夠資料判斷",
+OTA_VERDICT_TEXT = {                              # verdict -> key of the catalog
+    "up_to_date": "cli.device.ota.up_to_date",
+    "update_pending": "cli.device.ota.update_pending",
+    "differs": "cli.device.ota.differs",
+    "downloading": "cli.device.ota.downloading",
+    "rebooting": "cli.device.ota.rebooting",
+    "waiting_battery": "cli.device.ota.waiting_battery",
+    "waiting_user": "cli.device.ota.waiting_user",
+    "cancelled": "cli.device.ota.cancelled",
+    "rejected": "cli.device.ota.rejected",
+    "failed": "cli.device.ota.failed",
+    "skipped": "cli.device.ota.skipped",
+    "unknown": "cli.device.ota.unknown",
 }
 
 
 def ota_verdict_text(n):
     """verdict 的白話（有些要帶公告的版號）。"""
-    return OTA_VERDICT_TEXT[n["verdict"]].format(version=n.get("published") or "公告版")
+    return T(OTA_VERDICT_TEXT[n["verdict"]], version=n.get("published") or T("cli.device.ota.the_announced"))
 
 
 def ota_node_view(n, latest):
@@ -1033,9 +1034,9 @@ class LogCursor:
         """回 (要印的文字行, 提醒, 這次的緩衝還有沒有更新的行)。"""
         notes = []
         if reply.get("reset") and self.seen:
-            notes.append("節點重開機了：從緩衝裡最舊的一行重讀（上一次開機的尾巴還在；新的一次從 === boot #N … === 那行開始）")
+            notes.append(T("cli.device.log.rebooted"))
         if reply.get("dropped"):
-            notes.append("漏了 %d 行：讀得比節點寫得慢，被環形緩衝擠掉了" % reply["dropped"])
+            notes.append(T("cli.device.log.dropped", n=reply["dropped"]))
         out = [l["text"] for l in reply.get("lines", [])]
         self.after = reply["next"]
         self.epoch = reply["epoch"]
@@ -1046,7 +1047,7 @@ class LogCursor:
 def _log_cap(node):
     caps = [x for x in node.get("caps", []) if x["kind"] == "sys.log"]
     if not caps:
-        raise DeviceError("節點 %s 沒有 sys.log 能力（韌體太舊：先把這版韌體用 USB 燒上去一次，之後才能遠端讀 log）" % node["name"])
+        raise DeviceError(T("cli.device.err.no_log", name=node["name"]))
     return caps[0]["id"]
 
 
@@ -1083,16 +1084,16 @@ class SleepHolder:
         try:
             r = await self.c.rpc(node["node_id"], cap, "hold", {"seconds": self.hold_s}, timeout=10.0)
         except Exception as e:  # noqa: BLE001 節點剛好睡了：下一輪再試，不要讓讀 log 整個失敗
-            self.note("hold 沒成功（%s）；節點可能已經睡了" % e)
+            self.note(T("cli.device.hold.failed", error=e))
             return False
         if isinstance(r, dict) and r.get("ok") is False:
-            self.note("節點拒絕 hold：%s" % r.get("error"))
+            self.note(T("cli.device.hold.refused", error=r.get("error")))
             return False
         self.boot_id = node.get("boot_id")
         self.at = time.monotonic()
         self.held = True
         if fresh:
-            self.note("節點 %s 出現了，已 hold %d 秒（讀完或結束時放開）" % (node["name"], self.hold_s))
+            self.note(T("cli.device.hold.held", name=node["name"], s=self.hold_s))
         return True
 
     async def release(self, node_ref):
@@ -1119,10 +1120,9 @@ async def _wait_for_node(c, node_ref, wait_s, note, poll_s=0.1):
         if node is not None:
             return node
         if time.monotonic() >= deadline:
-            raise DeviceError("等了 %g 秒，節點 %s 都沒出現在能力池（深睡中？沒接 USB 資料線的節點要等它下一次醒來；"
-                              "有線待命的節點可以用 `weave device wake` 叫它）" % (wait_s, node_ref))
+            raise DeviceError(T("cli.device.err.not_seen", s="%g" % wait_s, name=node_ref))
         if not announced:
-            note("節點 %s 現在不在能力池，最多等 %g 秒，出現就先 hold 再讀" % (node_ref, wait_s))
+            note(T("cli.device.hold.waiting", name=node_ref, s="%g" % wait_s))
             announced = True
         await asyncio.sleep(poll_s)
 
@@ -1149,7 +1149,7 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
             node = c.find_node(node_ref)
             try:
                 if node is None:
-                    raise RpcError("offline: 能力池裡沒有節點 %s" % node_ref)
+                    raise RpcError("offline: " + T("cli.device.err.not_in_pool", name=node_ref))       # "offline" is what the code below looks for
                 if holder is not None:
                     await holder.ensure(node)       # 先留住再讀：節點收到答覆後只多等 1 秒就睡
                 reply = await c.rpc(node["node_id"], _log_cap(node), "tail", cur.args(), timeout=15.0)
@@ -1159,14 +1159,14 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
                     await asyncio.sleep(0.1)        # 一次性讀取：在 --wait 的時限內，節點剛好睡走就等下一次
                     continue
                 if not transient or not follow:
-                    raise DeviceError("讀不到 %s 的 log：%s（節點深睡時讀不到，醒著才行；插 USB 時用 `weave device wake` 叫它，或加 `--wait 秒` 等它下一次醒來）" % (node_ref, e)) from None
+                    raise DeviceError(T("cli.device.err.log", name=node_ref, error=e)) from None
                 if not waiting:
-                    note("節點 %s 現在離線（深睡中？），醒來我就接著讀" % node_ref)
+                    note(T("cli.device.log.offline", name=node_ref))
                     waiting = True
                 await asyncio.sleep(interval if holder is None else min(interval, 0.2))
                 continue
             if waiting:
-                note("節點回來了")
+                note(T("cli.device.log.back"))
                 waiting = False
             lines, notes, more = cur.feed(reply)
             for n in notes:
@@ -1200,16 +1200,16 @@ async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECOND
         node = await _wait_for_node(c, node_ref, wait_s, lambda t: print("# " + t, file=sys.stderr, flush=True)) \
             if wait_s > 0 else c.find_node(node_ref)
         if node is None:
-            raise DeviceError("能力池裡沒有節點 %s（深睡中？加 `--wait 秒` 等它下一次醒來）" % node_ref)
+            raise DeviceError(T("cli.device.err.offline", name=node_ref))
         caps = [x for x in node.get("caps", []) if x["kind"] == "sys.firmware"]
         if not caps:
-            raise DeviceError("節點 %s 沒有 sys.firmware 能力（韌體太舊）" % node_ref)
+            raise DeviceError(T("cli.device.err.no_firmware", name=node_ref))
         if holder is not None:
             await holder.ensure(node)
         try:
             r = await c.rpc(node["node_id"], caps[0]["id"], method, {}, timeout=15.0)
         except RpcError as e:
-            raise DeviceError("節點 %s 的韌體方法 %s 失敗：%s" % (node_ref, method, e)) from None
+            raise DeviceError(T("cli.device.err.firmware_call", name=node_ref, method=method, error=e)) from None
         r = dict(r)
         r.update(node=node["name"], node_id=node["node_id"], boot_id=node.get("boot_id"))
         return r
@@ -1233,16 +1233,16 @@ async def call_debug(hub_file, node_ref, method, args, wait_s=0, hold_s=HOLD_SEC
         node = await _wait_for_node(c, node_ref, wait_s, lambda t: print("# " + t, file=sys.stderr, flush=True)) \
             if wait_s > 0 else c.find_node(node_ref)
         if node is None:
-            raise DeviceError("能力池裡沒有節點 %s（深睡中？加 `--wait 秒` 等它下一次醒來）" % node_ref)
+            raise DeviceError(T("cli.device.err.offline", name=node_ref))
         caps = [x for x in node.get("caps", []) if x["kind"] == "sys.debug"]
         if not caps:
-            raise DeviceError("節點 %s 沒有 sys.debug 能力（韌體太舊或這塊板子沒有除錯模式）" % node_ref)
+            raise DeviceError(T("cli.device.err.no_debug", name=node_ref))
         if holder is not None:
             await holder.ensure(node)
         try:
             r = await c.rpc(node["node_id"], caps[0]["id"], method, args, timeout=15.0)
         except RpcError as e:
-            raise DeviceError("節點 %s 的除錯方法 %s 失敗：%s" % (node_ref, method, e)) from None
+            raise DeviceError(T("cli.device.err.debug_call", name=node_ref, method=method, error=e)) from None
         r = dict(r)
         r.update(node=node["name"], node_id=node["node_id"], boot_id=node.get("boot_id"))
         return r
@@ -1256,12 +1256,12 @@ async def call_debug(hub_file, node_ref, method, args, wait_s=0, hold_s=HOLD_SEC
 
 def format_debug_status(r):
     if r.get("enabled"):
-        head = "除錯中（接電源，不限時）" if r.get("on_power") else "除錯中，剩 %d 分鐘（電池）" % (r.get("budget_left_min") or 0)
+        head = T("cli.device.dbg.on_power") if r.get("on_power") else T("cli.device.dbg.on_battery", n=r.get("budget_left_min") or 0)
     else:
-        head = "除錯模式關閉中（現在判定：%s）" % ("接電源" if r.get("on_power") else "用電池")
-    lines = ["%s：%s" % (r.get("node"), head)]
+        head = T("cli.device.dbg.off", power=T("cli.device.dbg.power") if r.get("on_power") else T("cli.device.dbg.battery"))
+    lines = [T("cli.device.dbg.line", name=r.get("node"), state=head)]
     if r.get("by"):
-        lines.append("  誰打開的：%s（%s）" % (r["by"], r.get("from") or "?"))
+        lines.append(T("cli.device.dbg.by", who=r["by"], where=r.get("from") or "?"))
     return "\n".join(lines)
 
 
@@ -1275,26 +1275,25 @@ async def request_rescue(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
     回覆 ok=false 就是節點拒絕（沒有 factory 映像），不重開機。"""
     r = await call_firmware(hub_file, node_ref, "rescue", wait_s, hold_s)
     if not r.get("ok"):
-        raise DeviceError("節點 %s 拒絕救援：%s" % (node_ref, r.get("error", "沒有說明")))
+        raise DeviceError(T("cli.device.err.rescue_refused", name=node_ref, error=r.get("error", T("cli.device.no_reason"))))
     return r
 
 
 def format_firmware_identity(r):
     """一眼看出 OTA 有沒有生效：slot 是不是換了、version 是不是新的、有沒有被回滾。"""
-    lines = ["節點 %s（boot_id %s）" % (r["node"], r.get("boot_id")),
-             "  執行中的槽：%s" % r.get("slot"),
-             "  發行版號 version：%s" % r.get("version"),
-             "  映像自己的版本 image：%s" % r.get("image", "（舊韌體沒有回報）"),
-             "  待確認 pending：%s（是＝新版還沒連上 Hub 確認，重開機前沒確認就回滾）" % ("是" if r.get("pending") else "否")]
+    lines = [T("cli.device.fw.head", name=r["node"], boot=r.get("boot_id")),
+             T("cli.device.fw.slot", slot=r.get("slot")),
+             T("cli.device.fw.version", version=r.get("version")),
+             T("cli.device.fw.image", image=r.get("image", T("cli.device.fw.no_image"))),
+             T("cli.device.fw.pending", yes=T("cli.device.yes") if r.get("pending") else T("cli.device.no"))]
     if "rejected" in r:
-        lines.append("  回滾過 rejected：%s（是＝有一個槽被 bootloader 判定過壞，更新曾被退回）" % ("是" if r["rejected"] else "否"))
+        lines.append(T("cli.device.fw.rejected", yes=T("cli.device.yes") if r["rejected"] else T("cli.device.no")))
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- CLI
 
 def add_parser(sub):
-    from cli.lang import T
     p = sub.add_parser("device", help=T("cli.device.h00"))
     ds = p.add_subparsers(dest="dev_cmd", required=True)
 
@@ -1345,7 +1344,7 @@ def add_parser(sub):
                    help=T("cli.device.h32"))
     q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
     q.add_argument("--session", nargs="?", const="latest", default=None, metavar="KEY",
-                   help="印 Hub 存好的除錯 log（flash 那段）：不給 KEY 印最新一段，給 KEY（debug.jsonl 裡的 key）印那一段")
+                   help=T("cli.device.h_session"))
     q.add_argument("--state-dir", default=None, help=T("cli.device.h22"))
     q = mk("debug", T("cli.device.h_debug"))
     q.add_argument("node", help=T("cli.device.h26"))
@@ -1417,21 +1416,21 @@ def run(a):
         if a.dev_cmd == "wake":
             r = wake(a.board, a.port, a.wait, a.hold, a.hub_file, rep.say)
             rep.data.update(r)
-            rep.say("節點 %s 已醒來上線：node_id 0x%016x，boot_id %s" % (r["node"], r["node_id"], r["boot_id"]))
+            rep.say(T("cli.device.wake.done", name=r["node"], id="0x%016x" % r["node_id"], boot=r["boot_id"]))
             return rep.finish()
         if a.dev_cmd == "log" and getattr(a, "session", None) is not None:
             from hub import debuglog
             state_dir = state_dir_for(getattr(a, "state_dir", None))
             rows = debuglog.read_sessions(state_dir, a.node)
             if not rows:
-                raise DeviceError("節點 %s 沒有存好的除錯 log（Debug Mode 要開著過一次開機、Hub 收存完才有；目錄：%s）" % (a.node, state_dir))
+                raise DeviceError(T("cli.device.err.no_sessions", name=a.node, path=state_dir))
             want = a.session
             row = rows[-1] if want == "latest" else next((r for r in rows if r["key"] == want), None)
             if row is None:
-                raise DeviceError("沒有這段除錯 log：%s（有：%s）" % (want, "、".join(r["key"] for r in rows)))
+                raise DeviceError(T("cli.device.err.no_session", key=want, keys=listed(r["key"] for r in rows)))
             lines = debuglog.read_log(state_dir, a.node, row["key"])
             if lines is None:
-                raise DeviceError("這段除錯 log 的檔案不在了：%s" % row["key"])
+                raise DeviceError(T("cli.device.err.session_gone", key=row["key"]))
             print("=== debug %s boot=%s lines=%d ===" % (row["key"], row.get("boot"), len(lines)), flush=True)
             for t in lines:
                 print(t, flush=True)
@@ -1455,7 +1454,7 @@ def run(a):
                     raise
                 raise DeviceError(str(e)) from None
             if not a.follow:
-                note("%d 行" % n)
+                note(T("cli.device.log.lines", n=n))
             return 0
         if a.dev_cmd == "debug":
             import asyncio
@@ -1468,15 +1467,15 @@ def run(a):
                         args["minutes"] = a.minutes
                     r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "enable", args, wait_s=a.wait))
                     if not r.get("ok"):
-                        raise DeviceError("節點 %s 拒絕打開除錯模式：%s" % (a.node, r.get("error", "沒有說明")))
+                        raise DeviceError(T("cli.device.err.debug_on", name=a.node, error=r.get("error", T("cli.device.no_reason"))))
                     rep.data.update(r)
-                    rep.say("節點 %s 的除錯模式已打開（電池額度 %d 分鐘，接電源不限時）：%s" % (r["node"], r.get("budget_left_min") or 0, who))
+                    rep.say(T("cli.device.dbg.turned_on", name=r["node"], n=r.get("budget_left_min") or 0, who=who))
                 elif a.action == "off":
                     r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "disable", {"by": who, "from": "cli"}, wait_s=a.wait))
                     if not r.get("ok"):
-                        raise DeviceError("節點 %s 拒絕關閉除錯模式：%s" % (a.node, r.get("error", "沒有說明")))
+                        raise DeviceError(T("cli.device.err.debug_off", name=a.node, error=r.get("error", T("cli.device.no_reason"))))
                     rep.data.update(r)
-                    rep.say("節點 %s 的除錯模式已關閉（%s 關的）" % (r["node"], who))
+                    rep.say(T("cli.device.dbg.turned_off", name=r["node"], who=who))
                 else:
                     r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "status", {}, wait_s=a.wait))
                     rep.data.update(r)
@@ -1506,8 +1505,8 @@ def run(a):
                     raise
                 raise DeviceError(str(e)) from None
             rep.data.update(r)
-            rep.say("節點 %s 收到救援指令：它會回到 factory 救援映像（畫面「救援模式」）。" % r["node"])
-            rep.say("下一步：`weave device fw %s --wait 120` 看 slot 是不是 factory；公告過比 v0.0.0 新的版本時 Hub 會自動把它推回 OTA 槽。" % r["node"])
+            rep.say(T("cli.device.rescue.done", name=r["node"]))
+            rep.say(T("cli.device.rescue.next", name=r["node"]))
             return rep.finish()
         if a.dev_cmd == "ota":
             if a.ota_cmd == "publish":
@@ -1520,51 +1519,50 @@ def run(a):
                     r = ota_publish(a.image, a.version, a.state_dir, a.board, drill=a.drill, elf=a.elf)
                 rep.data.update(r)
                 if r.get("drill"):
-                    rep.say("這是演練公告（drill）：Hub 對每個節點同一個演練版號只推一次（結果不管是拒收、失敗或開機失敗被退回都不再推）；演練完用正式版號重新公告，或刪掉 latest-%s.json" % r["board"])
-                rep.say("已公告韌體 %s 給 %s（%d bytes，sha256 %s…）：Hub 運行中幾秒內會推給已連線的同板子節點；睡著的節點下次醒來（連上 Hub 宣告後）自動檢查" % (
-                    r["version"], r["board"], r["size"], r["sha256"][:16]))
+                    rep.say(T("cli.device.pub.drill", board=r["board"]))
+                rep.say(T("cli.device.pub.done", version=r["version"], board=r["board"], n=r["size"], sha=r["sha256"][:16]))
                 rep.say(symbols_text(r.get("symbols")))
             else:
                 r = ota_status(a.state_dir)
                 rep.data.update(r)
                 for l in r["latest"]:
-                    rep.say("公告版（%s）：%s（%d bytes）" % (l.get("board"), l["version"], l["size"]))
+                    rep.say(T("cli.device.ota.latest", board=l.get("board"), version=l["version"], n=l["size"]))
                 if not r["latest"]:
-                    rep.say("還沒有公告任何韌體版")
+                    rep.say(T("cli.device.ota.no_latest"))
                 if r["legacy_unscoped"]:
-                    rep.say("注意：還有舊版 latest.json（沒有 board 欄位），Hub 不會推它；用 `weave device ota publish --board …` 重新公告")
+                    rep.say(T("cli.device.ota.legacy"))
                 for n in r["nodes"]:
-                    rep.say("  %s：跑 %s，公告 %s → %s%s" % (n.get("node"), n.get("running") or "?", n.get("published") or "（無）",
-                                                         ota_verdict_text(n),
-                                                         "（%s/%s）" % (n.get("received"), n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""))
+                    progress = T("cli.device.ota.progress", got=n.get("received"), total=n.get("total")) if n["verdict"] in OTA_IN_PROGRESS else ""
+                    rep.say(T("cli.device.ota.node", name=n.get("node"), running=n.get("running") or "?", published=n.get("published") or T("cli.device.ota.none"),
+                              verdict=ota_verdict_text(n)) + progress)
                     if n.get("error") and n["verdict"] in ("failed", "skipped", "waiting_battery", "waiting_user"):
                         rep.say("    %s" % n["error"])
                     if n.get("evidence"):
                         rep.say("    %s" % n["evidence"]["sentence"])
                         if n["evidence"]["keys"]:
-                            rep.say("    證據：%s（`weave device health %s` 看完整當機紀錄與解碼）" % ("、".join(n["evidence"]["keys"]), n.get("node")))
+                            rep.say(T("cli.device.ota.evidence", keys=listed(n["evidence"]["keys"]), name=n.get("node")))
                         if n["evidence"].get("trial_keys"):
-                            rep.say("    試開機的 log：%s（存在 Hub 的狀態目錄 nodes/%s/trials/）" % ("、".join(n["evidence"]["trial_keys"]), n.get("node")))
+                            rep.say(T("cli.device.ota.trial_log", keys=listed(n["evidence"]["trial_keys"]), name=n.get("node")))
             return rep.finish()
         if a.dev_cmd == "build":
             r = build(a.board, a.test_values, a.env, fw_version=a.fw_version, sdk_opts=a.sdk_opt, rescue=a.rescue)
             rep.data.update(r)
             if r["ok"]:
-                rep.say("建置成功（%s%s，值＝%s）" % (r["board"], " 救援映像" if a.rescue else "", r["values"]))
-                rep.say("app %d bytes；%d bytes 的 app 槽還剩 %d bytes（%d%%）" % (r["app_bytes"], r["slot_bytes"], r["free_bytes"], r["free_percent"]))
-                rep.say("映像：%s（含 Wi-Fi 與金鑰，視為機密，不要外傳）" % r["build_dir"])
+                rep.say(T("cli.device.build.ok", board=r["board"], rescue=T("cli.device.build.rescue") if a.rescue else "", values=r["values"]))
+                rep.say(T("cli.device.build.size", app=r["app_bytes"], slot=r["slot_bytes"], free=r["free_bytes"], percent=r["free_percent"]))
+                rep.say(T("cli.device.build.image", path=r["build_dir"]))
                 if r["values"] == "test":
-                    rep.say("這是假值建置：只證明編得過，不能燒。")
+                    rep.say(T("cli.device.build.fake"))
             else:
-                rep.fail("建置失敗（結束碼非 0）。完整輸出：%s" % r["log"])
+                rep.fail(T("cli.device.build.failed", log=r["log"]))
                 for e in r.get("errors", []):
                     rep.say("  " + e)
             return rep.finish()
         if a.dev_cmd == "doctor":
-            label = {"ok": "[好]", "warn": "[注意]", "missing": "[缺]"}
+            label = {"ok": T("cli.device.doc.mark_ok"), "warn": T("cli.device.doc.mark_warn"), "missing": T("cli.device.doc.mark_missing")}
             items = doctor_checks()
             for name, st, text, fix in items:
-                rep.say("%s %s：%s%s" % (label[st], name, text, ("  → " + fix) if st != "ok" and fix else ""))
+                rep.say(T("cli.device.doc.line", mark=label[st], name=name, text=text, fix=("  → " + fix) if st != "ok" and fix else ""))
                 if st == "missing":
                     rep.ok = False
             rep.data["checks"] = [{"name": n, "status": s, "detail": t, "fix": f} for n, s, t, f in items]
@@ -1572,7 +1570,7 @@ def run(a):
         if a.dev_cmd == "ports":
             ports = list_ports()
             rep.data["ports"] = ports
-            rep.say("%d 個序列埠" % len(ports) if ports else "沒有看到序列埠（沒有接板子）")
+            rep.say(T("cli.device.ports.n", n=len(ports)) if ports else T("cli.device.ports.none"))
             for p in ports:
                 rep.say("  %s %s" % (p["path"], p.get("by_id", "")))
             return rep.finish()
@@ -1591,7 +1589,7 @@ def run(a):
         problems = []
         steps, extra, problems, first = plan_with(port)
         rep.data.update(extra)
-        rep.say(("執行" if a.execute else "計畫（沒有執行；加 --execute 才會做）") + "：%s %s" % (a.dev_cmd, key))
+        rep.say(T("cli.device.plan.head", what=T("cli.device.plan.execute") if a.execute else T("cli.device.plan.plan"), command=a.dev_cmd, board=key))
         for i, (title, cmd) in enumerate(steps, 1):
             rep.say("%d. %s" % (i, title))
             if cmd:
@@ -1600,11 +1598,11 @@ def run(a):
         rep.data["executed"] = False
         rep.data["blocked_by"] = problems
         for pr in problems:
-            rep.say("現在不能執行：" + pr)
+            rep.say(T("cli.device.plan.blocked", why=pr))
         if not a.execute:
             return rep.finish()
         if problems:
-            rep.fail("--execute 被拒絕（上面列的條件沒有滿足），沒有做任何事。")
+            rep.fail(T("cli.device.plan.refused"))
             return rep.finish()
         # 條件都滿足才等板子：先等醒來出現序列埠並自動進下載模式（全程免按鍵；已經在下載模式就直接用），
         # 再用真正的序列埠重建一次步驟才執行（顯示的計畫不變，只是 port 換成真的）。
@@ -1614,7 +1612,7 @@ def run(a):
         steps, extra, problems, first = plan_with(port)
         rep.data.update(extra)
         if problems:
-            rep.fail("--execute 被拒絕（重建步驟時條件變了），沒有做任何事。")
+            rep.fail(T("cli.device.plan.changed"))
             return rep.finish()
         Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
         cwd = build_dir(key, rescue=getattr(a, "rescue", False)) if a.dev_cmd == "flash" else ROOT
@@ -1622,11 +1620,11 @@ def run(a):
         rep.data["executed"] = True
         rep.data["results"] = [{"step": t, "result": r} for t, r in res]
         if any(r not in (0, "manual") for _, r in res):
-            rep.fail("有一步失敗了，後面的沒有做。完整輸出：%s" % rep.log_path.with_suffix(".esptool.log"))
+            rep.fail(T("cli.device.plan.failed", log=rep.log_path.with_suffix(".esptool.log")))
         elif a.dev_cmd == "backup":
             first = Path(first)
             meta = finish_backup(first, first.with_name(first.name.replace("-a.bin", "-b.bin")), info["flash_bytes"])
-            rep.say("備份驗證通過：%s sha256 %s…" % (first, meta["sha256"][:16]))
+            rep.say(T("cli.device.backup.ok", path=first, sha=meta["sha256"][:16]))
             rep.data.update(backup=str(first), **meta)
         return rep.finish()
     except DeviceError as e:
