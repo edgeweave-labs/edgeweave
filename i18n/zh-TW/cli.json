@@ -369,6 +369,7 @@
  "cli.device.dbg.battery": "用電池",
  "cli.device.dbg.line": "{name}：{state}",
  "cli.device.dbg.by": "  誰打開的：{who}（{where}）",
+ "cli.device.err.rescue_none": "裝置 {name} 沒有救援映像，不能切回救援模式。裝置沒有任何變動，照常運作。",
  "cli.device.err.rescue_refused": "裝置 {name} 拒絕救援：{error}",
  "cli.device.no_reason": "沒有說明",
  "cli.device.fw.head": "裝置 {name}（boot_id {boot}）",

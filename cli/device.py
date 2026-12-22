@@ -1188,8 +1188,9 @@ async def read_log(hub_file, node_ref, follow, tail, from_start, interval, out, 
             await c.close()
 
 
-async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECONDS):
+async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECONDS, undeclared=None):
     """經 Hub 呼叫節點的 sys.firmware 方法（status、rescue…，都不帶參數）；回覆多帶 node、node_id、boot_id。
+    undeclared：節點沒宣告這個方法時要說的話；給了就在呼叫（與 hold）之前停下，什麼都不送。
     wait_s > 0：節點不在能力池就等它出現，一出現先 hold 住再呼叫（深睡節點一輪只醒一下）。"""
     from cli import hubfile
     from hub.client import RpcError
@@ -1204,6 +1205,8 @@ async def call_firmware(hub_file, node_ref, method, wait_s=0, hold_s=HOLD_SECOND
         caps = [x for x in node.get("caps", []) if x["kind"] == "sys.firmware"]
         if not caps:
             raise DeviceError(T("cli.device.err.no_firmware", name=node_ref))
+        if undeclared is not None and method not in (caps[0].get("methods") or ()):
+            raise DeviceError(undeclared)
         if holder is not None:
             await holder.ensure(node)
         try:
@@ -1272,9 +1275,12 @@ async def read_firmware_identity(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECON
 
 async def request_rescue(hub_file, node_ref, wait_s=0, hold_s=HOLD_SECONDS):
     """經 Hub 對節點呼叫 sys.firmware.rescue：節點先回覆，再把開機分區指到 factory（救援映像）並重開機。
-    回覆 ok=false 就是節點拒絕（沒有 factory 映像），不重開機。"""
-    r = await call_firmware(hub_file, node_ref, "rescue", wait_s, hold_s)
+    沒有 factory 映像的節點不宣告 rescue（舊韌體宣告了，但回 ok=false、not_supported）：兩種都說「沒有救援映像」，節點不重開機。"""
+    none = T("cli.device.err.rescue_none", name=node_ref)
+    r = await call_firmware(hub_file, node_ref, "rescue", wait_s, hold_s, undeclared=none)
     if not r.get("ok"):
+        if str(r.get("error", "")).startswith("not_supported"):
+            raise DeviceError(none)
         raise DeviceError(T("cli.device.err.rescue_refused", name=node_ref, error=r.get("error", T("cli.device.no_reason"))))
     return r
 
