@@ -11,7 +11,6 @@
 Nothing here removes a value or invents one: it only adds to `todo` and reports.
 """
 import json
-import re
 
 import contract
 from cli import testscreen
