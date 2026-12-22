@@ -10,7 +10,7 @@ import unittest
 
 from hub.hub import Hub, RPC_TIMEOUT, SLOW_PANEL_RPC_TIMEOUT
 from hub.client import Client, RpcError
-from sim.node import DisplayScene, SimNode
+from tests.fake_device.node import DisplayScene, FakeDevice
 from tests.support_env import TOKEN
 
 E1002 = "seeed-reterminal-e1002"
@@ -44,7 +44,7 @@ class Slow:
 async def call(board, hub_kw, delay):
     hub = Hub(TOKEN, **hub_kw)
     await hub.start()
-    n = SimNode(board, "n1", TOKEN)
+    n = FakeDevice(board, "n1", TOKEN)
     tool = Client("tool", "cli", [], TOKEN)
     try:
         with Slow(delay):
@@ -77,7 +77,7 @@ class SlowSleepyPanel(unittest.TestCase):
         async def go():
             hub = Hub(TOKEN, rpc_timeout=0.3)
             await hub.start()
-            n = SimNode(E1002, "n1", TOKEN)
+            n = FakeDevice(E1002, "n1", TOKEN)
             try:
                 await n.connect("127.0.0.1", hub.port)
                 rec = hub.registry[n.client.node_id]
@@ -91,7 +91,7 @@ class SlowSleepyPanel(unittest.TestCase):
         async def other():
             hub = Hub(TOKEN, rpc_timeout=0.3)
             await hub.start()
-            n = SimNode(SIM_SLOW, "n2", TOKEN)
+            n = FakeDevice(SIM_SLOW, "n2", TOKEN)
             try:
                 await n.connect("127.0.0.1", hub.port)
                 self.assertEqual(hub.rpc_timeout_for(hub.registry[n.client.node_id], "display.scene"), 0.3)
@@ -107,7 +107,7 @@ class SlowSleepyPanel(unittest.TestCase):
         async def go(board):
             hub = Hub(TOKEN, rpc_timeout=0.3)
             await hub.start()
-            n = SimNode(board, "n1", TOKEN)
+            n = FakeDevice(board, "n1", TOKEN)
             try:
                 with Slow(1.0):
                     await n.connect("127.0.0.1", hub.port)

@@ -1,7 +1,7 @@
-"""節點核心（firmware/node_core）＋ Linux 平台層（build/fw/edgeweave-node-host）當 Hub 的節點，對照 Python 模擬節點。
+"""節點核心（firmware/node_core）＋ Linux 平台層（build/fw/edgeweave-node-host）當 Hub 的節點，對照 Python 假裝置。
 
 驗收（SPEC-P3 A 段 1、2）：
-- 用 C 節點取代 Python 的電子紙模擬節點跑 comfort，**節點讀回的畫面像素雜湊完全相同**。
+- 用 C 節點取代 Python 的電子紙假裝置跑 comfort，**節點讀回的畫面像素雜湊完全相同**。
 - 「醒了」機制：醒來→收到畫面→睡 900 秒；醒來→內容沒變→只收到 hint；沒人理→自己睡回去；連不上→退避。
   app 用虛擬時鐘；節點「睡多久」是它回報的數字，不真的睡。
 這裡的結果是「Linux 上的 C 節點」，不是真機。
@@ -17,7 +17,7 @@ from hub.apphost import AppHost
 from hub.client import Client
 from hub.hub import Hub
 from hub.quiet import settle
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_env import EPAPER, TICKER, TOKEN, Env
 from tests.support_fw import FwEnv, FwNode
@@ -123,7 +123,7 @@ class PixelParity(unittest.TestCase):
                 await hub.stop()
 
         async def py_node(hub):
-            n = SimNode(EPAPER, "scr", TOKEN)
+            n = FakeDevice(EPAPER, "scr", TOKEN)
             await n.connect("127.0.0.1", hub.port)
             await n.inject("temp", 23.5)
             await n.inject("humidity", 51.0)
@@ -177,7 +177,7 @@ class WakeCycle(unittest.TestCase):
                 snap = await grab
                 async with Env(app_dir=TICKER) as py:
                     expect = await py.shot("screen0")
-                self.assertEqual(snap["sha256"], expect["sha256"])    # 睡過一覺、framebuffer 從持久資料還原，仍和模擬節點相同
+                self.assertEqual(snap["sha256"], expect["sha256"])    # 睡過一覺、framebuffer 從持久資料還原，仍和假裝置相同
                 self.assertNotEqual(snap["boot_id"], "")
                 await env.tick(900)
                 r3 = await n.cycle("timer")                           # 連續兩次沒變：拉長到 30 分鐘

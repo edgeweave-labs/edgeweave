@@ -1,6 +1,6 @@
 """新版韌體試開機失敗、但沒有 panic 的證據（2026-11-27）：Hub 讀裝置另外存在 flash 的試開機 log（sys.firmware.trial_log）、存好才 ack_trial_log，rejected 的記錄用 key 連上它，CLI 根據它說原因。
 
-Hub 與模擬節點是真的（hub/triallog.py、hub/nodehealth.py、hub/firmware.py、cli/health.py）；端到端的部分用真的 C 節點（firmware/node_core 的 Linux 版），試開機的 log 放在檔案裡（--trial-file，
+Hub 與假裝置是真的（hub/triallog.py、hub/nodehealth.py、hub/firmware.py、cli/health.py）；端到端的部分用真的 C 節點（firmware/node_core 的 Linux 版），試開機的 log 放在檔案裡（--trial-file，
 像 flash 那一塊，守 NOR 的規則），行程結束之後還在。這裡驗的是 Hub 與 node_core 的程式，不是真機的 flash（ESP-IDF 在這裡編不了）。
 每一項都在「沒有這個功能」的舊程式上會失敗：沒有 trial_log 的讀取（Hub 什麼都存不到）、沒有等存好才 ack（證據可能先被清掉）、標成有效之後還在寫、沒宣告方法的板子被問。
 """
@@ -18,7 +18,7 @@ from unittest import mock
 from hub import nodehealth, triallog
 from hub.firmware import FirmwareManager
 from hub.hub import Hub
-from sim.node import SimNode, SysFirmware
+from tests.fake_device.node import FakeDevice, SysFirmware
 from hub.client import RpcError
 from tests.support import ROOT, build
 from tests.support_fw import EPD_BOARD, FwNode, fake_app_image, host_binary
@@ -60,7 +60,7 @@ def write_trials(state, *rows, node=NODE):
 
 
 class Connected:
-    """一個真的 Hub（有 NodeHealth）＋一個模擬節點，連上之後回呼叫者；結束時收乾淨。errors 是 Hub 記下的 nodehealth_error。"""
+    """一個真的 Hub（有 NodeHealth）＋一個假裝置，連上之後回呼叫者；結束時收乾淨。errors 是 Hub 記下的 nodehealth_error。"""
 
     def __init__(self, td, node_name="tnode", trial_state=None, **hub_kw):
         self.td, self.name, self.trial_state = td, node_name, trial_state
@@ -78,7 +78,7 @@ class Connected:
             return await real(node_id, kind, method, args)
         self.nh.rpc = rpc
         self.nh.triallogs.rpc = rpc
-        self.node = SimNode("waveshare-esp32-s3-epaper-1.54g", self.name, "tok")
+        self.node = FakeDevice("waveshare-esp32-s3-epaper-1.54g", self.name, "tok")
         self.node.trial = self.trial_state
         return self
 
@@ -150,7 +150,7 @@ class HubReadsAndStores(unittest.TestCase):
                 self.assertTrue([e for e in c.errors if "disk full" in e.get("error", "")], c.errors)
                 # the next time the node connects (disk fixed) it is read, stored and acknowledged
                 await c.node.close()
-                n2 = SimNode("waveshare-esp32-s3-epaper-1.54g", "tnode", "tok")
+                n2 = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "tnode", "tok")
                 n2.trial = c.node.trial
                 try:
                     await n2.connect("127.0.0.1", c.hub.port, wake="timer")
@@ -408,7 +408,7 @@ class RejectedIsTiedToTheTrialLog(unittest.TestCase):
             await hub.start()
             FirmwareManager(hub, td / "firmware", poll_s=0, state_dir=td)
             nh = nodehealth.NodeHealth(hub, td)
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "tnode", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "tnode", "tok")
             n.trial = trial()
             try:
                 await n.connect("127.0.0.1", hub.port, wake="timer")

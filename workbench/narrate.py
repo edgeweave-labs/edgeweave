@@ -176,6 +176,9 @@ def narrate(ev, ctx):
         return _rpc_request(ev, put)
     if e == "rpc_reply":
         return _rpc_reply(ev, item, put, ctx)
+    if e == "rpc_dropped":
+        caller, app = who(ev.get("caller"))
+        return put(Tr("tl.rpc_dropped", caller=caller, target=who(ev.get("target"))[0], method=ev.get("method")), main=False, app=app, nodes=[ev.get("target")])
     if e == "perm":
         allow = ev.get("decision") == "allow"
         if ev.get("mode") == OWNER_ONLY:

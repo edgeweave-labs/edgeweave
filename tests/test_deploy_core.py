@@ -14,7 +14,7 @@ from hub import deploysrc as SRC
 from hub.apphost import load_app
 from plugins import sources as plugin_sources
 from hub.deploystate import SCHEMA, TRACE_KEEP_S, StateDir, StateError, StateLocked, default_state_dir
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 from tests.support_deploy import C6, EPAPER, MONO, SHOW_LUA, SPECTRA6, SHOW_TOML, Repo
 
@@ -232,7 +232,7 @@ class StateTests(TmpCase):
 
 
 def known(board, name, online=True):
-    n = SimNode(board, name, "t")
+    n = FakeDevice(board, name, "t")
     from hub import ids
     return [P.Known(ids.node_id_for(name), name, board, c, online) for c in n.caps]
 

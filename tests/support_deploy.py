@@ -1,4 +1,4 @@
-"""正式場上線的測試環境：暫存工作區（每個測試用的小專案是裡面自己的 git repo）＋正式場 Hub＋Deployer＋工具客戶端＋模擬節點。
+"""正式場上線的測試環境：暫存工作區（每個測試用的小專案是裡面自己的 git repo）＋正式場 Hub＋Deployer＋工具客戶端＋假裝置。
 
 所有檔案都放 /var/tmp 底下的暫存目錄、結束時刪掉；Hub 只聽 127.0.0.1、port 自動分配；只管自己起的行程。
 時間：小專案用虛擬時鐘（env.tick）；Deployer 的牆上時間可以換成假的（env.wall）。
@@ -17,7 +17,7 @@ from hub.deploy import Deployer
 from hub.hub import Hub
 from hub.perms import DEVICE_APP, Policy
 from hub.trace import Trace
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 
 
@@ -219,7 +219,7 @@ class ProdEnv:
     # ---- 節點
 
     async def add_node(self, name, board=EPAPER, deep=None, **kw):
-        n = SimNode(board, name, TOKEN, deep=deep, **kw)
+        n = FakeDevice(board, name, TOKEN, deep=deep, **kw)
         await n.connect("127.0.0.1", self.hub.port)
         self.nodes[name] = n
         await self.settle()

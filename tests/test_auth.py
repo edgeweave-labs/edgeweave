@@ -12,7 +12,7 @@ from hub.client import Client
 from hub.hub import Hub
 from link import message as M
 from link import session, wire
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_env import EPAPER
 from tests.support_fw import FwNode
 
@@ -75,7 +75,7 @@ class Handshake(unittest.TestCase):
     def test_python_node_with_the_right_key_joins_and_the_token_is_not_sent(self):
         async def go():
             hub = await lan_hub()
-            n = SimNode(EPAPER, "scr", "wrong-token-is-ignored", key=KEY)
+            n = FakeDevice(EPAPER, "scr", "wrong-token-is-ignored", key=KEY)
             n.caps = [c for c in n.caps if c["kind"] != "sim.control"]           # hardware does not declare sim.control (the Hub refuses it on this listener)
             try:
                 await n.connect("127.0.0.1", hub.lan_port)
@@ -92,7 +92,7 @@ class Handshake(unittest.TestCase):
     def test_wrong_key_is_rejected_and_nothing_is_processed(self):
         async def go():
             hub = await lan_hub()
-            n = SimNode(EPAPER, "scr", "", key=OTHER)
+            n = FakeDevice(EPAPER, "scr", "", key=OTHER)
             try:
                 with self.assertRaises(ConnectionError):
                     await n.connect("127.0.0.1", hub.lan_port)
@@ -131,7 +131,7 @@ class Handshake(unittest.TestCase):
     def test_unknown_node_has_no_key_and_is_rejected(self):
         async def go():
             hub = await lan_hub()
-            n = SimNode(EPAPER, "stranger", "", key=KEY)
+            n = FakeDevice(EPAPER, "stranger", "", key=KEY)
             try:
                 with self.assertRaises(ConnectionError):
                     await n.connect("127.0.0.1", hub.lan_port)
@@ -213,7 +213,7 @@ class Handshake(unittest.TestCase):
     def test_a_token_node_cannot_use_the_lan_port(self):
         async def go():
             hub = await lan_hub()
-            n = SimNode(EPAPER, "scr", TOKEN)                 # 沒有金鑰、只有（正確的）token
+            n = FakeDevice(EPAPER, "scr", TOKEN)                 # 沒有金鑰、只有（正確的）token
             try:
                 with self.assertRaises(ConnectionError):
                     await n.connect("127.0.0.1", hub.lan_port)
@@ -263,7 +263,7 @@ class Handshake(unittest.TestCase):
     def test_a_hub_that_does_not_know_the_key_is_rejected_by_the_node(self):
         async def go():
             hub = await lan_hub({"scr": OTHER})                # 假 Hub：金鑰不同
-            n = SimNode(EPAPER, "scr", "", key=KEY)
+            n = FakeDevice(EPAPER, "scr", "", key=KEY)
             try:
                 with self.assertRaises(ConnectionError) as cm:
                     await n.connect("127.0.0.1", hub.lan_port)
@@ -277,7 +277,7 @@ class Handshake(unittest.TestCase):
         """金鑰屬於 scr；用 scr 的金鑰與 node_id 但在宣告裡自稱別的名字，被拒絕。"""
         async def go():
             hub = await lan_hub()
-            n = SimNode(EPAPER, "scr", "", key=KEY)
+            n = FakeDevice(EPAPER, "scr", "", key=KEY)
             n.name = "scr"
             c = Client("scr", "x", [], "", key=KEY)
             try:

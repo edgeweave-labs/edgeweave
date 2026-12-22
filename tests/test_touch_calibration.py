@@ -1,9 +1,9 @@
-"""觸控校準轉換（sim/touchcal.py `apply`／`invert`）：原始座標 ↔ 螢幕座標。
+"""觸控校準轉換（tests/fake_device/touchcal.py `apply`／`invert`）：原始座標 ↔ 螢幕座標。
 
 規則（docstring 與 C 版 firmware/node_core/touch_cal.h `ew_tcal_apply`／`ew_tcal_invert` 同一條）：
 旗標 {swap, flip_x, flip_y} 先（swap 時）對調兩軸、各自夾進螢幕範圍、再逐軸鏡射。
 `invert` 是 `apply` 的反方向：在螢幕範圍內的點，`apply(flags, *invert(flags, x, y)) == (x, y)`
-對 8 種旗標組合都成立（模擬節點 sim/node.py `through_calibration` 靠的就是這條恆等式）。
+對 8 種旗標組合都成立（假裝置 tests/fake_device/node.py `through_calibration` 靠的就是這條恆等式）。
 
 對照基準有三層，互相獨立：
 1. 手算對照表：640×172（3.49 螢幕）下每個組合在角點與內點的期望值，照 docstring 步驟逐格手算。
@@ -13,7 +13,7 @@
 import itertools
 import unittest
 
-from sim import touchcal
+from tests.fake_device import touchcal
 
 W, H = 640, 172  # 3.49 螢幕（touch_cal.h 註解的尺寸）
 COMBOS = [dict(zip(touchcal.KEYS, bits)) for bits in itertools.product((False, True), repeat=3)]

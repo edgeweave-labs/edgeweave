@@ -1,4 +1,4 @@
-"""當機證據在 Hub 讀到之前不消失：真的 Hub（nodehealth）＋ Python 模擬節點，以及＋ Linux 版 C 節點（firmware/node_core 的同一份程式，證據放在檔案裡，像 coredump 分區）。
+"""當機證據在 Hub 讀到之前不消失：真的 Hub（nodehealth）＋ Python 假裝置，以及＋ Linux 版 C 節點（firmware/node_core 的同一份程式，證據放在檔案裡，像 coredump 分區）。
 
 這裡驗的是 Hub 與 node_core 的程式，不是真機的 core dump（那要真機：ESP-IDF 的 API 在這裡編不了）。情境是 2026-11-26 metalio-1 v0.2.28 開機當機那次：
 節點開機時把摘要寫進遠端 log 就擦掉 dump，Hub 約 20 秒後來讀，開機前段的 log 早被 Wi-Fi 的行擠掉，摘要與 dump 都永久遺失（舊辦法 panic 是空的）。
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from hub import nodehealth
 from hub.hub import Hub
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import build
 from tests.support_fw import FwNode
 
@@ -26,7 +26,7 @@ async def wait_for(pred, seconds=10.0):
     return False
 
 
-class SimNodeEvidence(unittest.TestCase):
+class FakeDeviceEvidence(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="edgeweave-nh-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -36,7 +36,7 @@ class SimNodeEvidence(unittest.TestCase):
             hub = Hub("tok")
             await hub.start()
             nodehealth.NodeHealth(hub, self.tmp)
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
             n.log("=== boot #4 reset=panic kept=0 ===")
             for i in range(700):
                 n.log("I (%d) wifi: scan result %d" % (1000 + i, i))     # 開機之後的 Wi-Fi：緩衝（8 KB）裡早沒有分隔行，也沒有節點開機時寫的任何摘要
@@ -60,7 +60,7 @@ class SimNodeEvidence(unittest.TestCase):
             hub = Hub("tok")
             await hub.start()
             nodehealth.NodeHealth(hub, self.tmp)
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "quiet", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "quiet", "tok")
             n.boot_info = {"reset": "int_wdt", "boot": 2}
             try:
                 await n.connect("127.0.0.1", hub.port, wake="timer")

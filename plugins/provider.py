@@ -11,7 +11,7 @@ class Provider:
         self.topics = {}
 
     # Optional hooks. A provider that needs a backing source (a command runner, a cache, a network client) builds it in
-    # make_source; the node caches it per kind, lets tests inject one (SimNode(sources={kind: obj})) and closes it on
+    # make_source; the node caches it per kind, lets tests inject one (FakeDevice(sources={kind: obj})) and closes it on
     # shutdown. sandbox=True means "not production": return a source that answers from fixtures and never touches the host.
     @classmethod
     def make_source(cls, node, sandbox):

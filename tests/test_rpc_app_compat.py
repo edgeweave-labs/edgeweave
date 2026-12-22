@@ -4,7 +4,7 @@ RpcRequest gained an optional `app` (AppIdentity) without a contract_version bum
 before the field existed (E1002 firmware v0.1.3, epd154g, lcd349) refuse a forwarded request? It would not even see the field, because hub/hub.py builds the forwarded request from five
 fields. These tests prove that with a real Hub and the real nodes, and add the worst case: if `app` did reach a C node, node_core's decoder skips keys it does not know.
 
-Nodes used: the simulated node of each of the three legacy profiles (the E1002 one with the old `partial_max` declaration) records what it is delivered; the C node (firmware/host, the
+Nodes used: the fake device of each of the three legacy profiles (the E1002 one with the old `partial_max` declaration) records what it is delivered; the C node (firmware/host, the
 node_core that runs on the boards) of the same profile answers the same call. The binary of v0.1.3 itself is not built: `parse_rpc` in node_core is byte for byte the function of the first
 commit of node_core (e74a7f1, 2026-11-15), before any of these firmware versions, so the current host node runs the same decoder (see Decoder).
 """
@@ -22,7 +22,7 @@ from hub.control import HubControl
 from hub.devbind import Bound
 from hub.hub import Hub
 from hub.trace import Trace
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import build, e1002_legacy_board
 from tests.support_env import EPAPER, TOKEN
 from tests.support_fw import FwNode, host_binary
@@ -33,7 +33,7 @@ APP = {"id": "t_app", "version": "1.2", "contract_version": 0}
 FORWARDED_KEYS = {"id", "to", "cap", "method", "args"}
 SCENE = {"background": "white", "elements": [{"kind": "rect", "x": 20, "y": 100, "w": 30, "h": 30, "color": "black", "filled": True}]}
 
-# (profile, board of the simulated node, binary of the C node)
+# (profile, board of the fake device, binary of the C node)
 PROFILES = (
     ("e1002 (v0.1.3, partial_max declaration)", lambda: str(e1002_legacy_board()), "build/fw/edgeweave-node-host-e1002"),
     ("epd154g (epaper)", lambda: EPAPER, None),
@@ -66,7 +66,7 @@ class Rig:
         self.hub._rpc_request = spy
         self.delivered = []                                  # every request the target node is delivered, exactly as it came off the wire
         if self.c_binary is None:
-            self.node = SimNode(self.board, "n1", TOKEN)
+            self.node = FakeDevice(self.board, "n1", TOKEN)
             await self.node.connect("127.0.0.1", self.hub.port)
             handler = self.node.client.rpc_handler
 
@@ -175,7 +175,7 @@ class WhatTheNodeIsDelivered(unittest.TestCase):
 
 
 class LegacyProfiles(unittest.TestCase):
-    """For each of the three profiles that are on devices: a forwarded call through the new Hub is handled normally, by the simulated node and by the C node."""
+    """For each of the three profiles that are on devices: a forwarded call through the new Hub is handled normally, by the fake device and by the C node."""
 
     def test_the_simulated_node_of_each_legacy_profile_is_delivered_five_keys_and_answers_ok(self):
         async def go():

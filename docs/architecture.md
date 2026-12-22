@@ -198,7 +198,7 @@ carries no code or address of such a service, and `make check-clean` keeps it th
 ### What the SDK may know
 
 The device- and wire-facing parts that third parties build against (the SDK repository: `contract/`, `link/`, `runtime/`, `scene/`, `firmware/`) never import the
-platform's own modules (`hub`, `cli`, `plugins`, `i18n`, `hostnode`, `sim`, `workbench`, `vibe`, `boardai`) or any board pack or product; the SDK's `tests/test_sdk_boundary.py` checks it. The dependency runs one way: product and board packs → SDK ← platform; the platform never depends on a board pack or a product. What they need from
+platform's own modules (`hub`, `cli`, `plugins`, `i18n`, `hostnode`, `workbench`, `vibe`, `boardai`) or any board pack or product; the SDK's `tests/test_sdk_boundary.py` checks it. The dependency runs one way: product and board packs → SDK ← platform; the platform never depends on a board pack or a product. What they need from
 the platform comes in as arguments: the contract merges the extra fragments the platform hands it (`contract.load(extra=...)`), the model library
 (`contract/boardlib.py`) takes the folders to look in, and it and the profile validator report problems as a code with parameters that the platform
 turns into sentences (`i18n/boardtext.py`). `link/ble_bridge.py` and `link/ble_bridges.py` belong to the platform (they need the Hub's connection file) and are not part of the SDK.
@@ -210,7 +210,6 @@ deps/edgeweave-sdk  the SDK (submodule): contract, link/, runtime/, scene/, firm
 link/            only ble_bridge.py and ble_bridges.py: the BLE bridge needs the Hub's connection file (the package `link` itself is the SDK's)
 hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence, the Hub's network lent to devices (borrowhttp.py)
 hostnode/        the host services: a program on this computer that offers capabilities to the Hub (text pictures, photos, Home Assistant, the computer's state)
-sim/             a stand-in device made from a board profile, for the tests; no command and no page starts one
 boards/          the boards of the tests and the host's services; the real boards come from board packs (the `boards` setting)
 workbench/       the browser workbench
 vibe/            vibe mode: agent runner, guard, versions
@@ -219,6 +218,7 @@ cli/, bin/weave  the command line, the single entry point for people and agents
 examples/        maintained example apps
 i18n/            message catalogs (English, Traditional Chinese)
 docs/            documentation
+tests/           the tests; tests/fake_device is the fake device they use, made from a board profile. Nothing that ships uses it
 ```
 
 ## What the platform does not do

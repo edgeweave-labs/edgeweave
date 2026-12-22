@@ -2,12 +2,12 @@
 
 決策：小更新留局部、大更新搭便車整頁（快速）、小更新碰到債太高的格子才整頁，沒有「連續局部幾次」；
 帳本：局部刷新依改變的像素數記到各格，整頁歸零；門檻隨「殘影清除」設定縮放。
-這裡驗的是 C 的純函式（經 sim/refresh.py 的 ctypes）；節點核心與模擬節點怎麼接上去，在 tests/test_epd_refresh.py。
+這裡驗的是 C 的純函式（經 tests/fake_device/refresh.py 的 ctypes）；節點核心與假裝置怎麼接上去，在 tests/test_epd_refresh.py。
 """
 import random
 import unittest
 
-from sim import refresh as R
+from tests.fake_device import refresh as R
 
 W, H = 480, 800
 LOW, HARD = 512, 1024                    # Metalio 板子的初值（boards/metalio-e-ink4.toml 的 ghost_low、ghost_hard）

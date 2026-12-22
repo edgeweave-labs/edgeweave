@@ -178,12 +178,18 @@ class HostNode:
         """寫一行進 sys.log 的緩衝。"""
         self.logring.write(line + "\n")
 
+    def provider_class(self, kind):
+        """The class that serves a capability kind on this node, or None. A kind of node with capabilities of its own (a device made from a board profile: its
+        screen, its buttons, its sleep) answers for those itself. They belong to that class of node, so they are not in the platform's table, and two such
+        classes can be loaded in one process."""
+        return registry.get(kind)
+
     def source(self, kind):
         """The backing source of the provider for `kind` (injected, or built once by the provider class's make_source)."""
         if kind in self.sources:
             return self.sources[kind]
         if kind not in self._own_sources:
-            cls = registry.get(kind)
+            cls = self.provider_class(kind)
             src = cls.make_source(self, self.sandbox) if cls is not None else None
             self._own_sources[kind] = src
         return self._own_sources[kind]
@@ -236,7 +242,7 @@ class HostNode:
         caps = []
         for d in self.declarations():
             kind = d["kind"]
-            cdef, cls = self.c["capabilities"].get(kind), registry.get(kind)
+            cdef, cls = self.c["capabilities"].get(kind), self.provider_class(kind)
             if cls is None:
                 if kind in system_layer_kinds():
                     continue          # a kind of the device's own system layer (the board declares it for its firmware, SDK capability gating): it is not announced to the Hub

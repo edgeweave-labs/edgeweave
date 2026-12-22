@@ -1,6 +1,6 @@
 """會睡覺的節點上線：它在睡 → 等它醒來 → 醒來後換上並更新狀態。用既有的「醒了」機制與虛擬時鐘，不真的等。
 
-Python 模擬節點（cycle）和 Linux 版 C 節點（build/fw/edgeweave-node-host）各跑一次；兩者都不是真機。
+Python 假裝置（cycle）和 Linux 版 C 節點（build/fw/edgeweave-node-host）各跑一次；兩者都不是真機。
 """
 import asyncio
 import unittest
