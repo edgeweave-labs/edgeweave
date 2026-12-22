@@ -20,7 +20,7 @@ from hub.control import HubControl
 from hub.hub import Hub
 import plugins
 from hub.trace import Trace
-from plugins import sources as plugin_sources
+from plugins import offers, sources as plugin_sources
 from workbench import server
 from workbench.core import Workbench
 
@@ -55,7 +55,9 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
               defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None, front=None):
     """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
     vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。
-    front: see workbench/httpd.py; for a program that embeds the workbench."""
+    front: see workbench/httpd.py; for a program that embeds the workbench. What such a program offers is set in plugins/offers.py before this is called."""
+    if vibe:
+        offers.need("agent")
     if vibe and vibe_engine is None:
         from vibe import agent as vibe_agent, config as vibe_config
         lost = [c for c, found in vibe_agent.preflight(vibe_config.load()) if not found]
