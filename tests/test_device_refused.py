@@ -3,14 +3,19 @@ strict. Only a peer that has authenticated can leave a record, the record goes w
 import asyncio
 import contextlib
 import io
+import json
+import shutil
+import subprocess
 import unittest
 
 import contract
+import i18n
 from cli import mydevices
 from contract import cbor
 from hub.client import Client
 from hub.refusals import MAX_DEVICES, Refusals, side
 from link import message as M
+from tests.support import ROOT
 from tests.support_async import TOKEN, HubEnv, asynctest, screen_decl, temp_decl
 from tests.support_deploy import TOKEN as PROD_TOKEN
 from tests.test_hub_devices import DevEnv, conforms, run
@@ -77,7 +82,7 @@ class Side(unittest.TestCase):
         self.assertIn("n%d" % (MAX_DEVICES + 9), r.by_name)
         self.assertNotIn("n0", r.by_name)
         self.assertLess(len(r.get("n20")["reason"]), 400)
-        r.caps("many", {"sdk_version": "s" * 999}, [{"id": "c%d" % i, "kind": "k" * 999, "reason": "y" * 999} for i in range(500)])
+        r.caps("many", {"sdk_version": "s" * 999}, [{"id": "c%d" % i, "kind": "k" * 999, "reason": "y" * 999, "unknown": False} for i in range(500)])
         self.assertLess(len(repr(r.get("many"))), 12000)
         for bad in ("", "x" * 65, "a\nb", None, 7):
             r.device(bad, {}, "x")
@@ -138,7 +143,56 @@ class Hubs(unittest.TestCase):
         await c.close()
 
 
+    @asynctest
+    async def test_a_kind_this_hub_does_not_know_is_not_a_mistake_in_the_firmware(self, env):
+        r = env.hub.refusals
+        odd = {**temp_decl("x", topic=6), "kind": "acme.laser"}
+        for ver, want in ((HAVE, "kind"), (HAVE - 1, "device"), (HAVE + 1, "hub")):              # the version comes first when it explains it
+            c = await attempt(env.hub.port, "a", {"contract_version": ver}, [temp_decl(), odd])
+            rec = r.get("a")
+            self.assertEqual((rec["what"], rec["update"], [(x["id"], x["kind"], x["update"]) for x in rec["caps"]]), ("caps", want, [("x", "acme.laser", want)]))
+            await c.close()
+        # next to a real mistake each capability keeps its own answer, and the record as a whole says that the firmware is wrong
+        c = await attempt(env.hub.port, "a", None, [temp_decl(), odd, dict(temp_decl("t2", topic=5))])
+        self.assertEqual((r.get("a")["update"], {x["id"]: x["update"] for x in r.get("a")["caps"]}), ("mistake", {"x": "kind", "t2": "mistake"}))
+        await c.close()
+        # the same id twice is a mistake, whatever the kind; each record keeps the kind that was declared there
+        c = await attempt(env.hub.port, "a", None, [temp_decl(), {**odd, "id": "t"}])
+        self.assertEqual([(x["id"], x["kind"], x["update"]) for x in r.get("a")["caps"]], [("t", "acme.laser", "mistake")])
+        await c.close()
+
+
 class Shown(unittest.TestCase):
+    def test_an_unknown_kind_is_said_in_plain_words_next_to_a_mistake(self):
+        import os
+        from unittest import mock
+        cap = lambda i, k, up: {"id": i, "kind": k, "reason": "r", "update": up}  # noqa: E731
+        rec = {"at": 1.0, "what": "caps", "declared": 5, "sdk_version": None, "hub": 5, "update": "kind", "reason": "", "caps": [cap("x", "acme.laser", "kind"), cap("y", "acme.laser", "kind")]}
+        for lang, plugin, mistake in (("en", "plugin", "mistake"), ("zh-TW", "外掛", "錯誤")):
+            with mock.patch.dict(os.environ, {"EDGEWEAVE_LANG": lang}):
+                text = mydevices.refused_text({"refused": rec})
+                self.assertEqual(text.count("acme.laser"), 1, text)
+                self.assertIn(plugin, text)
+                self.assertNotIn(mistake, text)
+                self.assertNotIn("{", text)
+                both = mydevices.refused_text({"refused": {**rec, "update": "mistake", "caps": [*rec["caps"], cap("t2", "sense.temperature", "mistake")]}})
+                self.assertIn(text, both)
+                self.assertIn(mistake, both)
+                self.assertNotIn("sense.temperature", both)
+                for x in (rec, {**rec, "update": "mistake", "caps": [*rec["caps"], cap("t2", "sense.temperature", "mistake")]}, {**rec, "what": "device", "update": "hub", "declared": 9, "caps": []},
+                          {**rec, "what": "device", "update": "mistake", "declared": None, "caps": []}):
+                    self.assertEqual(self.page_text(lang, x), mydevices.refused_text({"refused": x}))            # the Devices page says the same
+
+    def page_text(self, lang, rec):
+        """What refusedText of workbench/static/devices.js says, with the catalog of `lang`."""
+        cat = i18n.catalog(lang)
+        prog = """const window = globalThis.window = {}; const CAT = %s;
+            globalThis.T = (k, p) => { if (!(k in CAT)) throw new Error(k); return CAT[k].replace(/\\{(\\w+)\\}/g, (m, x) => p[x]); };
+            require(%s); process.stdout.write(JSON.stringify(window.Devs.refusedText(%s)), () => process.exit(0));""" % (json.dumps(cat), json.dumps(str(ROOT / "workbench/static/devices.js")), json.dumps(rec))
+        ran = subprocess.run([shutil.which("node") or "node", "-"], input=prog, capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-800:])
+        return json.loads(ran.stdout)
+
     def test_the_list_shows_known_and_unknown_refused_devices(self):
         async def go():
             async with DevEnv() as env:
@@ -184,7 +238,7 @@ class Shown(unittest.TestCase):
                     text = mydevices.refused_text({**d, "refused": {**rec, "update": up, "declared": n}})
                     self.assertNotIn("{", text)
                     self.assertNotIn("dev.refused", text)
-                self.assertIn("t2", mydevices.refused_text({**d, "refused": {**rec, "what": "caps", "caps": [{"id": "t2", "kind": "k", "reason": "r"}]}}))
+                self.assertIn("t2", mydevices.refused_text({**d, "refused": {**rec, "what": "caps", "caps": [{"id": "t2", "kind": "k", "reason": "r", "update": "device"}]}}))
 
 
 if __name__ == "__main__":

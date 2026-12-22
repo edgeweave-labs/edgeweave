@@ -39,6 +39,7 @@
  "dev.refused.device": "This device needs a firmware update: it has contract version {declared}, this Hub has {hub}.",
  "dev.refused.hub": "This Hub needs an update: the device has contract version {declared}, this Hub has {hub}.",
  "dev.refused.mistake": "This is a mistake in the device's firmware: both sides have contract version {hub}.",
+ "dev.refused.kind": "This Hub does not know this kind of capability: {kinds}. It needs a newer Hub, or the plugin that defines the kind is not loaded.",
  "dev.refused.unreadable": "This is a mistake in the device's firmware: its contract version cannot be read.",
  "dev.refused.reason": "Reason: {reason}",
  "dev.err.refused": "The Hub refused it, so there is nothing to remove yet.",

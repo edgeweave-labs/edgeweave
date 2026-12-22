@@ -28,6 +28,12 @@ def side(raw, have):
     return "device" if declared < have else "hub" if declared > have else "mistake"
 
 
+def cap_side(whole, unknown):
+    """The same for one refused capability; `whole` is what `side` says of its device. A kind the Hub's contract does not have (`unknown`) is no mistake of the firmware when the versions are equal,
+    because a new kind does not raise contract_version: "kind" (a newer Hub knows it, or the plugin that defines it is not loaded)."""
+    return "kind" if unknown and whole == "mistake" else whole
+
+
 def _cut(v, n):
     v = str(v)
     return v if len(v) <= n else v[:n - 1] + "…"
@@ -46,13 +52,16 @@ class Refusals:
 
     def device(self, name, raw, reason):
         """The whole declaration was refused."""
-        self._put(name, raw, "device", reason, [])
+        self._put(name, raw, "device", reason, [], side(raw, self.version))
 
     def caps(self, name, manifest, bad):
-        """The device is connected, some of its capabilities were refused: `bad` is [{"id", "kind", "reason"}]."""
-        self._put(name, manifest, "caps", "", bad)
+        """The device is connected, some of its capabilities were refused: `bad` is [{"id", "kind", "reason", "unknown"}] (Hub.check_manifest).
+        Each one says for itself which side has to change; the record as a whole says "kind" only when nothing else is wrong."""
+        whole = side(manifest, self.version)
+        caps = [{**c, "update": cap_side(whole, c["unknown"])} for c in bad]
+        self._put(name, manifest, "caps", "", caps, "kind" if caps and all(c["update"] == "kind" for c in caps) else whole)
 
-    def _put(self, name, raw, what, reason, caps):
+    def _put(self, name, raw, what, reason, caps, update):
         if not isinstance(name, str) or not 0 < len(name) <= NAME_MAX or not name.isprintable():
             return
         declared = contract.declared_version(raw)
@@ -61,7 +70,7 @@ class Refusals:
         sdk = raw.get("sdk_version") if isinstance(raw, dict) else None
         self.by_name.pop(name, None)
         self.by_name[name] = {"at": self.clock(), "what": what, "declared": declared, "sdk_version": _cut(sdk, WORD_MAX) if isinstance(sdk, str) and sdk else None,
-                              "hub": self.version, "update": side(raw, self.version), "reason": _cut(reason, REASON_MAX),
-                              "caps": [{"id": _cut(c["id"], WORD_MAX), "kind": _cut(c["kind"], WORD_MAX), "reason": _cut(c["reason"], REASON_MAX)} for c in caps[:MAX_CAPS]]}
+                              "hub": self.version, "update": update, "reason": _cut(reason, REASON_MAX),
+                              "caps": [{"id": _cut(c["id"], WORD_MAX), "kind": _cut(c["kind"], WORD_MAX), "reason": _cut(c["reason"], REASON_MAX), "update": c["update"]} for c in caps[:MAX_CAPS]]}
         while len(self.by_name) > MAX_DEVICES:
             del self.by_name[next(iter(self.by_name))]

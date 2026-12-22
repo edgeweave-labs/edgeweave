@@ -278,9 +278,16 @@ def refused_text(d):
     x = d.get("refused")
     if not x:
         return None
-    what = _t("dev.refused.caps", list=_t("cli.list_sep").join(c["id"] for c in x["caps"])) if x["what"] == "caps" else _t("dev.refused.whole")
-    which = "unreadable" if x["declared"] is None else x["update"]
-    return what + " " + _t("dev.refused." + which, declared=x["declared"], hub=x["hub"])
+    sep = _t("cli.list_sep")
+
+    def which(update, kinds=()):
+        return _t("dev.refused." + ("unreadable" if x["declared"] is None else update), declared=x["declared"], hub=x["hub"], kinds=sep.join(kinds))
+    if x["what"] != "caps":
+        return _t("dev.refused.whole") + " " + which(x["update"])
+    groups = {}                                      # which side has to change -> its capabilities: an unknown kind is not a mistake, also when it stands next to one
+    for c in x["caps"]:
+        groups.setdefault(c["update"], []).append(c)
+    return "\n".join(_t("dev.refused.caps", list=sep.join(c["id"] for c in cs)) + " " + which(up, dict.fromkeys(c["kind"] for c in cs)) for up, cs in groups.items())
 
 
 def _list(rep, listing, now):
@@ -314,7 +321,7 @@ def _list(rep, listing, now):
     if refused:
         rep.say(_t("dev.refused.title", n=len(refused)))
         for d in refused:
-            rep.say("  %s: %s" % (shown_name(d), refused_text(d)))
+            rep.say("  %s: %s" % (shown_name(d), refused_text(d).replace("\n", "\n    ")))
     if listing["removed"]:
         rep.say(_t("dev.cli.removed_list", n=len(listing["removed"])))
         for x in listing["removed"]:
@@ -338,7 +345,7 @@ def _show(rep, d, now):
         rep.say("  %s（%s）" % (_t("dev.ble.nohint"), ble_problem_text(d)))
     if d.get("refused"):
         x = d["refused"]
-        rep.say("  " + refused_text(d))
+        rep.say("  " + refused_text(d).replace("\n", "\n  "))
         for line in [x["reason"]] if x["what"] == "device" else ["%s: %s" % (c["id"], c["reason"]) for c in x["caps"]]:
             rep.say("  " + _t("dev.refused.reason", reason=line))
     return rep.finish()

@@ -391,16 +391,16 @@ class Hub:
         return r.name if r else ids.fmt_id(node_id)
 
     def check_manifest(self, manifest):
-        """逐項檢查能力宣告；回傳 (通過的 caps, [(cap id, 原因)])。"""
+        """逐項檢查能力宣告；回傳 (通過的 caps, [{"id", "kind", "reason", "unknown"}])；unknown＝契約裡沒有這種能力（不是規格寫錯）。"""
         good, bad, seen, topics = [], [], set(), set()
         for d in manifest["caps"]:
             cid = d["id"]
-            why = None
+            why, unknown = None, False
             cdef = self.c["capabilities"].get(d["kind"])
             if cid in seen:
                 why = "能力 id 重複"
             elif cdef is None:
-                why = "契約裡沒有這種能力 %s" % d["kind"]
+                why, unknown = "契約裡沒有這種能力 %s" % d["kind"], True
             else:
                 try:
                     spec = self.ck.fields(cdef["spec"], d["spec"], "spec")
@@ -424,7 +424,7 @@ class Hub:
                             break
             seen.add(cid)
             if why:
-                bad.append((cid, why))
+                bad.append({"id": cid, "kind": d["kind"], "reason": why, "unknown": unknown})
             else:
                 good.append({"id": cid, "kind": d["kind"], "spec": spec, "data": d["data"], "methods": d["methods"]})
         return good, bad
@@ -434,12 +434,11 @@ class Hub:
         if manifest["caps"]:
             ep.owner_tool = False                    # something that offers capabilities is a device, also after it takes them back
         ep.role = perms.OWNER if getattr(ep, "owner_tool", False) else perms.DEVICE
-        for cid, why in bad:
-            self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=cid, reason=why)
+        for x in bad:
+            self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=x["id"], reason=x["reason"])
         self.refusals.clear(ep.name)                 # this declaration passed; what is left to say is about single capabilities
         if bad:
-            kinds = {d["id"]: d["kind"] for d in manifest["caps"]}
-            self.refusals.caps(ep.name, manifest, [{"id": cid, "kind": kinds[cid], "reason": why} for cid, why in bad])
+            self.refusals.caps(ep.name, manifest, bad)
         rec = self.registry.get(ep.node_id) or Rec(ep.node_id, ep.name, manifest["board"])
         rec.name, rec.board, rec.boot_id, rec.caps, rec.ep = ep.name, manifest["board"], manifest["boot_id"], good, ep
         self.registry[ep.node_id] = rec

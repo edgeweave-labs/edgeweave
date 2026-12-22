@@ -39,6 +39,7 @@
  "dev.refused.device": "這台裝置需要更新韌體：它的契約版本是 {declared}，這台 Hub 是 {hub}。",
  "dev.refused.hub": "這台 Hub 需要更新：裝置的契約版本是 {declared}，這台 Hub 是 {hub}。",
  "dev.refused.mistake": "這是裝置韌體的錯誤：兩邊的契約版本都是 {hub}。",
+ "dev.refused.kind": "這台 Hub 不認得這種能力：{kinds}。需要更新 Hub，或是定義這種能力的外掛沒有載入。",
  "dev.refused.unreadable": "這是裝置韌體的錯誤：讀不出它的契約版本。",
  "dev.refused.reason": "原因：{reason}",
  "dev.err.refused": "Hub 沒有接受它，所以還沒有東西可以移除。",

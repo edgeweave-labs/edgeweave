@@ -467,8 +467,9 @@ const Device = {
     const n = this.node();
     this.root.replaceChildren();
     if (!n) {
+      const known = window.Devs ? window.Devs.find(this.name) : null;
       this.root.append(h('a', { class: 'crumb', href: '#/devices' }, icon('left'), T('nav.devices')),
-        h('div', { class: 'empty', style: { marginTop: '16px' } }, h('h3', {}, T('node.not_found', { name: this.name })), T('node.not_found_hint')));
+        known && known.refused ? window.Devs.refusedCard(known) : h('div', { class: 'empty', style: { marginTop: '16px' } }, h('h3', {}, T('node.not_found', { name: this.name })), T('node.not_found_hint')));
       return;
     }
     const dev = window.Devs ? window.Devs.find(n.name) : null;
@@ -499,7 +500,7 @@ const Device = {
     ctrl.update(n);
     const canControl = n.mode === 'sim' && n.online;
     right.append(...(window.Devs ? [window.Devs.factsCard(n, dev)] : []),
-      canControl ? h('div', { class: 'card panel' }, h('h2', {}, T('node.controls')), ctrl.el) : null,
+      ...(canControl ? [h('div', { class: 'card panel' }, h('h2', {}, T('node.controls')), ctrl.el)] : []),
       h('div', { class: 'card panel' }, h('h2', {}, T('node.has')), h('div', { class: 'speclist' }, IA.summarizeCaps(n.caps).map(g => {
         const first = n.caps.find(c => g.ids.includes(c.id));
         const detail = g.count === 1 && first ? (specText(first.kind, first.spec) || sensorText(n, first)) : '';
