@@ -23,7 +23,7 @@ from hub.storage import Storage
 
 SCHEMA = 1
 TRACE_KEEP_S = 7 * 24 * 3600
-_answering = contextvars.ContextVar("state_saves", default=None)       # the call that is being worked on: {"last": the ticket of its newest save}
+_answering = contextvars.ContextVar("state_saves", default=None)       # the call that is being worked on: {"saved": whether it changed the state}
 
 
 class StateError(Exception):
@@ -54,6 +54,7 @@ class StateDir:
             (self.path / sub).mkdir(exist_ok=True, mode=0o700)
         self._lock_fd = None
         self.storage = Storage()           # a Deployer puts the Hub's here: one order for all files of the Hub
+        self._last_save = None             # the ticket of the newest save
 
     # ---- 路徑
 
@@ -134,26 +135,28 @@ class StateDir:
     def save(self, data):
         """Hand the state over as it is now. It returns at once on the event loop; the ticket says when it is on the disk (hub/storage.py). A save that fails is tried again with the next write."""
         ticket = self.storage.put(self.state_file, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), keep=True)
+        self._last_save = ticket
         call = _answering.get()
         if call is not None:
-            call["last"] = ticket
+            call["saved"] = True
         return ticket
 
     async def kept(self, work, reads=False):
-        """Await `work` (what a tool asked for) and then until the state it saved is on the disk: an answer "done" is only given for what a restart will find. Work that saved
+        """Await `work` (what a tool asked for) and then until the state it saved is on the disk: an answer "done" is only given for what a restart will find. The answer
+        may name what another task saved meanwhile (the picture read back after an install), so it is the newest state that has to be there. Work that saved
         nothing is answered at once, however slow the disk is, and so is a question (`reads`), which may note something on the side but promises nothing.
         Raises StateError when the state could not be stored."""
         if reads:
             return await work
-        call = {"last": None}
+        call = {"saved": False}
         token = _answering.set(call)
         try:
             result = await work
         finally:
             _answering.reset(token)
-        if call["last"] is not None:
+        if call["saved"]:
             try:
-                await call["last"]
+                await self._last_save
             except OSError as e:
                 raise StateError(msg.M("state.not_stored", path=self.state_file, err=e)) from e
         return result

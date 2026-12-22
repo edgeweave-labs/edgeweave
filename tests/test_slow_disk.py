@@ -120,6 +120,26 @@ class SlowDiskTests(unittest.TestCase):
                 self.assertEqual(json.loads((env.state_path / "pairing.json").read_text()), {"new-1": key})
         go(run())
 
+    def test_the_answer_of_an_install_names_a_picture_that_is_stored(self):
+        """The picture is read back by another task than the one that answers: the answer waits for that too."""
+        from cli import imaging
+        real = imaging.save_png
+
+        def slow(*args):
+            time.sleep(1.0)
+            real(*args)
+
+        async def run():
+            async with DevEnv() as env:
+                env.repo.show_app("a", "one")
+                await env.add_node("e1")
+                with mock.patch.object(imaging, "save_png", slow):
+                    r = await env.deploy("a", ["e1"])
+                    png = env.state_path / r["deployment"]["targets"][0]["evidence"]["png"]
+                    self.assertTrue(png.exists(), r)
+                    self.assertIn("e1", self.state(env)["deployments"]["a"]["evidence"])
+        go(run())
+
     def test_a_change_that_cannot_be_stored_is_not_called_done_and_the_next_write_brings_it(self):
         async def run():
             async with DevEnv() as env:
