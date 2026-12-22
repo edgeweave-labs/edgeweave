@@ -12,10 +12,12 @@ import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from cli import health
 from hub import nodehealth
 from hub.hub import Hub
+from hub.settle import HubSettle
 from hub.storage import Storage
 from hub.trace import Trace
 from tests.fake_device.node import FakeDevice
@@ -1017,6 +1019,35 @@ class WithRealHub(unittest.TestCase):
         self.assertEqual(rows[0]["log"][-1], "=== boot #4 reset=panic kept=3 ===")
         self.assertIn("before crash 2", rows[0]["log"])
         self.assertEqual(rows[0]["version"], "sim-0")
+
+
+class IdleTests(unittest.TestCase):
+    def test_waiting_for_the_work_leaves_the_loop_its_turns(self):
+        """Work that ended a moment ago is still in the set until the loop has run what follows its end. gather() of only such work returns without giving the loop a turn (Python 3.14), so
+        asking again and again held the whole program, and no time limit around it could end that."""
+        async def go(cls):
+            one, asked, real = object.__new__(cls), [], asyncio.gather
+            one._tasks = set()
+
+            async def work():
+                return None
+
+            def gather(*a, **k):
+                asked.append(1)
+                if len(asked) > 5:
+                    raise AssertionError("asks again and again without leaving the loop a turn")
+                return real(*a, **k)
+            t = asyncio.get_running_loop().create_task(work())
+            t.add_done_callback(one._tasks.discard)
+            one._tasks.add(t)
+            while not t.done():
+                await asyncio.sleep(0)
+            one._tasks.add(t)                            # as in the turn in which it ended
+            with mock.patch.object(asyncio, "gather", gather):
+                await one.idle()
+        for cls in (nodehealth.NodeHealth, HubSettle):
+            with self.subTest(cls.__name__):
+                asyncio.run(go(cls))
 
 
 if __name__ == "__main__":
