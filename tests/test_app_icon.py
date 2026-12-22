@@ -217,6 +217,10 @@ process.stdout.write(JSON.stringify(v));""" % (json.dumps(str(STATIC / "appicon.
             self.assertIn("AppIcon.", (STATIC / f).read_text(encoding="utf-8"), f)
         self.assertIn("'/appicon.js'", (STATIC / "index.html").read_text(encoding="utf-8"))
 
+    def test_a_line_of_an_app_does_not_stretch_its_icon(self):
+        rule = next(line for line in (STATIC / "deploy.css").read_text(encoding="utf-8").splitlines() if line.startswith(".dp-line > span:not("))
+        self.assertIn(".app-icon", rule.split("{")[0])                                 # only the text of the line grows
+
 
 class Examples(unittest.TestCase):
     def test_every_example_has_both_icons(self):
