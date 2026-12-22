@@ -8,6 +8,7 @@
   reboot <節點>     經 Hub 請裝置重開機（sys.firmware.restart），等它回來並用開機序號／log epoch 證明（cli/reboot.py）。
   ops <節點>        CLI 與工作台對這台裝置做過的操作（Hub 記的 ops.jsonl；cli/ops.py）。
   diagnose <節點>   把上面這些加上裝置 log、畫面、操作紀錄收成一個資料夾，第一行是結論（cli/diagnose.py）；只讀。
+  usb <動作>        USB 線上的裝置（要先在裝置上打開除錯模式）：截圖、按鍵、觸控、紀錄、裝 App、設定、重開、睡眠（cli/usbdev.py）。
   backup/flash/restore   真機操作。預設只印「會執行什麼」（計畫），要真的做必須加 --execute；
                     A 段（沒有板子）一律只看計畫。flash 只肯燒「用真的 secrets 建的映像」，而且要有驗證過的備份。
 
@@ -1358,6 +1359,9 @@ def add_parser(sub):
     q.add_argument("--minutes", type=int, default=None, metavar="N", help=T("cli.device.h_debug_minutes"))
     q.add_argument("--wait", type=float, default=0, metavar=T("cli.device.h31"), help=T("cli.device.h32"))
     q.add_argument("--hub-file", default=None, help=T("cli.device.h12"))
+    q = mk("usb", T("cli.usb.help"))
+    from cli import usbdev as _usbdev
+    _usbdev.add_arguments(q)
     q = mk("timeline", T("cli.device.h34"))
     from cli import timeline as _timeline
     _timeline.add_arguments(q)
@@ -1416,6 +1420,9 @@ def run(a):
     if a.dev_cmd == "reboot":
         from cli import reboot
         return reboot.run(a)
+    if a.dev_cmd == "usb":
+        from cli import usbdev
+        return usbdev.run(a, list_ports)
     from cli.report import Report, die
     rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
     try:
