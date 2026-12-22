@@ -18,6 +18,7 @@ from hub.hub import Endpoint
 from hub import settingsdecl
 from link import message as M
 from scene.binding import lib as scene_lib
+from tools import appicon
 
 ROOT = Path(__file__).resolve().parent.parent
 RT_PATH = ROOT / "build" / "weave-rt"
@@ -98,18 +99,24 @@ def load_app(app_dir):
         settings["interval_minutes"] = iv
     return {"id": app_id, "dir": app_dir, "requires_contract": requires, "needs": needs, "unknown_optional": unknown_optional, **apptext.declared(raw), "tags": tags, "settings": settings, "decls": decls,
             "example": raw.get("example") is True, "version": version.strip() if version else None,
-            "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw.get("icon"))}
+            "widget": load_widget(raw.get("widget")), "ui": load_ui(raw.get("ui")), "refresh": load_refresh(raw.get("refresh")), "icon": load_icon(app_dir, raw, "icon"),
+            "icon_color": load_icon(app_dir, raw, "icon_color")}
 
 
-def load_icon(app_dir, icon):
-    """app.toml 的 icon：app 資料夾裡的 48×48 黑白 PNG 的相對路徑（icon = "icon.png"）。這裡只檢查路徑；轉成 288 位元組的是打包的人（runtime/embed_apps.py，tools/appicon.py）。沒寫＝系統畫預設圖示。"""
-    if icon is None:
+def load_icon(app_dir, raw, key):
+    """`icon` (48×48、1 bit：裝置畫的) 或 `icon_color`（彩色：工作台畫的）的相對路徑，或 None。檔案的大小與格式由 tools/appicon.py 檢查；轉成裝置的 288 位元組是打包時的事（hub/apppack.py）。"""
+    name = raw.get(key)
+    if name is None:
         return None
-    if not isinstance(icon, str) or not icon or Path(icon).is_absolute() or ".." in Path(icon).parts:
-        raise AppError(msg.T("app.icon"))
-    if not (Path(app_dir) / icon).is_file():
-        raise AppError(msg.T("app.icon_missing", icon=icon))
-    return icon
+    if not appicon.inside(name):
+        raise AppError(msg.T("app.icon", key=key))
+    if not (Path(app_dir) / name).is_file():
+        raise AppError(msg.T("app.icon_missing", key=key, icon=name))
+    try:
+        appicon.check(key, Path(app_dir) / name)
+    except appicon.IconError as e:
+        raise AppError(msg.T("app.icon_bad", key=key, why=str(e))) from None
+    return name
 
 
 CHROME_MODES = ("full", "bare", "fullscreen")

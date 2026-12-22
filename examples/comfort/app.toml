@@ -1,5 +1,7 @@
 id = "comfort"
 name = "Comfort"
+icon = "icon.png"
+icon_color = "icon-color.png"
 summary = "Shows the temperature and humidity of a room on every screen; any button turns the page."
 tags = ["display", "sensor", "demo"]
 example = true                # an example app of the platform repository (check-clean only allows apps with example = true in examples/)

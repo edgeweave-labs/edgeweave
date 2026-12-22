@@ -3,17 +3,18 @@
 對 Hub 呼叫 RPC（to＝Hub 的 node_id、cap＝"hub"）就能：看 trace 事件（長輪詢）、列出 apps 目錄、
 啟動／停止／重啟 app、開關「存檔就重跑」。工作台（workbench/）和 CLI 都是它的客戶端，沒有別的後門。
 
-只讀的方法（info、trace_since、apps_list）不寫 trace：客戶端一直在輪詢，寫了就會自己叫醒自己。
+只讀的方法（info、trace_since、apps_list、app_icon）不寫 trace：客戶端一直在輪詢，寫了就會自己叫醒自己。
 會改變狀態的方法都寫 trace，而且過權限檢查點。
 """
 import asyncio
+import base64
 import os
 import time
 import tomllib
 from pathlib import Path
 
 import contract
-from hub import apptext
+from hub import appicons, apptext
 from hub.apphost import AppError, AppHost, load_app
 from hub.appwatch import POLL as WATCH_POLL
 from hub.appwatch import QUIET as WATCH_QUIET
@@ -99,9 +100,10 @@ class HubControl:
     def _words(self, e):
         try:
             with open(e.path / "app.toml", "rb") as f:
-                return apptext.declared(tomllib.load(f))
+                raw = tomllib.load(f)
         except (OSError, ValueError):
-            return apptext.declared({})
+            raw = {}
+        return {**apptext.declared(raw), "icon": appicons.describe(e.path, raw)}
 
     def _state(self, e):
         """stopped（沒在跑）／waiting（等必要的能力出現）／running／failed（啟動失敗或出錯結束）。"""
@@ -369,6 +371,10 @@ class HubControl:
     async def m_apps_list(self, a):
         return {"apps": [self.describe(e) for e in self.scan().values()]}
 
+    async def m_app_icon(self, a):
+        data = appicons.png(a["id"])
+        return {"ok": True, "png_base64": base64.b64encode(data).decode("ascii")} if data is not None else {"ok": False}
+
     async def m_app_start(self, a):
         ok, err = await self.start_app(a["id"])
         return {"ok": ok, **({"error": err} if err else {})}
@@ -387,4 +393,4 @@ class HubControl:
         return {"ok": True, "on": on}
 
 
-READ_ONLY = {"info", "trace_since", "apps_list"}
+READ_ONLY = {"info", "trace_since", "apps_list", "app_icon"}
