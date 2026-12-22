@@ -4,14 +4,14 @@ import time
 
 
 def photo_pending(hub):
-    """How many photo.library.next calls were passed to a device and have not been answered. Converting a picture takes a few hundred
+    """How many photo.library.next calls were passed to a device and somebody still waits for the answer. Converting a picture takes a few hundred
     milliseconds in a thread and the Hub sees no event meanwhile, so "quiet for a moment" alone would wrongly mean all callbacks are done."""
     n = 0
     for e in hub.trace.events:
         if e.get("cap") == "photos" and e.get("method") == "next":
             if e["ev"] == "rpc_request" and e.get("status") == "forwarded":
                 n += 1
-            elif e["ev"] == "rpc_reply":
+            elif e["ev"] in ("rpc_reply", "rpc_dropped"):                # answered, or the one who asked is gone
                 n -= 1
     return n
 
