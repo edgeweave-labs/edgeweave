@@ -21,8 +21,15 @@ from tests.support_fw import EPD_BOARD, FwNode, fake_app_image, publish_latest
 NODE = "n"
 
 
+HUBS = []          # those of `setup`: they are never stopped, and a Hub that stops is what waits for its files
+
+
 def run(coro):
-    return asyncio.run(asyncio.wait_for(coro, 60))
+    try:
+        return asyncio.run(asyncio.wait_for(coro, 60))
+    finally:
+        for hub in HUBS:
+            hub.storage.drain()                        # else a file still comes into the folder that the test is taking away
 
 
 class Fake:
@@ -58,6 +65,7 @@ class Fake:
 
 def setup(td, fake, data, version="v2", published_at=None):
     hub = Hub(TOKEN)
+    HUBS.append(hub)
     mgr = FirmwareManager(hub, Path(td) / "fw", chunk=1000, max_retries=1, poll_s=0)
     mgr.caller = fake
     nid = ids.node_id_for(NODE)
