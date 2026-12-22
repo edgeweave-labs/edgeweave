@@ -11,7 +11,7 @@ import stat
 from pathlib import Path
 
 from contract import cbor
-from hub import ids
+from hub import ids, msg
 from link import message as M
 from link import session, wire
 
@@ -34,9 +34,9 @@ class AuthError(ConnectionError):
 
 def proof(key, hub_side, node_id, hub_id, nonce_node, nonce_hub):
     """HMAC-SHA256(key, label ‖ node_id ‖ hub_id ‖ nonce_node ‖ nonce_hub)。兩個方向用不同的 label，所以一方的證明不能被拿去當另一方的。"""
-    msg = (LABEL_HUB if hub_side else LABEL_NODE) + node_id.to_bytes(8, "big") + hub_id.to_bytes(8, "big") \
+    text = (LABEL_HUB if hub_side else LABEL_NODE) + node_id.to_bytes(8, "big") + hub_id.to_bytes(8, "big") \
         + bytes(nonce_node) + bytes(nonce_hub)
-    return hmac.new(bytes(key), msg, hashlib.sha256).digest()
+    return hmac.new(bytes(key), text, hashlib.sha256).digest()
 
 
 # ---------------------------------------------------------------- secrets 檔
@@ -45,10 +45,10 @@ def load_env(path=None, require_private=True):
     """讀 KEY=VALUE 的 env 檔（不執行它、不展開變數）。檔案不存在、權限太寬都明確報錯，並說明要放哪些欄位。"""
     p = Path(path) if path else default_env()
     if not p.exists():
-        raise AuthError("找不到 secrets 檔 %s。複製 config/edgeweave.env.example 過去、填好欄位、權限設 0600（chmod 600）。" % p)
+        raise AuthError(msg.M("auth.no_file", path=p))
     mode = stat.S_IMODE(p.stat().st_mode)
     if require_private and mode & 0o077:
-        raise AuthError("%s 的權限是 %o，太寬：金鑰和 Wi-Fi 密碼只能自己讀（chmod 600 %s）。" % (p, mode, p))
+        raise AuthError(msg.M("auth.file_mode", path=p, mode="%o" % mode))
     env = {}
     for line in p.read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -62,13 +62,14 @@ def load_env(path=None, require_private=True):
     return env
 
 
-def parse_key(hexstr, what="金鑰"):
+def parse_key(hexstr, what=None):
+    what = what or msg.M("auth.key")
     try:
         k = bytes.fromhex(hexstr)
     except ValueError:
-        raise AuthError("%s 要是 16 進位字串" % what) from None
+        raise AuthError(msg.M("auth.key_hex", what=what)) from None
     if len(k) < 16:
-        raise AuthError("%s 太短：至少 16 bytes（32 個 16 進位字元），建議 32 bytes（`openssl rand -hex 32`）" % what)
+        raise AuthError(msg.M("auth.key_short", what=what))
     return k
 
 
@@ -78,22 +79,22 @@ def keys_from_env(env):
     keys = {}
     if env.get("EDGEWEAVE_NODE_KEY"):
         if not env.get("EDGEWEAVE_NODE_NAME"):
-            raise AuthError("有 EDGEWEAVE_NODE_KEY 但沒有 EDGEWEAVE_NODE_NAME")
+            raise AuthError(msg.M("auth.key_without_name"))
         keys[env["EDGEWEAVE_NODE_NAME"]] = parse_key(env["EDGEWEAVE_NODE_KEY"], "EDGEWEAVE_NODE_KEY")
     for item in filter(None, (x.strip() for x in env.get("EDGEWEAVE_NODE_KEYS", "").split(","))):
         if ":" not in item:
-            raise AuthError("EDGEWEAVE_NODE_KEYS 的每一項要寫成 名稱:金鑰")
+            raise AuthError(msg.M("auth.keys_format"))
         name, k = item.split(":", 1)
-        keys[name.strip()] = parse_key(k.strip(), "EDGEWEAVE_NODE_KEYS 裡 %s 的金鑰" % name)
+        keys[name.strip()] = parse_key(k.strip(), msg.M("auth.key_of", name=name))
     return keys
 
 
 def check_listen(host, keys):
     """區網監聽的檢查：不可以聽在所有介面，而且一定要有金鑰（不能用明文 token）。"""
     if host in WILDCARD_HOSTS:
-        raise ValueError("區網監聽要指定一個具體的區網位址，不可以聽在所有介面（收到 %r）" % host)
+        raise ValueError(msg.M("auth.listen_all", host=repr(host)))
     if not keys:
-        raise ValueError("區網監聽一定要有節點金鑰（HMAC 認證）；沒有金鑰就不開")
+        raise ValueError(msg.M("auth.listen_no_keys"))
 
 
 class KeyTable:
@@ -101,7 +102,7 @@ class KeyTable:
         self.by_name = {n: bytes(k) for n, k in keys.items()}
         self.by_id = {ids.node_id_for(n): (n, bytes(k)) for n, k in keys.items()}
         if len(self.by_id) != len(self.by_name):
-            raise ValueError("兩個節點名稱算出同一個 node_id")
+            raise ValueError(msg.M("auth.same_id"))
 
 
 # ---------------------------------------------------------------- Hub 端
@@ -190,19 +191,19 @@ async def client_handshake(client, timeout=5.0):
             cmd = M.decode(await asyncio.wait_for(sess.recv_message(), timeout))
             if cmd["cmd"] == "ACK" and cmd["request_id"] == mid:
                 if cmd["status"] != M.ACK_ACCEPTED:
-                    raise AuthError("Hub 拒絕了認證")
+                    raise AuthError(msg.M("auth.refused"))
                 got_ack = True
             elif cmd["cmd"] == "DELIVER" and cmd["topic"] == T["auth"]:
                 await sess.send_message(M.encode_ack(cmd["message_id"], M.ACK_ACCEPTED))
                 chal = cbor.loads(cmd["payload"])
             else:
-                raise AuthError("認證時收到預期外的訊息")
+                raise AuthError(msg.M("auth.unexpected"))
     except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError) as e:
-        raise AuthError("認證失敗：%s" % (type(e).__name__)) from None
+        raise AuthError(msg.M("auth.failed", err=type(e).__name__)) from None
     want = proof(client.key, True, client.node_id, client.hub_id, nonce_n, chal["nonce"])
     if not hmac.compare_digest(want, chal["proof"]):
         await sess.reset(wire.RESET_SECURITY_ERROR)
-        raise AuthError("Hub 的證明不對：這不是持有我們金鑰的 Hub")
+        raise AuthError(msg.M("auth.wrong_hub"))
     mid = client._next()
     mine = proof(client.key, False, client.node_id, client.hub_id, nonce_n, chal["nonce"])
     await sess.send_message(M.encode_publish(mid, T["auth"], cbor.dumps({"proof": mine})))
@@ -211,7 +212,7 @@ async def client_handshake(client, timeout=5.0):
             cmd = M.decode(await asyncio.wait_for(sess.recv_message(), timeout))
             if cmd["cmd"] == "ACK" and cmd["request_id"] == mid:
                 if cmd["status"] != M.ACK_ACCEPTED:
-                    raise AuthError("Hub 拒絕了我們的證明")
+                    raise AuthError(msg.M("auth.proof_refused"))
                 return
     except (session.LinkReset, session.LinkClosed, asyncio.TimeoutError) as e:
-        raise AuthError("Hub 沒有接受認證：%s" % type(e).__name__) from None
+        raise AuthError(msg.M("auth.not_accepted", err=type(e).__name__)) from None

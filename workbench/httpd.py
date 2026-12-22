@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import i18n
+from hub import msg
 
 MAX_HEADER = 16 * 1024
 MAX_BODY = 2 * 1024 * 1024
@@ -182,6 +183,7 @@ class Server:
             return await self._send(writer, Response(b"body too large", 413, "text/plain"))
         body = await asyncio.wait_for(reader.readexactly(n), 15) if n else b""
         req = Request(method.upper(), unquote(u.path), parse_qs(u.query), headers, body)
+        msg.use(req.lang)                       # what a module of hub/ says during this request (a connection is a task of its own)
         if not self.host_ok(headers.get("host")):
             return await self._send(writer, Response(i18n.t("srv.bad_host", req.lang).encode(), 403, "text/plain; charset=utf-8"))
         if req.method == "POST":

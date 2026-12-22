@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import msg
 from hub import settingsdecl as SD
 from hub.apphost import AppError, load_app
 from tests.support import ROOT
@@ -101,6 +102,7 @@ default = "我的"
             self.assertIsInstance(load_app(d)["settings"], dict)
 
     def test_bad_declarations_are_refused_with_a_reason(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         bad = [
             ('[settings.a]\nkind = "choice"\noptions = ["x"]\ndefault = "x"\n', "至少 2"),
             ('[settings.a]\nkind = "choice"\noptions = ["x", "y"]\ndefault = "z"\n', "預設值"),

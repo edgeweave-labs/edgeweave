@@ -14,15 +14,45 @@ from unittest import mock
 from tests.support import ROOT
 
 
-def post(port, body):
+def post(port, body, lang="en"):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     raw = json.dumps(body).encode("utf-8")
-    conn.request("POST", "/api/serial/decode", raw, {"Content-Type": "application/json", "X-Weave-Wb": "1"})
+    conn.request("POST", "/api/serial/decode", raw, {"Content-Type": "application/json", "X-Weave-Wb": "1", "X-Weave-Lang": lang})
     resp = conn.getresponse()
     data = resp.read()
     status = resp.status
     conn.close()
     return status, data
+
+
+
+class ReaderLanguage(unittest.TestCase):
+    """What a module of hub/ says during a request of the workbench is in the language of that browser, and so is why a crash was not decoded."""
+
+    def test_the_reason_and_the_errors_follow_the_request(self):
+        from hub import crashdecode, msg
+        from workbench import serialview
+        from workbench.httpd import Server
+
+        async def decode(text):
+            if text == "gone":
+                raise ConnectionError(msg.M("client.closed"))
+            return crashdecode.decode_panic("/nonexistent", [text])
+
+        async def go():
+            srv = Server("127.0.0.1", 0)
+            serialview.mount(srv, decode)
+            port = await srv.start()
+            try:
+                return [json.loads((await asyncio.to_thread(post, port, {"text": t}, lang))[1]) for t in ("task=a cause=1", "gone") for lang in ("en", "zh-TW")]
+            finally:
+                await srv.stop()
+        en, zh, en_gone, zh_gone = asyncio.run(go())
+        self.assertEqual((en["state"], zh["state"]), (crashdecode.NO_ADDR, crashdecode.NO_ADDR))
+        self.assertIn("no address", en["reason"])
+        self.assertIn("沒有位址", zh["reason"])
+        self.assertIn("The connection ended", en_gone["error"])
+        self.assertIn("連線結束", zh_gone["error"])
 
 
 class SerialContract(unittest.TestCase):

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import msg
 from hub.apphost import AppError, AppHost, load_app
 from hub.perms import DENY
 from sim.node import SimNode
@@ -49,6 +50,7 @@ class AppTomlTests(unittest.TestCase):
             self.assertIn(word, str(cm.exception))
 
     def test_validation(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         self.check_bad('id = "x"\n[needs.a]\nkind = "teleport"\n', "不在契約")
         self.check_bad('id = "x"\n[needs.a]\nkind = "display.scene"\ncount = "many"\n', "count")
         self.check_bad('id = "x"\n[needs.a]\nkind = "display.scene"\nbogus = 1\n', "不認得")

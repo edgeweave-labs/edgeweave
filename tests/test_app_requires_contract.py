@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import contract
-from hub import apppack
+from hub import apppack, msg
 from hub import deployplan as P
 from hub.apphost import AppError, AppHost, load_app
 from hub.appinstall import AppInstaller
@@ -63,7 +63,7 @@ class Read(unittest.TestCase):
             bad = app("bad", NEW)
             with self.assertRaises(apppack.PackError) as cm:
                 apppack.pack(bad)
-        self.assertEqual(str(cm.exception), str(P.contract_gap(NEW, HAVE)))
+        self.assertEqual(str(cm.exception), msg.say(P.contract_gap(NEW, HAVE)))
 
 
 class Rule(unittest.TestCase):
@@ -80,7 +80,7 @@ class Gates(unittest.TestCase):
             async with ProdEnv() as env:
                 await env.add_node("e1")
                 env.repo.show_app("late", "x", toml=TOML % ("late", NEW) + UNKNOWN_NEED)
-                want = str(P.contract_gap(NEW, HAVE))
+                want = msg.say(P.contract_gap(NEW, HAVE))
                 c = await env.call("check", app="late", nodes=["e1"])
                 self.assertEqual((c["ok"], c["reasons"], c["message"]), (False, [want], want))
                 r = await env.deploy("late", ["e1"])
@@ -111,7 +111,7 @@ class Gates(unittest.TestCase):
                 await env.settle()
                 env.repo.show_app("newer", "x", toml=TOML % ("newer", HAVE))
                 env.repo.show_app("older", "x", toml=TOML % ("older", 1))
-                want = str(P.contract_gap(HAVE, 1, "pda"))
+                want = msg.say(P.contract_gap(HAVE, 1, "pda"))
                 self.assertIn("pda", want)
                 r = await store.m_install({"node": "pda", "app": "newer"})
                 self.assertEqual((r["ok"], r["code"], r["reasons"][:1]), (False, "does_not_fit", [want]))

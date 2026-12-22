@@ -51,8 +51,8 @@ _ALLOWED = {
 }
 
 
-class DeclError(Exception):
-    pass
+class DeclError(msg.Said, ValueError):
+    """Raised with a T() message (hub/msg.py)."""
 
 
 def is_decl(raw):
@@ -78,58 +78,58 @@ def _is_int(v):
 def parse_decl(key, raw):
     """把 app.toml 裡的一個宣告檢查並整理成 {kind, label, default, …}；有問題丟 DeclError（訊息直接給作者看）。"""
     if not KEY_RE.match(key):
-        raise DeclError("設定「%s」的名字要是英文字母開頭、只有英數與底線、最多 24 字（底線開頭是系統保留）" % key)
+        raise DeclError(msg.T("decl.name", key=key))
     kind = raw.get("kind")
     extra = set(raw) - _ALLOWED[kind]
     if extra:
-        raise DeclError("settings.%s 有不認得的欄位：%s（%s 只有：%s）" % (key, "、".join(sorted(extra)), kind, "、".join(sorted(_ALLOWED[kind]))))
+        raise DeclError(msg.T("decl.fields", key=key, extra=sorted(extra), kind=kind, allowed=sorted(_ALLOWED[kind])))
     label = raw.get("label", key)
     if not isinstance(label, str) or not 1 <= len(label) <= LABEL_MAX_CHARS:
-        raise DeclError("settings.%s 的 label 要是 1 到 %d 個字的文字" % (key, LABEL_MAX_CHARS))
+        raise DeclError(msg.T("decl.label", key=key, max=LABEL_MAX_CHARS))
     out = {"kind": kind, "label": label}
     if kind == "choice":
         opts = raw.get("options")
         if not isinstance(opts, list) or not all(isinstance(o, str) and 1 <= len(o) <= OPTION_MAX_CHARS for o in opts):
-            raise DeclError("settings.%s 的 options 要是文字清單（每個 1 到 %d 個字）" % (key, OPTION_MAX_CHARS))
+            raise DeclError(msg.T("decl.options", key=key, max=OPTION_MAX_CHARS))
         if not 2 <= len(opts) <= MAX_OPTIONS:
-            raise DeclError("settings.%s 的 options 要至少 2 個、最多 %d 個（粗粒度：只放幾個大選項）" % (key, MAX_OPTIONS))
+            raise DeclError(msg.T("decl.options_count", key=key, max=MAX_OPTIONS))
         if len(set(opts)) != len(opts):
-            raise DeclError("settings.%s 的 options 有重複" % key)
+            raise DeclError(msg.T("decl.options_twice", key=key))
         if raw.get("default") not in opts:
-            raise DeclError("settings.%s 的預設值 %r 不在 options 裡（要寫 default，而且是選項之一）" % (key, raw.get("default")))
+            raise DeclError(msg.T("decl.default_option", key=key, value=repr(raw.get("default"))))
         out["options"] = list(opts)
         out["default"] = raw["default"]
     elif kind == "toggle":
         if not isinstance(raw.get("default"), bool):
-            raise DeclError("settings.%s 的 default 要是 bool（true 或 false）" % key)
+            raise DeclError(msg.T("decl.default_bool", key=key))
         out["default"] = raw["default"]
     elif kind == "number":
         lo, hi, step = raw.get("min"), raw.get("max"), raw.get("step", 1)
         if not (_is_int(lo) and _is_int(hi) and _is_int(step)):
-            raise DeclError("settings.%s 的 min、max、step 要是整數（number 只收整數；min 與 max 一定要寫）" % key)
+            raise DeclError(msg.T("decl.number_int", key=key))
         if lo >= hi:
-            raise DeclError("settings.%s 的 min 要小於 max" % key)
+            raise DeclError(msg.T("decl.min_max", key=key))
         if step < 1 or step > hi - lo:
-            raise DeclError("settings.%s 的 step 要在 1 到 max－min 之間" % key)
+            raise DeclError(msg.T("decl.step", key=key))
         if not _is_int(raw.get("default")):
-            raise DeclError("settings.%s 的 default 要是整數" % key)
+            raise DeclError(msg.T("decl.default_int", key=key))
         if not lo <= raw["default"] <= hi:
-            raise DeclError("settings.%s 的預設值不在範圍 %d 到 %d 之內" % (key, lo, hi))
+            raise DeclError(msg.T("decl.default_range", key=key, min=lo, max=hi))
         unit = raw.get("unit", "")
         if not isinstance(unit, str) or len(unit) > UNIT_MAX_CHARS:
-            raise DeclError("settings.%s 的 unit 要是最多 %d 個字的文字" % (key, UNIT_MAX_CHARS))
+            raise DeclError(msg.T("decl.unit", key=key, max=UNIT_MAX_CHARS))
         out.update({"min": lo, "max": hi, "step": step, "default": raw["default"]})
         if unit:
             out["unit"] = unit
     else:   # text
         mx = raw.get("max_len", TEXT_MAX_DEFAULT)
         if not _is_int(mx) or not 1 <= mx <= TEXT_MAX_LIMIT:
-            raise DeclError("settings.%s 的 max_len 要是 1 到 %d 的整數" % (key, TEXT_MAX_LIMIT))
+            raise DeclError(msg.T("decl.max_len", key=key, max=TEXT_MAX_LIMIT))
         default = raw.get("default", "")
         if not isinstance(default, str):
-            raise DeclError("settings.%s 的 default 要是文字" % key)
+            raise DeclError(msg.T("decl.default_text", key=key))
         if len(default) > mx:
-            raise DeclError("settings.%s 的預設值比 max_len 還長" % key)
+            raise DeclError(msg.T("decl.default_long", key=key))
         out.update({"max_len": mx, "default": default})
     return out
 
@@ -139,15 +139,12 @@ def split_settings(raw_settings):
     values, decls = {}, {}
     for k, v in raw_settings.items():
         if is_decl(v):
-            try:
-                decls[k] = parse_decl(k, v)
-            except DeclError as e:
-                raise ValueError(str(e)) from None
+            decls[k] = parse_decl(k, v)
             values[k] = decls[k]["default"]
         else:
             values[k] = v
     if len(decls) > MAX_DECLS:
-        raise ValueError("宣告式設定最多 %d 項（現在 %d 項）；設定要粗粒度，只留幾個大選項" % (MAX_DECLS, len(decls)))
+        raise DeclError(msg.T("decl.too_many", max=MAX_DECLS, n=len(decls)))
     return values, decls
 
 

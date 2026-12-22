@@ -1,4 +1,5 @@
-"""工作台的序列埠當機解碼：把一段文字交給 Hub 的 hub.serial.decode，結果原樣回給頁面。工作台不找 ELF。"""
+"""工作台的序列埠當機解碼：把一段文字交給 Hub 的 hub.serial.decode，結果回給頁面，「為什麼沒解」換成讀者的語言。工作台不找 ELF。"""
+from hub import crashdecode
 from workbench.httpd import HttpError, json_response
 
 MAX_TEXT = 1 << 20
@@ -24,4 +25,4 @@ def mount(srv, decode):
             r = await decode(text)
         except Exception as e:  # noqa: BLE001  解碼端出事：白話說，不帶 Traceback
             return json_response({"ok": False, "error": _w(req.lang, "failed") % (str(e) or type(e).__name__)})
-        return json_response({"ok": True, **r})
+        return json_response({"ok": True, **r, "reason": crashdecode.reason_text(r, req.lang)})

@@ -10,7 +10,9 @@ to carry it around:
     msg.M("check.ok", app="clock")       # catalog key "hub.check.ok", text in the current language
 
 Text that is written to the state file (for example why an app was stopped) is stored as a message code with its
-parameters (`dump`), and put into words (`load`) when someone asks, so it follows the asker's language.
+parameters (`dump`), and put into words (`load`) when someone asks, so it follows the asker's language. An exception that may end up there is a `Said`: it carries such a message instead of words.
+
+The command line (cli/main.py) chooses the language of its process at its start, for the sentences of errors raised in it.
 """
 import contextvars
 
@@ -27,6 +29,11 @@ def use(lang):
     return _lang.set(i18n.normalize(lang) or i18n.DEFAULT)
 
 
+def reset(token):
+    """Back to the language before the `use` that returned `token`."""
+    _lang.reset(token)
+
+
 def current():
     return _lang.get()
 
@@ -37,8 +44,15 @@ def M(code, /, **params):
 
 
 def T(code, /, **params):
-    """The same message, not yet in words (for text that is stored or built before the language is known)."""
-    return i18n.Tr(PREFIX + code, **params)
+    """The same message, not yet in words (for text that is stored or built before the language is known). Of a `Said` parameter the message is kept, not the words."""
+    return i18n.Tr(PREFIX + code, **{k: v.args[0] if isinstance(v, Said) else v for k, v in params.items()})
+
+
+class Said(Exception):
+    """An exception raised with a T() message; str() gives its text in the current language."""
+
+    def __str__(self):
+        return say(self.args[0])
 
 
 def say(msg, lang=None):

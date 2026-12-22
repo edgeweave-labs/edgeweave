@@ -4,7 +4,7 @@ import secrets
 
 import contract
 from contract import cbor
-from hub import ids
+from hub import ids, msg
 from link import message as M
 from link import session
 
@@ -60,10 +60,10 @@ class Client:
             status = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             await self.close()
-            raise ConnectionError("Hub 沒有回應宣告") from None
+            raise ConnectionError(msg.M("client.no_answer")) from None
         if status != M.ACK_ACCEPTED:
             await self.close()
-            raise ConnectionError("Hub 拒絕了宣告：%s" % M.ACK_NAMES[status])
+            raise ConnectionError(msg.M("client.announce_refused", why=M.ACK_NAMES[status]))
         return self
 
     async def close(self):
@@ -78,7 +78,7 @@ class Client:
         try:
             await self.sess.send_message(payload)
         except (session.LinkClosed, session.LinkReset) as e:
-            raise ConnectionError("連線結束") from e
+            raise ConnectionError(msg.M("client.closed")) from e
 
     def _next(self):
         self._ids = (self._ids % 0xFFFF) + 1
@@ -108,7 +108,7 @@ class Client:
             self.closed.set()
             for f in list(self._acks.values()) + list(self._rpcs.values()):
                 if not f.done():
-                    f.set_exception(ConnectionError("連線結束"))
+                    f.set_exception(ConnectionError(msg.M("client.closed")))
                     f.exception()               # the one waiting may be gone already: do not leave a "never retrieved" warning
 
     async def _on_deliver(self, cmd):
@@ -187,7 +187,7 @@ class Client:
     async def watch_directory(self, timeout=5.0):
         st = await self.subscribe(self.hub_id, self.T["directory"], None, 0, M.QUEUE_LATEST, timeout)
         if st != M.ACK_ACCEPTED:
-            raise ConnectionError("不能訂閱目錄：%s" % M.ACK_NAMES[st])
+            raise ConnectionError(msg.M("client.no_directory", why=M.ACK_NAMES[st]))
         await asyncio.wait_for(self.dir_event.wait(), timeout)
         return self.directory
 
@@ -199,7 +199,7 @@ class Client:
         st = await self.publish(self.T["rpc_request"], cbor.dumps(req), timeout=timeout)
         if st != M.ACK_ACCEPTED:
             self._rpcs.pop(rid, None)
-            raise RpcError("Hub 拒絕了請求：%s" % M.ACK_NAMES[st])
+            raise RpcError(msg.M("client.refused", why=M.ACK_NAMES[st]))
         try:
             rep = await asyncio.wait_for(fut, timeout)
         except BaseException:           # 逾時或被取消：不要把等不到的 future 留在表裡（長時間執行的工作台會一直累積）

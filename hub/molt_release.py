@@ -15,6 +15,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from hub import msg
+
 
 class MoltReleaseError(Exception):
     pass
@@ -72,9 +74,9 @@ def _run_gh(args, runner=None):
     try:
         r = subprocess.run(["gh"] + args, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        raise MoltReleaseError("跑不動 gh：%s" % e) from None
+        raise MoltReleaseError(msg.M("molt.gh_missing", err=e)) from None
     if r.returncode != 0:
-        raise MoltReleaseError("gh 失敗：%s" % (r.stderr.strip() or r.stdout.strip() or r.returncode))
+        raise MoltReleaseError(msg.M("molt.gh_failed", err=r.stderr.strip() or r.stdout.strip() or r.returncode))
     return r.stdout
 
 
@@ -91,7 +93,7 @@ def fetch_release(owner_repo, tag=None, runner=None):
                   for a in d.get("assets", []) if isinstance(a, dict) and a.get("name")]
         return {"tag": d["tag_name"], "assets": assets}
     except (ValueError, KeyError, TypeError) as e:
-        raise MoltReleaseError("release 資料看不懂：%s" % e) from None
+        raise MoltReleaseError(msg.M("molt.bad_release", err=e)) from None
 
 
 def pick_asset(release, suffix=".bin"):
@@ -99,16 +101,16 @@ def pick_asset(release, suffix=".bin"):
     for a in release.get("assets", []):
         if a["name"].endswith(suffix):
             return a
-    raise MoltReleaseError("release %s 沒有尾綴 %s 的映像" % (release.get("tag"), suffix))
+    raise MoltReleaseError(msg.M("molt.no_image", tag=release.get("tag"), suffix=suffix))
 
 
 def app_image_info(data):
     """從 ESP-IDF 應用映像的 esp_app_desc_t 讀出 (專案名, 版本)；不是應用映像就丟 MoltReleaseError。
     位移和 Molt 的 ota_image.hpp 一樣（實際建出來的映像量過）：0xE9 在 0、描述符魔術字 0xABCD5432 在 32、版本在 48、專案名在 80。"""
     if len(data) < 112 or data[0] != 0xE9:
-        raise MoltReleaseError("這不是 ESP 應用映像（開頭不是 0xE9 或太短）")
+        raise MoltReleaseError(msg.M("molt.not_image"))
     if data[32:36] != bytes((0x32, 0x54, 0xCD, 0xAB)):
-        raise MoltReleaseError("映像沒有 IDF 應用描述符（可能是 bootloader、分區表或整顆 flash 的備份）")
+        raise MoltReleaseError(msg.M("molt.no_desc"))
     def text(b):
         return b.split(b"\0", 1)[0].decode("ascii", "replace")
     return text(data[80:112]), text(data[48:80])
@@ -142,7 +144,7 @@ def _download(owner_repo, release, asset, runner=None):
     if runner is not None:
         data = runner(["download", release["tag"], asset["name"]])
         if not isinstance(data, (bytes, bytearray)):
-            raise MoltReleaseError("測試 runner 該回傳映像 bytes")
+            raise MoltReleaseError(msg.M("molt.runner_bytes"))
         data = bytes(data)
     else:
         import tempfile
@@ -151,13 +153,13 @@ def _download(owner_repo, release, asset, runner=None):
                                 "--pattern", asset["name"], "--dir", tmp, "--clobber"],
                                capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
-                raise MoltReleaseError("下載映像失敗：%s" % (r.stderr.strip() or r.returncode))
+                raise MoltReleaseError(msg.M("molt.download_failed", err=r.stderr.strip() or r.returncode))
             got = list(Path(tmp).glob("*"))
             if not got:
-                raise MoltReleaseError("下載完找不到檔案")
+                raise MoltReleaseError(msg.M("molt.no_download"))
             data = got[0].read_bytes()
     if asset["size"] and len(data) != asset["size"]:
-        raise MoltReleaseError("映像大小 %d 和 release 記載 %d 對不上" % (len(data), asset["size"]))
+        raise MoltReleaseError(msg.M("molt.wrong_size", got=len(data), want=asset["size"]))
     return data
 
 
@@ -183,13 +185,13 @@ def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".b
     if project is not None:
         got, _ver = app_image_info(data)
         if got != project:
-            raise MoltReleaseError("映像是專案「%s」，這塊板子要的是「%s」：不公告" % (got, project))
+            raise MoltReleaseError(msg.M("molt.wrong_project", got=got, want=project))
     fwdir = Path(state_dir) / "firmware"
     meta = write_latest(fwdir, release["tag"], data, board)
     elf_asset = None if elf else pick_elf_asset(release, asset)
     if elf is None and elf_asset is None:
         meta["symbols"] = {"state": "missing", "sha256": crashdecode.app_elf_sha(data),
-                           "reason": "release %s 沒有 .elf 資產：這一版當機時 Hub 只能留原始位址，解不出函式與行號" % release["tag"]}
+                           "reason": msg.M("molt.no_elf", tag=release["tag"])}
         return meta
     import tempfile
     with tempfile.TemporaryDirectory(prefix="molt-elf-") as tmp:
@@ -200,7 +202,7 @@ def publish_from_github(owner_repo, state_dir, board, tag=None, asset_suffix=".b
                 dst.write_bytes(_download(owner_repo, release, elf_asset, runner))
                 path = dst
             except (MoltReleaseError, OSError, subprocess.SubprocessError) as e:
-                meta["symbols"] = {"state": "missing", "sha256": crashdecode.app_elf_sha(data), "reason": "下載 ELF 資產失敗：%s" % e}
+                meta["symbols"] = {"state": "missing", "sha256": crashdecode.app_elf_sha(data), "reason": msg.M("molt.elf_download_failed", err=e)}
                 return meta
         meta["symbols"] = crashdecode.store_elf(fwdir, data, path, board, release["tag"])
     return meta
