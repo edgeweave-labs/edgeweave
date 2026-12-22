@@ -374,9 +374,9 @@ class Workbench:
         return out
 
     def state_payload(self, lang=i18n.DEFAULT):
-        return {"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
-                "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
-                "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}
+        return offers.told({"now": time.time(), "hub": self.hub_view(), "nodes": self.nodes_view(), "apps": self.apps_view(lang),
+                            "platform": {"workbench": self.platform, "hub": self.info.get("platform")},
+                            "deploy": self.deploy.payload(lang), "devices": self.devices.payload(), "lang": lang}, "platform")
 
     # ------------------------------------------------------------------ 廣播
 
@@ -649,7 +649,7 @@ class Workbench:
     def raw_event(self, n):
         for i in reversed(self.timeline):
             if i["n"] == n:
-                return i["raw"]
+                return offers.told(i["raw"], "host", "port", "platform")
         return None
 
     def rejection(self, rid, lang=i18n.DEFAULT):

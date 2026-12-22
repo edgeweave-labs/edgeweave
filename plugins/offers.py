@@ -76,6 +76,12 @@ def need(kind):
         raise NotOffered("not offered here: %s" % KINDS.get(kind, kind))
 
 
+def told(d, *mine):
+    """`d` for a page: the keys `mine` (where a file is on this computer, how its Hub is reached, which commit runs) are for the person who runs this process. When it serves other people they are
+    left out."""
+    return {k: v for k, v in d.items() if k not in mine} if limited() else d
+
+
 def check_hub(info):
     """`info` is what a running Hub wrote about itself (hub.json)."""
     if _only is None:

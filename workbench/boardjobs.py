@@ -102,7 +102,7 @@ def result_view(res, lang):
     """A research result as the page shows it: sentences in `lang`, nothing the page has to translate."""
     if not res.get("ok"):
         return {"ok": False, "code": res.get("code"), "error": board_cli.error_text(res, lang), "detail": res.get("detail"),
-                "problems": boardtext.explain_all(res.get("problems") or [], lang), "kept_at": res.get("kept_at"), "docs": res.get("docs", [])}
+                "problems": boardtext.explain_all(res.get("problems") or [], lang), **offers.told({"kept_at": res.get("kept_at")}, "kept_at"), "docs": res.get("docs", [])}
     summary = i18n.t("board.gen.summary" if res["revision"] else "board.gen.summary_norev", lang, revision=res["revision"], sourced=res["sourced"],
                      fields=res["fields"], todo=res["todo_count"], conflicts=res["conflicts"])
     return {"ok": True, "id": res["id"], "status": res["status"], "name": res.get("name"), "todo_count": res["todo_count"], "revision": res["revision"],

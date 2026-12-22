@@ -613,8 +613,8 @@ function passes(i) {
 }
 const Debug = {
   render(main, tab) {
-    this.tab = tab || 'events';
     const tabs = [['events', T('debug.tab.events')], ['pool', T('debug.tab.pool')], ['time', T('debug.tab.time')]];
+    this.tab = tabs.some(([k]) => k === tab) ? tab : 'events';
     main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.debug'))),
       h('div', { class: 'tabs' }, tabs.map(([k, t]) => h('a', { href: k === 'events' ? '#/debug' : '#/debug/' + k, class: k === this.tab ? 'on' : '' }, t))));
     this.body = h('div', {});
@@ -707,9 +707,15 @@ function languageSwitch() {
     Object.entries(I18N.LANGS).map(([k, name]) => h('option', { value: k, selected: k === I18N.lang }, name)));
   return sel;
 }
+/* The parts of the address behind the #. A half of a %-code (a link cut in two, a typed %) is taken as it is: there is always a page to show. */
+function hashParts(hash) {
+  let s = (hash || '#/').slice(1);
+  try { s = decodeURIComponent(s); } catch (e) { /* as it is */ }
+  return s.split('/').filter(Boolean);
+}
 function route() {
   if (/^#\/design(\/|$)/.test(location.hash)) { location.replace('#/'); return; }        // a page that is gone: an old bookmark goes home (hashchange routes again)
-  const parts = decodeURIComponent((location.hash || '#/').slice(1)).split('/').filter(Boolean);
+  const parts = hashParts(location.hash);
   let V = window.HomePage, group = 'home', args = [];
   if (parts[0] === 'node' && parts[1]) { V = Device; group = 'devices'; args = [parts.slice(1).join('/')]; }
   else if (parts[0] === 'devices' && parts[1] === 'add' && window.AddDevice) { V = window.AddDevice.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }

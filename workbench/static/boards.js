@@ -288,7 +288,7 @@ const Detail = {
     const m = this.m;
     const mem = m.flash_mb != null || m.psram_mb != null ? T('board.detail.memory_value', { flash: m.flash_mb || 0, psram: m.psram_mb || 0 }) : '';
     const info = h('div', { class: 'card bd-panel' }, h('h2', {}, T('board.detail.info')), this.kv([
-      [T('board.detail.origin'), originLabel(m.origin)], [T('board.detail.file'), h('span', { class: 'mono' }, m.path)],
+      [T('board.detail.origin'), originLabel(m.origin)], [T('board.detail.file'), m.path ? h('span', { class: 'mono' }, m.path) : ''],
       [T('board.detail.revision'), m.revision], [T('board.detail.chip'), m.chip && m.chip !== 'none' ? m.chip : ''], [T('board.detail.memory'), mem],
       [T('board.detail.homepage'), /^https?:\/\//.test(m.homepage) ? h('a', { href: m.homepage, target: '_blank', rel: 'noopener noreferrer', style: { textDecoration: 'underline' } }, m.homepage) : m.homepage],
       [T('board.detail.source'), m.source]]));
