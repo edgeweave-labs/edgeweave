@@ -339,6 +339,57 @@ class Check(Base):
         run(go())
 
 
+    async def own_screen_device(self, env, board):
+        """A device with a system layer of its own, as the Metalio: it declares sys.install; the picture of the Hub is accepted and kept, and drawn when `open()` is called."""
+        n = SimNode(board, "pda", TOKEN)
+        n.caps.append({"id": "install", "kind": "sys.install", "spec": {}, "methods": ["list"], "data": {}})
+        prov = next(p for p in n.providers.values() if p.kind == "display.scene")
+        draw, kept = prov.m_show, []
+
+        def m_show(args):
+            kept.append(args)
+            return {"ok": True}
+        prov.m_show = m_show
+        await n.connect("127.0.0.1", env.hub.port)
+        env.nodes["pda"] = n
+        await env.settle()
+        return n, lambda: draw(kept[-1]), kept
+
+    def test_a_device_that_keeps_its_screen_for_its_own_apps_asks_the_person_to_open_the_picture(self):
+        """The device says ok to a picture it does not draw (its own page is in front): that is not a failed screen, and a restart does not change it."""
+        async def go():
+            async with DevEnv() as env:
+                n, open_picture, kept = await self.own_screen_device(env, C6)
+                touch = next(c["id"] for c in n.caps if c["kind"] == "input.touch")
+                events, tasks = [], []
+
+                def emit(ev):
+                    events.append(ev)
+                    if ev["step"] == "open":
+                        open_picture()
+                    if ev["step"] == "press":
+                        tasks.append(asyncio.ensure_future(n.inject(touch, {"kind": "tap", "x": 10, "y": 10})))
+                with mock.patch.object(ad, "OPEN_POLL_SECONDS", 0.05):
+                    res = await ad.check_device(env.tool, "pda", emit, online_s=5, show_s=20, button_s=5)
+                await asyncio.gather(*tasks)
+                self.assertEqual([e["step"] for e in events], ["online", "online_ok", "show", "open", "show_ok", "press", "press_ok", "done"])
+                self.assertEqual((res["screen"]["read_back"], len(kept)), (True, 1))
+                self.assertIn("遠端畫面", ad.progress_text(events[3], "zh-TW"))
+                self.assertEqual(ad.progress_text(events[5], "zh-TW"), i18n.t("dev.add.check.press_touch", "zh-TW"))      # a key of it leaves the picture: a tap is asked for
+        run(go())
+
+    def test_a_picture_nobody_opens_says_so_and_does_not_ask_for_a_restart(self):
+        async def go():
+            async with DevEnv() as env:
+                await self.own_screen_device(env, C6)
+                with mock.patch.object(ad, "OPEN_POLL_SECONDS", 0.05), self.assertRaises(ad.AddError) as cm:
+                    await ad.check_device(env.tool, "pda", lambda e: None, online_s=5, show_s=20, button_s=0.4)
+                self.assertEqual(cm.exception.code, "screen_not_opened")
+        run(go())
+        for code in ("screen_mismatch", "screen_not_opened"):
+            self.assertNotIn("重開機", i18n.t("dev.add.err." + code, "zh-TW", seconds=1))
+            self.assertNotIn("restart", i18n.t("dev.add.err." + code, "en", seconds=1))
+
     def test_an_image_only_screen_gets_the_test_screen_drawn_on_the_host(self):
         # The AI Passport recovery node: no fonts, images only, no snapshot. With snapshot (the simulator) the host's drawing is read back exactly.
         from tests.test_hostrender import BOARD
@@ -418,7 +469,7 @@ class Words(unittest.TestCase):
             cat = i18n.catalog(lang)
             for code in codes:
                 self.assertIn("dev.add.err." + code, cat, (lang, code))
-            for step in ("pair", "build", "backup", "backup_ok", "flash", "flash_ok", "online", "online_ok", "show", "show_ok", "press", "press_ok", "skip_screen", "skip_button", "done"):
+            for step in ("pair", "build", "backup", "backup_ok", "flash", "flash_ok", "online", "online_ok", "show", "open", "show_ok", "press", "press_ok", "skip_screen", "skip_button", "done"):
                 self.assertNotEqual(ad.progress_text({"step": step, "name": "n", "path": "p"}, lang), step)
         e = ad.AddError("flash_failed", detail="boom", backup="/b.bin")
         self.assertIn("/b.bin", ad.sentence(e, "en"))
