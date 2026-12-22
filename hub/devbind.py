@@ -137,14 +137,14 @@ class DeviceBinder:
         if err is None:                    # presenting an app is how the owner's answers reach the Hub, so mode ask does not stop it: every use of what is bound is checked by itself
             err = h.permission_error(ep, "read", "hub.bind", req["method"], quiet=True, subject=perms.Subject(perms.DEVICE_APP, ep.name, answered=True))
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         try:
             result = getattr(self, "m_" + req["method"])(ep, args)
         except Exception as e:  # noqa: BLE001  a request that the rule cannot take must not take the Hub down
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
             return M.ACK_ACCEPTED
-        h._send_reply(ep.node_id, req["id"], h.hub_id, True, result)
+        h._send_reply(ep, req["id"], h.hub_id, True, result)
         return M.ACK_ACCEPTED
 
     # ------------------------------------------------------------------ methods

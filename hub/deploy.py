@@ -1334,7 +1334,7 @@ class Deployer:
             read = req["method"] in READ_ONLY
             err = h.permission_error(ep, "control", "hub.deploy", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         msg.use(args.get("lang"))          # the context of the task spawned below inherits the language of this RPC
         self._spawn(self._run(ep, req, args))
@@ -1344,8 +1344,8 @@ class Deployer:
         h = self.hub
         try:
             result = _clean(await self.state.kept(self._method(req["method"])(args), reads=req["method"] in READ_ONLY))
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+            h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))

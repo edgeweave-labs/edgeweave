@@ -92,9 +92,9 @@ class Blobs:
             self._expire()
             err, result = getattr(self, "m_" + req["method"])(ep, args)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
         else:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result)
+            h._send_reply(ep, req["id"], h.hub_id, True, result)
         return M.ACK_ACCEPTED
 
     # ------------------------------------------------------------------ methods: each returns (error or None, result)

@@ -65,6 +65,11 @@ class TouchStream:
         self.max_d2 = 0
         self.tap = None
 
+    def swallow_contact(self):
+        """ew_ts_swallow of touch_stream.h: the contact in progress goes to nobody; no move and no tap follow, and its up says it was swallowed."""
+        if self.active:
+            self.swallow = True
+
     def poll(self, contact, x, y, now):
         """回 (kind, x, y, swallowed) 或 None（一次 poll 最多一個事件；up 之後的 tap 在下一次 poll 回）。"""
         now &= MASK

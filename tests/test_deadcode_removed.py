@@ -1,4 +1,6 @@
-"""Dead code removed 2026-12-12 stays removed: five uncalled definitions are gone.
+"""Dead code removed 2026-12-12 stays removed: four uncalled definitions are gone.
+
+swallow_contact of the touch stream is back: a board's repository compares that file with its firmware and calls it (tests/test_fake_device.py holds it).
 
 Re-verified against main @ 671e37e (2026-12-12 盤點員第二輪複查): each qualified
 name had zero references repo-wide (main + the plugin and app repos +
@@ -46,11 +48,6 @@ class DeadCodeRemovedTest(unittest.TestCase):
     def test_provider_method_names_gone(self):
         from plugins.provider import Provider
         self.assertFalse(hasattr(Provider, "method_names"))
-
-    def test_touchstream_swallow_contact_gone(self):
-        from tests.fake_device.touchstream import TouchStream
-        self.assertFalse(hasattr(TouchStream, "swallow_contact"))
-        self.assertTrue(hasattr(TouchStream, "poll"))
 
     def test_ewfont_parse_ewf_kept(self):
         # Restored 2026-12-20: 7a59433 removed it on a zero-call verdict that missed

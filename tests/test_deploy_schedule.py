@@ -998,7 +998,7 @@ class UnansweredWakeTests(Base):
                 sched._wake_of("e1/screen", "b1")["answered"].add("pa")
             return sched, holds, emitted
 
-        busy = {1: SimpleNamespace(caller_id="app-pa")}
+        busy = {1: SimpleNamespace(caller=SimpleNamespace(node_id="app-pa"))}
         # 一直忙：延到回答窗封頂（delay 1 秒、窗 3 秒 → 3 次），第四次不再延
         sched, holds, emitted = make(busy)
         got = [_asyncio.run(sched._extend_wake("e1/screen", "e1", "nid1", "pa")) for _ in range(4)]
