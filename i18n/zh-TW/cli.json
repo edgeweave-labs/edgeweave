@@ -401,6 +401,8 @@
  "cli.device.plan.failed": "有一步失敗了，後面的沒有做。完整輸出：{log}",
  "cli.device.backup.ok": "備份驗證通過：{path} sha256 {sha}…",
  "cli.device.img.count": "像素數量和寬高對不上",
+ "cli.device.img.size": "圖的寬和高至少是 1",
+ "cli.device.img.color": "契約裡沒有 {name} 這個顏色",
  "cli.device.img.palette": "像素值超出 palette",
  "cli.device.paren": "（{text}）",
  "cli.device.colon": "：",

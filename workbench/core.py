@@ -10,6 +10,7 @@
 import asyncio
 import base64
 import io
+import logging
 import time
 from collections import OrderedDict, deque
 
@@ -25,6 +26,8 @@ from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
 from workbench.launcherview import LauncherView
 from workbench.narrate import Ctx
+
+log = logging.getLogger("edgeweave.workbench")
 
 FRAMES_MAX = 80
 TIMELINE_MAX = 4000
@@ -65,7 +68,7 @@ class Screen:
         self.seq = 0
         self.boot = None            # 上一次讀回時節點的開機編號（重開機就重新讀回）
         self.checked = 0.0          # 最近一次從節點讀回的時間
-        self.ok = True              # 讀回的身分（node_id／boot_id／雜湊）對得上
+        self.wrong = None           # what is wrong with the last read: "identity" (node_id, boot_id or the hash do not match), "picture" (it cannot be drawn); None = nothing
 
     def add(self, wall, app, sha, png):
         if self.frames and self.frames[-1].sha == sha:
@@ -328,7 +331,7 @@ class Workbench:
                                 "palette": spec["palette"], "refresh": spec["refresh"], "sleepy": spec["sleepy"],
                                 "ver": last.i if last else 0,
                                 "updated": last.wall if last else None, "app": last.app if last else None,
-                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc.ok if sc else True,
+                                "frames": len(sc.frames) if sc else 0, "readback_ok": sc is None or sc.wrong is None, "readback_wrong": sc.wrong if sc else None,
                                 "readable": self.readable(name, c["id"]), "draws": not view_only(kind, c["methods"])})
             elif kind == "input.button":
                 buttons.append({"cap": c["id"], "label": spec.get("label", c["id"])})
@@ -428,9 +431,14 @@ class Workbench:
             sc.checked = time.time()
             ok_hash = imaging.sha256(s["pixels"]) == s["sha256"]
             ok_id = s["node_id"] == info["node_id"] and s["boot_id"] == info["boot_id"]
-            sc.ok = ok_hash and ok_id
+            sc.wrong = None if ok_hash and ok_id else "identity"
             buf = io.BytesIO()
-            imaging.to_image(s["width"], s["height"], s["palette"], s["pixels"]).save(buf, "PNG")
+            try:
+                imaging.to_image(s["width"], s["height"], s["palette"], s["pixels"]).save(buf, "PNG")
+            except ValueError:                   # this device's answer is no picture: its page says so, and whoever reads the other screens goes on
+                sc.wrong = "picture"
+                self._notify_nodes()
+                return None
             f = sc.add(wall or time.time(), app, s["sha256"], buf.getvalue())
             if f is None:
                 f = sc.last
@@ -514,7 +522,7 @@ class Workbench:
                 continue
             batch = []
             for ev in evs:
-                item = self._ingest(ev, replay=ev["n"] <= live_from)
+                item = self._take(ev, replay=ev["n"] <= live_from)
                 if item is not None:
                     batch.append(item)
             if evs:
@@ -529,6 +537,17 @@ class Workbench:
 
     def ctx(self):
         return Ctx(self.wall0, self.cap_kind, self.cap_label, lambda rid: (self.rejected.get(rid) or {}).get("error"))
+
+    def _take(self, ev, replay=False):
+        """One event of the Hub. Its fields come from devices, apps and callers; one that this code cannot make sense of is a plain line of the timeline and an entry in the log of this
+        process, and the events behind it are read on."""
+        try:
+            return self._ingest(ev, replay)
+        except Exception:  # noqa: BLE001
+            log.exception("event %s (%s) of the Hub could not be read", ev["n"], ev["ev"])
+            item = narrate.unread(ev, self.ctx())
+            self.timeline.append(item)
+            return item
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]

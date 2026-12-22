@@ -212,7 +212,7 @@ function screenMeta(n, s) {
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.slow') : T('screen.fast')));
   if (s.draws === false) bits.push(h('span', {}, T('screen.view_only')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
-  if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T('screen.identity_bad')));
+  if (!s.readback_ok) bits.push(h('span', { style: { color: 'var(--bad)' } }, icon('warn'), T(s.readback_wrong === 'picture' ? 'screen.picture_bad' : 'screen.identity_bad')));
   return bits;
 }
 

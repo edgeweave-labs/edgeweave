@@ -307,6 +307,7 @@
  "screen.alt": "Screen of {name}",
  "screen.slow": "E-paper · full-page slow refresh",
  "screen.identity_bad": "The identity of the read-back picture does not match",
+ "screen.picture_bad": "What this device answered is no picture",
  "screen.fast": "LCD · fast refresh",
  "screen.no_readback": "This screen cannot be read back, so there is no live picture here. What the device shows is only visible on the device.",
  "screen.none": "No picture yet",

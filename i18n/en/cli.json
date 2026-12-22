@@ -401,6 +401,8 @@
  "cli.device.plan.failed": "A step failed, the ones after it were not done. Full output: {log}",
  "cli.device.backup.ok": "The backup is verified: {path} sha256 {sha}…",
  "cli.device.img.count": "The number of pixels does not fit the width and height",
+ "cli.device.img.size": "A picture has a width and a height of at least 1",
+ "cli.device.img.color": "The contract has no colour {name}",
  "cli.device.img.palette": "A pixel value is outside the palette",
  "cli.device.paren": " ({text})",
  "cli.device.colon": ": ",

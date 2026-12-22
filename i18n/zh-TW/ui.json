@@ -307,6 +307,7 @@
  "screen.alt": "{name} 的畫面",
  "screen.slow": "電子紙・整頁慢速刷新",
  "screen.identity_bad": "讀回的身分對不上",
+ "screen.picture_bad": "這台裝置回的內容不是一張圖",
  "screen.fast": "LCD・快速刷新",
  "screen.no_readback": "這個螢幕無法讀回，所以這裡沒有即時畫面。裝置現在顯示什麼，要看裝置本身。",
  "screen.none": "還沒有畫面",
