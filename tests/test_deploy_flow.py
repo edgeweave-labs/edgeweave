@@ -1,4 +1,4 @@
-"""正式場：上線、回到上一版、取代、權限確認、設定覆寫、故障隔離、重啟接回。裝置是模擬節點（不是真機）。"""
+"""正式場：上線、回到上一版、取代、權限確認、設定覆寫、故障隔離、重啟接回。裝置是假裝置（不是真機）。"""
 import asyncio
 import unittest
 
@@ -48,7 +48,7 @@ class DeployAndRollbackTests(Base):
                 self.assertEqual(ev["sha256"], live["sha256"])                   # 讀回的畫面就是節點上現在的畫面
                 self.assertEqual((ev["node_id"], ev["boot_id"]), ("0x%016x" % live["node_id"], live["boot_id"]))
                 self.assertTrue(ev["sha256_verified"] and ev["identity_matches_pool"])
-                self.assertFalse(ev["real_device"])                              # 模擬節點：不是真機證據
+                self.assertFalse(ev["real_device"])                              # 假裝置：不是真機證據
                 self.assertEqual(d["targets"][0]["kind"], "sim")
                 self.assertTrue((env.state_path / ev["png"]).exists())
                 self.assertEqual((await env.shot("e2"))["sha256"], blank)        # 沒選 e2：它的螢幕沒被碰
@@ -647,7 +647,7 @@ class NodeKindTests(Base):
                 await env.call("register_node", node="plain", kind="device")
                 plain_now = next(n for n in (await env.call("nodes"))["nodes"] if n["name"] == "plain")
                 self.assertEqual((plain_now["kind"], plain_now["real_device"]), ("device", True))
-                self.assertEqual((await env.call("register_node", node="e1", kind="device"))["code"], "bad_node")     # 模擬節點不能冒充
+                self.assertEqual((await env.call("register_node", node="e1", kind="device"))["code"], "bad_node")     # 假裝置不能冒充
                 self.assertEqual((await env.call("register_node", node="plain", kind="quantum"))["code"], "bad_node")
         run(go())
 

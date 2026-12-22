@@ -1,4 +1,4 @@
-"""host.actions 提供者（hostnode/hostactions.py）與它掛在模擬節點上的樣子（docs/reference/host-actions.md）。
+"""host.actions 提供者（hostnode/hostactions.py）與它掛在假裝置上的樣子（docs/reference/host-actions.md）。
 
 命令執行的測試用真的行程（/usr/bin/touch、/bin/sh、sleep，只碰 /var/tmp 的暫存目錄）；
 其餘用假的 runner。不碰主機真正的設定檔（EDGEWEAVE_HOST_ACTIONS_CONFIG 在這裡指到暫存檔）。
@@ -16,7 +16,7 @@ from pathlib import Path
 import contract
 from hub.client import Client, RpcError
 from hostnode import hostactions as H
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 from tests.support_actions import EXAMPLE_CONFIG, Env, FakeHost, example_catalog
 from tests.support_async import TOKEN, asynctest
@@ -437,11 +437,11 @@ class HubRestartTests(unittest.TestCase):
         run(go())
 
 
-class OnTheSimNodeTests(unittest.TestCase):
-    """提供者掛在模擬節點上：list／run 經過真的 TCP＋BorrowLink＋Hub 的 RPC。"""
+class OnTheFakeDeviceTests(unittest.TestCase):
+    """提供者掛在假裝置上：list／run 經過真的 TCP＋BorrowLink＋Hub 的 RPC。"""
 
     async def setup(self, env, catalog, **hub_kw):
-        n = SimNode(HOST, "host", TOKEN, host_actions=catalog)
+        n = FakeDevice(HOST, "host", TOKEN, host_actions=catalog)
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         t = Client("tool", "tool", [], TOKEN)
@@ -483,7 +483,7 @@ class OnTheSimNodeTests(unittest.TestCase):
         self.assertEqual((await t.rpc(n.client.node_id, "actions", "list", {}))["actions"], [])
         r = await t.rpc(n.client.node_id, "actions", "run", {"id": "mute"})
         self.assertEqual((r["ok"], r["error"]), (False, "unknown_action"))
-        n2 = SimNode(HOST, "host2", TOKEN, host_actions=H.Catalog.broken("壞掉了"))
+        n2 = FakeDevice(HOST, "host2", TOKEN, host_actions=H.Catalog.broken("壞掉了"))
         await n2.connect("127.0.0.1", env.hub.port)
         env.clients.append(n2.client)
         with self.assertRaises(RpcError) as cm:

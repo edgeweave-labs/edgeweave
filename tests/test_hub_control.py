@@ -9,7 +9,7 @@ from pathlib import Path
 from hub.client import RpcError
 from hub.control import HubControl
 from hub.perms import DENY
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
 
@@ -54,7 +54,7 @@ class ControlCase(unittest.TestCase):
     async def setup(self, env, watch=False, with_node=True):
         self.node = None
         if with_node:
-            self.node = SimNode(EPAPER, "e", TOKEN)
+            self.node = FakeDevice(EPAPER, "e", TOKEN)
             await self.node.connect("127.0.0.1", env.hub.port)
             env.clients.append(self.node.client)
         self.ctl = HubControl(env.hub, self.tmp, watch=watch, poll=0.05, quiet=0.1)
@@ -183,7 +183,7 @@ class AppLifecycleTests(ControlCase):
         a = await self.app("alpha")
         self.assertEqual(a["state"], "waiting")
         self.assertIn("s", a["problem"])
-        n = SimNode(EPAPER, "late", TOKEN)
+        n = FakeDevice(EPAPER, "late", TOKEN)
         await n.connect("127.0.0.1", env.hub.port)
         env.clients.append(n.client)
         await wait_for(lambda: env.hub.trace.find("app_start"))

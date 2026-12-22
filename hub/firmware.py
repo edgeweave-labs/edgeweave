@@ -337,7 +337,7 @@ class FirmwareManager:
             return
         decl = next((d for d in rec.caps if d["kind"] == "sys.firmware"), None)
         if decl is None or not {"status", "begin", "chunk", "finish"} <= set(decl["methods"]):
-            return                      # 沒有完整 OTA 方法（例如模擬節點只有 status）：不推
+            return                      # 沒有完整 OTA 方法（例如假裝置只有 status）：不推
         self._checked[name] = self.clock()
         latest = read_latest(self.dir, rec.board)
         if latest is None:

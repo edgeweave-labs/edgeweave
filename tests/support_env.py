@@ -17,7 +17,7 @@ from hub.hub import Hub
 from hub.trace import Trace
 from hostnode import hostactions as hostactions_mod
 from hostnode import hoststatus as hoststatus_mod
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 
 APP_DIR = ROOT / "examples" / "comfort"
@@ -93,7 +93,7 @@ class Env:
         for i, b in enumerate(self.boards):
             name = "screen%d" % i
             self.nodes[name] = await self.make_screen(name, b)
-        host = SimNode(self.host_board, "host", TOKEN, clock=self.clock, host_actions=self.host_actions,
+        host = FakeDevice(self.host_board, "host", TOKEN, clock=self.clock, host_actions=self.host_actions,
                        host_status=self.host_status, ha=self.ha, photos=self.photos,
                        raster=None if self.raster else NoRaster())
         await host.connect("127.0.0.1", self.hub.port)
@@ -115,8 +115,8 @@ class Env:
         await self.settle()
 
     async def make_screen(self, name, board):
-        """一塊螢幕節點。預設是 Python 模擬節點；tests/support_fw.py 的 FwEnv 換成 C 節點（firmware/host）。"""
-        n = SimNode(board, name, TOKEN, clock=self.clock, deep=True if name in self.deep else None)
+        """一塊螢幕節點。預設是 Python 假裝置；tests/support_fw.py 的 FwEnv 換成 C 節點（firmware/host）。"""
+        n = FakeDevice(board, name, TOKEN, clock=self.clock, deep=True if name in self.deep else None)
         await n.connect("127.0.0.1", self.hub.port)
         return n
 
@@ -137,7 +137,7 @@ class Env:
         await settle(self.hub, quiet=0.2)
 
     async def cycle(self, name="screen0", reason="timer", wait=3.0):
-        """讓一個會睡覺的模擬節點醒來一次（斷線重連、發「醒了」、等 app 回 show／hint），回傳 SimNode.cycle 的結果。"""
+        """讓一個會睡覺的假裝置醒來一次（斷線重連、發「醒了」、等 app 回 show／hint），回傳 FakeDevice.cycle 的結果。"""
         r = await self.nodes[name].cycle("127.0.0.1", self.hub.port, reason, wait)
         await self.settle()
         return r

@@ -17,7 +17,7 @@ from cli import adddevice as ad
 from cli import report
 from hub.client import Client
 from hub.devices import NAME_RE, PAIRING_FILE, load_pairing
-from sim.node import SimNode, SysDebug
+from tests.fake_device.node import FakeDevice, SysDebug
 from tests.support import ROOT, build
 from tests.support_deploy import C6, EPAPER, MONO, TOKEN
 from tests.test_hub_devices import DevEnv, conforms
@@ -35,8 +35,8 @@ class Base(unittest.TestCase):
 
 
 async def physical(env, name, board=EPAPER, press_on=None):
-    """A device that does not say it is simulated (no sim.control): the Hub lists it as not added yet. Returns the SimNode."""
-    n = SimNode(board, name, TOKEN)
+    """A device that does not say it is simulated (no sim.control): the Hub lists it as not added yet. Returns the FakeDevice."""
+    n = FakeDevice(board, name, TOKEN)
     n.caps = [c for c in n.caps if c["kind"] != "sim.control"]
     await n.connect("127.0.0.1", env.hub.port)
     env.nodes[name] = n
@@ -118,7 +118,7 @@ class Pairing(Base):
                     r = await env.dev("pair", node="net-1")
                     self.assertEqual((r["listening"], r["hub_host"]), (True, "127.0.0.1"))
                     self.assertEqual(r["hub_port"], env.hub.lan_port)
-                    n = SimNode(EPAPER, "net-1", "", key=bytes.fromhex(r["key"]))
+                    n = FakeDevice(EPAPER, "net-1", "", key=bytes.fromhex(r["key"]))
                     n.caps = [c for c in n.caps if c["kind"] != "sim.control"]
                     await n.connect("127.0.0.1", env.hub.lan_port)
                     env.nodes["net-1"] = n
@@ -126,7 +126,7 @@ class Pairing(Base):
                     d = await env.device("net-1")
                     self.assertEqual((d["online"], d["added"], d["board"]), (True, False, EPAPER))
                     # a device with another key is refused
-                    wrong = SimNode(EPAPER, "net-2", "", key=b"x" * 32)
+                    wrong = FakeDevice(EPAPER, "net-2", "", key=b"x" * 32)
                     with self.assertRaises(Exception):
                         await asyncio.wait_for(wrong.connect("127.0.0.1", env.hub.lan_port), 5)
                     # and prepare_usb refuses to write when the Hub is not on the network, leaving no key behind
@@ -342,7 +342,7 @@ class Check(Base):
 
     async def own_screen_device(self, env, board, prepare=lambda n, prov: None):
         """A device with a system layer of its own, as the Metalio: it declares sys.install; the picture of the Hub is accepted and kept, and drawn when `open()` is called."""
-        n = SimNode(board, "pda", TOKEN)
+        n = FakeDevice(board, "pda", TOKEN)
         n.caps.append({"id": "install", "kind": "sys.install", "spec": {}, "methods": ["list"], "data": {}})
         prov = next(p for p in n.providers.values() if p.kind == "display.scene")
         draw, kept = prov.m_show, []
@@ -471,7 +471,7 @@ class Check(Base):
                 board.write_text(BOARD)
                 async with DevEnv() as env:
                     for name, keep_snapshot in (("ro", True), ("toy", False)):
-                        n = SimNode(str(board), name, TOKEN)
+                        n = FakeDevice(str(board), name, TOKEN)
                         n.caps = [c for c in n.caps if c["kind"] != "sim.control"]
                         if not keep_snapshot:
                             n.caps = [dict(c, methods=[m for m in c["methods"] if m != "snapshot"]) for c in n.caps]

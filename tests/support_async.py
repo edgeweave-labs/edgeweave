@@ -52,7 +52,7 @@ class HubEnv:
         return c
 
     async def tool_inject(self, node, cap, value):
-        """Somebody uses the device (a stand-in, sim/node.py): what the device itself would report."""
+        """Somebody uses the device (a stand-in, tests/fake_device/node.py): what the device itself would report."""
         c = await self.client("tool-%d" % len(self.clients), [])
         await c.watch_directory()
         r = await c.rpc(c.find_node(node)["node_id"], "sim", "inject", {"cap": cap, "value": value})

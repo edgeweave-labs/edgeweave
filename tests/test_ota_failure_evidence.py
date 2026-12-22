@@ -1,6 +1,6 @@
 """韌體更新失敗的證據（2026-11-26／27 metalio-1 連續三版開機失敗）：公告時保存那一版的 ELF、Hub 存當機紀錄時用它解碼、被退回（rejected）的記錄連上當機紀錄、CLI 用一句話說為什麼。
 
-用一個小的假 ELF（任意位元組，sha256 寫進假映像的 app desc）和一支假的 addr2line（真的被當成外部程式執行）；Hub 與模擬節點是真的。
+用一個小的假 ELF（任意位元組，sha256 寫進假映像的 app desc）和一支假的 addr2line（真的被當成外部程式執行）；Hub 與假裝置是真的。
 """
 import asyncio
 import hashlib
@@ -17,7 +17,7 @@ from unittest import mock
 from hub import crashdecode, msg, nodehealth
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT
 from tests.support_fw import EPD_BOARD, fake_addr2line, fake_app_image
 from tests.test_firmware_ota import fake_board_packs
@@ -241,7 +241,7 @@ def wait_for(pred, seconds=10.0):
 
 
 class HubDecodesWhenItStoresTheCrash(unittest.TestCase):
-    """真的 Hub（nodehealth）＋ 模擬節點：節點交出當機摘要，Hub 存好、ack、解碼，解碼結果在同一筆 resets 紀錄裡。"""
+    """真的 Hub（nodehealth）＋ 假裝置：節點交出當機摘要，Hub 存好、ack、解碼，解碼結果在同一筆 resets 紀錄裡。"""
 
     def setUp(self):
         self.td = tmpdir(self)
@@ -251,7 +251,7 @@ class HubDecodesWhenItStoresTheCrash(unittest.TestCase):
             hub = Hub("tok")
             await hub.start()
             nh = nodehealth.NodeHealth(hub, self.td, addr2line=str(tool))
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", name, "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", name, "tok")
             n.crash = {"id": 4242, "lines": lines, "same_image": False}
             n.boot_info = {"reset": "panic", "boot": 4}
             try:
@@ -288,7 +288,7 @@ class HubDecodesWhenItStoresTheCrash(unittest.TestCase):
             hub = Hub("tok")
             await hub.start()
             nh = nodehealth.NodeHealth(hub, self.td, addr2line=str(slow))
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "slow", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "slow", "tok")
             n.crash = {"id": 7, "lines": LINES, "same_image": False}
             n.boot_info = {"reset": "panic", "boot": 4}
 
@@ -390,7 +390,7 @@ class RejectedIsTiedToTheCrash(unittest.TestCase):
             await hub.start()
             mgr = FirmwareManager(hub, td / "firmware", poll_s=0, state_dir=td)
             nh = nodehealth.NodeHealth(hub, td, addr2line=str(tool))
-            n = SimNode("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
+            n = FakeDevice("waveshare-esp32-s3-epaper-1.54g", "crashy", "tok")
             n.crash = {"id": 9, "lines": LINES, "same_image": False}
             n.boot_info = {"reset": "panic", "boot": 4}
             try:

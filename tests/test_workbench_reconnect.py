@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from cli import hubfile
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.test_deploy_cli import Prod
 from workbench.core import Workbench
@@ -68,7 +68,7 @@ class ReconnectTests(unittest.TestCase):
                 self.assertNotEqual(prod.info["pid"], old_pid)
                 await until(lambda: wb.connected, what="the workbench connecting back")
                 await until(lambda: wb.deploy.enabled and wb.has_control, what="the state being fetched again")
-                node = SimNode(HOST, "epaper", prod.info["token"])        # a device that connects after the restart is seen: the directory is subscribed again
+                node = FakeDevice(HOST, "epaper", prod.info["token"])        # a device that connects after the restart is seen: the directory is subscribed again
                 await node.connect("127.0.0.1", prod.info["port"])
                 nodes.append(node)
                 await until(lambda: wb.nodes.get("epaper", {}).get("online"), what="the new device in the workbench")

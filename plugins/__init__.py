@@ -5,7 +5,7 @@ the list comes from `~/.config/edgeweave/edgeweave.toml` (`plugins = [...]`) or 
 environment variable, and everything a plugin adds goes through the same registries the core uses itself.
 
     discover()        static checks only (plugin.toml, contract.toml, name clashes, contract version); no plugin code runs
-    load_providers()  imports the provider modules of every discovered plugin into sim.registry
+    load_providers()  imports the provider modules of every discovered plugin into plugins.registry
 """
 import sdk_path  # noqa: F401  (the SDK submodule on sys.path, EDGEWEAVE_BUILD)
 from plugins.loader import (Discovery, Plugin, PluginError, config_path, configure, discover, ensure_workspace, loaded_ids, read_config, reset, secrets_dir, secrets_file,  # noqa: F401

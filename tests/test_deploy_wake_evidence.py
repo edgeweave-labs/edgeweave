@@ -1,6 +1,6 @@
 """A device that sleeps is read back on every wake-up: the picture that an app just sent is saved as evidence before the device sleeps again.
 
-A simulated deep-sleep device (SimNode.cycle with linger = the seconds the connection stays open after the answer, like the firmware's linger_ms),
+A simulated deep-sleep device (FakeDevice.cycle with linger = the seconds the connection stays open after the answer, like the firmware's linger_ms),
 a real Hub and a real weave-rt. Checks: wake, picture, evidence saved (PNG, node_id, boot_id, sha256, time), asleep again; a read that cannot be
 done is skipped without an error and without holding the device; a screen schedule credits only the page that is on the screen.
 """

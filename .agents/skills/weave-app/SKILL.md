@@ -177,7 +177,7 @@ Keep the target date in `[settings]` of `app.toml` (for example `target_date = "
 
 A device runs in real time; it is only good for looking at "this one" picture. To verify a 15-minute poll, a 30-minute back-off or a 2-hour forced redraw, use the test environment:
 `AppHost(hub, folder, virtual_clock=True)` starts `weave-rt --virtual-clock`, and only `host.advance(seconds)` moves time forward. `weave.sleep`, `weave.every` and `weave.now` of the app follow it, and every sleep that falls due on the way wakes at its own moment.
-Data sources and the `node.sleep` timing must use the same fake clock (`SimNode(..., clock=)`; a plugin's data source too). Full examples: `tests/support_env.py` (`Env.tick(seconds)`) and `tests/test_photo_example.py`.
+Data sources and the `node.sleep` timing must use the same fake clock (`FakeDevice(..., clock=)`; a plugin's data source too). Full examples: `tests/support_env.py` (`Env.tick(seconds)`) and `tests/test_photo_example.py`.
 Modules loaded with `require` run in this environment as well, so time rules are verified by such end-to-end tests, not by unit tests of single functions.
 
 ### Data sources and fake data

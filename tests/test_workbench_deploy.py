@@ -1,7 +1,7 @@
 """工作台的「裝到裝置」（SPEC-DEPLOY 第 2 步）：工作台接上正式場 Hub，經 /api/deploy/… 做檢查、上線、回到上一版、停止、重試，
-讀回的畫面從 Hub 的 evidence 方法來；會睡覺的節點、模擬節點與 Linux 版 C 節點的標示；接的不是正式場時整組停用。
+讀回的畫面從 Hub 的 evidence 方法來；會睡覺的節點、假裝置與 Linux 版 C 節點的標示；接的不是正式場時整組停用。
 
-裝置都是模擬節點（Python）或 Linux 版 C 節點（build/fw/edgeweave-node-host），不是真機；測試只起自己的 Hub 與行程，
+裝置都是假裝置（Python）或 Linux 版 C 節點（build/fw/edgeweave-node-host），不是真機；測試只起自己的 Hub 與行程，
 只聽 127.0.0.1、port 自動分配。
 """
 import asyncio

@@ -5,7 +5,7 @@ name = "Host service node"
 chip = "host"
 flash_mb = 0
 psram_mb = 0
-source = "Host machine (this project, sim/): raster.text renders with Pillow and a system CJK font (the capability is not declared when no font is found); host.actions reads the host config ~/.config/edgeweave/host-actions.toml (EDGEWEAVE_HOST_ACTIONS_CONFIG overrides; hostnode/hostactions.py), no config means no actions; host.status reads /proc and /sys/class/hwmon (hostnode/hoststatus.py); photo.library reads the photo folder ~/Pictures/edgeweave-frame/ (EDGEWEAVE_PHOTOS_DIR overrides; hostnode/photos.py) and answers no_photos when it is empty; ha.entity and ha.control talk to Home Assistant (hostnode/ha.py; credentials ~/.config/edgeweave/ha.env, settings ~/.config/edgeweave/ha.toml)"
+source = "Host machine (this project, hostnode/): raster.text renders with Pillow and a system CJK font (the capability is not declared when no font is found); host.actions reads the host config ~/.config/edgeweave/host-actions.toml (EDGEWEAVE_HOST_ACTIONS_CONFIG overrides; hostnode/hostactions.py), no config means no actions; host.status reads /proc and /sys/class/hwmon (hostnode/hoststatus.py); photo.library reads the photo folder ~/Pictures/edgeweave-frame/ (EDGEWEAVE_PHOTOS_DIR overrides; hostnode/photos.py) and answers no_photos when it is empty; ha.entity and ha.control talk to Home Assistant (hostnode/ha.py; credentials ~/.config/edgeweave/ha.env, settings ~/.config/edgeweave/ha.toml)"
 
 [[capability]]
 id   = "text"

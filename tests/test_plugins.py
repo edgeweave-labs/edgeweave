@@ -11,12 +11,14 @@ from unittest import mock
 
 import contract
 import plugins
+from hostnode.node import HostNode
 from hub.client import Client, RpcError
 from hub.control import HubControl
 from hub.hub import Hub
 from plugins import registry
 from plugins import sources as plugin_sources
-from sim.node import SimNode, board_path
+from plugins.provider import Provider
+from tests.fake_device.node import FakeDevice, board_path
 from tests.support import ROOT
 from tests.support_env import EPAPER, TOKEN, Env
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -64,15 +66,30 @@ class NoPluginTests(PluginCase):
         caps = contract.load()["capabilities"]
         self.assertEqual(caps.keys(), contract.base()["capabilities"].keys() | {"hub.serial", "sys.launcher", "hub.launcher"})  # platform fragments are always included
         registry.load_providers()
-        for kind in ("display.scene", "raster.text", "photo.library", "host.actions", "host.status", "ha.entity", "ha.control"):
+        self.assertIn("display.scene", caps)
+        for kind in ("raster.text", "photo.library", "host.actions", "host.status", "ha.entity", "ha.control"):
             self.assertIn(kind, caps)
             self.assertEqual(registry.origin(kind), "core", kind)                     # the core registers through the same table
         self.assertEqual(sorted(k for k in registry.kinds() if k.startswith("demo.")), [])
 
-    def test_every_core_capability_kind_with_a_simulated_provider_is_registered_through_the_registry(self):
-        for kind in ("display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "node.sleep", "sys.log"):
-            self.assertIsNotNone(registry.get(kind), kind)
-            self.assertEqual(registry.origin(kind), registry.CORE)
+    def test_the_capabilities_of_a_device_belong_to_its_class_of_node_and_not_to_the_table(self):
+        """What a stand-in for a device does (its screen, buttons, sleep) is the business of that class. In the table of the platform it would be refused as soon as
+        a plugin brings simulated devices of its own: two classes, the same kinds, one process."""
+        class OtherScreen(Provider):
+            pass
+
+        class OtherDevice(HostNode):
+            def provider_class(self, kind):
+                return super().provider_class(kind) or OtherScreen
+
+        for kind in ("display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "node.sleep"):
+            self.assertIsNone(registry.get(kind), kind)
+        one, other = FakeDevice(EPAPER, "one", "t"), OtherDevice(EPAPER, "other", "t")
+        self.assertEqual({type(p) for p in other.providers.values() if p.kind == "display.scene"}, {OtherScreen})
+        self.assertIsNotNone(one.display_provider())
+        self.assertNotIsInstance(one.display_provider(), OtherScreen)
+        for node in (one, other):                                                       # the platform's own kinds: the table, for every class
+            self.assertIs(node.provider_class("sys.log"), registry.get("sys.log"))
 
     def test_hub_and_simulated_nodes_run_without_plugins(self):
         async def go():
@@ -111,7 +128,7 @@ class DemoPluginTests(PluginCase):
     def test_the_provider_is_registered_with_the_plugin_as_origin(self):
         registry.load_providers()
         self.assertEqual(registry.origin("demo.counter"), "demo")
-        self.assertEqual(registry.origin("display.scene"), registry.CORE)
+        self.assertEqual(registry.origin("raster.text"), registry.CORE)
 
     def test_env_variable_and_config_file_both_name_plugins(self):
         plugins.configure()
@@ -152,7 +169,7 @@ class DemoPluginTests(PluginCase):
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
-            node = SimNode("demo-node", "demo", TOKEN, sandbox=True)
+            node = FakeDevice("demo-node", "demo", TOKEN, sandbox=True)
             tool = Client("tool", "cli", [], TOKEN)
             try:
                 await node.connect("127.0.0.1", hub.port)
@@ -185,7 +202,7 @@ class DemoPluginTests(PluginCase):
             hub = Hub(TOKEN)
             await hub.start()
             fake = {"count": 41, "mode": "up", "sandbox": None}
-            node = SimNode("demo-node", "demo", TOKEN, sources={"demo.counter": fake})
+            node = FakeDevice("demo-node", "demo", TOKEN, sources={"demo.counter": fake})
             tool = Client("tool", "cli", [], TOKEN)
             try:
                 await node.connect("127.0.0.1", hub.port)
@@ -200,7 +217,7 @@ class DemoPluginTests(PluginCase):
 
     def test_a_provider_can_offer_a_named_status_source_to_host_actions(self):
         async def go():
-            node = SimNode("demo-node", "demo", TOKEN, sandbox=True)
+            node = FakeDevice("demo-node", "demo", TOKEN, sandbox=True)
             try:
                 self.assertEqual(node.providers["counter"].status_builtins()["demo.count"].__name__, "count")
                 self.assertEqual(await node.providers["counter"].status_builtins()["demo.count"](), "0")
@@ -214,7 +231,7 @@ class DemoPluginTests(PluginCase):
 
         async def go():
             async with Env(boards=[EPAPER]) as env:
-                n = SimNode("demo-node", "demo", TOKEN, clock=env.clock)
+                n = FakeDevice("demo-node", "demo", TOKEN, clock=env.clock)
                 await n.connect("127.0.0.1", env.hub.port)
                 env.nodes["demo"] = n
                 app = AppHost(env.hub, ROOT / "tests" / "apps" / "demo-counter", virtual_clock=True)
@@ -389,7 +406,7 @@ class RefusalTests(PluginCase):
 
     def test_the_registry_refuses_a_second_provider_for_the_same_kind(self):
         with self.assertRaises(registry.RegistryError):
-            registry.register("display.scene", object)
+            registry.register("raster.text", object)
 
     def test_rejected_plugins_do_not_stop_the_good_ones(self):
         bad = self.make("bad", PLUGIN_TOML % ("mine", 9, ""))
