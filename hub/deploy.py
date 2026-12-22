@@ -1043,7 +1043,7 @@ class Deployer:
                 if old is not None:
                     await self._halt(old)
                 await self._launch(app)
-            self.hub.trace.emit("deploy_settings", app=app, settings=rec["settings"])
+            self.hub.trace.emit("deploy_settings", app=app, settings=settingsdecl.masked(rec["settings"]))
             return {"ok": True, "message": msg.M("settings.done", app=app), "reasons": [], "conflicts": [],
                     "needs_confirm": [], "deployment": self._describe(app)}
 
@@ -1182,7 +1182,7 @@ class Deployer:
                "headline": self._headline(rec, state, targets, now), "targets": targets,
                "permissions": {"uses": rec["permissions"], "approved": rec["approved_permissions"], "labels": P.perm_labels()},
                "settings": {"defaults": spec["settings"] if spec else {}, "overrides": rec["settings"],
-                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"]},
+                            "effective": self._effective_settings(rec, spec) if spec else rec["settings"], "decls": spec["decls"] if spec else {}},
                "history": rec["history"][:10], "sim_check": rec.get("sim_check"),
                "previous": next((h["short"] for h in self._distinct_versions(rec) if h["version"] != rec["version"]), None),
                "schedules": self.sched.keys_for_app(app), "source": self._repo(app).describe()}

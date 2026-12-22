@@ -79,6 +79,11 @@ Every app of your workspace and of `examples/`: name, one line of description (`
 and the last error. You can start, stop and restart an app. Apps you can install on a device (Live Hub) have an **Install on device** button; see
 [deploy-an-app.md](deploy-an-app.md).
 
+The **installed state** panel of an app (its page, and the page where you change it with a sentence) has a **Settings** section: every setting of the
+installed version with its value now, its default and whether it was changed, a field that fits it (choice, switch, number, text; `[settings]` in
+`app.toml`), **Save settings** and **Reset to default**. It is `weave deploy set`: the Hub checks the values, restarts the app and makes no new version.
+A text setting whose name ends in a word such as `token`, `password` or `secret` can be replaced, but its value is never sent to the browser.
+
 **Restart on save** is on by default on the Hub that `weave ui` starts: when `main.lua` or `app.toml` changes, the app restarts and the picture
 follows. It is what makes vibe mode feel live: the agent or you change a file and the other side shows the result at once.
 

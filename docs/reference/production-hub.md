@@ -154,7 +154,9 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
   skipped without an error when it cannot be done. With a screen schedule only the app whose page is on the screen is credited; an app whose show was
   held back by the schedule writes no new picture.
 - **Settings.** `weave deploy set <app> key=value` overrides a setting that exists in this version, with the same type. It creates no new version, and
-  the override survives a version change.
+  the override survives a version change. In the workbench the same is the Settings section of the app's installed-state panel. `status` describes each
+  app's `settings`: `defaults`, `overrides`, `effective` and `decls` (the declarations). A text setting whose name ends in a word such as `token` or
+  `password` is masked in the trace and in everything the workbench sends to a browser.
 
 ## The RPC interface
 
@@ -266,7 +268,7 @@ Notes:
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);
 - the live state: whether it equals the vibe's current version, last update and read-back per device, faulted apps in red with retry, go back to the previous
-  version, stop;
+  version, stop; the app's settings (value, default, changed or not; save, reset to default);
 - on the home page: for every device the app and version it runs and the next wake time;
 - a shortcut on every version card in vibe.
 

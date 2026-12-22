@@ -85,6 +85,8 @@
  "srv.no_screen_yet": "這個螢幕還沒有讀回過畫面",
  "srv.no_such_board": "沒有這個型號：{why}",
  "srv.nodes_list": "裝置要寫成名稱的清單",
+ "srv.settings_reset": "reset 要是設定名稱的清單",
+ "srv.settings_values": "values 要是「設定名稱：值」的表",
  "srv.not_found": "找不到 {path}",
  "srv.not_json": "不是合法的 JSON：{why}",
  "srv.not_my_sim": "「{name}」不是這個工作台起的模擬裝置，不能在這裡移除",

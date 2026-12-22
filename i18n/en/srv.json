@@ -85,6 +85,8 @@
  "srv.no_screen_yet": "This screen has not been read back yet",
  "srv.no_such_board": "There is no such model: {why}",
  "srv.nodes_list": "Devices must be given as a list of names",
+ "srv.settings_reset": "reset must be a list of setting names",
+ "srv.settings_values": "values must be a table of setting names and values",
  "srv.not_found": "Not found: {path}",
  "srv.not_json": "Not valid JSON: {why}",
  "srv.not_my_sim": "{name} is not a simulated device started by this workbench, so it cannot be removed here",
