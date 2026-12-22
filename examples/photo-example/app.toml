@@ -1,6 +1,8 @@
 # Shows photo.library on a slow six-colour e-paper screen: palette conversion, slow refresh, no redraw when nothing changed.
 id = "photo-example"
 name = "Photo frame example"
+icon = "icon.png"
+icon_color = "icon-color.png"
 summary = "Shows a random photo from the photo folder on a colour e-paper screen and changes it every hour."
 tags = ["display", "photo", "demo"]
 example = true                # an example app shipped with the platform (make check-clean only allows example = true apps in examples/)

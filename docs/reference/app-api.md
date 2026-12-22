@@ -405,7 +405,7 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 |---|---|
 | `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `summary` is one sentence that says what the app does. Without a `name` the id is shown; without a `mark` the first character of the name. `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). |
 | `[i18n.<language>]` | `name`, `mark` and `summary` in another language (`zh-TW`, `en`), for the workbench; what is missing there falls back to the main one. The package for a device carries the main `name` and `mark`. |
-| `icon` | `icon = "icon.png"`: a 48 x 48 black and white picture, see [App icons](#app-icons). |
+| `icon`, `icon_color` | `icon = "icon.png"`: 48 x 48, black and white, for devices; `icon_color = "icon-color.png"`: in colour, for the workbench. See [App icons](#app-icons). |
 | `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |
 | `[refresh] min_seconds, max_seconds` | How often the data needs refreshing at the fastest and at the slowest. Accepted and stored now (`app:get()` reads it back); the automatic power scheduler (PWR-4) will use it, the app only declares. |
 | `[widget] sizes` | `["small"]`, `["wide"]` or both: the widget sizes the app publishes. |
@@ -415,10 +415,26 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 
 ### App icons
 
-Every app has a 48 x 48, 1 bit icon in the `App` panel. The panel refreshes in 1 bit, so there is no gray; dither patterns are allowed. Declare `icon = "icon.png"` (a PNG next to `app.toml`); the packager
-converts it with `tools/appicon.py` into 288 bytes (48 rows of 6 bytes, most significant bit first, `1` = ink), the exact format of a `mask` element. A PNG must be 48 x 48; transparent pixels are white;
-a gray pixel is rounded to black or white. An app without an icon gets the default one, drawn by `weave.ui`: a rounded black square with the first character of its name in white.
-`sys.apps.list` carries the bytes in `icon`, so the workbench and remote apps can show them. The system apps carry placeholder icons; the final art is designed on the design canvas (artboard `AppIcons`).
+An app may bring two pictures, both optional and both next to `app.toml`:
+
+| Key | Who shows it | Format | Limits |
+|---|---|---|---|
+| `icon = "icon.png"` | A device, on black and white and on colour e-paper; the workbench when there is no `icon_color` | PNG (or SVG, when the machine that makes the package has `rsvg-convert`) | Exactly 48 x 48, 1 bit: a gray pixel is rounded to black or white, transparent is white |
+| `icon_color = "icon-color.png"` | The workbench: the App page, the home page, a device's page, an app's own page | PNG | Square, 96 to 256 pixels a side, at most 32 KB |
+
+Without either, everybody shows a tile with the app's `mark` (or the first character of its name). A file outside the limits is refused when the app is loaded, with the key and the
+reason (the App page shows it for an app in development, an installation is refused with it).
+
+- **A device always gets the 1 bit icon, also a colour one.** A small picture dithered to the few colours of an e-paper is hard to read, 48 x 48 dots of black are not. So an app that is meant for a
+  device brings `icon`; `icon_color` alone leaves the tile with the character there, and it is not part of the package.
+- `tools/appicon.py` holds these numbers and converts `icon` into 288 bytes (48 rows of 6 bytes, most significant bit first, `1` = ink), the exact format of a `mask` element. `sys.apps.list` and
+  `hub.apps.catalog` carry the bytes in `icon`, and `ui:app_icon` of `weave.ui` draws them or the tile.
+- The lists of the Hub (`hub.control.apps_list`, `hub.deploy.status`) carry only `icon {id, color}`; `hub.control.app_icon` gives the PNG of an id.
+- The workbench rounds the corners and shows the icon at 22 to 48 pixels: fill the whole square of `icon_color` with one colour and keep the drawing in the middle four fifths.
+
+To make a set that belongs together (the examples of this repository follow it): draw on a 48 x 48 grid between 4 and 44, 2 pixel lines, small solid accents, at most one dithered area, no letters and
+no numbers. It says what the app is, not what it shows now. Draw your own picture: another company's logo is not an app icon. `design/icon.svg` in each example is the source of its colour picture; what is in
+`design/` is not installed.
 
 ## UI kit (`weave.ui`)
 

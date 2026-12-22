@@ -76,6 +76,14 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
             raise HttpError(404, "srv.no_app", name=app_id)
         return json_response(d)
 
+    @get(r"/api/icon/([0-9a-f]{16})\.png")
+    async def app_icon(req, key):
+        """The icon that a row of an app list names (`icon.id`, hub/appicons.py). The id is the content, so a browser may keep it."""
+        data = await wb.app_icon(key)
+        if data is None:
+            raise HttpError(404, "srv.not_found", path=req.path)
+        return Response(data, 200, "image/png", {"Cache-Control": "max-age=86400, immutable"})
+
     @get(r"/api/screen/([^/]+)/([^/]+)\.png")
     async def screen_latest(req, node, cap):
         sc = wb.screens.get((node, cap))
