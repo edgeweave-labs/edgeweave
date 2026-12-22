@@ -130,6 +130,7 @@ class ScheduledScreenEvidenceTests(S.Base):
                 await env.wait_for(lambda: ev("pn"))
                 self.assertEqual(ev("pn")["at"], env.wall())
                 self.assertEqual(ev("pa")["at"], t_pa)                                # pa is held back at night: no new picture for it
+                await env.hub.storage.settled()                                       # the picture is on its way to the disk
                 self.assertTrue((env.state_path / ev("pn")["png"]).exists())
                 self.assertFalse(env.events("deploy_error"))
         run(go())

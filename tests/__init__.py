@@ -17,6 +17,10 @@ for _k, _v in (("GIT_AUTHOR_NAME", "test"), ("GIT_AUTHOR_EMAIL", "test@example.i
                ("GIT_COMMITTER_NAME", "test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
     os.environ.setdefault(_k, _v)
 
+# The disk of a busy machine takes up to half a minute for one fsync, and an answer that promises "it is stored" waits for it: tests with a limit of 8 seconds then failed at
+# random. What fsync is for (the power goes away) no test can see. Tests about a slow or a broken disk bring their own (tests/test_storage.py, tests/test_slow_disk.py).
+os.fsync = lambda fd: None
+
 import sdk_path  # noqa: E402,F401  (the SDK: deps/edgeweave-sdk)
 from tests.paths import FIXTURE_BOARDS, TEST_BOARDS  # noqa: E402
 
