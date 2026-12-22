@@ -3,24 +3,54 @@
 一行一個 JSON 物件：{"n": 序號, "t": 秒（從 trace 建立起算）, "ev": 事件名, "node_id": 0x…, ...欄位}。
 bytes 一律不原樣寫入（太大、不可讀），改寫成 {"bytes": 長度}；token 永遠不進 trace。
 A text under a secret-looking name (password, api_token: hub/settingsdecl.py `looks_secret`) is written as [hidden].
+What an event holds comes from devices, apps and callers, so it has a limit: a text longer than TEXT_MAX is cut and says how much is gone; of a field longer than
+FIELD_MAX (as JSON) a list keeps its beginning and a map only says how long it was ({"omitted": length}).
 """
 import json
+import math
 import time
 
 from hub.settingsdecl import looks_secret
 
 HIDDEN = "[hidden]"
+TEXT_MAX = 4000
+FIELD_MAX = 64 * 1024
+
+
+def _cut(s):
+    return s if len(s) <= TEXT_MAX else "%s… (+%d)" % (s[:TEXT_MAX], len(s) - TEXT_MAX)
+
+
+def _field(v):
+    """One field of an event as it is kept: cleaned, and not longer than FIELD_MAX."""
+    v = _clean(v)
+    if not isinstance(v, (dict, list)):
+        return v
+    size = len(json.dumps(v, ensure_ascii=False))
+    if size <= FIELD_MAX:
+        return v
+    if isinstance(v, dict):
+        return {"omitted": size}
+    out, room = [], FIELD_MAX - 2
+    for x in v:
+        room -= len(json.dumps(x, ensure_ascii=False)) + 2
+        if room < 0:
+            break
+        out.append(x)
+    return out
 
 
 def _clean(v):
+    if isinstance(v, str):
+        return _cut(v)
     if isinstance(v, (bytes, bytearray)):
         return {"bytes": len(v)}
     if isinstance(v, dict):
-        return {str(k): HIDDEN if x and looks_secret(str(k), x) else _clean(x) for k, x in v.items()}
+        return {_cut(str(k)): HIDDEN if x and looks_secret(str(k), x) else _clean(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [_clean(x) for x in v]
-    if isinstance(v, float) and v != v:
-        return "nan"
+    if isinstance(v, float) and not math.isfinite(v):
+        return str(v)                     # "nan", "inf", "-inf": JSON has no number for them
     return v
 
 
@@ -42,7 +72,7 @@ class Trace:
         nid = node_id if node_id is not None else self.node_id
         rec = {"n": self._n, "t": round(self._clock() - self._t0, 3), "ev": ev,
                "node_id": ("0x%016x" % nid) if isinstance(nid, int) else nid}
-        rec.update(_clean(fields))
+        rec.update((k, HIDDEN if v and looks_secret(k, v) else _field(v)) for k, v in fields.items())
         self.events.append(rec)
         if self.max_events and len(self.events) > self.max_events + self.max_events // 4:
             del self.events[:len(self.events) - self.max_events]
