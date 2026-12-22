@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 THIS = Path(__file__).resolve().relative_to(ROOT).as_posix()
 CODE = {".py", ".toml", ".mk", ".sh", ".json", ".yml", ".yaml", ".cfg", ".txt", ".cmake", ".c", ".h", ".lua", ".env", ""}
-TESTS_ONLY = ("tests/", "sim/")                  # folders no program uses
+TESTS_ONLY = "tests/"                             # no program uses it
 FORBIDDEN = [
     (re.compile(r"edgeweave-(board-[a-z0-9]+|metalio(?!-\d))"), "names a board pack or the device product"),
     (re.compile(r"\.\./edgeweave\b"), "a path next to this repository"),

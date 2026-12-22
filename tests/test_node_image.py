@@ -1,4 +1,4 @@
-"""image 元素在 C 節點（firmware/node_core 的場景解碼＋scene/weave_scene.c）上和 Python 模擬節點的行為一樣。
+"""image 元素在 C 節點（firmware/node_core 的場景解碼＋scene/weave_scene.c）上和 Python 假裝置的行為一樣。
 
 只用一塊小螢幕（64×40、六色）的假板子：node_core 的 framebuffer 與 RPC 緩衝是編譯時決定的（見 NODE_FB_MAX、NODE_RPC_MAX），
 800×480 的整張圖要等 E1002 的板子層決定怎麼配記憶體（SPEC-E1002 的 A 塊），這裡不假裝它做得到。
@@ -13,7 +13,7 @@ from pathlib import Path
 from cli import imageconv
 from hub.client import Client
 from hub.hub import Hub
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support import ROOT, build
 from tests.support_fw import FwNode
 from tests.support_photos import landscape
@@ -66,7 +66,7 @@ class CImageNodeTests(unittest.TestCase):
         async def go():
             hub = Hub("tok")
             await hub.start()
-            py = SimNode(str(self.board), "py", "tok")
+            py = FakeDevice(str(self.board), "py", "tok")
             await py.connect("127.0.0.1", hub.port)
             c = FwNode("cnode", hub.port, token="tok", binary=self.bin)
             await c.start()

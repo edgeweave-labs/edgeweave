@@ -261,7 +261,7 @@ class EventTests(unittest.TestCase):
         out = tr.feed(self.result("小專案 foo：執行中\n  問題 epaper 拒絕了畫面：第 3 個元素超出螢幕邊界（原話：元素 #2：out_of_bounds）\n結論：沒通過，修好再跑一次"))
         self.assertEqual([(e["lvl"], e["text"]) for e in out], [("error", "epaper 拒絕了畫面：第 3 個元素超出螢幕邊界（原話：元素 #2：out_of_bounds）")])
         ok = tr.feed(self.tool("Bash", {"command": "bin/weave vibe check"}, "t2") + [] if False else self.tool("Bash", {"command": "bin/weave vibe check"}, "t2"))
-        out = tr.feed(self.result("結論：通過（模擬節點讀回，不是真機）", "t2"))
+        out = tr.feed(self.result("結論：通過（假裝置讀回，不是真機）", "t2"))
         self.assertEqual(out[0]["lvl"], "ok")
 
     def test_blocked_call_is_shown_as_blocked(self):

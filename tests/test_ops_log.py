@@ -260,7 +260,7 @@ class CommandTests(unittest.TestCase):
         import shutil
         import tempfile
         from pathlib import Path
-        from sim.node import SimNode
+        from tests.fake_device.node import FakeDevice
         from tests.test_deploy_cli import Prod, weave
         tmp = Path(tempfile.mkdtemp(prefix="edgeweave-ops-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -270,7 +270,7 @@ class CommandTests(unittest.TestCase):
             node = None
             try:
                 await prod.start()
-                node = SimNode(EPAPER, "e1", prod.info["token"])
+                node = FakeDevice(EPAPER, "e1", prod.info["token"])
                 await node.connect("127.0.0.1", prod.info["port"])
                 code, out, err = await weave("device", "rename", "e1", "Kitchen", state=tmp / "state")
                 self.assertEqual(code, 0, out + err)

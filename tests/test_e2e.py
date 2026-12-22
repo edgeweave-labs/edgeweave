@@ -116,8 +116,8 @@ class CliTests(unittest.TestCase):
             (t / "test_it.py").write_text(
                 "import os, unittest\nfrom pathlib import Path\n\nfrom tests.support import ROOT as PLATFORM_TESTS_ROOT\nfrom .support import VALUE\n\n\nclass T(unittest.TestCase):\n"
                 "    def test_platform_import_and_root(self):\n"
-                "        import contract, sim.node\n"
-                "        self.assertEqual(Path(os.environ['EDGEWEAVE_ROOT']), Path(sim.node.__file__).resolve().parent.parent)\n"
+                "        import contract, tests.fake_device\n"
+                "        self.assertEqual(Path(os.environ['EDGEWEAVE_ROOT']), Path(tests.fake_device.__file__).resolve().parent.parent.parent)\n"
                 "        self.assertEqual(PLATFORM_TESTS_ROOT, Path(os.environ['EDGEWEAVE_ROOT']))      # `tests` is the platform's, not the app's\n"
                 "        self.assertEqual(VALUE, 7)                                                     # the app's own support, by relative import\n"
                 "        self.assertEqual(Path(os.environ['EDGEWEAVE_APP_DIR']), Path.cwd())\n"

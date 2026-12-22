@@ -3,7 +3,7 @@
 Re-verified against main @ 671e37e (2026-12-12 盤點員第二輪複查): each qualified
 name had zero references repo-wide (main + the plugin and app repos +
 deps/edgeweave-sdk, incl. string literals and getattr dispatch) before removal.
-Excluded false positives must stay: SimNode.touch_provider is a test-double
+Excluded false positives must stay: FakeDevice.touch_provider is a test-double
 interface used cross-repo, workbench route handlers live by registration,
 m_* RPC methods live by getattr dispatch, dunders live by protocol.
 
@@ -48,7 +48,7 @@ class DeadCodeRemovedTest(unittest.TestCase):
         self.assertFalse(hasattr(Provider, "method_names"))
 
     def test_touchstream_swallow_contact_gone(self):
-        from sim.touchstream import TouchStream
+        from tests.fake_device.touchstream import TouchStream
         self.assertFalse(hasattr(TouchStream, "swallow_contact"))
         self.assertTrue(hasattr(TouchStream, "poll"))
 
@@ -92,8 +92,8 @@ class DeadCodeRemovedTest(unittest.TestCase):
 
     def test_touch_provider_kept(self):
         # Excluded false positive: cross-repo test double (edgeweave-apps touch-bar tests).
-        from sim.node import SimNode
-        self.assertTrue(hasattr(SimNode, "touch_provider"))
+        from tests.fake_device.node import FakeDevice
+        self.assertTrue(hasattr(FakeDevice, "touch_provider"))
 
 
 if __name__ == "__main__":

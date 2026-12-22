@@ -114,8 +114,8 @@ class TestLink:
 
 async def connect_host(stack):
     """The Hub's host services (the live Hub has one host node that lends host.status, photos, Home Assistant, the Chinese text rendering): a simulated host with made-up data."""
-    from sim.node import SimNode
-    n = SimNode("host-services", "host", stack.token, sandbox=True)
+    from tests.fake_device.node import FakeDevice
+    n = FakeDevice("host-services", "host", stack.token, sandbox=True)
     await n.connect("127.0.0.1", stack.hub.port)
     return n
 

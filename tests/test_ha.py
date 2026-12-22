@@ -1,4 +1,4 @@
-"""ha.entity：WebSocket 客戶端（hostnode/wsclient.py）、HA 提供者（hostnode/ha.py）、節點送進 HA（hostnode/haexport.py）、掛在模擬節點上的樣子（SPEC-E1002 C1、C2）。
+"""ha.entity：WebSocket 客戶端（hostnode/wsclient.py）、HA 提供者（hostnode/ha.py）、節點送進 HA（hostnode/haexport.py）、掛在假裝置上的樣子（SPEC-E1002 C1、C2）。
 
 全部打本機的假 HA（tests/support_ha.py），不碰真的 HA、不碰主機的設定與憑證檔（tests/__init__.py 把路徑指到不存在的地方）。
 """
@@ -21,7 +21,7 @@ from link import message as M
 from hostnode import ha as H
 from hostnode import haexport
 from hostnode import wsclient as W
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_async import TOKEN
 from tests.support_ha import TOKEN as HA_TOKEN
 from tests.support_ha import FakeHa
@@ -583,7 +583,7 @@ class WriteGuardTests(FakeHaCase):
         run(go())
 
 
-# ---------------------------------------------------------------- 掛在模擬節點上（Hub、RPC、權限、數據點）
+# ---------------------------------------------------------------- 掛在假裝置上（Hub、RPC、權限、數據點）
 
 # HA weather.get_forecasts（daily）的真實形狀（2026-11-23 用主機的 HA 讀過）：每天有 condition、datetime、temperature（高溫）、templow、precipitation 等
 FORECAST = [{"datetime": "2026-11-23T00:00:00+08:00", "condition": "partlycloudy", "temperature": 26.0, "templow": 19.0, "precipitation": 0.0,
@@ -714,7 +714,7 @@ class ForecastTests(FakeHaCase):
         run(go())
 
 
-class OnTheSimNodeTests(FakeHaCase):
+class OnTheFakeDeviceTests(FakeHaCase):
     async def hub_with_ha_node(self, config=None, policy=None):
         self.hub = Hub(TOKEN, policy=policy) if policy else Hub(TOKEN)
         await self.hub.start()
@@ -722,7 +722,7 @@ class OnTheSimNodeTests(FakeHaCase):
         board = self.tmp / "host-ha.toml"
         board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
                          + BOTH_CAPS, encoding="utf-8")
-        self.node = SimNode(str(board), "host", TOKEN, ha=src)
+        self.node = FakeDevice(str(board), "host", TOKEN, ha=src)
         await self.node.connect("127.0.0.1", self.hub.port)
         self.tool = Client("tool", "cli", [], TOKEN)
         await self.tool.connect("127.0.0.1", self.hub.port)
@@ -807,7 +807,7 @@ class OnTheSimNodeTests(FakeHaCase):
             board = self.tmp / "host-ha.toml"
             board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
                              + BOTH_CAPS, encoding="utf-8")
-            self.node = SimNode(str(board), "host", TOKEN)            # ha 不給：讀環境（測試指到不存在的檔案）
+            self.node = FakeDevice(str(board), "host", TOKEN)            # ha 不給：讀環境（測試指到不存在的檔案）
             await self.node.connect("127.0.0.1", self.hub.port)
             self.tool = Client("tool", "cli", [], TOKEN)
             await self.tool.connect("127.0.0.1", self.hub.port)
@@ -828,7 +828,7 @@ class OnTheSimNodeTests(FakeHaCase):
             board = self.tmp / "host-ha.toml"
             board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
                              + BOTH_CAPS, encoding="utf-8")
-            self.node = SimNode(str(board), "host", TOKEN, ha=H.sandbox_source())
+            self.node = FakeDevice(str(board), "host", TOKEN, ha=H.sandbox_source())
             await self.node.connect("127.0.0.1", self.hub.port)
             self.tool = Client("tool", "cli", [], TOKEN)
             await self.tool.connect("127.0.0.1", self.hub.port)
@@ -861,13 +861,13 @@ class ExportTests(FakeHaCase):
         board = self.tmp / "host-ha.toml"
         board.write_text('id = "host-ha"\nname = "t"\nchip = "host"\nflash_mb = 0\npsram_mb = 0\nsource = "test"\n'
                          + BOTH_CAPS, encoding="utf-8")
-        self.host = SimNode(str(board), "host", TOKEN, ha=src)
+        self.host = FakeDevice(str(board), "host", TOKEN, ha=src)
         await self.host.connect("127.0.0.1", self.hub.port)
         self.nodes = []
         return src
 
     async def add_node(self, name):
-        n = SimNode(self.EPAPER, name, TOKEN)
+        n = FakeDevice(self.EPAPER, name, TOKEN)
         await n.connect("127.0.0.1", self.hub.port)
         self.nodes.append(n)
         return n

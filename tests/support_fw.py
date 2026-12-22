@@ -53,7 +53,7 @@ def host_binary():
 
 
 class FwNode:
-    """一個在跑的 C 節點。awake 模式（預設）等同 SimNode；deep 模式一次一次醒來（cycle）。"""
+    """一個在跑的 C 節點。awake 模式（預設）等同 FakeDevice；deep 模式一次一次醒來（cycle）。"""
 
     def __init__(self, name, port, *, deep=False, token=TOKEN, key_hex=None, host="127.0.0.1", temp=None, humidity=None,
                  battery=None, battery_mv=None, wake="first_boot", reset=None, boot=None, wait_ms=None, linger_ms=0, state_dir=None,

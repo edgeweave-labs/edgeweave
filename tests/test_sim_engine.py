@@ -9,7 +9,7 @@ from contract import cbor
 from hub import deployplan as P
 from hub.client import Client, RpcError
 from hub.directory import Directory
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests.support_async import TOKEN, asynctest
 from tests.support_deploy import C6
 from tests.test_workbench import WbCase

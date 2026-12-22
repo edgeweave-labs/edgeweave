@@ -10,7 +10,7 @@ FIXTURE_NODE_LIMITS = ROOT / "tests" / "fixtures" / "node_limits_e1002.h"
 
 
 def _stage_boards():
-    """The platform's own boards/ (simulated nodes, the host's services) and the fixtures as one folder of <id>.toml files (symlinks): code that expects
+    """The platform's own boards/ (made-up boards, the host's services) and the fixtures as one folder of <id>.toml files (symlinks): code that expects
     "the boards folder" keeps working. One folder per content, shared by every process of a test run."""
     srcs = [ROOT / "boards", FIXTURE_BOARDS]
     names = sorted((d.name + "/" + f.name + "@%d" % f.stat().st_mtime_ns) for d in srcs if d.is_dir() for f in d.glob("*.toml"))

@@ -1,4 +1,4 @@
-"""weave device list | show | rename | remove | restore against a real Live Hub process (the devices are simulated nodes in the test process).
+"""weave device list | show | rename | remove | restore against a real Live Hub process (the devices are fake devices in the test process).
 Words come from the catalogs: English by default, Traditional Chinese with EDGEWEAVE_LANG=zh-TW."""
 import asyncio
 import json
@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import unittest
 
-from sim.node import SimNode
+from tests.fake_device.node import FakeDevice
 from tests import test_deploy_cli as T
 from tests.support import build
 
@@ -42,7 +42,7 @@ class MyDevicesCliTests(unittest.TestCase):
             prod = await T.Prod(state).start()
             node = None
             try:
-                node = SimNode(EPAPER, "old-1", prod.info["token"])
+                node = FakeDevice(EPAPER, "old-1", prod.info["token"])
                 await node.connect("127.0.0.1", prod.info["port"])
                 await asyncio.sleep(0.6)
                 # list
@@ -118,7 +118,7 @@ class MyDevicesCliTests(unittest.TestCase):
             nodes = []
             try:
                 for board, name in ((EPAPER, "old-1"), ("host-services", "home-node")):
-                    n = SimNode(board, name, prod.info["token"])
+                    n = FakeDevice(board, name, prod.info["token"])
                     await n.connect("127.0.0.1", prod.info["port"])
                     nodes.append(n)
                 await asyncio.sleep(0.6)

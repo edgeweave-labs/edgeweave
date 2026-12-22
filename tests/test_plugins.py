@@ -18,7 +18,7 @@ from hub.hub import Hub
 from plugins import registry
 from plugins import sources as plugin_sources
 from plugins.provider import Provider
-from sim.node import SimNode, board_path
+from tests.fake_device.node import FakeDevice, board_path
 from tests.support import ROOT
 from tests.support_env import EPAPER, TOKEN, Env
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -84,7 +84,7 @@ class NoPluginTests(PluginCase):
 
         for kind in ("display.scene", "display.backlight", "input.button", "input.touch", "sense.temperature", "node.sleep"):
             self.assertIsNone(registry.get(kind), kind)
-        one, other = SimNode(EPAPER, "one", "t"), OtherDevice(EPAPER, "other", "t")
+        one, other = FakeDevice(EPAPER, "one", "t"), OtherDevice(EPAPER, "other", "t")
         self.assertEqual({type(p) for p in other.providers.values() if p.kind == "display.scene"}, {OtherScreen})
         self.assertIsNotNone(one.display_provider())
         self.assertNotIsInstance(one.display_provider(), OtherScreen)
@@ -169,7 +169,7 @@ class DemoPluginTests(PluginCase):
         async def go():
             hub = Hub(TOKEN)
             await hub.start()
-            node = SimNode("demo-node", "demo", TOKEN, sandbox=True)
+            node = FakeDevice("demo-node", "demo", TOKEN, sandbox=True)
             tool = Client("tool", "cli", [], TOKEN)
             try:
                 await node.connect("127.0.0.1", hub.port)
@@ -202,7 +202,7 @@ class DemoPluginTests(PluginCase):
             hub = Hub(TOKEN)
             await hub.start()
             fake = {"count": 41, "mode": "up", "sandbox": None}
-            node = SimNode("demo-node", "demo", TOKEN, sources={"demo.counter": fake})
+            node = FakeDevice("demo-node", "demo", TOKEN, sources={"demo.counter": fake})
             tool = Client("tool", "cli", [], TOKEN)
             try:
                 await node.connect("127.0.0.1", hub.port)
@@ -217,7 +217,7 @@ class DemoPluginTests(PluginCase):
 
     def test_a_provider_can_offer_a_named_status_source_to_host_actions(self):
         async def go():
-            node = SimNode("demo-node", "demo", TOKEN, sandbox=True)
+            node = FakeDevice("demo-node", "demo", TOKEN, sandbox=True)
             try:
                 self.assertEqual(node.providers["counter"].status_builtins()["demo.count"].__name__, "count")
                 self.assertEqual(await node.providers["counter"].status_builtins()["demo.count"](), "0")
@@ -231,7 +231,7 @@ class DemoPluginTests(PluginCase):
 
         async def go():
             async with Env(boards=[EPAPER]) as env:
-                n = SimNode("demo-node", "demo", TOKEN, clock=env.clock)
+                n = FakeDevice("demo-node", "demo", TOKEN, clock=env.clock)
                 await n.connect("127.0.0.1", env.hub.port)
                 env.nodes["demo"] = n
                 app = AppHost(env.hub, ROOT / "tests" / "apps" / "demo-counter", virtual_clock=True)
