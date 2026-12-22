@@ -176,7 +176,7 @@ class DeployView:
                 continue
             caps = [{"id": c["id"], "kind": c["kind"], "spec": {}, "data": [], "methods": []} for c in n["caps"] if c["kind"] != "sim.control"]
             out.append({"name": n["name"], "board": n["board"], "board_name": self.wb.board_names.get(n["board"], n["board"]),
-                        "mode": "sim" if n["kind"] == "sim" else "real", "online": False, "since": None, "removable": False,
+                        "mode": "sim" if n["kind"] == "sim" else "real", "engine": n.get("engine"), "online": False, "since": None, "removable": False,
                         "screens": [], "buttons": [], "touches": [], "sensors": [], "caps": caps, "wake": None,
                         "deploy": self.node_info(n["name"]), "kind": n["kind"],
                         "real_device": n["real_device"]})

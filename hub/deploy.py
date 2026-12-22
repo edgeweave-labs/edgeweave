@@ -673,9 +673,11 @@ class Deployer:
         claims = claims if claims is not None else self._claims_map()
         mine = [c for c in caps if c.node_name == name]
         now = self.clock()
+        sim = next((c for c in mine if c.kind == "sim.control"), None)
         v = {"name": name, "node_id": "0x%016x" % ids.node_id_for(name), "board": info.get("board") or (mine[0].board if mine else ""),
              "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS, "fleet": self.tryout.has(name),
              "owner": self.tryout.owner_of(name), "source": self.tryout.source_of(name),
+             "engine": (sim.spec.get("engine") or "scene") if sim else None,         # what runs in a simulated device; known while it sleeps too
              "online": online, "sleepy": sleepy, "asleep": sleepy and not online, "boot_id": info.get("boot_id"),
              "last_seen_at": info.get("last_seen"), "next_wake_at": info.get("next_wake_at"),
              "wake_in_seconds": max(0, int(info["next_wake_at"] - now)) if info.get("next_wake_at") else None,
