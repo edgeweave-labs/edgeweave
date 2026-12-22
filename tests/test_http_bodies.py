@@ -114,6 +114,49 @@ class AnswerTests(HttpCase):
 class ProxyTests(HttpCase):
     """What a proxy in front may send or rely on."""
 
+    def ask(self, heads):
+        """Each of `heads` sent as it is; the statuses, and what the front saw of the requests that reached it."""
+        seen = []
+
+        async def front(req, answer):
+            seen.append(req)
+            return await answer(req)
+
+        async def go():
+            srv = Server("127.0.0.1", 0, static_dir=ROOT / "workbench" / "static", front=front)
+            await srv.start()
+            try:
+                out = []
+                for head in heads:
+                    r, w = await asyncio.open_connection("127.0.0.1", srv.port)
+                    w.write(head + b"\r\n\r\n")
+                    out.append(int((await asyncio.wait_for(r.read(), 10) or b"- 0 ").split(b" ", 2)[1]))
+                    w.close()
+                return out
+            finally:
+                await srv.stop()
+        return asyncio.run(go()), seen
+
+    def test_the_path_is_the_one_a_proxy_in_front_sees(self):
+        """A rule of the proxy for one path counts only when no other way of writing it gets here as that path."""
+        others = (b"//x/index.html", b"///index.html", b"//[", b"http://127.0.0.1/index.html", b"index.html", b"*", b"?/index.html", b"")
+        kept = (b"/index.html?a=/b//c", b"/index%2Ehtml", b"/ind\tex.html", b"/index.html#x", b"/index.html;x")
+        got, seen = self.ask([b"GET " + t + b" HTTP/1.1\r\nHost: 127.0.0.1" for t in others + kept])
+        self.assertEqual(dict(zip(others, got)), dict.fromkeys(others, 400))
+        self.assertEqual(dict(zip(kept, got[len(others):])), dict(zip(kept, (200, 200, 404, 404, 404))))
+        self.assertEqual([r.path for r in seen], ["/index.html", "/index.html", "/ind\tex.html", "/index.html#x", "/index.html;x"])
+        self.assertEqual(seen[0].query, {"a": ["/b//c"]})
+
+    def test_only_spaces_and_tabs_around_a_header_are_not_part_of_it(self):
+        odd = [bytes([b]) for b in (0x0b, 0x0c, 0x1c, 0x1d, 0x1e, 0x1f, 0x85, 0xa0)]
+        got, seen = self.ask([b"GET /index.html HTTP/1.1\r\nHost:\t 127.0.0.1 \t\r\nCookie: " + b + b"a=1" + b + b" \t" for b in odd])
+        self.assertEqual(got, [200] * len(odd))
+        self.assertEqual([r.headers["cookie"].encode("latin-1") for r in seen], [b + b"a=1" + b for b in odd])
+        got, seen = self.ask([b"GET /index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n" + b + b"Cookie: a=1" for b in odd])
+        self.assertEqual([r.headers.get("cookie") for r in seen], [None] * len(odd))
+        got, seen = self.ask([b"GET /index.html HTTP/1.1\r\nHost: " + b + b"127.0.0.1" for b in odd])
+        self.assertEqual((got, seen), ([403] * len(odd), []))
+
     def test_head_has_the_headers_of_get_and_no_body(self):
         def setup(srv):
             srv.static_dir = ROOT / "workbench" / "static"

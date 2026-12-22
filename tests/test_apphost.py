@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -206,6 +207,69 @@ class RunTests(unittest.TestCase):
             self.assertNotEqual(ev["code"], 0)
             self.assertTrue(env.trace.find("app_down"))
             self.assertEqual(len(env.hub.directory.nodes), 1)
+
+    async def with_runtime(self, env, code, then):
+        """An app whose runtime is a program of this test, next to one that works; `then(host)` runs while both do, and the other one must still be heard after it."""
+        await sim(env, EPAPER, "e")
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            rt = Path(d) / "rt"
+            rt.write_text("#!%s -S\nimport sys, time\n%s\n" % (sys.executable, code), encoding="utf-8")
+            rt.chmod(0o755)
+            other = AppHost(env.hub, make_app(d, TOML_SCREEN.replace('"t"', '"other"'), 'local weave = require "weave"\nweave.every(1, function() weave.log("tick") end)', "other"), virtual_clock=True)
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, ""), rt_path=rt)
+            await other.start()
+            await host.start()
+            try:
+                await then(host)
+                other.advance(1)
+                await wait_for(lambda: [x for x in env.trace.find("app_log") if x["app"] == "other"])
+                self.assertIsNone(other.proc.returncode)
+            finally:
+                for h in (host, other):
+                    await h.stop()
+
+    @asynctest
+    async def test_a_line_that_is_too_long_ends_that_app_and_says_so(self, env):
+        async def then(host):
+            await asyncio.wait_for(host.exited.wait(), 20)
+            self.assertIsNotNone(host.proc.returncode)                             # no process is left that nobody reads
+            said = [x["msg"] for x in env.trace.find("app_error") if x["app"] == "t"]
+            self.assertEqual(len(said), 1, said)
+            self.assertIn("64 MB", said[0])
+            (end,) = [x for x in env.trace.find("app_exit") if x["app"] == "t"]
+            self.assertNotEqual(end["code"], 0)
+            self.assertEqual(end["stderr"][-1], said[0])                           # what an install shows as the reason that its app ended (hub/deploy.py)
+            self.assertFalse(host.ep.online)
+        await self.with_runtime(env, "[sys.stdout.write('a' * 1048576) for _ in range(600)]; time.sleep(60)", then)
+
+    @asynctest
+    async def test_an_app_that_sends_too_much_is_told_and_stays(self, env):
+        """The runtime refuses what this Hub does not read (the two limits belong together), so an app does not lose its process by it."""
+        await sim(env, EPAPER, "e")
+        lua = '''local weave = require "weave"
+          weave.defer(function()
+            local mb, all = string.rep("a", 1024 * 1024), {}
+            for i = 1, 33 do all[i] = mb end
+            weave.store.set("all", all)
+          end)
+          weave.defer(function() weave.log("still here") end)'''
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua))
+            await host.start()
+            await wait_for(lambda: env.trace.find("app_log") or env.trace.find("app_exit"), 15)
+            self.assertEqual([x["msg"] for x in env.trace.find("app_log")], ["still here"])
+            self.assertEqual(len(env.trace.find("app_error")), 1)
+            self.assertIsNone(host.proc.returncode)
+            await host.stop()
+
+    @asynctest
+    async def test_a_long_line_of_the_error_output_does_not_stop_the_reading_of_it(self, env):
+        async def then(host):
+            await asyncio.wait_for(host.exited.wait(), 20)
+            (end,) = [x for x in env.trace.find("app_exit") if x["app"] == "t"]
+            self.assertEqual((end["code"], end["stderr"][-1]), (3, "the reason"))
+            self.assertLess(max(map(len, end["stderr"])), 10_000)
+        await self.with_runtime(env, "sys.stderr.write('a' * (64 * 1024 * 1024 + 1) + '\\nthe reason\\n'); sys.stderr.flush(); sys.exit(3)", then)
 
     @asynctest
     async def test_node_leaving_marks_capability_offline(self, env):

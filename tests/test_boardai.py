@@ -448,8 +448,8 @@ class Post(Base):
         self.assertIn("# tail", text)
         self.assertEqual(text.count("todo ="), 1)
         # an array of another key is left alone, and no todo yet means one is added
-        self.assertIsNone(post._replace_array("a = [1]\n[t]\ntodo = [2]\n", "todo", "[]"))
-        self.assertEqual(post._replace_array('todo = ["a"]\nx = 1\n', "todo", '["b"]'), 'todo = ["b"]\nx = 1\n')
+        self.assertEqual(boardlib.set_top_level("a = [1]\n[t]\ntodo = [2]\n", "todo", "[]"), "a = [1]\ntodo = []\n[t]\ntodo = [2]\n")
+        self.assertEqual(boardlib.set_top_level('todo = ["a"]\nx = 1\n', "todo", '["b"]'), 'todo = ["b"]\nx = 1\n')
 
     def test_a_file_that_cannot_be_edited_is_a_plain_failure(self):
         self.script([{"write_fixture": "complete.toml"}, {"result": "x"}])

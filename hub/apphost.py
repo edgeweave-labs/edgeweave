@@ -28,6 +28,8 @@ REPLAY_FREE_KINDS = ("input.",)       # 輸入裝置（觸控、實體鍵）的 
 STORE_MAX_BYTES = 256 * 1024          # 一個 app 的 weave.store 整份 JSON 最大這麼多
 
 
+LINE_MAX = 64 * 1024 * 1024         # the longest line of weave-rt that is read; it sends none that is longer (MAX_OUT_LINE of runtime/rt_linux.c in the SDK)
+STDERR_LINE = 2000
 TOML_MAX = 64 * 1024                # what an app says about itself is in every answer that lists the apps
 
 
@@ -226,7 +228,7 @@ class AppHost:
         self.replay_skip = {}      # (source node_id, topic) -> 訂閱當下 broker 記著的最後一筆（輸入事件的補送，第一筆相同的送達要丟掉）
         self.lost = set()
         self.proc = None
-        self.stderr_tail = deque(maxlen=40)
+        self.stderr_tail = deque(maxlen=40)      # lines of at most STDERR_LINE bytes
         self._tasks = []
         self.exited = asyncio.Event()
         self.exit_code = None
@@ -328,7 +330,7 @@ class AppHost:
             args += ["--virtual-clock"]
         self.proc = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            limit=64 * 1024 * 1024)
+            limit=LINE_MAX)
         self._tasks = [asyncio.ensure_future(self._read_loop()), asyncio.ensure_future(self._drain_stderr())]
         self.hub.trace.emit("app_start", node_id=self.ep.node_id, app=self.spec["id"], pid=self.proc.pid)
         self._send(self._init_message(bound))
@@ -386,10 +388,13 @@ class AppHost:
     async def _drain_stderr(self):
         try:
             while True:
-                line = await self.proc.stderr.readline()
+                try:
+                    line = await self.proc.stderr.readline()
+                except ValueError:                  # longer than LINE_MAX: that piece is gone, what comes after it is read
+                    continue
                 if not line:
                     return
-                self.stderr_tail.append(line.decode("utf-8", "replace").rstrip())
+                self.stderr_tail.append(line[:STDERR_LINE].decode("utf-8", "replace").rstrip())
         except asyncio.CancelledError:
             pass
 
@@ -397,7 +402,11 @@ class AppHost:
         t = self.hub.trace
         try:
             while True:
-                line = await self.proc.stdout.readline()
+                try:
+                    line = await self.proc.stdout.readline()
+                except ValueError:
+                    self._line_too_long()
+                    break
                 if not line:
                     break
                 try:
@@ -413,6 +422,15 @@ class AppHost:
         t.emit("app_exit", node_id=self.ep.node_id, app=self.spec["id"], code=code,
                stderr=list(self.stderr_tail)[-5:])
         self._finish()
+
+    def _line_too_long(self):
+        """The process sent a line longer than LINE_MAX. What it said is lost, and what comes next is the rest of it: the process is ended, with the reason in the trace and as the last
+        words of its exit (hub/deploy.py shows those), instead of an app that says it runs and that nobody hears."""
+        why = msg.M("app.line_long", mb=LINE_MAX // (1024 * 1024))
+        self.hub.trace.emit("app_error", node_id=self.ep.node_id, app=self.spec["id"], where="hub", msg=why)
+        self.stderr_tail.append(why)
+        if self.proc.returncode is None:
+            self.proc.kill()
 
     def _handle(self, msg):
         op = _s(msg.get("op"))

@@ -5,10 +5,12 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from plugins import library
 from tests.test_board_cli import CLEAN, GOOD
 from workbench import boardapi
 from workbench.core import WorkbenchError
@@ -179,6 +181,27 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((st, r["code"]), (400, "no_text"))
         st, r = await self.c.post("/api/models/import", {"text": "# " + "x" * 300000})
         self.assertEqual((st, r["code"]), (400, "too_big"))
+
+    async def test_others_are_answered_while_a_long_file_is_read(self):
+        """The longest file that is taken costs about a second of the processor: not one of the loop that serves everybody. Two imports go one after the other."""
+        real, inside, most, go_on = library.import_text, [], [], threading.Event()
+
+        def slow(*a):
+            inside.append(1)
+            most.append(len(inside))
+            self.assertTrue(go_on.wait(20))
+            inside.pop()
+            return real(*a)
+        with mock.patch.object(library, "import_text", slow):
+            both = [asyncio.create_task(self.c.post("/api/models/import", {"text": CLEAN})) for _ in range(2)]
+            while not inside:
+                await asyncio.sleep(0.01)
+            st, r = await asyncio.wait_for(self.c.get("/api/models"), 5)
+            self.assertEqual(st, 200)
+            go_on.set()
+            got = sorted([(st, r.get("code")) for st, r in await asyncio.gather(*both)], key=str)
+        self.assertEqual(got, [(200, None), (409, "exists")])
+        self.assertEqual(max(most), 1)
 
     async def test_validate_does_not_write_anything(self):
         st, r = await self.c.post("/api/models/validate", {"text": GOOD})

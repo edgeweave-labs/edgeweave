@@ -219,6 +219,7 @@
  "hub.settings.not_installed": "{app} 還沒安裝，沒有設定可以覆寫",
  "hub.settings.too_long": "一個 App 的全部設定加起來最多 {kb} KB，請把文字縮短。",
  "hub.settings.why.finite": "要是有限的數字",
+ "hub.app.line_long": "App 一次送出的訊息超過 {mb} MB，已經把它結束",
  "hub.app.toml_long": "app.toml 超過 {kb} KB",
  "hub.settings.unknown": "這一版沒有設定「{key}」（有：{have}）",
  "hub.settings.unknown_short": "這一版沒有設定「{key}」",
