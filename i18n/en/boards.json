@@ -109,6 +109,8 @@
  "board.problem.bad_spec_value": "Not a valid value for this field (expected {expected}, found {got}).",
  "board.problem.verified_with_todo": "A verified model cannot have fields left to confirm ({count} in todo).",
  "board.problem.device_needs_flash": "A board with a [device] table needs flash_mb (the size of its flash, in MB): flashing checks the size against it.",
+ "board.problem.not_on_chip": "The {chip} has no {what}.",
+ "board.problem.unknown_chip": "The chip {chip} is not one this platform can build a firmware for (it knows: {known}).",
  "board.problem.duplicate_entries": "The same entry is listed twice.",
  "board.problem.toml_syntax": "The file is not valid TOML: {detail}",
  "board.problem.unreadable": "The file cannot be read: {detail}",

@@ -13,6 +13,10 @@ key        = "epd154g"
 mac_prefix = "70:04:1d"
 env        = "edgeweave.env"
 
+# The PSRAM of the module is not used (idf/sdkconfig.defaults of the board pack): the frame buffer is 40 KB, and PSRAM draws current all the time.
+[firmware]
+psram = "off"
+
 [[capability]]
 id   = "screen"
 kind = "display.scene"

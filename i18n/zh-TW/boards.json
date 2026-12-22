@@ -109,6 +109,8 @@
  "board.problem.bad_spec_value": "這個欄位的值不合法（應該是 {expected}，目前是 {got}）。",
  "board.problem.verified_with_todo": "已驗證的型號不能還有待確認的欄位（todo 裡還有 {count} 項）。",
  "board.problem.device_needs_flash": "有 [device] 的板子要寫 flash_mb（flash 容量，單位 MB）：燒錄時用它檢查容量。",
+ "board.problem.not_on_chip": "{chip} 沒有 {what}。",
+ "board.problem.unknown_chip": "這個平台做不出 {chip} 晶片的韌體（認得的有：{known}）。",
  "board.problem.duplicate_entries": "同一項列了兩次。",
  "board.problem.toml_syntax": "這個檔案不是合法的 TOML：{detail}",
  "board.problem.unreadable": "讀不了這個檔案：{detail}",
