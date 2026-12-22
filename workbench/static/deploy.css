@@ -22,7 +22,7 @@
 .dp-nhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .dp-line { display: flex; gap: 7px; align-items: flex-start; font-size: 13.5px; flex-wrap: wrap; }
 .dp-line svg { margin-top: 4px; }
-.dp-line > span:not(.pill) { flex: 1 1 0; min-width: 0; }
+.dp-line > span:not(.pill, .app-icon) { flex: 1 1 0; min-width: 0; }
 .dp-line > .pill { flex: none; }
 .dp-link { color: var(--text); border-bottom: 1px solid var(--line-2); }
 .dp-link:hover { border-bottom-color: var(--accent); }

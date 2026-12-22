@@ -522,6 +522,9 @@ class Workbench:
             self.deploy.poke()
         if kind in ("directory", "device_renamed", "device_removed", "device_restored") and not replay:
             self.devices.poke()
+        if kind in ("device_removed", "sim_removed") and not replay:
+            self.forget(ev["node"])                  # whoever removed it: a device that is gone is not "offline"
+            self.deploy.poke()
         if kind == "directory" and not replay:
             self._sync_directory(ev)
             self.deploy.poke()
