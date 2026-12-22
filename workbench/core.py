@@ -536,7 +536,7 @@ class Workbench:
                 self._broadcast("timeline", {"reset": True})
 
     def ctx(self):
-        return Ctx(self.wall0, self.cap_kind, self.cap_label)
+        return Ctx(self.wall0, self.cap_kind, self.cap_label, lambda rid: (self.rejected.get(rid) or {}).get("error"))
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]
@@ -591,9 +591,10 @@ class Workbench:
             wall = self.wall0 + ev["t"]
             node, cap = ev.get("target"), ev.get("cap")
             rec = {"wall": wall, "node": node, "cap": cap, "ok": ok, "frame": None, "rejected": None,
-                   "error": None if ok else narrate.reject_sentence(res.get("error") or ev.get("error"))}      # str 或 Tr；served with the request's language
-            if not ok and p is not None:
-                spec = self._spec_of(node, cap)
+                   "error": None}
+            if not ok:
+                spec = self._spec_of(node, cap) if p is not None else None
+                rec["error"] = narrate.reject_sentence(res.get("error") or ev.get("error"), p and p["scene"], spec)      # str 或 Tr；served with the request's language
                 if spec is not None:
                     rid = ev["hub_rpc"]
                     self.rejected[rid] = {"id": rid, "node": node, "cap": cap, "app": app or who_name, "wall": wall,

@@ -44,6 +44,42 @@ def js(expr, lang="en", **data):
 
 
 @unittest.skipIf(NODE is None, "這台沒有 node")
+class ScreenSizeTests(unittest.TestCase):
+    """How large a device screen is drawn (IA.fitScreens): one rule for every page."""
+
+    def fit(self, screens, avail, **opts):
+        items = [{"w": w, "h": h, "availW": avail[0], "availH": avail[1]} for w, h in screens]
+        return js("IA.fitScreens(D.items, D.opts)", items=items, opts=opts)
+
+    def test_upright_and_lying_screens_side_by_side_have_one_scale_and_fit(self):
+        for avail, dpr in (((500, 560), 1), ((500, 560), 2), ((300, 560), 3)):
+            lying, upright = self.fit([(800, 480), (480, 800)], avail, dpr=dpr)
+            self.assertAlmostEqual(lying["w"] / 800, upright["w"] / 480, places=3)
+            self.assertAlmostEqual(lying["w"], upright["h"], places=1)                    # the same 800 dots are as long either way
+            for s in (lying, upright):
+                self.assertLessEqual(s["w"], avail[0])
+                self.assertLessEqual(s["h"], avail[1])
+
+    def test_never_larger_than_the_cap(self):
+        self.assertEqual(self.fit([(200, 200)], (900, 900)), [{"w": 200, "h": 200, "sharp": True}])
+        self.assertEqual(self.fit([(200, 200)], (900, 900), cap=2), [{"w": 400, "h": 400, "sharp": True}])
+
+    def test_a_small_screen_beside_a_large_one_does_not_become_a_stamp(self):
+        big, small = self.fit([(800, 480), (200, 200)], (300, 560), dpr=3)
+        self.assertGreaterEqual(small["w"], 160 * .85)
+        self.assertLess(small["w"], big["w"])
+
+    def test_dots_are_sharp_at_a_whole_number_of_device_pixels_and_smooth_otherwise(self):
+        self.assertEqual(self.fit([(480, 800)], (500, 430), dpr=2)[0], {"w": 240, "h": 400, "sharp": True})      # .5375 is close to one device pixel per dot
+        self.assertFalse(self.fit([(480, 800)], (500, 560), dpr=2)[0]["sharp"])                               # .7 is not: smooth, and it keeps its size
+        self.assertEqual(self.fit([(480, 800)], (500, 560), dpr=2)[0]["h"], 560)
+
+    def test_a_space_that_is_not_there_yet_does_not_shrink_the_others(self):
+        items = [{"w": 200, "h": 200, "availW": -20, "availH": 400}, {"w": 200, "h": 200, "availW": 400, "availH": 400}]
+        self.assertEqual([s["w"] for s in js("IA.fitScreens(D.items)", items=items)], [0, 200])
+
+
+@unittest.skipIf(NODE is None, "這台沒有 node")
 class DeviceSectionTests(unittest.TestCase):
     def test_one_of_each_kind_lands_in_its_own_section(self):
         nodes = [service_node(), screen_node("epaper", "sim"), screen_node("badge", "real")]

@@ -64,15 +64,14 @@ function wakeLine(t) {                    // t：target 或 node（有 asleep、
 }
 const evUrl = (app, node, sha) => `/api/deploy/evidence/${encodeURIComponent(app)}/${encodeURIComponent(node)}.png?v=${encodeURIComponent(sha || '')}`;
 function shot(app, t) {                   // 讀回的畫面（正式場從節點讀回的圖）
-  const { h, icon, lightbox, ago } = E();
+  const { h, icon } = E();
   const ev = t.evidence;
   if (!ev) return h('div', { class: 'dp-line muted' }, t.state === 'waiting_wake' ? T('shot.after_wake') : T('shot.none'));
   if (ev.reason_code === 'no_snapshot') return h('div', { class: 'dp-line muted' }, icon('info'), h('span', {}, T('screen.no_readback')));
   if (!ev.sha256) return h('div', { class: 'dp-line dp-warn' }, icon('warn'), T('shot.unreadable', { why: ev.reason || T('shot.unknown') }));
   const url = evUrl(app, t.node, ev.sha256);
-  const k = Math.max(1, Math.floor(220 / (ev.width || 200)));
-  const img = h('img', { class: 'dp-shot', src: url, alt: T('shot.alt', { name: E().nameOf(t.node) }), width: (ev.width || 200) * k, height: (ev.height || 200) * k, onclick: () => lightbox(url) });
-  return h('div', { class: 'dp-shotbox' }, img, h('div', { class: 'dp-cap' },
+  const pic = E().screenPicture(url, T('shot.alt', { name: E().nameOf(t.node) }), ev.width, ev.height, { maxH: 360, group: 'readback' });
+  return h('div', { class: 'dp-shotbox' }, pic, h('div', { class: 'dp-cap' },
     h('div', {}, h('span', {}, E().agoEl(ev.at, 'shot.read_back'))),
     ev.sha256_verified === false ? h('div', { class: 'dp-bad' }, T('shot.hash_bad')) : null,
     ev.real_device ? h('div', {}, T('shot.from_physical')) : h('div', { class: 'dp-warn' }, T('shot.not_physical'))));
@@ -523,7 +522,7 @@ D.fillNode = function fillNode(el, n) {
   }
   if (!n.online && run && run.evidence) {
     const url = evUrl(run.app, n.name, run.evidence);
-    kids.push(h('div', { class: 'dp-shotbox' }, h('img', { class: 'dp-shot', src: url, alt: T('shot.last_alt', { name: E().nameOf(n.name) }), style: { maxHeight: '110px', width: 'auto' }, onclick: () => E().lightbox(url) }),
+    kids.push(h('div', { class: 'dp-shotbox' }, h('img', { class: 'dp-shot', src: url, alt: T('shot.last_alt', { name: E().nameOf(n.name) }), onclick: () => E().lightbox(url) }),
       h('div', { class: 'dp-cap' }, h('div', {}, E().agoEl(run.last_update, 'shot.last_read')), run.evidence_real ? null : h('div', { class: 'dp-warn' }, T('shot.not_physical_short')))));
   }
   put(el, ...kids);

@@ -14,12 +14,14 @@ from pathlib import Path
 
 from PIL import Image
 
+import i18n
 from cli import hubfile
 from hub.control import HubControl
+from scene import binding
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_async import TOKEN, HubEnv, asynctest
-from workbench import boardlist, narrate, outline, server
+from workbench import boardlist, labels, narrate, outline, server
 from workbench.core import Workbench
 from workbench.narrate import Ctx
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -139,7 +141,31 @@ class OutlineAndDesignTests(unittest.TestCase):
         self.assertEqual(info["elements"][1]["reason"], "is outside the screen")
         _, info_zh = outline.describe(SPEC_EPAPER, self.SCENE, "zh-TW")
         self.assertEqual((info_zh["elements"][1]["reason"], info_zh["elements"][1]["kind_label"]), ("超出螢幕邊界", "方塊"))
-        self.assertIn((255, 107, 91), set(im.convert("RGB").getdata()))       # 出錯的元素用紅框標出
+        self.assertIn(outline.BAD_RGB, set(im.convert("RGB").getdata()))       # 出錯的元素用紅框標出
+
+    def test_a_refused_colour_is_named_with_the_colours_the_screen_has(self):
+        spec = dict(SPEC_EPAPER, palette=["black", "white"])
+        sc = {"background": "white", "elements": [{"kind": "rect", "x": 0, "y": 0, "w": 9, "h": 9, "color": "red", "filled": True}]}
+        self.assertEqual(outline.describe(spec, sc)[1]["elements"][0]["reason"], "uses red, a color this screen does not have; it has only black, white")
+        self.assertEqual(outline.describe(spec, sc, "zh-TW")[1]["elements"][0]["reason"], "用了「紅」，這塊螢幕沒有這個顏色，只有：黑、白")
+        many = dict(spec, palette=["black", "white"] + ["c%d" % i for i in range(9)])                                # a long palette is not written out
+        self.assertEqual(i18n.text(labels.reject_tr(0, "unknown_color", sc, many), "zh-TW"), "第 1 個元素用了「紅」，這塊螢幕沒有這個顏色")
+        self.assertEqual(i18n.text(labels.reject_tr(0, "unknown_color"), "zh-TW"), "第 1 個元素用了這塊螢幕沒有的顏色")      # the scene is not known
+        self.assertEqual(i18n.text(labels.rule_of("bad_background", {"background": "blue"}, spec, 0), "zh-TW"), "背景用了「藍」，這塊螢幕沒有這個顏色，只有：黑、白")
+
+    def test_the_outline_can_be_read(self):
+        def lum(rgb):
+            c = [x / 255 / 12.92 if x / 255 <= .03928 else ((x / 255 + .055) / 1.055) ** 2.4 for x in rgb]
+            return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+
+        def contrast(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+        paper = outline.COLORS[binding.OUTLINE_SCREEN]
+        for what in (binding.OUTLINE_GHOST, binding.OUTLINE_BAD):
+            self.assertGreaterEqual(contrast(outline.COLORS[what], paper), 4.5)
+        for tag in (outline.TAG_OK, outline.BAD_RGB):
+            self.assertGreaterEqual(contrast(outline.TAG_INK, tag), 4.5)
 
     def test_outline_accepts_trace_style_masks(self):
         sc = {"background": "white", "elements": [{"kind": "mask", "x": 0, "y": 0, "w": 16, "h": 4, "color": "black",

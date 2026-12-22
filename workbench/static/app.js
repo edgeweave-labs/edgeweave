@@ -97,24 +97,48 @@ function modal(title, body, actions) {
   return box;
 }
 
-// ------------------------------------------------------------------ 螢幕（整數倍放大，像素不模糊）
+// ------------------------------------------------------------------ 螢幕（大小的規則只有一個：IA.fitScreens）
+/* Every picture of a device screen is sized here. `group`: screens that are looked at together share one scale; `cap`, `maxH`, `floor`: see IA.fitScreens (maxH is also held to the part of
+   the window one can see). The stage is the space a screen may take, the frame its bezel (or null), w and h the dots of the picture. */
 const fitters = new Set();
-const ro = new ResizeObserver(es => es.forEach(e => e.target._fit && e.target._fit()));
-function fitScreen(stage, frame, img, w, h2, maxH) {
-  const fit = () => {
-    const cw = stage.clientWidth;
-    if (!cw) return;
-    const cs = getComputedStyle(frame);
-    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const dpr = window.devicePixelRatio || 1;
-    const k = Math.max(1, Math.floor(Math.min((cw - padX) * dpr / w, (maxH - padY) * dpr / h2)));
-    img.style.width = (w * k / dpr) + 'px';
-    img.style.height = (h2 * k / dpr) + 'px';
-  };
-  stage._fit = fit;
+let fitTimer = 0;
+const refit = () => { if (!fitTimer) fitTimer = requestAnimationFrame(fitAll); };
+const ro = new ResizeObserver(refit);
+window.addEventListener('resize', refit);
+function fitAll() {
+  fitTimer = 0;
+  const groups = new Map();
+  for (const f of fitters) {
+    if (!f.stage.isConnected) { if (f.seen) { fitters.delete(f); ro.unobserve(f.stage); } continue; }
+    f.seen = true;
+    if (!f.stage.clientWidth) continue;                     // inside something closed
+    const cs = getComputedStyle(f.frame || f.img), px = k => parseFloat(cs[k]) || 0;
+    const seen = Math.min(f.maxH, window.innerHeight * .7);
+    f.item = { w: f.w, h: f.h, availW: f.stage.clientWidth - px('paddingLeft') - px('paddingRight') - px('borderLeftWidth') - px('borderRightWidth'), availH: seen - px('paddingTop') - px('paddingBottom') };
+    if (!groups.has(f.group)) groups.set(f.group, []);
+    groups.get(f.group).push(f);
+  }
+  for (const fs of groups.values()) {
+    const sizes = IA.fitScreens(fs.map(f => f.item), { cap: fs[0].cap, floor: fs[0].floor, dpr: window.devicePixelRatio || 1 });
+    fs.forEach((f, n) => {
+      f.img.style.width = sizes[n].w + 'px';
+      f.img.style.height = sizes[n].h + 'px';
+      f.img.style.imageRendering = sizes[n].sharp ? 'pixelated' : 'auto';
+    });
+  }
+}
+function fitScreen(stage, frame, img, w, h2, { maxH = 640, cap = 1, floor = 160, group = 'page' } = {}) {
+  fitters.add({ stage, frame, img, w, h: h2, maxH, cap, floor, group });
   ro.observe(stage);
-  requestAnimationFrame(fit);
+  refit();
+}
+/* A still picture of a screen (a read-back, an outline), sized by the same rule; a click opens it large. w and h: its dots, or left out (known once it is loaded). */
+function screenPicture(src, alt, w, h2, fit) {
+  const img = h('img', { class: 'shot', src, alt, onclick: () => lightbox(src) });
+  const stage = h('div', { class: 'stage still' }, img);
+  if (w && h2) fitScreen(stage, null, img, w, h2, fit);
+  else img.addEventListener('load', () => fitScreen(stage, null, img, img.naturalWidth, img.naturalHeight, fit), { once: true });
+  return stage;
 }
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -150,7 +174,7 @@ function screenView(node, scr, opts = {}) {
     setTimeout(() => m.remove(), 600);
     act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, x, y }));
   });
-  fitScreen(stage, frame, img, scr.width, scr.height, opts.maxH || 640);
+  fitScreen(stage, frame, img, scr.width, scr.height, opts.fit);
   return view;
 }
 
@@ -260,7 +284,7 @@ async function loadReject(id, into) {
     const lis = (bad.length > 6 ? bad.slice(0, 6) : els).map(e => h('li', { class: e.ok ? '' : 'bad' },
       h('span', { class: 'n' }, e.n), e.kind_label + (e.text ? ' “' + e.text + '”' : ''), e.ok ? '' : ': ' + e.reason + (e.outside ? ' ' + T('rej.outside') : '')));
     const ok = els.length - bad.length;
-    into.append(h('div', { class: 'reject' }, h('img', { src: r.png, alt: T('rej.alt'), onclick: () => lightbox(r.png) }),
+    into.append(h('div', { class: 'reject' }, screenPicture(r.png, T('rej.alt'), r.info.width + 2 * r.info.margin, r.info.height + 2 * r.info.margin, { maxH: 360, group: 'reject-' + id }),
       h('ul', {}, lis, h('li', { class: 'muted' }, T('rej.legend', { w: r.screen.width, h: r.screen.height, ok })))));
   } catch (e) { /* 已經不在了就不附圖 */ }
 }
@@ -482,7 +506,7 @@ const Device = {
     for (const s of n.screens) {
       const fl = frames[s.cap] || [];
       const st = this.state[s.cap] = this.state[s.cap] || { idx: null, follow: true };
-      const sv = screenView(n, s, { maxH: 720 });
+      const sv = screenView(n, s, { fit: { maxH: 720, cap: 2, group: 'device' } });
       sv.node = n;
       const now = h('div', { class: 'now' });
       const range = h('input', { type: 'range', min: 0, max: Math.max(0, fl.length - 1), step: 1, 'aria-label': T('history.title') });
@@ -829,9 +853,8 @@ function connect() {
   es.onerror = () => { store.connected = false; paintChrome(''); };
 }
 
-window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, controlsView, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
+window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, screenPicture, controlsView, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
-window.addEventListener('resize', () => { document.querySelectorAll('.stage').forEach(s => s._fit && s._fit()); });
 connect();
 })();

@@ -73,7 +73,77 @@ function summarizeCaps(caps) {
   return out;
 }
 
-const IA = { SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
+// ------------------------------------------------------------------ how large a screen is drawn
+/* One rule for every picture of a device screen. The screens of one group (a page, a list) share one scale, so 800 dots are always as wide as 800 dots next to them, upright or lying.
+   The scale is the largest at which every screen of the group fits its own space, and never more than `cap` CSS pixels per dot (larger shows nothing more).
+   A small screen beside a large one would become a stamp: its long side is at least `floor` CSS pixels, as far as its own space and `cap` allow.
+   `dpr` device pixels per CSS pixel: a scale close to a whole number of device pixels is taken down to it (sharp dots); any other one is drawn smooth, never with dots of uneven size.
+   items: [{w, h, availW, availH}] -> [{w, h, sharp}] in CSS pixels. */
+const SNAP = .85;
+function fitScreens(items, { cap = 1, floor = 160, dpr = 1 } = {}) {
+  const own = items.map(i => Math.max(0, Math.min(cap, i.availW / i.w, i.availH / i.h)));
+  const shared = Math.min(...own.filter(k => k > 0), cap);
+  return items.map((i, n) => {
+    let k = Math.min(own[n], Math.max(shared, floor / Math.max(i.w, i.h)));
+    const dots = Math.floor(k * dpr + 1e-6);
+    const sharp = dots >= 1 && dots / dpr >= k * SNAP;
+    if (sharp) k = dots / dpr;
+    return { w: Math.round(i.w * k * 100) / 100, h: Math.round(i.h * k * 100) / 100, sharp };
+  });
+}
+
+// ------------------------------------------------------------------ 首頁
+const ROWS = 3, OLD_S = 1800, WEATHER_OLD_S = 6 * 3600, LOST_S = 86400, LOW_BATTERY = 15;
+const pad = n => String(n).padStart(2, '0');
+function dur(sec) {
+  if (sec < 5400) return T('dev.dur.min', { n: Math.max(1, Math.round(sec / 60)) });
+  if (sec < 172800) return T('dev.dur.hour', { n: Math.round(sec / 3600) });
+  return T('dev.dur.day', { n: Math.round(sec / 86400) });
+}
+/* 這台裝置要不要人處理：回一句原因，不用就 null。只看已加入的實體裝置（模擬的、還沒加入的不算）；會睡的看 Hub 判定的失聯，其他的一天沒連線才算（關著一下子不算）。 */
+function troubleOf(d, now) {
+  if (d.kind !== 'device') return null;
+  const gone = !d.online && (d.sleepy ? d.link === 'lost' : d.last_seen_at != null && now - d.last_seen_at > LOST_S);
+  if (gone) return d.last_seen_at != null ? T('home.trouble.gone', { dur: dur(now - d.last_seen_at) }) : T('dev.state.lost');
+  if (d.battery && d.battery.value != null && d.battery.value <= LOW_BATTERY) return T('home.trouble.battery', { n: Math.round(d.battery.value) });
+  return null;
+}
+function trouble(devices, now) {
+  const bad = (devices || []).map(d => [d, troubleOf(d, now)]).filter(([, why]) => why);
+  if (!bad.length) return null;
+  const names = bad.map(([d, why]) => T('home.trouble.item', { name: d.label || d.name, why })).join(T('sep'));
+  return { text: T(bad.length === 1 ? 'home.trouble.one' : 'home.trouble.many', { n: bad.length, names }), href: bad.length === 1 ? '#/node/' + encodeURIComponent(bad[0][0].name) : '#/devices' };
+}
+function weather(today, now) {
+  if (!today || now - today.at > WEATHER_OLD_S) return null;
+  const one = d => {
+    const deg = [d.high, d.low].filter(x => x != null).map(x => Math.round(x) + '°').join(' / ');
+  };
+  const [a, b] = today.days.map(one);
+  const next = b && today.days[1].high != null ? one({ condition: today.days[1].condition, high: today.days[1].high }) : b;
+}
+/* 首頁要畫的全部。order 是由上到下的順序：有要決定的事就一定在最上面；沒有就是日期天氣。沒讀到不說「都處理完了」。
+   devices：hub.devices 的清單；now：epoch 秒；date：同一刻的 Date（使用者的時區）。 */
+function homeModel({ home, devices, now, date }) {
+  home = home || {};
+  const old = !!td && (td.stale || now - td.at > OLD_S);
+  const bad = trouble(devices, now);
+  let todo = null, today = null;
+  if (td && td.count > 0) {
+    const first = td.items.find(i => i.since);
+    const at = new Date(td.at * 1000);
+    todo = {
+    };
+  } else {
+    const fmt = o => new Intl.DateTimeFormat(I().lang === 'zh-TW' ? 'zh-TW' : 'en-US', o).format(date);
+    today = {
+      date: fmt({ month: 'long', day: 'numeric' }), weekday: fmt({ weekday: 'long' }), weather: weather(home.today, now),
+    };
+  }
+  return { order: [todo ? 'todo' : 'today', bad ? 'trouble' : null, 'make'].filter(Boolean), todo, trouble: bad, today };
+}
+
+const IA = { homeModel, fitScreens, SECTIONS, hasScreen, classify, sections, venue, serviceInfo, drawing, summarizeCaps };
 if (typeof module !== 'undefined' && module.exports) module.exports = IA;
 else root.IA = IA;
 })(typeof window !== 'undefined' ? window : globalThis);

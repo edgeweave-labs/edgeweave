@@ -21,10 +21,10 @@
 .vneed:first-of-type { border-top: 0; }
 
 .vthumbs { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
-.vthumb { height: 120px; width: auto; image-rendering: pixelated; cursor: zoom-in; background: #1b1c1f; }
+.vthumb { max-width: min(100%, 200px); max-height: 160px; width: auto; height: auto; cursor: zoom-in; background: #1b1c1f; }
 .vthumb.epaper { border: 5px solid #d7d5cd; border-radius: 3px; box-shadow: 0 0 0 1px #8f8d85; }
 .vthumb.lcd { border: 4px solid #050506; border-radius: 9px; box-shadow: 0 0 0 1px #2c2e33; }
-.vthumbs.small .vthumb { height: 76px; }
+.vthumbs.small .vthumb { max-width: 120px; max-height: 84px; }
 .pulse { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
@@ -79,7 +79,7 @@
 .vopt { padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .vopt.chosen { border-color: var(--accent); }
 .vopt.dim { opacity: .45; }
-.vopt .vthumb { height: 150px; }
+.vopt .vthumb { max-height: 200px; }
 [hidden] { display: none !important; }
 .vhint { font-size: 12.5px; }
 .vchoices { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -102,7 +102,5 @@
   .vright { order: -1; }
   .vleft { position: static; height: auto; min-height: 0; max-height: none; }
   .vchat { max-height: 70vh; }
-  .vthumb { height: 96px; }
-  .vthumbs.small .vthumb { height: 64px; }
   .msg .bubble { max-width: 94%; }
 }

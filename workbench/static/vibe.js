@@ -304,7 +304,7 @@ const Page = {
     for (const n of nodes) {
       let c = this.cards.get(n.name);
       if (!c) {
-        const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, maxH: 300 }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
+        const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, fit: { maxH: 360, group: 'field' } }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
         const ctrl = controlsView(n, this.base);
         const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, nodeName(n.name)), h('div', { class: 'sub' }, n.board_name + ' · ' + T('pill.simulated')))),
           screens.map(x => h('div', {}, x.sv.el, x.meta)), ctrl.el);
