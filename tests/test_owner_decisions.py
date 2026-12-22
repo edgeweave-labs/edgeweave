@@ -2,6 +2,8 @@
 mode of the class. A real Hub, a node that offers such a method, and every kind of caller there is."""
 import asyncio
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +22,7 @@ from tests.support_async import TOKEN, HubEnv, asynctest
 from tests.test_one_planner import run
 from workbench import narrate
 
+ROOT = Path(__file__).resolve().parent.parent
 KIND = "desk.questions"
 CONTRACT = """
 [capability."desk.questions"]
@@ -244,15 +247,61 @@ class Setting(unittest.TestCase):
         self.assertTrue(plugins.unset_setting("owner_apps"))
         self.assertEqual(plugins.owner_apps(), frozenset())
 
-    def test_mistakes_are_errors(self):
+    def test_a_mistake_is_refused_when_it_is_set(self):
         for bad in ("notes", "desk-1/", "/notes", "desk-1/*", "desk-1/a/b", "desk 1/notes", "desk-1/notes\n"):
             with self.assertRaises(plugins.PluginError, msg=bad):
                 plugins.set_setting("owner_apps", [bad])
         self.assertFalse(self.cfg.exists())
-        for text in ('owner_apps = "desk-1/notes"\n', "owner_apps = [1]\n", 'owner_apps = { "desk-1" = "notes" }\n'):
+
+    MISTAKES = {                                     # what stands in the file: (who is named, what the sentence about it says)
+        'owner_apps = "desk-1/notes"\n': ([], "must be a list"),
+        'owner_apps = ""\n': ([], "must be a list"),
+        'owner_apps = { "desk-1" = "notes" }\n': ([], "must be a list"),
+        "owner_apps = [1]\n": ([], "1 is not <device>/<app id>"),
+        'owner_apps = ["notes", "desk-1/notes"]\n': ([("desk-1", "notes")], "'notes' is not <device>/<app id>"),
+        'owner_app = ["desk-1/notes"]\n': ([], "did you mean owner_apps?"),
+        'something = 1\n': ([], "something: there is no such setting"),
+        '[permissions]\ncontrol = "ask"\nowner_apps = ["desk-1/notes"]\n': ([], "below the line [permissions]"),
+        '[mine]\nowner_apps = ["desk-1/notes"]\n': ([], "below the line [mine]"),
+        '[owner_apps]\ndesk-1 = "notes"\n': ([], "must be a list"),
+    }
+
+    def test_a_mistake_in_the_file_names_nobody_and_is_said(self):
+        for text, (named, said) in self.MISTAKES.items():
+            with self.subTest(text):
+                self.cfg.write_text(text, encoding="utf-8")
+                self.assertEqual(plugins.owner_apps(), frozenset(named))
+                problems = plugins.setting_problems()
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(said, problems[0])
+                self.assertEqual(next(r for r in plugins.effective_settings() if r["key"] == "owner_apps")["value"], ["/".join(n) for n in named])
+        for text in ("", 'owner_apps = []\n', 'owner_apps = ["desk-1/notes"]\n[permissions]\ncontrol = "ask"\n[a_table_of_a_plugin]\nx = 1\n'):
             self.cfg.write_text(text, encoding="utf-8")
-            with self.assertRaises(plugins.PluginError, msg=text):
-                plugins.owner_apps()
+            self.assertEqual(plugins.setting_problems(), [], text)
+
+    def test_a_mistake_does_not_open_a_class(self):
+        self.cfg.write_text('[permissions]\ncontrol = "ask"\nowner_apps = ["desk-1/notes"]\n', encoding="utf-8")
+        self.assertEqual(plugins.permission_modes()["control"], "ask")
+        self.cfg.write_text('[permissions]\ncontrl = "ask"\n', encoding="utf-8")
+        with self.assertRaises(plugins.PluginError):
+            plugins.permission_modes()
+
+    def test_weave_config_and_the_start_of_the_hub_say_it(self):
+        self.cfg.write_text('owner_apps = "desk-1/notes"\n', encoding="utf-8")
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_LANG": "en"}
+        r = subprocess.run([sys.executable, "bin/weave", "config"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("owner_apps: must be a list", r.stdout)
+        with tempfile.TemporaryDirectory(prefix="edgeweave-owner-", dir="/var/tmp") as d:
+            p = subprocess.Popen([sys.executable, "bin/weave", "hub", "--production", "--state-dir", d], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            try:
+                line = p.stderr.readline()                  # the Hub runs, and this is what it says
+                self.assertIn("owner_apps: must be a list", line)
+                self.assertIsNone(p.poll())
+            finally:
+                p.terminate()
+                p.communicate(timeout=30)
+            self.assertEqual(p.returncode, 0)
 
     def test_the_live_hub_takes_the_setting(self):
         from hub.stack import Stack

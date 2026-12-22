@@ -196,13 +196,15 @@ def cmd_config(a):
             had = plugins.unset_setting(a.key)
             rep.say(T("cli.config.removed", path=plugins.config_path(), setting=a.key) if had else T("cli.config.not_there", setting=a.key, path=plugins.config_path()))
         rep.say(T("cli.config.file", path=plugins.config_path(), note="" if plugins.config_path().exists() else T("cli.config.file_missing")))
-        rows = plugins.effective_settings()
+        rows, problems = plugins.effective_settings(), plugins.setting_problems()
     except plugins.PluginError as e:
         return die(str(e), a.json, 2)
     for r in rows:
         value = T("cli.list_sep").join(r["value"]) or T("cli.config.empty") if isinstance(r["value"], list) else r["value"]
         rep.say("%-12s %s    %s" % (r["key"], value, T("cli.config.source", source=r["source"])))
-    rep.data.update(config_file=str(plugins.config_path()), settings=rows)
+    for problem in problems:
+        rep.say(T("cli.config.problem", problem=problem, path=plugins.config_path()))
+    rep.data.update(config_file=str(plugins.config_path()), settings=rows, problems=problems)
     return rep.finish()
 
 

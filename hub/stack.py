@@ -37,7 +37,7 @@ class Stack:
         return info
 
     async def start(self):
-        modes, owner_apps = plugins.permission_modes(), plugins.owner_apps()      # a mistake in a setting stops the start: it must not turn into "auto"
+        modes, owner_apps = plugins.permission_modes(), plugins.owner_apps()      # a mistake in `permissions` stops the start: it must not turn into "auto". One in `owner_apps` only closes (plugins.setting_problems)
         self.state = StateDir(self.state_dir)
         self.state.lock()
         self._locked = True

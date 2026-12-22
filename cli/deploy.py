@@ -24,6 +24,7 @@ import asyncio
 import json
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -116,6 +117,8 @@ async def _serve(a):
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
+        for problem in plugins.setting_problems():
+            print(T("cli.config.problem", problem=problem, path=plugins.config_path()), file=sys.stderr, flush=True)
         print(T("cli.deploy.serving", port=stack.hub.port, state=stack.state.path, trace=stack.trace_path), flush=True)
         if stack.hub.lan_port:
             print(T("cli.hub.lan", host=stack.hub.lan[0], port=stack.hub.lan_port), flush=True)

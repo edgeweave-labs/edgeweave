@@ -3,6 +3,7 @@
 A plugin is accepted only if every check passes. Nothing is half-loaded: a rejected plugin contributes no
 capability kinds, no boards, no apps and no providers, and `Discovery.rejected` says why.
 """
+import difflib
 import json
 import os
 import re
@@ -180,12 +181,15 @@ def addr2line_setting():
 
 
 def _check_modes(raw):
-    """The `permissions` table with every class and mode checked. A mistake is an error, never silently `auto`."""
+    """The `permissions` table with every class and mode checked. A mistake is an error, never silently `auto`. An `owner_apps` line below `[permissions]` belongs to that table by the rules of
+    TOML; it is no class, and it opens nothing: `setting_problems` tells where it has to stand."""
     import contract
     classes = list(contract.base()["permissions"])
     if not isinstance(raw, dict):
         raise PluginError("%s: `permissions` must be a table such as { control = \"ask\" }" % config_path())
     for cls, mode in raw.items():
+        if cls == "owner_apps":
+            continue
         if cls not in classes:
             raise PluginError("permissions: there is no class %r (classes: %s)" % (cls, ", ".join(classes)))
         if mode not in PERMISSION_MODES:
@@ -202,19 +206,33 @@ def permission_modes():
 OWNER_APP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,31})/([A-Za-z0-9][A-Za-z0-9_-]{0,63})")
 
 
-def _check_owner_apps(raw):
-    """The `owner_apps` list, every entry checked: a mistake is an error, never an entry that silently names nobody."""
+def _read_owner_apps(raw):
+    """(the entries of an `owner_apps` value that name an app, [what is wrong with the rest])."""
     if not isinstance(raw, list):
-        raise PluginError("%s: `owner_apps` must be a list such as [\"desk-1/notes\"]" % config_path())
-    for x in raw:
-        if not isinstance(x, str) or not OWNER_APP_RE.fullmatch(x):
-            raise PluginError("owner_apps: %r is not <device>/<app id>" % (x,))
-    return list(dict.fromkeys(raw))
+        return [], ["owner_apps: must be a list such as [\"desk-1/notes\"]; nobody is named"]
+    good = [x for x in raw if isinstance(x, str) and OWNER_APP_RE.fullmatch(x)]
+    return list(dict.fromkeys(good)), ["owner_apps: %r is not <device>/<app id>; this entry names nobody" % (x,) for x in raw if x not in good]
 
 
 def owner_apps():
-    """{(device, app id)}: the apps that may decide in the owner's name (hub/perms.py). Empty unless the `owner_apps` setting names some."""
-    return frozenset(tuple(x.split("/")) for x in _check_owner_apps(_raw("owner_apps")[0] or []))
+    """{(device, app id)}: the apps that may decide in the owner's name (hub/perms.py). Empty unless the `owner_apps` setting names some. A mistake in it names nobody, so it only ever closes:
+    it does not stop the Hub, on which everything else runs. `setting_problems` has the sentence for it, which the Hub's start and `weave config` print."""
+    raw = _raw("owner_apps")[0]
+    return frozenset(tuple(x.split("/")) for x in _read_owner_apps([] if raw is None else raw)[0])
+
+
+def setting_problems():
+    """[sentence]: what stands in edgeweave.toml and has no effect: an `owner_apps` entry that names nobody, a key that is no setting, a setting below a `[table]` line (it belongs to that table)."""
+    raw, conf = _raw("owner_apps")[0], read_config()
+    out = [] if raw is None else _read_owner_apps(raw)[1]
+    for key, value in conf.items():
+        inside = [k for k in value if k in SETTINGS] if isinstance(value, dict) and key != "owner_apps" else []
+        out += ["%s: it stands below the line [%s] and has no effect there; settings come before the first [table] line" % (k, key) for k in inside]
+        if key not in SETTINGS and not inside:
+            near = difflib.get_close_matches(key, SETTINGS, 1)
+            if near or not isinstance(value, dict):
+                out.append("%s: there is no such setting, it has no effect%s" % (key, "; did you mean %s?" % near[0] if near else ""))
+    return out
 
 
 def effective_settings():
@@ -227,7 +245,7 @@ def effective_settings():
         elif meta["kind"] == "modes":
             value = ["%s=%s" % x for x in _check_modes(raw or {}).items()]
         elif meta["kind"] == "apps":
-            value = _check_owner_apps(raw or [])
+            value = _read_owner_apps([] if raw is None else raw)[0]
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
                          "secrets": lambda: secrets_file("secrets", "secrets.env"),
@@ -239,7 +257,9 @@ def effective_settings():
 
 def _toml_value(kind, values):
     if kind == "apps":
-        values = _check_owner_apps(values)
+        values, wrong = _read_owner_apps(values)
+        if wrong:
+            raise PluginError(wrong[0])
     if kind in ("list", "apps"):
         return "[" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + "]"
     if kind == "modes":
