@@ -45,6 +45,8 @@ after that the round stops and tells you what it is stuck on. The thumbnail of a
 - An app that existed before gets the version "original" (version 0) the first time you change it, so you can always get back.
 - Each app has **its own simulated environment**: a separate Hub with simulated boards and the host services, so what you try in one app never
   overwrites the pictures of another. It is closed after `field_idle_seconds` without use.
+- **Add a model** (next to "Simulated environment") puts another model of the library into this app's environment and restarts the app, so you see it on a
+  screen you do not own. The models you add stay until the environment closes (`field_idle_seconds` after you leave the page).
 - One round runs at a time per app; a new sentence while one is running waits in line (and there is a **Stop** button). The number of rounds
   running at once on the whole workbench is limited (`max_concurrent_rounds`).
 

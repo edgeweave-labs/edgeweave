@@ -97,24 +97,49 @@ function modal(title, body, actions) {
   return box;
 }
 
-// ------------------------------------------------------------------ 螢幕（整數倍放大，像素不模糊）
+// ------------------------------------------------------------------ 螢幕（大小的規則只有一個：IA.fitScreens）
+/* Every picture of a device screen is sized here. `group`: screens that are looked at together share one scale; `cap`, `maxH`, `floor`: see IA.fitScreens (maxH is also held to the part of
+   the window one can see). The stage is the space a screen may take, the frame its bezel (or null), w and h the dots of the picture. */
 const fitters = new Set();
-const ro = new ResizeObserver(es => es.forEach(e => e.target._fit && e.target._fit()));
-function fitScreen(stage, frame, img, w, h2, maxH) {
-  const fit = () => {
-    const cw = stage.clientWidth;
-    if (!cw) return;
-    const cs = getComputedStyle(frame);
-    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const dpr = window.devicePixelRatio || 1;
-    const k = Math.max(1, Math.floor(Math.min((cw - padX) * dpr / w, (maxH - padY) * dpr / h2)));
-    img.style.width = (w * k / dpr) + 'px';
-    img.style.height = (h2 * k / dpr) + 'px';
-  };
-  stage._fit = fit;
+let fitTimer = 0;
+const refit = () => { if (!fitTimer) fitTimer = requestAnimationFrame(fitAll); };
+const ro = new ResizeObserver(refit);
+window.addEventListener('resize', refit);
+function fitAll() {
+  fitTimer = 0;
+  const groups = new Map();
+  for (const f of fitters) {
+    if (!f.stage.isConnected) { if (f.seen) { fitters.delete(f); ro.unobserve(f.stage); } continue; }
+    f.seen = true;
+    if (!f.stage.clientWidth) continue;                     // inside something closed
+    const cs = getComputedStyle(f.frame || f.img), px = k => parseFloat(cs[k]) || 0;
+    const seen = Math.min(f.maxH, window.innerHeight * .7);
+    f.item = { w: f.w, h: f.h, availW: f.stage.clientWidth - px('paddingLeft') - px('paddingRight') - px('borderLeftWidth') - px('borderRightWidth'), availH: seen - px('paddingTop') - px('paddingBottom') };
+    if (!groups.has(f.group)) groups.set(f.group, []);
+    groups.get(f.group).push(f);
+  }
+  for (const fs of groups.values()) {
+    const sizes = IA.fitScreens(fs.map(f => f.item), { cap: fs[0].cap, floor: fs[0].floor, dpr: window.devicePixelRatio || 1 });
+    fs.forEach((f, n) => {
+      f.img.style.width = sizes[n].w + 'px';
+      f.img.style.height = sizes[n].h + 'px';
+      f.img.style.imageRendering = sizes[n].sharp ? 'pixelated' : 'auto';
+    });
+  }
+}
+function fitScreen(stage, frame, img, w, h2, { maxH = 640, cap = 1, floor = 160, group = 'page' } = {}) {
+  fitters.add({ stage, frame, img, w, h: h2, maxH, cap, floor, group });
   ro.observe(stage);
-  requestAnimationFrame(fit);
+  refit();
+}
+/* A still picture of a screen (a read-back, an outline), sized by the same rule; a click opens it large. w and h: its dots, or left out (known once it is loaded). */
+function screenPicture(src, alt, w, h2, fit) {
+  const img = h('img', { class: 'shot', src, alt, onclick: () => lightbox(src) });
+  const stage = h('div', { class: 'stage still' }, img);
+  img.style.width = img.style.height = '0';               // no size of its own: until it is fitted a large picture would push the page wide for a moment
+  if (w && h2) fitScreen(stage, null, img, w, h2, fit);
+  else img.addEventListener('load', () => fitScreen(stage, null, img, img.naturalWidth, img.naturalHeight, fit), { once: true });
+  return stage;
 }
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
@@ -123,6 +148,7 @@ function screenView(node, scr, opts = {}) {
   const base = opts.base || '';          // App 的模擬環境的網址前綴（/f/<名稱>）；主工作台是空的
   const kind = scr.refresh === 'slow' ? 'epaper' : 'lcd';
   const img = h('img', { alt: T('screen.alt', { name: nameOf(node.name) }), draggable: 'false', width: scr.width, height: scr.height, src: BLANK });
+  img.style.width = img.style.height = '0';               // until it is fitted (screenPicture)
   const frame = h('div', { class: 'frame ' + kind }, img);
   const stage = h('div', { class: 'stage' }, frame);
   const view = { el: stage, img, frame, cur: null };
@@ -137,7 +163,7 @@ function screenView(node, scr, opts = {}) {
     frame.classList.toggle('touchable', !!touch);
     const want = src || (s.ver ? `${base}/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(s.cap)}.png?v=${s.ver}` : BLANK);
     if (view.cur !== want) { view.cur = want; img.src = want; }
-    img.style.background = s.ver ? '' : '#1b1c1f';
+    img.style.background = s.ver ? '' : 'var(--panel-2)';
   };
   img.addEventListener('click', ev => {
     const n = view.node;
@@ -150,7 +176,7 @@ function screenView(node, scr, opts = {}) {
     setTimeout(() => m.remove(), 600);
     act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, x, y }));
   });
-  fitScreen(stage, frame, img, scr.width, scr.height, opts.maxH || 640);
+  fitScreen(stage, frame, img, scr.width, scr.height, opts.fit);
   return view;
 }
 
@@ -216,11 +242,17 @@ function nameOf(id) {
   const d = store.devices && store.devices.enabled ? store.devices.devices.find(x => x.name === id) : null;
   return (d && d.label) || id;
 }
+/* An app as people know it: its title. The words come from the app (app.toml); the workbench has no names of its own. */
+function appName(id) {
+  const d = store.deploy && store.deploy.enabled ? store.deploy : { deployments: [], available: [] };
+  const hit = d.deployments.find(x => x.app === id) || d.available.find(x => x.id === id) || store.apps.find(a => a.id === id);
+  return (hit && hit.title) || id;
+}
 function screenMeta(n, s) {
   const bits = [];
   if (s.ver) {
     bits.push(h('span', {}, icon('clock'), agoEl(s.updated, 'screen.updated')));
-    if (s.app) bits.push(h('span', {}, IA.drawing([s.app])));
+    if (s.app) bits.push(h('span', {}, IA.drawing([appName(s.app)])));
   } else if (s.readable !== false) bits.push(h('span', {}, T('screen.none')));
   bits.push(h('span', {}, s.refresh === 'slow' ? T('screen.epaper') : T('screen.lcd')));
   if (s.sleepy) bits.push(h('span', {}, T('screen.sleepy')));
@@ -260,22 +292,24 @@ async function loadReject(id, into) {
     const lis = (bad.length > 6 ? bad.slice(0, 6) : els).map(e => h('li', { class: e.ok ? '' : 'bad' },
       h('span', { class: 'n' }, e.n), e.kind_label + (e.text ? ' “' + e.text + '”' : ''), e.ok ? '' : ': ' + e.reason + (e.outside ? ' ' + T('rej.outside') : '')));
     const ok = els.length - bad.length;
-    into.append(h('div', { class: 'reject' }, h('img', { src: r.png, alt: T('rej.alt'), onclick: () => lightbox(r.png) }),
+    into.append(h('div', { class: 'reject' }, screenPicture(r.png, T('rej.alt'), r.info.width + 2 * r.info.margin, r.info.height + 2 * r.info.margin, { maxH: 360, group: 'reject-' + id }),
       h('ul', {}, lis, h('li', { class: 'muted' }, T('rej.legend', { w: r.screen.width, h: r.screen.height, ok })))));
   } catch (e) { /* 已經不在了就不附圖 */ }
 }
 
 // ------------------------------------------------------------------ 頁面：裝置
-function addBoardDialog() {
+/* Pick a model and start a simulated device of it. `base`: the workbench core that gets it ('' = this one, '/f/<app>' = the simulated environment of one App);
+   `intro`: what happens then; `screens`: only models with a screen; `added(name)`: what else to do. */
+function addBoardDialog({ base = '', intro = T('addsim.intro'), title = T('addsim.title'), screens = false, added = null } = {}) {
   const sel = { board: null };
   const nameIn = h('input', { type: 'text', placeholder: T('addsim.name_ph'), maxlength: 32, style: { width: '100%' } });
   const list = h('div', { class: 'boards' }, T('common.loading'));
   const go = h('button', { class: 'btn primary', disabled: true }, icon('plus'), T('addsim.go'));
-  const box = modal(T('addsim.title'), h('div', {}, h('div', { class: 'muted', style: { marginBottom: '10px', fontSize: '13.5px' } }, T('addsim.intro')), list, nameIn),
+  const box = modal(title, h('div', {}, h('div', { class: 'muted', style: { marginBottom: '10px', fontSize: '13.5px' } }, intro), list, nameIn),
     h('div', { style: { marginTop: '16px', display: 'flex', justifyContent: 'flex-end' } }, go));
   (async () => {
     store.boards = store.boards || (await api('/api/boards')).boards;
-    list.replaceChildren(...store.boards.map(b => {
+    list.replaceChildren(...store.boards.filter(b => b.screen || !screens).map(b => {
       const r = h('input', { type: 'radio', name: 'board' });
       const lab = h('label', { class: 'boardpick' }, r, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
         h('div', { class: 'muted', style: { fontSize: '12.5px' } }, b.screen ? T('model.screen_line', { w: b.screen.width, h: b.screen.height, colors: b.screen.palette.length, type: b.screen.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd') }) : T('model.no_screen'))));
@@ -285,8 +319,8 @@ function addBoardDialog() {
   })().catch(e => { list.textContent = e.message; });
   go.addEventListener('click', async () => {
     go.disabled = true;
-    const r = await act(() => api('/api/sim/add', { board: sel.board, name: nameIn.value }));
-    if (r) { box.remove(); toast(T('addsim.added', { name: r.name })); } else go.disabled = false;
+    const r = await act(() => api(base + '/api/sim/add', { board: sel.board, name: nameIn.value }));
+    if (r) { box.remove(); toast(T('addsim.added', { name: r.name })); if (added) added(r.name); } else go.disabled = false;
   });
 }
 
@@ -379,9 +413,8 @@ const Home = {
     this.secs = new Map();          // 分區 key -> {el, title, grid}
     this.venueEl = h('span', { class: 'pill venue', id: 'venue' });
     this.wrap = h('div', { class: 'sections' });
-    if (window.Vibe) main.append(window.Vibe.home());       // 首頁最上面：想做什麼？＋最近的 App
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('home.devices')), this.venueEl, h('div', { class: 'grow' }),
-      h('button', { class: 'btn primary', onclick: addBoardDialog }, icon('plus'), T('home.add_sim'))), this.wrap);
+    main.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, icon('left'), T('nav.devices')), h('h1', {}, T('home.screens')), this.venueEl, h('div', { class: 'grow' }),
+      h('button', { class: 'btn primary', onclick: () => addBoardDialog() }, icon('plus'), T('home.add_sim'))), this.wrap);
     this.empty = h('div', { class: 'empty' }, h('h3', {}, T('home.empty_title')), T('home.empty_text'));
     this.paintVenue();
     this.sync();
@@ -482,7 +515,7 @@ const Device = {
     for (const s of n.screens) {
       const fl = frames[s.cap] || [];
       const st = this.state[s.cap] = this.state[s.cap] || { idx: null, follow: true };
-      const sv = screenView(n, s, { maxH: 720 });
+      const sv = screenView(n, s, { fit: { maxH: 720, cap: 2, group: 'device' } });
       sv.node = n;
       const now = h('div', { class: 'now' });
       const range = h('input', { type: 'range', min: 0, max: Math.max(0, fl.length - 1), step: 1, 'aria-label': T('history.title') });
@@ -534,7 +567,7 @@ const Device = {
       e.range.max = fl.length - 1;
       const isLast = idx === fl.length - 1;
       e.sv.update(n, live, isLast ? null : `/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(e.s.cap)}/${f.i}.png`);
-      e.now.replaceChildren(isLast ? T('history.at_latest', { i: idx + 1, n: fl.length }) : T('history.at', { i: idx + 1, n: fl.length }), ' · ', clock(f.wall), f.app ? ' · ' + T('history.drawn_by', { app: f.app }) : '');
+      e.now.replaceChildren(isLast ? T('history.at_latest', { i: idx + 1, n: fl.length }) : T('history.at', { i: idx + 1, n: fl.length }), ' · ', clock(f.wall), f.app ? ' · ' + T('history.drawn_by', { app: appName(f.app) }) : '');
       e.latestBtn.style.visibility = isLast ? 'hidden' : 'visible';
       e.thumbs.replaceChildren(...fl.map((x, i) => h('button', { class: i === idx ? 'on' : '', title: clock(x.wall), onclick: () => { st.follow = i === fl.length - 1; st.idx = i; this.updateHistory(); } },
         h('img', { src: `/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(e.s.cap)}/${x.i}.png`, alt: T('history.step_alt', { i: i + 1 }) }))));
@@ -590,35 +623,6 @@ function errLine(a) {
   const stale = a.since != null && a.last_error.t < a.since;
   return h('div', { class: 'err', style: stale ? { color: 'var(--muted)' } : {} }, icon('alert'), h('span', {}, T('app.last_error'), stale ? ' ' + T('app.before_restart') : '', ': ', a.last_error.msg, ' · ', agoEl(when)));
 }
-const Apps = {
-  render(main) {
-    this.list = h('div', { class: 'apps' });
-    const sw = h('input', { type: 'checkbox' });
-    this.sw = sw;
-    sw.addEventListener('change', () => act(() => api('/api/watch', { on: sw.checked }), sw.checked ? T('apps.watch_on') : T('apps.watch_off')));
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.apps'))),
-      h('div', { class: 'toolbar' }, h('label', { class: 'switch' }, sw, h('span', { class: 'track' }), h('span', {}, T('apps.watch'))),
-        h('span', { class: 'muted', style: { fontSize: '13.5px' } }, T('apps.watch_hint'))), this.list);
-    this.sync();
-  },
-  sync() {
-    this.sw.checked = !!store.hub.watch;
-    this.sw.disabled = !store.hub.control;
-    const online = window.Deploy && store.hub.deploy ? window.Deploy.appsSection() : null;       // 接正式場：先列線上的
-    if (!store.hub.control) { this.list.replaceChildren(h('div', { class: 'empty' }, h('h3', {}, T('apps.no_control_title')), T('apps.no_control_text'))); return; }
-    if (!store.apps.length) { this.list.replaceChildren(...[online, store.hub.deploy ? h('div', { class: 'empty' }, h('h3', {}, T('apps.live_title')), T('apps.live_text')) : h('div', { class: 'empty' }, h('h3', {}, T('apps.none_title')), T('apps.none_text'))].filter(Boolean)); return; }
-    this.list.replaceChildren(...[online].filter(Boolean), ...store.apps.map(a => h('div', { class: 'card app' },
-      h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/apps/' + encodeURIComponent(a.id) }, a.id), statePill(a), a.source ? h('span', { class: 'pill', title: T('app.source', { label: a.source.label }) }, a.source.label) : null),
-        h('div', { class: 'sum' }, a.summary || T('app.no_summary'))),
-      h('div', { class: 'acts' }, appButtons(a, true)),
-      h('div', { class: 'more' }, h('div', { class: 'hint', style: { gap: '10px' } }, h('span', {}, T('app.uses')), boundChips(a)),
-        a.state === 'waiting' && a.problem ? h('div', { class: 'note' }, icon('clock'), a.problem) : null,
-        errLine(a),
-        a.unused && a.unused.length ? h('div', { class: 'note' }, icon('info'), T('app.unused', { names: nodesOf(a.unused).map(nameOf).join(T('sep')) })) : null))));
-  },
-  onData(kind) { if (kind === 'apps' || kind === 'hub' || kind === 'hello' || kind === 'deploy') this.sync(); },
-};
-
 const App = {
   render(main, id) {
     this.id = id;
@@ -637,9 +641,9 @@ const App = {
     const a = d.app;
     const dp = window.Deploy ? window.Deploy.headerButton(a.id) : null;
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/apps' }, icon('left'), T('nav.apps'))),
-      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.id), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
-      dp && dp.note,
-      h('p', { class: 'muted', style: { margin: '-6px 0 18px' } }, a.summary || ''));
+      h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, a.title), statePill(a), h('div', { class: 'grow' }), h('div', { class: 'acts', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, window.Vibe ? h('a', { class: 'btn small primary', href: '#/make/' + encodeURIComponent(a.id) }, icon('sparkles'), T('app.edit_with_a_sentence')) : null, dp && dp.btn, appButtons(a, true))),
+      h('div', { class: 'ap-about' }, h('p', {}, a.summary || T('app.no_summary')), a.title !== a.id ? h('span', { class: 'mono' }, a.id) : null),
+      dp && dp.note);
     if (window.Deploy) this.root.append(h('div', { style: { marginBottom: '16px' } }, window.Deploy.panel(a.id, null).el));
     const err = errLine(a);
     if (err) this.root.append(h('div', { class: 'card panel', style: { marginBottom: '16px' } }, err));
@@ -691,7 +695,7 @@ const Debug = {
     const nodeSel = h('select', { 'aria-label': T('debug.device') }, h('option', { value: '' }, T('debug.all_devices')));
     const fill = () => {
       const apps = [...new Set([...store.apps.map(a => a.id), ...store.timeline.map(i => i.app).filter(Boolean)])];
-      appSel.replaceChildren(h('option', { value: '' }, T('debug.all_apps')), ...apps.map(a => h('option', { value: a }, a)));
+      appSel.replaceChildren(h('option', { value: '' }, T('debug.all_apps')), ...apps.map(a => h('option', { value: a }, appName(a) === a ? a : appName(a) + ' (' + a + ')')));
       nodeSel.replaceChildren(h('option', { value: '' }, T('debug.all_devices')), ...store.nodes.map(n => h('option', { value: n.name }, nameOf(n.name))));
       appSel.value = evFilters.app; nodeSel.value = evFilters.node;
     };
@@ -723,7 +727,7 @@ const Debug = {
       n.caps.length ? n.caps.map(c => {
         const u = [...(users[n.name + '/' + c.id] || [])];
         return h('div', { class: 'cap', title: c.id }, h('div', {}, I18N.kind(c.kind)), h('div', {}, specText(c.kind, c.spec) || sensorText(n, c) || h('span', { class: 'muted' }, '—')),
-          h('div', {}, u.length ? h('div', { class: 'chips' }, u.map(x => h('span', { class: 'chip' }, T('debug.in_use_by', { app: x })))) : h('span', { class: 'muted' }, T('debug.not_used'))));
+          h('div', {}, u.length ? h('div', { class: 'chips' }, u.map(x => h('span', { class: 'chip' }, T('debug.in_use_by', { app: appName(x) })))) : h('span', { class: 'muted' }, T('debug.not_used'))));
       }) : h('div', { class: 'muted' }, T('node.no_caps'))))));
   },
   timeView() {
@@ -739,92 +743,12 @@ const Debug = {
   },
 };
 
-// ------------------------------------------------------------------ 頁面：設計確認
-const colorName = c => I18N.has('color.' + c) ? T('color.' + c) : c;
-const SAMPLE = {
-  background: 'white',
-  elements: [
-    { kind: 'text', x: 8, y: 8, text: 'Hello', tier: 'medium', color: 'black' },
-    { kind: 'rect', x: 8, y: 44, w: 120, h: 40, color: 'red', filled: true },
-    { kind: 'text', x: 16, y: 56, text: '23.5 C', tier: 'large', color: 'white' },
-    { kind: 'polyline', points: [8, 120, 60, 100, 110, 130, 160, 96], stroke: 2, color: 'black' },
-  ],
-};
-const Design = {
-  render(main) {
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem('wb-design') || '{}'); } catch (e) { /* 沒有就算了 */ }
-    this.sel = new Set(saved.boards || []);
-    const ta = h('textarea', { spellcheck: 'false', placeholder: T('design.ph'), 'aria-label': T('design.scene_json') });
-    ta.value = saved.scene || JSON.stringify(SAMPLE, null, 2);
-    const file = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } });
-    file.addEventListener('change', async () => { if (file.files[0]) { ta.value = await file.files[0].text(); this.go(); } });
-    this.ta = ta;
-    this.results = h('div', {});
-    this.boardsBox = h('div', { class: 'boards' }, T('common.loading'));
-    main.append(h('div', { class: 'page-head' }, h('h1', {}, T('nav.design'))),
-      h('p', { class: 'muted', style: { margin: '-8px 0 18px' } }, T('design.intro')),
-      h('div', { class: 'design' }, h('div', { class: 'card panel' }, ta,
-        h('div', { class: 'ff', style: { margin: '10px 0 0' } }, h('button', { class: 'btn small', onclick: () => file.click() }, icon('upload'), T('design.load_file')), file,
-          h('button', { class: 'btn small', onclick: () => { ta.value = JSON.stringify(SAMPLE, null, 2); this.go(); } }, T('design.sample')))),
-        h('div', { class: 'card panel' }, h('h2', {}, T('design.pick_models')), this.boardsBox)), this.results);
-    ta.addEventListener('input', () => { clearTimeout(this.t); this.t = setTimeout(() => this.go(), 350); });
-    (async () => {
-      store.boards = store.boards || (await api('/api/boards')).boards;
-      const withScreen = store.boards.filter(b => b.screen);
-      if (!this.sel.size) (withScreen.filter(b => !['none', 'host'].includes(b.chip)).slice(0, 2)).forEach(b => this.sel.add(b.id));
-      this.boardsBox.replaceChildren(...withScreen.map(b => {
-        const c = h('input', { type: 'checkbox' });
-        c.checked = this.sel.has(b.id);
-        const lab = h('label', { class: 'boardpick' + (c.checked ? ' on' : '') }, c, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
-          h('div', { class: 'muted', style: { fontSize: '12.5px' } }, T('model.screen_line', { w: b.screen.width, h: b.screen.height, colors: b.screen.palette.length, type: b.screen.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd') }))));
-        c.addEventListener('change', () => { c.checked ? this.sel.add(b.id) : this.sel.delete(b.id); lab.classList.toggle('on', c.checked); this.go(); });
-        return lab;
-      }));
-      this.go();
-    })().catch(e => { this.boardsBox.textContent = e.message; });
-  },
-  async go() {
-    try { localStorage.setItem('wb-design', JSON.stringify({ scene: this.ta.value, boards: [...this.sel] })); } catch (e) { /* 私密視窗 */ }
-    if (!this.sel.size) { this.results.replaceChildren(h('div', { class: 'empty' }, T('design.pick_one'))); return; }
-    const seq = this.seq = (this.seq || 0) + 1;
-    let r;
-    try { r = await api('/api/design', { scene: this.ta.value, boards: [...this.sel] }); } catch (e) { r = { ok: false, error: e.message, results: [] }; }
-    if (seq !== this.seq) return;
-    if (!r.ok) { this.results.replaceChildren(h('div', { class: 'note-box', style: { color: 'var(--bad)' } }, icon('alert'), r.error)); return; }
-    this.results.replaceChildren(h('div', { class: 'results' }, r.results.map(x => this.card(x))), h('p', { class: 'muted', style: { fontSize: '13px', marginTop: '14px' } }, r.note));
-  },
-  card(x) {
-    const head = h('div', { class: 'hd' }, h('div', { style: { fontWeight: 600 } }, x.name), x.width ? h('div', { class: 'muted', style: { fontSize: '12.5px' } }, `${x.width}×${x.height}  ${x.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd')}`) : null);
-    if (x.ok) {
-      const src = 'data:image/png;base64,' + x.png;
-      const kind = x.refresh === 'slow' ? 'epaper' : 'lcd';
-      const img = h('img', { src, alt: T('design.preview_alt', { name: x.name }), width: x.width, height: x.height });
-      const frame = h('div', { class: 'frame ' + kind }, img);
-      const stage = h('div', { class: 'stage', style: { alignSelf: 'stretch' } }, frame);
-      fitScreen(stage, frame, img, x.width, x.height, 620);
-      return h('div', { class: 'card result' }, head, stage,
-        h('div', { class: 'hint' }, icon('check'), T('design.passed', { colors: x.colors.map(colorName).join(T('sep')) })));
-    }
-    if (x.outline) {
-      const bad = x.outline.elements.filter(e => !e.ok);
-      const src = 'data:image/png;base64,' + x.outline_png;
-      return h('div', { class: 'card result' }, head, h('div', { class: 'rej' }, icon('alert'), ' ' + T('design.rejected', { n: x.outline.first_bad, why: bad[0] ? bad[0].reason : '' })),
-        h('img', { class: 'shot', src, alt: T('design.outline_alt'), style: { cursor: 'zoom-in' }, onclick: () => lightbox(src) }),
-        h('div', { class: 'reject', style: { alignSelf: 'stretch' } }, h('ul', {}, x.outline.elements.map(e => h('li', { class: e.ok ? '' : 'bad' },
-          h('span', { class: 'n' }, e.n), e.kind_label + (e.text ? ' “' + e.text + '”' : ''), e.ok ? '' : ': ' + e.reason)))));
-    }
-    return h('div', { class: 'card result' }, head, h('div', { class: 'rej' }, icon('alert'), ' ' + x.error));
-  },
-  onData() {},
-};
-
 // ------------------------------------------------------------------ 外殼與路由
 let view = null;
 let shell = null;
 let curGroup = 'home';
 const NAV = [['home', '#/', 'nav.home', 'monitor'], ['devices', '#/devices', 'nav.devices', 'cpu'], ['apps', '#/apps', 'nav.apps', 'grid'], ['models', '#/models', 'nav.models', 'layers'],
-  ['debug', '#/debug', 'nav.debug', 'bug'], ['design', '#/design', 'nav.design', 'ruler']];
+  ['debug', '#/debug', 'nav.debug', 'bug']];
 function errorCount() { const t = nowS() - 600; return store.timeline.filter(i => i.lvl === 'error' && i.wall > t).length; }
 function buildShell() {
   const root = $('#root');
@@ -853,6 +777,7 @@ function languageSwitch() {
   return sel;
 }
 function route() {
+  if (/^#\/design(\/|$)/.test(location.hash)) { location.replace('#/'); return; }        // a page that is gone: an old bookmark goes home (hashchange routes again)
   const parts = decodeURIComponent((location.hash || '#/').slice(1)).split('/').filter(Boolean);
   let V = Home, group = 'home', args = [];
   if (parts[0] === 'node' && parts[1]) { V = Device; group = 'devices'; args = [parts.slice(1).join('/')]; }
@@ -860,9 +785,8 @@ function route() {
   else if (parts[0] === 'devices' && parts[1] === 'launcher' && window.Launcher) { V = window.Launcher.Page; group = 'devices'; args = [parts.slice(2).join('/')]; }
   else if (parts[0] === 'devices' && window.Devs) { V = window.Devs.Page; group = 'devices'; }
   else if (parts[0] === 'models' && window.Boards) { group = 'models'; if (parts[1]) { V = window.Boards.Detail; args = [parts.slice(1).join('/')]; } else V = window.Boards.Library; }
-  else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = Apps; }
+  else if (parts[0] === 'apps') { group = 'apps'; if (parts[1]) { V = App; args = [parts[1]]; } else V = window.AppsPage; }
   else if (parts[0] === 'debug') { V = Debug; group = 'debug'; args = [parts[1]]; }
-  else if (parts[0] === 'design') { V = Design; group = 'design'; }
   else if (parts[0] === 'make' && parts[1] && window.Vibe) { V = window.Vibe.Page; group = 'home'; args = [parts[1]]; }
   if (view && view.leave) view.leave();         // the page that is left may have something to put back (add.js: an unused pairing key)
   fitters.clear();
@@ -909,9 +833,8 @@ function connect() {
   es.onerror = () => { store.connected = false; paintChrome(''); };
 }
 
-window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, controlsView, store, nowS, nameOf, modePill, onlinePill, specText, dispatch };
+window.EW = { h, icon, api, act, toast, modal, lightbox, clock, ago, agoEl, shortDate, screenView, screenPicture, controlsView, addBoardDialog, store, nowS, nameOf, appName, modePill, onlinePill, specText, dispatch };
 buildShell();
 window.addEventListener('hashchange', () => { if (store.ready) route(); });
-window.addEventListener('resize', () => { document.querySelectorAll('.stage').forEach(s => s._fit && s._fit()); });
 connect();
 })();

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import i18n
-from workbench import addview, boardapi, deployview, design, devicesview, launcherview, serialview
+from workbench import addview, boardapi, boardlist, deployview, devicesview, launcherview, serialview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -49,7 +49,7 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
 
     @get("/api/boards")
     async def boards(req):
-        return json_response({"boards": design.board_list(wb.boards_dir)})
+        return json_response({"boards": boardlist.board_list(wb.boards_dir)})
 
     @get("/api/timeline")
     async def timeline(req):
@@ -153,24 +153,6 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
     async def watch(req):
         r = await wb.set_watch(bool(req.json().get("on")))
         return json_response({"ok": True, "on": r["on"]})
-
-    @post("/api/design")
-    async def design_preview(req):
-        a = req.json()
-        scene, err = design.parse_scene(a.get("scene", ""), req.lang)
-        if err:
-            return json_response({"ok": False, "error": err, "results": []})
-        ids = a.get("boards") or []
-        if not ids:
-            raise HttpError(400, "srv.pick_board")
-        results = []
-        for b in ids[:8]:
-            try:
-                results.append(design.preview(str(b), scene, req.lang))
-            except (FileNotFoundError, ValueError) as e:
-                results.append({"board": str(b), "name": str(b), "ok": False, "error": str(e)})
-        return json_response({"ok": True, "results": results,
-                              "note": i18n.t("srv.design_note", req.lang)})
 
     deployview.mount(wb, get, post)       # 安裝到裝置（接的是 Live Hub 才有用）
     devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）

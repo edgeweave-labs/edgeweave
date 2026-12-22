@@ -76,6 +76,23 @@ class VibeWebTests(unittest.TestCase):
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
         st, _ = await http.post("/f/countdown/api/inject", {"node": "c6", "cap": "boot", "value": "click"})
         self.assertEqual(st, 200)
+        # 加型號：同一個專案多一台別的型號，App 重新啟動後那台也有畫面；移掉就沒了
+        st, r = await http.post("/f/countdown/api/sim/add", {"board": "waveshare-esp32-s3-epaper-1.54g", "name": "extra"})
+        self.assertEqual((st, r["name"]), (200, "extra"))
+        st, _ = await http.post("/f/countdown/api/app", {"id": "countdown", "action": "restart"})
+        self.assertEqual(st, 200)
+
+        async def extra():
+            _, f = await http.gj("/f/countdown/api/state")
+            return next((n["screens"][0]["app"] for n in f["nodes"] if n["name"] == "extra" and n["screens"][0]["ver"] > 0), None)
+        for _ in range(100):
+            if await extra():
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(await extra(), "countdown")
+        st, _ = await http.post("/f/countdown/api/sim/remove", {"name": "extra"})
+        self.assertEqual(st, 200)
+        self.assertIsNone(await extra())
         # 主工作台自己的畫面不受影響：沒有 epaper
         st, ms = await http.gj("/api/state")
         self.assertEqual([n["name"] for n in ms["nodes"]], [])

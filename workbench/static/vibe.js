@@ -84,9 +84,9 @@ V.home = () => {
     list.replaceChildren(...[
       mine.length ? h('h2', { class: 'vh' }, T('vibe.home.my_apps')) : null,
       mine.length ? h('div', { class: 'vcards' }, mine.map(projectCard)) : null,
-      others.length ? h('div', { class: 'muted vother' }, T('vibe.home.others'), ' ', others.map(p => h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(p.name) }, p.name))) : null].filter(Boolean));
+      others.length ? h('div', { class: 'muted vother' }, T('vibe.home.others'), ' ', others.map(p => h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(p.name) }, p.title))) : null].filter(Boolean));
     needs.replaceChildren(...(V.needs.length ? [h('div', { class: 'card vneeds' }, h('h2', {}, icon('warn'), ' ' + T('vibe.home.needs')),
-      V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: n.app })))))] : []));
+      V.needs.slice(0, 6).map(n => h('div', { class: 'vneed' }, h('div', {}, n.what), h('div', { class: 'muted' }, (n.why || '') + '  ' + T('vibe.home.needs_from', { app: E().appName(n.app) })))))] : []));
   };
   const fn = k => { if (!root.isConnected) { V.listeners.delete(fn); return; } if (k === 'state') draw(); };
   V.listeners.add(fn);
@@ -112,6 +112,7 @@ const Page = {
     this.stick = true;
     this.open = new Set();
     this.header = h('div', { class: 'page-head' });
+    this.about = h('div', { class: 'ap-about' });
     this.chat = h('div', { class: 'vchat' });
     this.field = h('div', { class: 'vfield' }, h('div', { class: 'muted' }, T('vibe.field.preparing')));
     this.ta = h('textarea', { class: 'vinput', rows: 2, placeholder: T('vibe.page.ph_more'), 'aria-label': T('vibe.page.say_aria') });
@@ -131,7 +132,7 @@ const Page = {
     const composer = h('div', { class: 'vcomposer' }, this.ta, h('div', { class: 'vrow' }, h('span', { class: 'muted hint' }, T('vibe.page.keys')), h('div', { class: 'grow' }), this.stopBtn, this.send));
     this.dnote = h('div', { class: 'vdnote' });            // 「裝到裝置」停用時的白話原因
     this.dpanel = window.Deploy ? window.Deploy.panel(name, this.deployCtx()) : null;        // 線上狀態
-    main.append(this.header, this.dnote, h('div', { class: 'vpage' },
+    main.append(this.header, this.about, this.dnote, h('div', { class: 'vpage' },
       h('div', { class: 'vleft card' }, this.chat, composer),
       h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.field)));
     this.fn = (k, d) => {
@@ -173,9 +174,10 @@ const Page = {
     this.dnote.replaceChildren(...(dp && dp.note ? [dp.note] : []));
     if (this.dpanel) this.dpanel.sync();
     this.header.replaceChildren(...[h('a', { class: 'crumb', href: '#/' }, icon('left'), T('nav.home')), h('h1', {}, s.title), statusPill(s.status, s.queued),
-      h('span', { class: 'muted hide-m' }, s.summary || ''), h('div', { class: 'grow' }),
+      h('div', { class: 'grow' }),
       dp ? dp.btn : null,
       h('a', { class: 'btn small ghost', href: '#/apps/' + encodeURIComponent(this.name) }, T('vibe.page.log'))].filter(Boolean));
+    this.about.replaceChildren(...[s.summary ? h('p', {}, s.summary) : null, s.title !== s.name ? h('span', { class: 'mono' }, s.name) : null].filter(Boolean));
     this.ta.placeholder = d.chat.length ? T('vibe.page.ph_more') : T('vibe.page.ph_first');
     const items = this.renderChat(d, running);
     this.chat.replaceChildren(...items.filter(Boolean));
@@ -289,7 +291,8 @@ const Page = {
     this.base = base;
     this.fnodes = [];
     this.cards = new Map();
-    this.fieldHead = h('div', { class: 'vfield-head' }, h('h2', {}, T('vibe.field.title')), h('span', { class: 'muted' }, T('vibe.field.hint')));
+    this.fieldHead = h('div', { class: 'vfield-head' }, h('div', {}, h('h2', {}, T('vibe.field.title')), h('span', { class: 'muted' }, T('vibe.field.hint'))),
+      h('button', { class: 'btn small', onclick: () => E().addBoardDialog({ base, screens: true, title: T('vibe.field.add'), intro: T('vibe.field.add_intro'), added: () => this.restartInField() }) }, icon('plus'), T('vibe.field.add')));
     this.fieldBody = h('div', { class: 'vnodes' });
     this.field.replaceChildren(this.fieldHead, this.fieldBody);
     const es = this.es = new EventSource(base + '/api/events');
@@ -298,15 +301,27 @@ const Page = {
     es.addEventListener('nodes', e => upd(JSON.parse(e.data).nodes));
     const t = setInterval(() => { if (!this.field.isConnected) { es.close(); clearInterval(t); } }, 2000);
   },
+  /* an App takes the screens it finds when it starts: after a device came or went it starts again */
+  restartInField() {
+    const { act, api } = E();
+    return act(() => api(this.base + '/api/app', { id: this.name, action: 'restart' }));
+  },
+  async removeFromField(n) {
+    const { act, api, toast } = E();
+    if (await act(() => api(this.base + '/api/sim/remove', { name: n.name }))) { toast(T('vibe.field.removed', { name: n.board_name })); this.restartInField(); }
+  },
   syncField() {
     const { h, icon, screenView, controlsView } = E();
     const nodes = this.fnodes.filter(n => n.screens.length);
+    for (const [name, c] of this.cards) if (!nodes.some(n => n.name === name)) { c.el.remove(); this.cards.delete(name); }
     for (const n of nodes) {
       let c = this.cards.get(n.name);
       if (!c) {
-        const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, maxH: 300 }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
+        const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, fit: { maxH: 360, group: 'field' } }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
         const ctrl = controlsView(n, this.base);
-        const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, nodeName(n.name)), h('div', { class: 'sub' }, n.board_name + ' · ' + T('pill.simulated')))),
+        const own = window.I18N.has('vibe.node.' + n.name);             // the devices every App starts with stay; a model somebody added can go
+        const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, own ? nodeName(n.name) : n.board_name), h('div', { class: 'sub' }, (own ? n.board_name : n.name) + ' · ' + T('pill.simulated'))),
+          own ? null : h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: n.board_name }), title: T('node.remove_sim'), onclick: () => this.removeFromField(n) }, icon('trash'))),
           screens.map(x => h('div', {}, x.sv.el, x.meta)), ctrl.el);
         c = { el, screens, ctrl };
         this.cards.set(n.name, c);

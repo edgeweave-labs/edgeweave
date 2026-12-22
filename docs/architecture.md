@@ -179,7 +179,7 @@ the platform. Dependencies only point downward. The rules for each layer are in 
 ### Simulator, workbench and vibe mode
 
 - The **simulator** is a fake device built from a board profile (`boards/*.toml`). It runs the same renderer, produces PNGs and event traces, and supports several devices at once.
-- The **workbench** (`weave ui`) is a browser client of the Hub: devices and their live pictures, apps, a debugging timeline, a design check and the model library
+- The **workbench** (`weave ui`) is a browser client of the Hub: devices and their live pictures, apps, a debugging timeline and the model library
   ([guide](guides/workbench.md)).
 - **Vibe mode** lets a person say what they want and watch the result; an agent writes the app in the workspace and verifies it in the simulator
   ([guide](guides/vibe-mode.md)). The principles behind it are in [design/agent-workflow.md](design/agent-workflow.md).

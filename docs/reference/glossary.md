@@ -52,6 +52,8 @@ workbench and the CLI.
 
 | English | 繁體中文 | Meaning |
 |---|---|---|
+| **Title** | **標題** | What people call an app: `name` in its `app.toml` (without it the app's id is shown). The id is the folder name that commands use; it is shown small next to the title. |
+| **Description** | **描述** | One sentence that says what an app does: `summary` in its `app.toml`. No technical words. |
 | **App** | **App** | A program made with weave that shows things on devices. One word everywhere; never "mini project", "vibe", "小專案". |
 | **My apps** | **我的 App** | Apps in your workspace. |
 | **Install on device** | **安裝到裝置** | Put one version of an app on one or more physical devices (the old "go live"). |

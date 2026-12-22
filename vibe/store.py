@@ -17,8 +17,11 @@ import os
 import re
 import shutil
 import time
+import tomllib
 import weakref
 from pathlib import Path
+
+from hub import apptext
 
 _LOCKS = weakref.WeakKeyDictionary()
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -65,6 +68,14 @@ class Store:
 
     def exists(self):
         return (self.app_dir / "app.toml").exists()
+
+    def words(self, lang=None):
+        """The app's title, mark and sentence (app.toml, hub/apptext.py). An app.toml without a `name` has the title the agent gave it (`weave vibe title`), then its id."""
+        try:
+            raw = tomllib.loads((self.app_dir / "app.toml").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        return apptext.in_lang(apptext.filled({"name": self.meta.get("title")}, raw), self.app_dir.name, lang)
 
     def init(self):
         for d in ("shots", "designs", "raw"):

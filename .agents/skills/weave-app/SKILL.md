@@ -47,12 +47,12 @@ The simulated field is already running: use `press`, `set`, `shot` and `pool` di
 3. Look at every PNG with Read and throw out the obviously bad ones yourself (clipped text, crowded, colours outside that screen's palette).
 4. Hand them in:
    `bin/weave vibe designs --option "Name" "One-line description" out/vibe/<name>/a-epaper.png,out/vibe/<name>/a-c6.png --option "Name two" "Description" ...`
-   Each `--option` takes three things: title, description, image files (several images of one design separated by commas, one per kind of screen). Give a new app a plain display name once with `bin/weave vibe title "Display name"`.
+   Each `--option` takes three things: title, description, image files (several images of one design separated by commas, one per kind of screen). Give a new app a plain display name once: `name` in `app.toml`.
 5. **Your round ends with the hand-in** (one sentence of reply, no more code). The user picks or types, and the choice arrives in the same conversation.
 - When the doubt is about what the user wants and not about the look, ask with `bin/weave vibe choice "Question" --option "Choice one" --option "Choice two"` (clickable options; never ask the user to type) and end the round the same way.
 
 **3. Write.**
-- `app.toml`: **`id` must equal the folder name (do not change it)**; `summary` is one plain sentence the user can read; `tags`; each capability needed goes in `[needs.<name>]` (screens with `count = "all"`).
+- `app.toml`: **`id` must equal the folder name (do not change it)**; `name` is the title people see (at most 40 characters) and `summary` one plain sentence that says what the app does, both in the user's language, no technical words (another language: `[i18n.<language>]` with the same two); `tags`; each capability needed goes in `[needs.<name>]` (screens with `count = "all"`).
   Add the optional `raster.text` for non-ASCII text and the optional `host.status` for the date and time (see "Dates and times").
 - `main.lua`: follow "Rules that bite most often" below and the examples. **Lay out with `weave.layout`, and check that the screen has room before you put numbers, text or colours into the scene it returns.**
 - A layout function returns a plain Lua table (`{background=..., elements={...}}`) that you may edit: change an element's `color` (only names in that screen's `spec.palette`; check first) or add an element (for example one more `text`).

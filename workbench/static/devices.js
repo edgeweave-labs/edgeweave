@@ -91,7 +91,7 @@ const shown = r => r.label || r.name;
 
 // ------------------------------------------------------------------ 動作：改名、移除、復原
 function whyText(dev) {
-  const apps = (dev.apps || []).map(a => a.app).join(T('sep'));
+  const apps = (dev.apps || []).map(a => E().appName(a.app)).join(T('sep'));
   return (dev.why_not || []).map(w => T('dev.err.' + w, { apps })).join(' ');
 }
 function renameDialog(dev) {
@@ -147,7 +147,7 @@ function headerActions(n, dev) {
 function appChip(a) {
   const { h } = E();
   const v = a.app_version ? ' v' + String(a.app_version).replace(/^v/i, '') : '';
-  return h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(a.app), title: window.Deploy ? window.Deploy.verLabel(a) : '' }, a.app + v);
+  return h('a', { class: 'chip', href: '#/make/' + encodeURIComponent(a.app), title: window.Deploy ? window.Deploy.verLabel(a) : '' }, E().appName(a.app) + v);
 }
 function factsCard(n, dev) {
   const { h, icon, agoEl } = E();
@@ -182,8 +182,8 @@ function debugPanel(n, dev) {
   const by = h('div', { class: 'muted', style: { fontSize: '12.5px' } });
   const onBtn = h('button', { class: 'btn small primary' }, T('devices.debug_on'));
   const offBtn = h('button', { class: 'btn small' }, T('devices.debug_off'));
-  const img = screenCap ? h('img', { style: { maxWidth: '100%', border: '1px solid var(--line)' }, alt: T('devices.debug_screen') }) : null;
-  if (img) { img.src = '/api/screen/' + encodeURIComponent(name) + '/' + encodeURIComponent(screenCap.id) + '.png'; img.onerror = () => img.remove(); }
+  const img = screenCap ? E().screenPicture('/api/screen/' + encodeURIComponent(name) + '/' + encodeURIComponent(screenCap.id) + '.png', T('devices.debug_screen'), 0, 0, { maxH: 360, group: 'debug' }) : null;
+  if (img) img.firstChild.onerror = () => img.remove();
   const logPre = h('pre', { class: 'usb-log debug-log' }, T('devices.debug_log_none'));
   const dl = h('a', { class: 'btn small', href: '#', style: { display: 'none' } }, T('devices.debug_download'));
   const paint = s => {

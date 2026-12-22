@@ -64,15 +64,14 @@ function wakeLine(t) {                    // t：target 或 node（有 asleep、
 }
 const evUrl = (app, node, sha) => `/api/deploy/evidence/${encodeURIComponent(app)}/${encodeURIComponent(node)}.png?v=${encodeURIComponent(sha || '')}`;
 function shot(app, t) {                   // 讀回的畫面（正式場從節點讀回的圖）
-  const { h, icon, lightbox, ago } = E();
+  const { h, icon } = E();
   const ev = t.evidence;
   if (!ev) return h('div', { class: 'dp-line muted' }, t.state === 'waiting_wake' ? T('shot.after_wake') : T('shot.none'));
   if (ev.reason_code === 'no_snapshot') return h('div', { class: 'dp-line muted' }, icon('info'), h('span', {}, T('screen.no_readback')));
   if (!ev.sha256) return h('div', { class: 'dp-line dp-warn' }, icon('warn'), T('shot.unreadable', { why: ev.reason || T('shot.unknown') }));
   const url = evUrl(app, t.node, ev.sha256);
-  const k = Math.max(1, Math.floor(220 / (ev.width || 200)));
-  const img = h('img', { class: 'dp-shot', src: url, alt: T('shot.alt', { name: E().nameOf(t.node) }), width: (ev.width || 200) * k, height: (ev.height || 200) * k, onclick: () => lightbox(url) });
-  return h('div', { class: 'dp-shotbox' }, img, h('div', { class: 'dp-cap' },
+  const pic = E().screenPicture(url, T('shot.alt', { name: E().nameOf(t.node) }), ev.width, ev.height, { maxH: 360, group: 'readback' });
+  return h('div', { class: 'dp-shotbox' }, pic, h('div', { class: 'dp-cap' },
     h('div', {}, h('span', {}, E().agoEl(ev.at, 'shot.read_back'))),
     ev.sha256_verified === false ? h('div', { class: 'dp-bad' }, T('shot.hash_bad')) : null,
     ev.real_device ? h('div', {}, T('shot.from_physical')) : h('div', { class: 'dp-warn' }, T('shot.not_physical'))));
@@ -113,7 +112,7 @@ function confirmDialog(title, text, okLabel, fn, danger) {
 /* Take an app off one device or off all of them. The dialog stays open when the Hub refuses (for example: the app is a page of a screen schedule). */
 function removeDialog(dep) {
   const { h, icon, api, toast } = E();
-  const d = dialog(T('remove.title', { app: dep.app }), 520);
+  const d = dialog(T('remove.title', { app: E().appName(dep.app) }), 520);
   const targets = dep.targets.map(t => t.node), one = targets.length < 2;
   let pick = one ? 'all' : null;
   const err = h('div', { role: 'alert' });
@@ -140,7 +139,7 @@ function removeDialog(dep) {
   go.addEventListener('click', async () => {
     go.disabled = true;
     put(err);
-    const body = { app: dep.app };
+    const body = { app: E().appName(dep.app) };
     if (pick !== 'all') body.nodes = [pick];
     if (data.checked) body.delete_data = true;
     try {
@@ -195,7 +194,7 @@ D.open = async function open(app, opts = {}) {
     c.checked = S.picked.has(n.name) && n.fits;
     c.addEventListener('change', () => { c.checked ? S.picked.add(n.name) : S.picked.delete(n.name); recheck(); });
     const state = n.online ? T('state.online') : n.sleepy ? null : T('state.offline');
-    const taken = (n.used_by || []).filter(x => x !== app);
+    const taken = (n.used_by || []).filter(x => x !== app).map(E().appName);
     const conflict = S.chk && S.chk.conflicts.filter(x => x.node === n.name);
     return h('label', { class: 'dp-node' + (n.fits ? '' : ' no') },
       c, h('div', { class: 'dp-ninfo' },
@@ -279,7 +278,7 @@ D.open = async function open(app, opts = {}) {
   };
   const confirmView = c => {
     const items = [];
-    for (const x of c.conflicts) items.push(h('li', {}, T('install.conflict', { node: E().nameOf(x.node), what: I18N.kind(x.kind), app: x.used_by })));
+    for (const x of c.conflicts) items.push(h('li', {}, T('install.conflict', { node: E().nameOf(x.node), what: I18N.kind(x.kind), app: E().appName(x.used_by) })));
     for (const p of c.needs_confirm) items.push(h('li', {}, T('install.new_perm', { perm: permText(p) })));
     put(d.body, h('div', { class: 'dp-block' }, h('div', { class: 'dp-bhead dp-warn' }, icon('warn'), T('install.confirm_first')), h('ul', {}, items)));
     put(d.foot, h('button', { class: 'btn', onclick: back }, T('install.not_now')),
@@ -320,12 +319,12 @@ D.open = async function open(app, opts = {}) {
 /* 一句白話的安裝狀況，由結構化的資料組出來（Hub 寫的 headline 是單一語言，不用） */
 function headline(dep) {
   const names = dep.targets.map(t => E().nameOf(t.node)).join(T('sep'));
-  if (dep.state === 'faulted') return T('hl.faulted', { app: dep.app });
-  if (dep.state === 'stopped') return T('hl.stopped', { app: dep.app });
-  if (dep.state === 'not_running') return T('hl.not_running', { app: dep.app });
-  if (dep.state === 'running') return dep.targets.length === 1 ? T('hl.running_one', { app: dep.app }) : T('hl.running', { app: dep.app, n: dep.targets.length });
-  if (dep.state === 'waiting_wake') return T('hl.waiting', { app: dep.app, names: dep.targets.filter(t => t.state === 'waiting_wake').map(t => E().nameOf(t.node)).join(T('sep')) });
-  return T('hl.applying', { app: dep.app, names });
+  if (dep.state === 'faulted') return T('hl.faulted', { app: E().appName(dep.app) });
+  if (dep.state === 'stopped') return T('hl.stopped', { app: E().appName(dep.app) });
+  if (dep.state === 'not_running') return T('hl.not_running', { app: E().appName(dep.app) });
+  if (dep.state === 'running') return dep.targets.length === 1 ? T('hl.running_one', { app: E().appName(dep.app) }) : T('hl.running', { app: E().appName(dep.app), n: dep.targets.length });
+  if (dep.state === 'waiting_wake') return T('hl.waiting', { app: E().appName(dep.app), names: dep.targets.filter(t => t.state === 'waiting_wake').map(t => E().nameOf(t.node)).join(T('sep')) });
+  return T('hl.applying', { app: E().appName(dep.app), names });
 }
 
 // ------------------------------------------------------------------ settings of the installed version (part of the install panel)
@@ -501,18 +500,18 @@ D.fillNode = function fillNode(el, n) {
     const bad = r.state === 'faulted';
     const asleepWait = r.state === 'waiting_wake' && d.next_wake_at ? T('wake.updates_at', { time: hhmm(d.next_wake_at) }) : null;
     kids.push(h('div', { class: 'dp-line' + (bad ? ' dp-bad' : '') }, icon(bad ? 'alert' : 'rocket'),
-      h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(r.app) }, r.app), ' ' + (verLabel(r) || '')),
+      h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(r.app) }, E().appName(r.app)), ' ' + (verLabel(r) || '')),
       h('span', { class: 'pill ' + (bad ? 'bad' : r.state === 'running' ? '' : 'warn'), title: asleepWait || '' }, asleepWait || stateText(r.state))));
   }
   for (const sc of d.schedules || []) {                         // 螢幕排程（只讀）：時段、頁面、現在是哪一頁
     kids.push(h('div', { class: 'dp-line' }, icon('info'),
-      h('span', {}, T('sched.title') + ' ' + sc.slots.map(x => x.start + '–' + x.end + ' ' + (x.freeze ? T('sched.freeze') : x.pages.join(' → ')) + (x.current ? ' ' + T('sched.now') : '')).join('; '))));
+      h('span', {}, T('sched.title') + ' ' + sc.slots.map(x => x.start + '–' + x.end + ' ' + (x.freeze ? T('sched.freeze') : x.pages.map(E().appName).join(' → ')) + (x.current ? ' ' + T('sched.now') : '')).join('; '))));
     const now = sc.now;
     kids.push(h('div', { class: 'dp-line muted' }, icon('info'),
-      h('span', {}, T('sched.page', { i: now.index + 1, n: now.pages, page: now.page || T('sched.no_page') }) +
+      h('span', {}, T('sched.page', { i: now.index + 1, n: now.pages, page: now.page ? E().appName(now.page) : T('sched.no_page') }) +
         (now.keys_lent ? ' ' + T('sched.keys', { prev: sc.keys.prev, next: sc.keys.next }) : ' ' + T('sched.one_page')))));
     if (sc.wake_warning) kids.push(h('div', { class: 'dp-line dp-bad' }, icon('alert'),
-      h('span', {}, T('sched.wake_warning', { app: sc.wake_warning.app || T('sched.no_page'), n: sc.wake_warning.consecutive_missed }))));
+      h('span', {}, T('sched.wake_warning', { app: sc.wake_warning.app ? E().appName(sc.wake_warning.app) : T('sched.no_page'), n: sc.wake_warning.consecutive_missed }))));
   }
   const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
   if (w) kids.push(w);
@@ -523,31 +522,13 @@ D.fillNode = function fillNode(el, n) {
   }
   if (!n.online && run && run.evidence) {
     const url = evUrl(run.app, n.name, run.evidence);
-    kids.push(h('div', { class: 'dp-shotbox' }, h('img', { class: 'dp-shot', src: url, alt: T('shot.last_alt', { name: E().nameOf(n.name) }), style: { maxHeight: '110px', width: 'auto' }, onclick: () => E().lightbox(url) }),
+    kids.push(h('div', { class: 'dp-shotbox' }, h('img', { class: 'dp-shot', src: url, alt: T('shot.last_alt', { name: E().nameOf(n.name) }), onclick: () => E().lightbox(url) }),
       h('div', { class: 'dp-cap' }, h('div', {}, E().agoEl(run.last_update, 'shot.last_read')), run.evidence_real ? null : h('div', { class: 'dp-warn' }, T('shot.not_physical_short')))));
   }
   put(el, ...kids);
 };
 
-// ------------------------------------------------------------------ 小專案列表：上線中的
-D.appsSection = function appsSection() {
-  const { h, icon } = E();
-  const s = D.state();
-  const box = h('div', { class: 'apps', style: { marginBottom: '16px' } });
-  if (!s || (!s.deployments.length && !(s.available || []).length)) return null;
-  if (s.deployments.length) box.append(h('h2', {}, T('apps.installed')), ...s.deployments.map(d => h('div', { class: 'card app' },
-    h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/make/' + encodeURIComponent(d.app) }, d.app),
-      h('span', { class: 'pill ' + (d.state === 'faulted' ? 'bad' : d.state === 'running' ? '' : 'warn') }, stateText(d.state)),
-      d.source ? h('span', { class: 'pill', title: T('app.source', { label: d.source.label }) }, d.source.label) : null),
-      h('div', { class: 'sum' }, [verLabel(d), headline(d)].filter(Boolean).join(' · '))))));
-  const avail = s.available || [];
-  if (avail.length) box.append(h('h2', {}, T('apps.available')), ...avail.map(v => h('div', { class: 'card app' },
-    h('div', {}, h('div', { class: 'name' }, h('a', { href: '#/make/' + encodeURIComponent(v.id) }, v.id),
-      h('span', { class: 'pill warn' }, T('apps.not_installed')), v.source ? h('span', { class: 'pill', title: T('app.source', { label: v.source.label }) }, v.source.label) : null),
-      h('div', { class: 'sum' }, (v.summary || T('app.no_summary')) + (v.version ? ' · ' + T('apps.installable') : ' · ' + T('apps.no_commit')))))));
-  return box;
-};
-
+D.headline = headline;
 D.NO_DEPLOY = NO_DEPLOY;
 D.verLabel = verLabel;
 window.Deploy = D;

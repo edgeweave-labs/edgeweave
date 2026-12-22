@@ -89,28 +89,21 @@ class Engine:
             p.status = "stopped" if st_status in ("running", "queued") else (st_status or "idle")
         return p
 
-    def summary(self, name):
+    def summary(self, name, lang=None):
         p = self.proj(name)
         m = p.store.meta
+        words = p.store.words(lang)
         last = p.store.versions[-1] if p.store.versions else None
         thumbs = [{"node": t["node"], "url": self._file_url(name, t["file"])} for t in (last or {}).get("thumbs", [])
                   if (p.store.dir / t["file"]).is_file()]               # 檔案被人手動清掉了就不顯示破圖
-        return {"name": name, "title": m.get("title") or name, "status": p.status, "queued": len(p.queue),
+        return {"name": name, "title": words["title"], "mark": words["mark"], "status": p.status, "queued": len(p.queue),
                 "round": m.get("rounds", 0),                            # 已經開始的最新一輪（排隊中的話是第幾輪，見 say 回的 round）
                 "sentence": m.get("sentence"), "updated": m.get("updated"), "target": m.get("target", "all"),
                 "touched": bool(m), "versions": len(p.store.versions), "thumbs": thumbs,
-                "summary": self._app_summary(name), "needs": len(p.store.needs())}
+                "summary": words["summary"], "needs": len(p.store.needs())}
 
-    def _app_summary(self, name):
-        try:
-            import tomllib
-            s = str(tomllib.loads((self.root / name / "app.toml").read_text(encoding="utf-8")).get("summary", ""))
-        except (OSError, ValueError):
-            return ""
-        return "" if s.startswith("一句白話") else s            # 範本裡的提示文字不算說明
-
-    def list_summaries(self):
-        items = [self.summary(n) for n in self.app_names()]
+    def list_summaries(self, lang=None):
+        items = [self.summary(n, lang) for n in self.app_names()]
         items.sort(key=lambda s: (-(s["updated"] or 0), s["name"]))
         return items
 
@@ -124,10 +117,10 @@ class Engine:
     def _file_url(name, rel):
         return "/api/vibe/p/%s/file/%s" % (name, rel)
 
-    def detail(self, name):
+    def detail(self, name, lang=None):
         p = self.proj(name)
         chat = [self._public_entry(name, e) for e in p.store.chat]
-        return {"summary": self.summary(name), "chat": chat, "versions": [self._public_version(name, v) for v in p.store.versions],
+        return {"summary": self.summary(name, lang), "chat": chat, "versions": [self._public_version(name, v) for v in p.store.versions],
                 "target_text": self.target_text(p.store.meta.get("target", "all")), "limits": self.cfg["limits"]}
 
     def _public_version(self, name, v):
@@ -276,7 +269,7 @@ class Engine:
         p.status = status
         p.store.save_meta(status=status)
         self.broadcast({"project": p.name, "type": "status", "status": status, "queued": len(p.queue),
-                        "title": p.store.meta.get("title") or p.name, **extra})
+                        **extra})
 
     def _emit_entry(self, p, entry):
         self.broadcast({"project": p.name, "type": "entry", "entry": self._public_entry(p.name, entry)})

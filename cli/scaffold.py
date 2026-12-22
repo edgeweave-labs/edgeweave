@@ -15,7 +15,8 @@ RESERVED = {"bin", "out"}        # these two names in the workspace belong to vi
 GITIGNORE = ".vibe/\n"            # the workbench's conversation and version records (vibe mode) are not versioned
 
 APP_TOML = '''id = "{name}"
-summary = "One plain sentence: what this app does (the app list shows it)"
+# name = "Room temperature"   # the title people see (without it: the id above); [i18n.<language>] name and summary: the same in another language
+summary = ""              # one plain sentence: what this app does (the app list shows it)
 tags = ["display"]
 # interval_minutes = 15   # for an app that updates on a timer: how often (main.lua reads weave.settings.interval_minutes)
 # [settings]              # the app's own settings, main.lua reads weave.settings.<name>

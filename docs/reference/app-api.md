@@ -403,7 +403,8 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 
 | Key | Meaning |
 |---|---|
-| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). |
+| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `summary` is one sentence that says what the app does. Without a `name` the id is shown; without a `mark` the first character of the name. `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). |
+| `[i18n.<language>]` | `name`, `mark` and `summary` in another language (`zh-TW`, `en`), for the workbench; what is missing there falls back to the main one. The package for a device carries the main `name` and `mark`. |
 | `icon` | `icon = "icon.png"`: a 48 x 48 black and white picture, see [App icons](#app-icons). |
 | `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |
 | `[refresh] min_seconds, max_seconds` | How often the data needs refreshing at the fastest and at the slowest. Accepted and stored now (`app:get()` reads it back); the automatic power scheduler (PWR-4) will use it, the app only declares. |

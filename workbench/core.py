@@ -18,7 +18,7 @@ import contract
 import i18n
 import plugins.offers as offers
 from cli import imaging
-from hub import platformid
+from hub import apptext, platformid
 from hub.client import Client, RpcError
 from sim.node import SimNode, load_board
 from workbench import narrate, outline
@@ -124,8 +124,8 @@ class Workbench:
             self.board_names[b["id"]] = b["name"]
 
     def _boards(self):
-        from workbench import design
-        return design.board_list(self.boards_dir)
+        from workbench import boardlist
+        return boardlist.board_list(self.boards_dir)
 
     # ------------------------------------------------------------------ 啟動／結束
 
@@ -417,7 +417,7 @@ class Workbench:
             le = a.get("last_error")
             if le is not None and not isinstance(le.get("msg"), str):
                 a = dict(a, last_error=dict(le, msg=i18n.text(le["msg"], lang)))
-            out.append(a)
+            out.append(apptext.localised(a, a["id"], lang))
         return out
 
     def state_payload(self, lang=i18n.DEFAULT):
@@ -539,7 +539,7 @@ class Workbench:
                 self._broadcast("timeline", {"reset": True})
 
     def ctx(self):
-        return Ctx(self.wall0, self.cap_kind, self.cap_label)
+        return Ctx(self.wall0, self.cap_kind, self.cap_label, lambda rid: (self.rejected.get(rid) or {}).get("error"))
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]
@@ -594,9 +594,10 @@ class Workbench:
             wall = self.wall0 + ev["t"]
             node, cap = ev.get("target"), ev.get("cap")
             rec = {"wall": wall, "node": node, "cap": cap, "ok": ok, "frame": None, "rejected": None,
-                   "error": None if ok else narrate.reject_sentence(res.get("error") or ev.get("error"))}      # str 或 Tr；served with the request's language
-            if not ok and p is not None:
-                spec = self._spec_of(node, cap)
+                   "error": None}
+            if not ok:
+                spec = self._spec_of(node, cap) if p is not None else None
+                rec["error"] = narrate.reject_sentence(res.get("error") or ev.get("error"), p and p["scene"], spec)      # str 或 Tr；served with the request's language
                 if spec is not None:
                     rid = ev["hub_rpc"]
                     self.rejected[rid] = {"id": rid, "node": node, "cap": cap, "app": app or who_name, "wall": wall,
