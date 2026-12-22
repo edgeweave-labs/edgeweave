@@ -157,6 +157,7 @@
  "dev.add.err.screen_rejected": "The device refused the test screen: {detail} The screen fields of the model may be wrong; open the model and check them.",
  "dev.add.err.screen_unreadable": "The test screen could not be read back from the device. Check again; if it happens again, restart the device.",
  "dev.add.err.screen_mismatch": "The device shows something other than the test screen. An app may be using this screen; stop it, then check again.",
+ "dev.add.err.screen_debug_mark": "Debug Mode is on, and the firmware of this device is too old to read the test screen back without the Debug Mode mark. Turn Debug Mode off in the settings of the device (or update its firmware first), then check again.",
  "dev.add.err.screen_not_opened": "The test screen was not on the device within {seconds} seconds. Check again; on the device, press the home key and open the remote screen (遠端畫面) on the App page; if that shows something else, another app is using this screen: stop it first.",
  "dev.add.err.no_button": "No button press arrived within {seconds} seconds. Press a button on the device (a sleeping device only listens right after it wakes) and check again.",
  "dev.add.err.busy": "Another step of adding a device is still running. Wait until it is done.",

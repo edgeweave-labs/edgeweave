@@ -42,7 +42,7 @@ press (or its next wake) first. A press from before this step is ignored. A mode
 draws only images gets the test screen by **host rendering**; a screen that cannot be read back (no `snapshot`) is not read back, and the press is the
 proof that a person sees it (the saved picture is then the Hub's drawing, and says so). A device that runs apps itself (it declares `sys.install`, for example the
 Metalio) keeps its screen for the app in front: it accepts the test screen and draws it when you open it, so the check asks you to open the remote screen (`遠端畫面`) on its
-App page and to tap the test screen there. Only after
+App page and to tap the test screen there. Debug Mode may stay on: the device leaves its mark out of what it reads back for this check. Only after
 this the device is registered and appears in **my devices**; give it a friendlier name in the same step.
 
 ## When something does not work
@@ -52,6 +52,7 @@ Every step says in plain words what happened and what to do next, in the languag
 - *The device did not connect within N seconds*: check its power, its Wi-Fi and the Hub address, then check again (the key stays).
 - *The device refused the test screen*: the model's screen fields are probably wrong; open the model and check them.
 - *The test screen was not on the device within N seconds*: this device uses its screen for its own apps; press its home key, open the remote screen on its App page, and check again.
+- *Debug Mode is on, and the firmware is too old...*: this firmware reads the mark of Debug Mode back with the picture; turn Debug Mode off on the device or update its firmware, then check again.
 - *The device shows something other than the test screen*: an app is drawing on this screen; stop it first.
 - *No button press arrived*: press a button right after it wakes, then check again.
 - *The factory firmware could not be backed up*: nothing was written; check the cable and that it is the right device.

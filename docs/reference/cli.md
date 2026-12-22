@@ -359,7 +359,7 @@ The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle w
 
 ### `weave device usb`
 
-`weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (Metalio: Settings, `省電`, `打開除錯模式`; the mark at the top of the screen
+`weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (Metalio: Settings, `除錯`, `打開除錯模式`; up to v0.3.4 it is on the page `省電`; the mark at the top of the screen
 then says that USB can control it); opened from the Hub it is the log only, and the cable does not answer. The device ends it by itself on battery, and `off` ends it at once. `--port` is needed only when several devices are connected.
 What a device allows, and that passwords, keys and tokens are never readable, is in the SDK's [usb-debug.md](../../deps/edgeweave-sdk/docs/design/usb-debug.md).
 

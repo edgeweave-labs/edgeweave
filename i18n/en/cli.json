@@ -1108,7 +1108,7 @@
  "cli.usb.err.no_port": "No device with its own USB port is connected (`weave device ports` lists what is there; a sleeping device does not show up)",
  "cli.usb.err.busy": "{port} is in use by another program (a monitor, a flash, another call)",
  "cli.usb.err.open": "{port} cannot be opened: {error}",
- "cli.usb.err.silent": "The device does not answer. Open Debug Mode on the device: Settings, Power saving, Open Debug Mode. The mark at the top of the screen must say that USB can control it (opened from the Hub it is only the log).",
+ "cli.usb.err.silent": "The device does not answer. Open Debug Mode on the device: Settings, 除錯, 打開除錯模式 (up to v0.3.4 it is on the page 省電). The mark at the top of the screen must say that USB can control it (opened from the Hub it is only the log).",
  "cli.usb.err.gone": "The USB line is gone: {error} (the device restarted, sleeps, or the cable is out)",
  "cli.usb.err.damaged": "The picture arrived damaged (its hash does not match); try again",
  "cli.usb.err.toggle": "{key} is on or off",
