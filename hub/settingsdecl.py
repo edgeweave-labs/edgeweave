@@ -28,6 +28,7 @@
 值照舊經 weave.settings.<鍵> 讀；舊的 `key = value` 寫法完全不變（保留原意，不出現在設定頁）。
 沒有 kind 的子表是舊寫法的值（原樣保留）；kind 是這四種之一的子表才是宣告。
 """
+import json
 import math
 import re
 from hub import msg
@@ -40,6 +41,7 @@ LABEL_MAX_CHARS = 20
 UNIT_MAX_CHARS = 6
 TEXT_MAX_DEFAULT = 64
 TEXT_MAX_LIMIT = 96
+TOTAL_MAX = 16 * 1024          # bytes of all the settings of one app: they are in every answer about the installed apps, and one answer is one message (link/session.py)
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,23}\Z")      # 底線開頭的名字是系統保留（例如放在首頁的 _home）
 SECRET_RE = re.compile(r"(password|passwd|passphrase|secret|token|api_?key|credentials?)$", re.IGNORECASE)
 _COMMON = {"kind", "label", "default"}
@@ -170,8 +172,13 @@ def validate(decl, value):
     return True, ""
 
 
-def check_values(spec, values):
-    """weave deploy set 用：values 裡每個鍵合不合這個 app 的設定。有宣告的照宣告驗；舊寫法的值只比型別（同型別才能覆寫）。回傳問題清單。"""
+def too_long(settings):
+    return len(json.dumps(settings, ensure_ascii=False, default=str).encode("utf-8", "replace")) > TOTAL_MAX
+
+
+def check_values(spec, values, stored=None):
+    """weave deploy set 用：values 裡每個鍵合不合這個 app 的設定。有宣告的照宣告驗；舊寫法的值只比型別（同型別才能覆寫）。回傳問題清單。
+    A value of the old form has no length of its own; all settings together (`stored`: what is overridden already) have TOTAL_MAX."""
     base, decls, bad = spec["settings"], spec.get("decls", {}), []
     for k, v in (values or {}).items():
         if k not in base:
@@ -189,4 +196,8 @@ def check_values(spec, values):
                 bad.append(msg.M("settings.bad_type", key=k, default="***" if looks_secret(k, d) else repr(d)))
             elif k == "interval_minutes" and not (math.isfinite(v) and v > 0):          # the rule app.toml follows (hub/apphost.py load_app)
                 bad.append(msg.M("settings.bad_value", key=k, why=msg.M("settings.positive")))
+            elif isinstance(v, float) and not math.isfinite(v):
+                bad.append(msg.M("settings.bad_value", key=k, why=msg.M("settings.why.finite")))
+    if values and not bad and too_long({**base, **(stored or {}), **values}):
+        bad.append(msg.M("settings.too_long", kb=TOTAL_MAX // 1024))
     return bad

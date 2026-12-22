@@ -89,9 +89,12 @@ def resolve(loc, version=None):
     return sha
 
 
+SUBJECT_MAX = 200               # the first line of a commit has no limit; it is in every answer about the installed apps
+
+
 def subject(loc, sha):
     try:
-        return git(loc.repo, "log", "-1", "--format=%s", sha).strip()
+        return git(loc.repo, "log", "-1", "--format=%s", sha).strip()[:SUBJECT_MAX]
     except SourceError:
         return ""
 
@@ -112,7 +115,7 @@ def log(loc, limit=20):
     for line in out.splitlines():
         parts = line.split("\x1f", 2)
         if len(parts) == 3:
-            rows.append({"version": parts[0], "short": parts[0][:8], "at": int(parts[1]), "subject": parts[2]})
+            rows.append({"version": parts[0], "short": parts[0][:8], "at": int(parts[1]), "subject": parts[2][:SUBJECT_MAX]})
     return rows
 
 

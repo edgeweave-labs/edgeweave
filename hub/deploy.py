@@ -46,6 +46,7 @@ KEEP_VERSIONS = 5            # how many installed versions of an app are kept
 HOLD_SECONDS = 30            # a deep-sleeping device is asked to stay awake this long on its first wake, so the picture can be read back
 WAKE_READ_SECONDS = 5.0      # on every other wake the read-back must be done within this (the device is not held; it sleeps again on its own)
 DEFAULT_WAIT = 15.0
+MAX_WAIT = 120.0             # nobody waits longer for a first picture; what they asked for goes on without them
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
@@ -480,10 +481,15 @@ class Deployer:
         return out
 
     async def _wait_pictures(self, run, timeout):
-        """等在線的（不深睡的）裝置各畫出第一張並讀回；睡覺中的不等。"""
-        end = time.monotonic() + timeout
-        rec = self.data["deployments"][run.app]
+        """等在線的（不深睡的）裝置各畫出第一張並讀回；睡覺中的不等。
+        Only the one who asked waits: call this without `_mut`. The app may be stopped, replaced or removed meanwhile, and that ends the wait."""
+        if not timeout > 0:                     # also when it is no number
+            return
+        end = time.monotonic() + min(timeout, MAX_WAIT)
         while time.monotonic() < end and not run.stopping:
+            rec = self.data["deployments"].get(run.app)
+            if rec is None:
+                return
             online = self._online()
             want = [t for t in run.targets if t in online and not self._sleepy(t)]
             if not want or (all(t in rec["evidence"] for t in want) and run.host is not None):
@@ -702,9 +708,9 @@ class Deployer:
             return "sleeping"
         return "overdue" if now - info["hint_at"] <= 2 * secs else "lost"
 
-    def _validate_settings(self, spec, values):
-        """weave deploy set 與上線檢查用的設定值驗證：有宣告的照宣告（hub/settingsdecl.py，裝置端同一份規則），舊寫法只比型別。"""
-        return settingsdecl.check_values(spec, values)
+    def _validate_settings(self, spec, values, stored=None):
+        """weave deploy set 與上線檢查用的設定值驗證：有宣告的照宣告（hub/settingsdecl.py，裝置端同一份規則），舊寫法只比型別。`stored`: the overrides it already has."""
+        return settingsdecl.check_values(spec, values, stored)
 
     async def _check_core(self, app, version, nodes, rec, settings=None, recheck=False, sim=True, why_sim_skipped=None):
         """上線前檢查的完整結果。ok＝照這個條件現在上線會成功（有人佔用或要確認權限也算不成功，deploy 再依 replace／confirm 放行）。"""
@@ -739,7 +745,7 @@ class Deployer:
             out["message"] = hard[-1]
             return out
         overrides = dict((rec or {}).get("settings", {}))
-        bad = self._validate_settings(spec, settings)
+        bad = self._validate_settings(spec, settings, overrides)
         if bad:
             out["code"], out["_hard"] = "bad_settings", True
             hard.extend(bad)
@@ -851,10 +857,19 @@ class Deployer:
 
     async def _deploy(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
         async with self._mut:
-            return await self._deploy_locked(app, version, nodes, replace, confirm, settings, recheck, wait, action)
+            r = await self._deploy_locked(app, version, nodes, replace, confirm, settings, recheck, action)
+            run = self.runs.get(app) if r["ok"] else None
+        return await self._with_pictures(r, run, wait)
 
-    async def _deploy_locked(self, app, version, nodes, replace, confirm, settings, recheck, wait, action):
-        """上線的本體（呼叫端已經拿著 _mut；螢幕排程一次上好幾頁時也走這裡）。"""
+    async def _with_pictures(self, r, run, wait):
+        """The answer `r` of an install that has begun, once its first pictures are there or the wait is over. Everybody's installs share `_mut`, so it is not held here."""
+        if run is not None:
+            await self._wait_pictures(run, wait)
+            r["deployment"] = self._describe(run.app) if run.app in self.data["deployments"] else None
+        return r
+
+    async def _deploy_locked(self, app, version, nodes, replace, confirm, settings, recheck, action):
+        """上線的本體（呼叫端已經拿著 _mut；螢幕排程一次上好幾頁時也走這裡）。Waits for no picture."""
         rec = self.data["deployments"].get(app)
         if nodes is None:
             nodes = list(rec["targets"]) if rec else []
@@ -895,9 +910,7 @@ class Deployer:
         self._prune(app, rec)
         self.save()
         self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
-        run = await self._launch(app)
-        if wait and wait > 0:
-            await self._wait_pictures(run, wait)
+        await self._launch(app)
         return {"ok": True, "message": msg.M("deploy.rolled_back" if action == "rollback" else "deploy.done", app=app, short=sha[:8], subject=c["subject"] or msg.M("deploy.no_subject")),
                 "reasons": [], "conflicts": [], "needs_confirm": [], "check": pub, "deployment": self._describe(app)}
 
@@ -1088,10 +1101,9 @@ class Deployer:
             self.save()
             self.hub.trace.emit("deploy_retry", app=app, version=rec["short"])
             run = await self._launch(app)
-            if a.get("wait", DEFAULT_WAIT) > 0:
-                await self._wait_pictures(run, a.get("wait", DEFAULT_WAIT))
-            return {"ok": True, "message": msg.M("retry.done", app=app, short=rec["short"]), "reasons": [], "conflicts": [],
-                    "needs_confirm": [], "deployment": self._describe(app)}
+            r = {"ok": True, "message": msg.M("retry.done", app=app, short=rec["short"]), "reasons": [], "conflicts": [],
+                 "needs_confirm": [], "deployment": self._describe(app)}
+        return await self._with_pictures(r, run, a.get("wait", DEFAULT_WAIT))
 
     async def m_set_settings(self, a):
         async with self._mut:
@@ -1100,7 +1112,7 @@ class Deployer:
             if rec is None:
                 return self._fail("not_deployed", msg.M("settings.not_installed", app=app))
             spec = self._spec(app, rec["version"])
-            bad = self._validate_settings(spec, a.get("values"))
+            bad = self._validate_settings(spec, a.get("values"), {k: v for k, v in rec["settings"].items() if k not in (a.get("reset") or [])})
             unknown = [k for k in (a.get("reset") or []) if k not in spec["settings"]]
             bad += [msg.M("settings.unknown_short", key=k) for k in unknown]
             if bad:
