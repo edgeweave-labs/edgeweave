@@ -19,16 +19,27 @@ A method may be the owner's own decision (`owner_decision = true` in the contrac
 switching a lamp and approving somebody's work are both `control`. For such a method the class's mode is not enough, not even `auto`: it passes for OWNER, and for an app on a device when the
 owner named that device and that app (the `owner_apps` setting) and the device proved its key on this connection (`Subject.at`). Everybody else is refused: apps that run on the Hub, a node that
 names no app, a device that came in with the token, an app that is not named. With no `owner_apps` only OWNER passes. The refusal is `denied: ` and a sentence that an app can show as it is.
-A plain node gets `denied:` for nothing else (its class refusals are `permission_denied:`), so a provider can find out whether the Hub it is connected to holds such a call back: it makes the call itself.
+The list names an app by its device and id, not by what is in it. So whoever could put another package under that id would decide in the owner's name after all, and with `control` on `auto` every
+node may call `sys.install`. That is why the calls that exchange what a named app is (REPLACES) are for OWNER and HUB (the Hub's own installer, which takes packages from the owner's sources only)
+when a named app is what they hit, whatever the mode; not even a named app may. For the firmware every named app of the device counts: another firmware need not keep any of the rules.
+Pushing pieces (`chunk`, `finish`, `commit`) needs no line there: the device checks them against the hashes and the id of its `begin`.
+
+A plain node gets `denied:` for none of its own methods but the marked ones (its class refusals are `permission_denied:`), so a provider can find out whether the Hub it is connected to holds such a call back: it makes the call itself.
 
 The modes come from the `permissions` setting of edgeweave.toml (plugins/loader.py `permission_modes`; docs/reference/configuration.md) and are read when the Live Hub starts.
 """
+import re
 from collections import namedtuple
 
 AUTO, ASK, DENY = "auto", "ask", "deny"
 OWNER, HUB, APP, DEVICE_APP, DEVICE = "owner", "hub", "app", "device_app", "device"
 
 OWNER_ONLY = "owner_only"              # not a mode of a class: why a method that is the owner's decision was refused
+NAMED_APP = "named_app"                # the same: why a call that would replace an app the owner named was refused
+
+# The calls after which a device runs something else: the argument with the app's id; None: all the apps of the device.
+REPLACES = {("sys.install", "begin"): "id", ("sys.install", "remove"): "id", ("sys.install", "rollback"): "id", ("sys.firmware", "begin"): None, ("sys.firmware", "rescue"): None}
+APP_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 # at: (device, app id) of an app on a device whose connection proved the device's key; None for everything else.
 Subject = namedtuple("Subject", "kind name approved answered at", defaults=(frozenset(), False, None))
@@ -66,10 +77,24 @@ class Policy:
         """Whether this one may make a decision that is the owner's. Never a matter of the modes; nothing named = only the owner's own tool."""
         return subject.kind == OWNER or (subject.kind == DEVICE_APP and subject.at is not None and subject.at in self.owner_apps)
 
-    def decide(self, category, subject, owner_decision=False):
+    def replaces(self, device, kind, method, args):
+        """The app of `owner_apps` that this call to `device` would replace, as (device, app id); (device, None) for all of them (the firmware); None: no named app is hit."""
+        named = {app.lower() for d, app in self.owner_apps if d == device}
+        if not named or (kind, method) not in REPLACES:
+            return None
+        arg = REPLACES[kind, method]
+        if arg is None:
+            return device, None
+        app = args[arg]
+        # a card may not tell upper from lower case, and an id that is none could be read as another one there (a NUL ends a word)
+        return (device, app) if app.lower() in named or not APP_ID.fullmatch(app) else None
+
+    def decide(self, category, subject, owner_decision=False, replaces=None):
         """(allowed, mode): the one decision. A kind of subject this table does not know is refused in mode ask. `owner_decision`: the method is one that only the owner, or an app the owner
-        named, may call; the mode of the class still applies on top."""
+        named, may call; `replaces`: what the method of this name says of the call. The mode of the class still applies on top."""
         mode = self.modes[category]
+        if replaces is not None and mode != DENY and subject.kind not in (OWNER, HUB):
+            return False, NAMED_APP
         if owner_decision and mode != DENY and not self.speaks_for_owner(subject):
             return False, OWNER_ONLY
         if mode != ASK:
@@ -77,11 +102,16 @@ class Policy:
         return (subject.kind in (OWNER, HUB) or (subject.kind == APP and category in subject.approved) or (subject.kind == DEVICE_APP and subject.answered)), mode
 
 
-def why_refused(label, category, mode, subject):
+def why_refused(label, category, mode, subject, replaces=None):
     """The error of a reply for a refusal. `ask:` is said only to an app of this Hub: a device that reads `ask:` opens its question page (SDK firmware/ew_system/remote.c), and its answer
     could not change this."""
     if mode == OWNER_ONLY:
         return "denied: 只有主人准許的 App 能代替主人決定，%s不在名單裡（主機設定 owner_apps）" % (subject.name.split(":", 1)[-1].replace("@", "（", 1) + "）" if subject.kind == DEVICE_APP else "這裡")
+    if mode == NAMED_APP:
+        device, app = replaces
+        if app is None:
+            return "denied: %s 上有可以代替主人決定的 App，只有主人的工具和主機的更新流程可以換它的韌體（主機設定 owner_apps）" % device
+        return "denied: %s（%s）可以代替主人決定，只有主人的工具和主機的安裝流程可以換掉它（主機設定 owner_apps）" % (app[:27], device)
     if mode == ASK and subject.kind == APP:
         app = subject.name.split(":", 1)[-1]
         return "ask: %s needs the owner's yes for \"%s\"; to approve it: weave deploy %s --confirm %s" % (app, label, app, category)

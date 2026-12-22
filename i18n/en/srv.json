@@ -132,6 +132,7 @@
  "tl.node_replaced": "{name} reconnected (the old connection is void)",
  "tl.perm_allow": "{who} uses “{category}”: allowed",
  "tl.perm_deny": "{who} uses “{category}”: not allowed (mode {mode})",
+ "tl.perm_named": "{who} may not call {cap}.{action}: it would replace an app that may decide in your name (owner_apps); only your own tools and the Hub's installer may",
  "tl.perm_owner": "{who} may not call {cap}.{action}: it decides in your name, and this app is not one of those you named (owner_apps)",
  "tl.publish_other": "{node} published {data}",
  "tl.publish_rejected": "Data from {node} was refused: {why}",

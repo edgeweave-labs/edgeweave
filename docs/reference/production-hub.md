@@ -197,6 +197,10 @@ by the name or anything else a peer says about itself:
 A method that is the owner's own decision (`owner_decision` in the contract) is a second question at the same point, whatever the mode: only the first row passes, and an app on a device when
 `owner_apps` names it and the device proved its key on this connection ([setting](configuration.md#apps-that-may-decide-for-you)). The refusal is `denied: ...`; its `perm` event has the mode `owner_only`.
 
+An app that `owner_apps` names is known by its device and id, so what stands under that id is guarded too: a call to that device which would replace the app (`sys.install` `begin`, `remove`, `rollback`
+with its id) or the firmware under it (`sys.firmware` `begin`, `rescue`) passes only for the first two rows, whatever the mode. The refusal is `denied: ...`, the mode of its `perm` event `named_app`.
+Apps the owner did not name, and other devices, are installed and updated as before; the Hub's own installer (`hub.apps`, the store on a device) goes on updating the named app from the owner's sources.
+
 The per-app answer of a device app is checked on top in every mode. `hub.bind` itself works in mode `ask`, because it is how those answers reach the Hub; everything the app then uses is checked by itself.
 Why a device or an app cannot pose as the owner's tool: a physical device comes in through the network listener, which takes a device key and never the token; an app has no connection of its own, its
 process only has a pipe to the Hub. The token is new at every start and stands in `hub.json` (mode 0600). A program that runs under your account and reads that file **is** you for the Hub; the modes do not

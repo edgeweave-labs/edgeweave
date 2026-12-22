@@ -14,7 +14,7 @@ import re
 
 from i18n import Tr
 from i18n import text as _text
-from hub.perms import OWNER_ONLY
+from hub.perms import NAMED_APP, OWNER_ONLY
 from workbench import labels
 
 WB_NAME = "workbench"
@@ -194,6 +194,8 @@ def narrate(ev, ctx):
         allow = ev.get("decision") == "allow"
         if ev.get("mode") == OWNER_ONLY:
             return put(Tr("tl.perm_owner", who=who(ev.get("subject"))[0], cap=ev.get("cap"), action=ev.get("action")), "error")
+        if ev.get("mode") == NAMED_APP:
+            return put(Tr("tl.perm_named", who=who(ev.get("subject"))[0], cap=ev.get("cap"), action=ev.get("action")), "error")
         return put(Tr("tl.perm_allow", who=who(ev.get("subject"))[0], category=ev.get("category")) if allow else
                    Tr("tl.perm_deny", who=who(ev.get("subject"))[0], category=ev.get("category"), mode=ev.get("mode")),
                    "info" if allow else "error", main=not allow)

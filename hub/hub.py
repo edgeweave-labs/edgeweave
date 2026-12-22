@@ -604,15 +604,15 @@ class Hub:
                     return d, dn
         return None
 
-    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None, owner_decision=False):
+    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None, owner_decision=False, replaces=None):
         """The permission checkpoint of everything an endpoint asks for: None when allowed, else the error of the reply. The decision is hub/perms.py `Policy.decide`; this says who is asking.
-        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll). `owner_decision`: the contract says the method is the owner's to call."""
+        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll). `owner_decision`: the contract says the method is the owner's to call. `replaces`: the app the owner named that the call would replace (`Policy.replaces`)."""
         if subject is None:
             subject = perms.device_app("app:%s@%s" % (app["id"], ep.name), category) if app is not None else perms.Subject(ep.role, ep.name, ep.approved)
-        ok, mode = self.policy.decide(category, subject, owner_decision)
+        ok, mode = self.policy.decide(category, subject, owner_decision, replaces)
         if not quiet:
             self.trace.emit("perm", subject=subject.name, category=category, cap=cap, action=action, target=target, mode=mode, decision="allow" if ok else "deny")
-        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject)
+        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject, replaces)
 
     def subscribe(self, ep, source_id, topic, lease, policy):
         src = self._name_of(source_id)
@@ -801,7 +801,7 @@ class Hub:
             args = self.ck.fields(mdef["args"], req["args"], "args")
         except ValueError as e:
             return fail("bad_args: %s" % e)
-        bad = self._call_error(ep, req, decl["kind"], req["method"], rec.name)
+        bad = self._call_error(ep, req, decl["kind"], req["method"], args, rec.name)
         if bad is not None:
             return fail(bad)
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)
@@ -819,7 +819,8 @@ class Hub:
                     args = self.ck.fields(self.c["capabilities"][decl["kind"]]["methods"][method]["args"], args, "args")
                 except ValueError as e:
                     return fail("bad_args: %s" % e)
-                if self._owner_decision(decl["kind"], method) and (bad := self._call_error(ep, req, decl["kind"], method, rec.name)) is not None:
+                if (self._owner_decision(decl["kind"], method) or self.policy.replaces(rec.name, decl["kind"], method, args)) and (
+                        bad := self._call_error(ep, req, decl["kind"], method, args, rec.name)) is not None:
                     return fail(bad)                                # a gate cannot turn an ordinary call into a decision of the owner
                 req = {**req, "cap": cap_id, "method": method}
                 base = {**base, "cap": cap_id, "method": method}
@@ -854,12 +855,13 @@ class Hub:
     def _owner_decision(self, kind, method):
         return self.c["capabilities"][kind]["methods"][method].get("owner_decision") is True
 
-    def _call_error(self, ep, req, kind, method, target):
+    def _call_error(self, ep, req, kind, method, args, target):
         """May this caller call this method of a node? None, or the error of the reply."""
         cat, owner = self.c["capabilities"][kind]["permission"], self._owner_decision(kind, method)
+        replaces = self.policy.replaces(target, kind, method, args)
         if req.get("app") is not None and self.devbind is not None:     # an app on a device: the class's mode, then the owner's answer for this app (both in hub/devbind.py)
-            return self.devbind.check(ep, req["app"], cat, kind, method, owner_decision=owner)
-        return self.permission_error(ep, cat, kind, method, target, owner_decision=owner, quiet=owner and req["to"] == ep.node_id)      # quiet: a provider asks whether this Hub holds its method back
+            return self.devbind.check(ep, req["app"], cat, kind, method, owner_decision=owner, replaces=replaces)
+        return self.permission_error(ep, cat, kind, method, target, owner_decision=owner, replaces=replaces, quiet=owner and req["to"] == ep.node_id)      # quiet: a provider asks whether this Hub holds its method back
 
     @staticmethod
     def _draws_for(ep, req):
