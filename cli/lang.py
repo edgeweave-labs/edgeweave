@@ -3,5 +3,5 @@ The language is read every time a text is asked for, so a test or a script can s
 from i18n import cli_lang, t
 
 
-def T(key, **params):
+def T(key, /, **params):
     return t(key, cli_lang(), **params)

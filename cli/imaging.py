@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 import contract
+from cli.lang import T
 
 
 def to_image(width, height, palette, pixels):
@@ -14,9 +15,9 @@ def to_image(width, height, palette, pixels):
         h = colors[name]
         rgb.append((int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)))
     if len(pixels) != width * height:
-        raise ValueError("像素數量和寬高對不上")
+        raise ValueError(T("cli.device.img.count"))
     if pixels and max(pixels) >= len(palette):
-        raise ValueError("像素值超出 palette")
+        raise ValueError(T("cli.device.img.palette"))
     im = Image.new("RGB", (width, height))
     im.putdata([rgb[v] for v in pixels])
     return im
