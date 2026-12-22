@@ -31,7 +31,7 @@
 .hubstate { flex-wrap: wrap; row-gap: 6px; }
 
 /* USB log panel (read only) */
-.usb-log { white-space: pre-wrap; word-break: break-all; }
+.usb-log { white-space: pre-wrap; overflow-wrap: anywhere; }
 .usb-panel { padding: 14px 16px; margin-bottom: 18px; }
 .usb-panel .usb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .usb-panel .usb-bar .title { font-weight: 600; margin-right: auto; }
