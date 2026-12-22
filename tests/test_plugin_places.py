@@ -83,7 +83,7 @@ class NothingThere(Case):
                 self.assertEqual(r["check"]["sim_check"]["state"], "skipped")
                 self.assertTrue(r["check"]["sim_check"]["why"], "the reason is given")
                 self.assertFalse(env.deployer.tryout.has("e1"))
-                for method in ("sim_add", "sim_remove"):
+                for method in ("sim_add", "sim_remove", "sim_wake"):
                     with self.assertRaisesRegex(RpcError, "method"):
                         await env.tool.rpc(env.tool.hub_id, "devices", method, {})
         run(go())
