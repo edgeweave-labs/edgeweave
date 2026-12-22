@@ -80,6 +80,13 @@ def model_view(model_id, lang):
 def mount(wb, get, post, jobs=None):
     """Routes. get / post are server.build's decorators (they turn WorkbenchError into an HTTP error). `jobs` (tests) or `wb.board_jobs` is the BoardJobs to use."""
     jobs = jobs or getattr(wb, "board_jobs", None) or BoardJobs()
+    one = asyncio.Lock()
+
+    async def read(fn, *args):
+        """Whatever reads a model file that somebody sent: the longest one that is taken costs about a second of the processor, so not in the loop that serves everybody; and one at a time, so an
+        import that looks whether the id is free is the one that takes it."""
+        async with one:
+            return await asyncio.to_thread(fn, *args)
 
     def refuse(e, lang, status):
         d = boardtext.error_dict(e, lang)
@@ -109,7 +116,7 @@ def mount(wb, get, post, jobs=None):
     async def validate(req):
         lang, a = lang_of(req), req.json()
         try:
-            data, problems = boardlib.check_text(text_of(a, lang))
+            data, problems = await read(boardlib.check_text, text_of(a, lang))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 400)
         d = data or {}
@@ -120,7 +127,7 @@ def mount(wb, get, post, jobs=None):
     async def import_(req):
         lang, a = lang_of(req), req.json()
         try:
-            r = library.import_text(text_of(a, lang), a.get("id") or None, bool(a.get("force")))
+            r = await read(library.import_text, text_of(a, lang), a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
         return json_response(offers.told({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])}, "path"))
@@ -133,7 +140,7 @@ def mount(wb, get, post, jobs=None):
         url = a.get("url")
         try:
             text = await asyncio.to_thread(modelfetch.fetch_text, url.strip() if isinstance(url, str) else "")
-            r = library.import_text(text, a.get("id") or None, bool(a.get("force")))
+            r = await read(library.import_text, text, a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
         return json_response(offers.told({"ok": True, **r, "message": i18n.t("board.import.ok", lang, id=r["id"])}, "path"))

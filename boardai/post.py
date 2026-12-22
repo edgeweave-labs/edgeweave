@@ -63,47 +63,8 @@ def _todo_text(items):
     return json.dumps(list(items), ensure_ascii=False)
 
 
-def _top_level_end(lines):
-    return next((i for i, l in enumerate(lines) if boardlib._TABLE.match(l)), len(lines))
-
-
-def _replace_array(text, key, value_toml):
-    """Replace a top-level `key = [ ... ]` that may span several lines (strings may hold brackets, comments may follow): the text of the array
-    is scanned, not guessed. Returns the new text, or None when the key is not there as an array."""
-    lines = text.split("\n")
-    end = _top_level_end(lines)
-    head = re.compile(r"^%s\s*=\s*\[" % re.escape(key))
-    for i in range(end):
-        if not head.match(lines[i]):
-            continue
-        depth, quote, j, k = 0, None, i, lines[i].index("[")
-        while j < len(lines):
-            line = lines[j]
-            while k < len(line):
-                c = line[k]
-                if quote:
-                    if c == "\\" and quote == '"':
-                        k += 1
-                    elif c == quote:
-                        quote = None
-                elif c in "\"'":
-                    quote = c
-                elif c == "#":
-                    break
-                elif c == "[":
-                    depth += 1
-                elif c == "]":
-                    depth -= 1
-                    if depth == 0:
-                        return "\n".join(lines[:i] + ["%s = %s%s" % (key, value_toml, line[k + 1:])] + lines[j + 1:])
-                k += 1
-            j, k = j + 1, 0
-        return None
-    return None
-
-
 def _with_todo(text, todo):
-    new = _replace_array(text, "todo", _todo_text(todo)) or boardlib.set_top_level(text, "todo", _todo_text(todo))
+    new = boardlib.set_top_level(text, "todo", _todo_text(todo))
     data, problems = bp.parse_toml(new)
     if problems or data.get("todo") != list(todo):
         raise boardlib.LibraryError("edit_failed", key="todo")
