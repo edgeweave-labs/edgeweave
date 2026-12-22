@@ -13,6 +13,11 @@ def list_models():
     return boardlib.list_models(sources.board_sources())
 
 
+def service_kinds():
+    """The capability kinds a service of the computer can lend to an app (the models with chip = "host"), whether one is running now or not."""
+    return {k for m in list_models() if m["chip"] == "host" and not m["shadowed"] for k in m["capability_kinds"]}
+
+
 def origin_of(path):
     return boardlib.origin_of(path, sources.board_sources())
 

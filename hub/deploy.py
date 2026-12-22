@@ -31,13 +31,14 @@ import plugins
 from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
-from plugins import sources as plugin_sources, tryout
+from plugins import library, sources as plugin_sources, tryout
 from hub import appicons, apptext, ids, msg, perms, settingsdecl
 from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
 from hub.hub import Endpoint
+from hub.scope import TryOutScope
 from link import message as M
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,6 +155,12 @@ class Deployer:
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
         self._service_boards = {}               # model id -> whether it is a service node
         self.tryout = tryout.attach(self)       # devices a plugin adds to try apps on (plugins/tryout.py); the platform has none
+        hub.scope_of_device = self._scope_of_device
+
+    def _scope_of_device(self, name):
+        """What a device may ask of the pool: a try-out device runs an app nobody has installed, so it reads and acts on nothing real (hub/scope.py). None: like every node."""
+        owner = self.tryout.owner_of(name) if self.data is not None else None
+        return TryOutScope(name, owner) if owner else None
 
     # ================================================================ 啟動／結束
 
@@ -811,6 +818,9 @@ class Deployer:
                 if not hard:
                     hard.append(msg.M("sim.failed"))
             out["warnings"].extend(sc.get("warnings", []))
+        if not hard and P.system_needs(spec, targets, caps, library.service_kinds()):       # it fits and it works, but not as a process of the Hub: this kind of install would leave it waiting for ever
+            out["code"] = "on_device"
+            hard.append(msg.M("check.on_device", app=app, node=targets[0]))
         out["_hard"] = bool(hard)
         if hard and "code" not in out:
             out["code"] = "blocked"

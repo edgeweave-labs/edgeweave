@@ -62,8 +62,9 @@ def run(coro):
 class Rig:
     """A Hub with the production wiring for the questions: the Deployer (the workbench), the store (hub.apps) and the device binder, and two nodes: the model under test and a host node."""
 
-    def __init__(self, model, workspaces):
-        self.model, self.workspaces = model, workspaces
+    def __init__(self, model, workspaces, layer=False):
+        """`layer`: the device has a system layer that it told nobody of yet (it does not declare sys.install)."""
+        self.model, self.workspaces, self.layer = model, workspaces, layer
         self.env = ProdEnv(repo=ROOT)
 
     async def __aenter__(self):
@@ -89,15 +90,20 @@ class Rig:
         spec = self.env.deployer._spec(app, c["version"])
         return view["fits"] and not c["missing"], spec, view["reasons"] + [m["reason"] for m in c["missing"]]
 
+    def model_has_layer(self):
+        return kind_exists(self.model, "sys.install")
+
     def store_fit(self, spec):
         return self.store.fit(spec, "dev")
 
     def launch(self, spec):
-        """What the device's `hub.bind` says when the app starts on `dev`: the device reports the providers of its system layer as its own."""
+        """What the device's `hub.bind` says when the app starts on `dev`: a device with a system layer (it declares sys.install) reports the providers of that layer as its own.
+        One without reports nothing: it has no app host that could ask."""
         hub = self.env.hub
         ep = hub.registry[self.env.nodes["dev"].client.node_id].ep
         needs = [{"name": k, "kind": n["kind"], "count": n["count"], "optional": n["optional"], "where": n["where"]} for k, n in spec["needs"].items()]
-        own = [{"id": "own-" + k, "kind": k} for k, c in contract.load()["capabilities"].items() if c.get("local")]
+        local = [k for k, c in contract.load()["capabilities"].items() if c.get("local")] if self.layer or self.model_has_layer() else []
+        own = [{"id": "own-" + k, "kind": k} for k in local]
         r = hub.devbind.m_bind(ep, {"app": {"id": spec["id"], "version": "1", "contract_version": 1}, "needs": needs, "own": own, "perms": {}})
         return r["ok"], r["reasons"]
 
@@ -149,7 +155,7 @@ class OnePlannerTests(unittest.TestCase):
         spec = {"id": "recorder", "needs": need, "settings": {}, "summary": "", "tags": []}
 
         async def go():
-            async with Rig("waveshare-esp32-c6-touch-lcd-1.83", [self.mine.root]) as rig:
+            async with Rig("waveshare-esp32-c6-touch-lcd-1.83", [self.mine.root], layer=True) as rig:
                 self.assertFalse(rig.store_fit(spec)["fits"])                       # nothing says that it has one
                 self.assertTrue(rig.launch(spec)[0])
                 self.assertTrue(rig.store_fit(spec)["fits"])
@@ -185,11 +191,11 @@ class OnePlannerTests(unittest.TestCase):
         self.assertTrue(seen["refused"] and seen["accepted"], seen)
 
     def test_the_system_layer_stands_in_for_a_kind_only_when_nothing_is_asked_of_it(self):
-        """`sys.apps` is the system layer's: asked for without a condition it is there on every device; with a condition the Hub has nothing to judge it by."""
+        """`sys.apps` is the system layer's: asked for without a condition it is there on every device that has such a layer; with a condition the Hub has nothing to judge it by."""
         needs = {"c": {"kind": "sys.apps", "count": "one", "optional": False, "where": {}}}
         plain = {"id": "x", "needs": needs, "settings": {}, "summary": "", "tags": []}
         picky = {"id": "y", "needs": {"c": dict(needs["c"], where={"zone": "x"})}, "settings": {}, "summary": "", "tags": []}
-        caps = [P.Known(1, "n", "b", {"id": "screen", "kind": "display.scene", "spec": {"width": 1}, "data": {}, "methods": []}, True)]
+        caps = [P.Known(1, "n", "b", {"id": "i", "kind": "sys.install", "spec": {}, "data": {}, "methods": ["list"]}, True)]
         self.assertTrue(P.verdict(plain, "n", caps)["fits"])
         self.assertFalse(P.verdict(picky, "n", caps)["fits"])
 

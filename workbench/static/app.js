@@ -272,7 +272,8 @@ function nodeCard(n) {
   const body = h('div', {});
   const ctrl = controlsView();
   const depl = h('div', { class: 'dp-node-slot', hidden: true });       // Live Hub：裝著哪些 App、哪一版、下次醒來
-  const card = h('div', { class: 'card node', data: { name: n.name } }, head, body, depl, ctrl.el);
+  const notes = h('div', { class: 'draft-notes' });                    // why there is no picture yet: above the picture, which may be tall and empty
+  const card = h('div', { class: 'card node', data: { name: n.name } }, head, notes, body, depl, ctrl.el);
   const screens = new Map();
   const open = () => { location.hash = '#/node/' + encodeURIComponent(n.name); };
   const view = {
@@ -303,7 +304,7 @@ function nodeCard(n) {
       }
       for (const [cap, e] of screens) if (!seen.has(cap)) { e.wrap.remove(); screens.delete(cap); }
       ctrl.update(n);
-      if (window.Deploy) window.Deploy.fillNode(depl, n);
+      if (window.Deploy) { notes.replaceChildren(...window.Deploy.draftNotes(n.name)); window.Deploy.fillNode(depl, n); }
     },
   };
   view.update(n);
@@ -439,7 +440,9 @@ const Device = {
     this.root.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, icon('left'), T('nav.devices')), h('div', { class: 'grow' }),
       ...(window.Devs ? window.Devs.headerActions(n, dev) : [])),
       h('div', { class: 'page-head', style: { marginTop: '-8px' } }, h('h1', {}, nameOf(n.name)), modePill(n), onlinePill(n), h('span', { class: 'muted' }, n.board_name)));
-    const left = h('div', {}), right = h('div', {});
+    this.notes = h('div', { class: 'draft-notes' });               // why there is no picture yet: above the picture, also while the device has no screen to show
+    const left = h('div', {}, this.notes), right = h('div', {});
+    this.fillNotes();
     this.screens = [];
     const frames = (this.detail && this.detail.frames) || {};
     for (const s of n.screens) {
@@ -505,6 +508,7 @@ const Device = {
       if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   },
+  fillNotes() { this.notes.replaceChildren(...(window.Deploy ? window.Deploy.draftNotes(this.name) : [])); },
   fillEvents() {
     const box = $('#dev-events');
     if (!box) return;
@@ -512,6 +516,7 @@ const Device = {
     box.replaceChildren(...(items.length ? items.map(evRow) : [h('div', { class: 'muted' }, T('node.no_events'))]));
   },
   onData(kind) {
+    if (kind === 'deploy' && this.notes) this.fillNotes();
     if (kind === 'nodes') {
       const n = this.node();
       if (!n) { this.draw(); return; }
@@ -547,7 +552,7 @@ function boundChips(a) {
   return h('div', { class: 'chips' }, used.map(n => h('span', { class: 'chip' }, n.kind === 'display.scene' ? IA.drawing(nodesOf(n.bound).map(nameOf)) : I18N.kind(n.kind) + ': ' + nodesOf(n.bound).map(nameOf).join(T('sep')))));
 }
 function errLine(a) {
-  if (a.problem && a.state !== 'waiting') return h('div', { class: 'err' }, icon('alert'), a.problem);
+  if (a.problem) return h('div', { class: a.state === 'waiting' ? 'hint' : 'err' }, icon(a.state === 'waiting' ? 'clock' : 'alert'), a.problem);
   if (!a.last_error) return null;
   const when = store.hub.wall0 + a.last_error.t;
   const stale = a.since != null && a.last_error.t < a.since;

@@ -6,7 +6,7 @@ Binding rules (the live Hub and the simulation check share this one copy, so "bi
 - A need with count = one prefers the install devices' own; only when they have none does it look in the pool for another provider
   (a host service, another device's thermometer).
 - `verdict` is the one rule for "can this app be put on this device" (the device store's `fit` and the launch of an app on a device ask it; the workbench's check asks its two parts, `node_fit` and `missing_needs`, which are all it is made of): the device's own
-  capabilities with `where`, what the pool can lend, what the device's system layer provides (a contract kind marked `local`, asked for without a condition; a compile-gated one only when the device declares it) and the device's free room.
+  capabilities with `where`, what the pool can lend, what the device's system layer provides (only a device that has one: a contract kind marked `local`, asked for without a condition; a compile-gated one only when the device declares it) and the device's free room.
 - An output ("control") capability of a device (screen, LED, buzzer, sleep control) belongs to one app at a time; readers do not take over.
 """
 import contract
@@ -94,18 +94,32 @@ class Known:
         return ref
 
 
+def has_system_layer(have):
+    """Whether a device runs apps itself, in a system layer of its own. `have`: the kinds it declared to the Hub or reported as its own. A system layer takes apps
+    (`sys.install`) and gives them a place to run (`sys.app`); a device that says neither has none, whatever the contract marks `local`."""
+    return "sys.install" in have or "sys.app" in have
+
+
+def is_local(kind):
+    """A contract kind marked `local`: a device's system layer provides it to the apps on that device; it is not routed through the pool."""
+    return bool(contract.load()["capabilities"].get(kind, {}).get("local"))
+
+
 def system_provides(need, have=()):
-    """True when the device's own system layer can be counted on for this need: a contract kind marked `local` (not routed through the pool, not declared to the Hub)
-    asked for without a `where`. The Hub knows no spec of a system-layer provider, so a condition on one cannot be judged and is not met.
+    """True when the device's own system layer can be counted on for this need: the device has one (`has_system_layer`), and the kind is marked `local` in the contract
+    (not routed through the pool, not declared to the Hub) and asked for without a `where`. The Hub knows no spec of a system-layer provider, so a condition on one cannot be judged and is not met.
     `have`: the kinds this device is known to provide (its declaration and what it reported); a compile-gated kind
     the device does not declare was never compiled into it, so the system layer cannot stand in for it."""
-    if need["where"]:
+    if need["where"] or not is_local(need["kind"]) or not has_system_layer(have):
         return False
-    if not contract.load()["capabilities"].get(need["kind"], {}).get("local"):
-        return False
-    if need["kind"] not in GATED_KINDS:
-        return True
-    return need["kind"] in have
+    return need["kind"] not in GATED_KINDS or need["kind"] in have
+
+
+def system_needs(spec, targets, caps, lent):
+    """The required needs (names) that only the system layer of a device meets: kinds marked `local` that none of `targets` declares and no service can lend (`lent`: the
+    kinds the services of the model library declare, plugins/library.py `service_kinds`; the answer must not depend on which service happens to be running).
+    An app with one runs on the device itself (hub/appinstall.py), never as a process of the Hub: nothing there can stand in for the device's title row or its keys."""
+    return [i["name"] for i in plan(spec, targets, caps) if not i["optional"] and not i["bound"] and not i["why"] and is_local(i["kind"]) and i["kind"] not in lent]
 
 
 def draft_world(caps, nodes):
@@ -145,7 +159,7 @@ def plan(spec, targets, caps):
             found = query(avail, n["kind"], n["where"])
         except ValueError as e:
             out.append({"name": name, "kind": n["kind"], "count": n["count"], "optional": n["optional"], "bound": [],
-                        "borrowed": [], "missing": True, "why": msg.M("plan.bad_where", err=e)})
+                        "borrowed": [], "missing": True, "why": msg.M("plan.bad_where", err=e), "no_layer": False})
             continue
         chosen = select_caps(n, found, targets)
         if n["count"] == "one":
@@ -153,7 +167,8 @@ def plan(spec, targets, caps):
         have = {c.kind for c in caps if c.node_name in targets}
         out.append({"name": name, "kind": n["kind"], "count": n["count"], "optional": n["optional"], "bound": chosen,
                     "borrowed": [c for c in chosen if c.node_name not in targets],
-                    "missing": not chosen and not n["optional"] and not system_provides(n, have), "why": None})
+                    "missing": not chosen and not n["optional"] and not system_provides(n, have),
+                    "why": None, "no_layer": wants_layer(n, have)})
     return out
 
 
@@ -168,13 +183,18 @@ def claims(pl):
     return out
 
 
-def lack_text(need, mine_of_kind):
+def wants_layer(need, have):
+    """The need is for something a system layer provides, and this device has none: what the reason of a refusal says."""
+    return is_local(need["kind"]) and not has_system_layer(have)
+
+
+def lack_text(need, mine_of_kind, have=()):
     lab = label(need["kind"])
     if any(view_only(c.kind, c.methods) for c in mine_of_kind):
         return msg.M("plan.view_only", what=lab)
     if mine_of_kind:
         return msg.M("plan.spec_mismatch", what=lab, need=describe_where(need["where"]) or "-")
-    return msg.M("plan.lacks", what=lab)
+    return msg.M("plan.no_system_layer" if wants_layer(need, have) else "plan.lacks", what=lab)
 
 
 def node_fit(spec, node, caps):
@@ -195,7 +215,7 @@ def node_fit(spec, node, caps):
         elif system_provides(n, have):
             useful = True
         elif not n["optional"] and n["count"] == "all":
-            reasons.append(lack_text(n, [c for c in mine if c.kind == n["kind"]]))
+            reasons.append(lack_text(n, [c for c in mine if c.kind == n["kind"]], have))
     if not reasons and not useful:
         reasons.append(msg.M("plan.nothing_useful"))
     return not reasons, reasons
@@ -249,7 +269,7 @@ def missing_needs(pl):
     for item in pl:
         if item["missing"] and (item["count"] == "one" or item["why"]):
             out.append({"need": item["name"], "kind": item["kind"], "label": label(item["kind"]),
-                        "reason": item["why"] or msg.M("plan.no_provider", what=label(item["kind"]))})
+                        "reason": item["why"] or msg.M("plan.no_system_layer" if item.get("no_layer") else "plan.no_provider", what=label(item["kind"]))})
     return out
 
 

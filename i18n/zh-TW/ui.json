@@ -281,6 +281,7 @@
  "rej.outside": "（超出螢幕的部分在圖上螢幕框的外面）",
  "rt.title": "在哪裡跑",
  "rt.draft_of": "草稿：{app}",
+ "rt.waiting_since": "{ago}開始",
  "rt.fits": "放得下",
  "rt.install_to": "安裝到",
  "rt.stop_here": "在這台停止",

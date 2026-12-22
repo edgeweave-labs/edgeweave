@@ -12,7 +12,7 @@ import asyncio
 import base64
 import json
 
-from hub import apptext, settingsdecl
+from hub import apptext, msg, settingsdecl
 from hub.client import RpcError
 from workbench.httpd import HttpError, Response, json_response
 
@@ -92,7 +92,7 @@ class DeployView:
             x.pop("to_boundary_seconds", None)
             x["now"].pop("time", None)
         try:
-            drafts = [{k: d[k] for k in ("app", "targets", "state")} for d in (await c.rpc(c.hub_id, "deploy", "drafts", {}, timeout=15.0))["drafts"]]
+            drafts = [{k: d.get(k) for k in ("app", "targets", "state", "since", "note", "command")} for d in (await c.rpc(c.hub_id, "deploy", "drafts", {}, timeout=15.0))["drafts"]]
         except (RpcError, asyncio.TimeoutError, ConnectionError):
             drafts = []
         sig = json.dumps([nodes, deps, avail, schedules, drafts], sort_keys=True, ensure_ascii=False, default=str)
@@ -100,8 +100,8 @@ class DeployView:
         if sig != self._sig or first:
             self._sig = sig
             self.nodes, self.deployments, self.available, self.schedules, self.drafts = nodes, deps, avail, schedules, drafts
+            self.wb._broadcast("deploy", lambda lang: self.payload(lang))        # before the devices: their cards say what this holds
             self.wb._notify_nodes()
-            self.wb._broadcast("deploy", lambda lang: self.payload(lang))
         return True
 
     async def loop(self):
@@ -120,7 +120,7 @@ class DeployView:
         if not self.enabled:
             return {"enabled": False}
         return {"enabled": True, "nodes": self.nodes, "deployments": self._in_words(lang), "available": [apptext.localised(x, x["id"], lang) for x in self.available],
-                "schedules": self.schedules, "drafts": self.drafts, "now": self.now}
+                "schedules": self.schedules, "drafts": [dict(d, note=d["note"] and msg.say(msg.load(d["note"]), lang)) for d in self.drafts], "now": self.now}
 
     def _in_words(self, lang):
         """The deployments with the sentences the Hub stores as codes (why an app stopped, notes on evidence) written in `lang`."""

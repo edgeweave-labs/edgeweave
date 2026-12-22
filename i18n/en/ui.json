@@ -281,6 +281,7 @@
  "rej.outside": "(the part outside the screen is drawn outside the screen frame)",
  "rt.title": "Where it runs",
  "rt.draft_of": "Draft of {app}",
+ "rt.waiting_since": "Started {ago}",
  "rt.fits": "Fits",
  "rt.install_to": "Install on",
  "rt.stop_here": "Stop here",

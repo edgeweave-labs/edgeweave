@@ -518,7 +518,7 @@ class Workbench:
 
     def _ingest(self, ev, replay=False):
         kind = ev["ev"]
-        if kind.startswith("deploy_") and not replay:
+        if kind.startswith(("deploy_", "draft_")) and not replay:
             self.deploy.poke()
         if kind in ("directory", "device_renamed", "device_removed", "device_restored") and not replay:
             self.devices.poke()
