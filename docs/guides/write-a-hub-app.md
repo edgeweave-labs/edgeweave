@@ -220,7 +220,7 @@ local minutes = tonumber(weave.settings.interval_minutes) or 60
 (this line is from [`examples/photo-example`](../../examples/photo-example/main.lua)). The values in `app.toml` are defaults. After the app
 is installed they can be changed without a new version: `weave deploy set <app> interval_minutes=30`, or `--set KEY=VALUE` when installing; see
 [deploy-an-app.md](deploy-an-app.md). Only keys that exist in the installed version, with the same type, can be set, so put anything a person
-might want to change into `[settings]` instead of into the code.
+might want to change into `[settings]` instead of into the code. All settings of an app together may take 16 KB, `app.toml` 64 KB.
 
 ## Chinese and other text
 

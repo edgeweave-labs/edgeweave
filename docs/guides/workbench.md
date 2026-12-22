@@ -45,6 +45,8 @@ else. Only what it names is then offered:
 | `machine` | builds firmware on this computer or writes to a device on its USB port |
 | `lan` | calls an address inside this network that somebody types in (devices with a launcher) |
 
+The pages then also leave out where files are on this computer, the port of the Hub and which commits run, and the host services read their settings and photos from `folder`.
+
 - A route whose kind is not offered is an address that does not exist, and so is a route that nobody has put into the table in `workbench/routes.py`.
 - An agent, a build or a flasher also refuses where it starts, whichever way it was asked for.
 - `folder` stands in for the folders and settings of the person who runs the program (`edgeweave.toml`, plugins, apps, models, state folder).
