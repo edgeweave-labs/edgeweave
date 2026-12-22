@@ -33,6 +33,12 @@ Options (`weave ui --help`):
 The language of the interface follows the browser's choice in the switch at the bottom of the sidebar; the command line follows `EDGEWEAVE_LANG`
 (English by default, `zh-TW` for Traditional Chinese). Words follow [../reference/glossary.md](../reference/glossary.md).
 
+### Inside another program
+
+A program that embeds the workbench can put one object in front of it: `workbench.session.run(..., front=front)`. `async front(req, answer)` gets every
+request of the port (pages, API, event streams) after the checks of the `Host` and `Origin` headers, and returns the answer; `await answer(req)` is the
+workbench's own. `weave ui` uses none.
+
 ## The pages
 
 The sidebar (a tab bar at the bottom on a phone) has six entries. At the bottom of the sidebar a dot shows whether the workbench is connected to

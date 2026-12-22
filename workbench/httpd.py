@@ -4,6 +4,8 @@
 - 預設只聽 127.0.0.1（由呼叫端決定）；不做登入，所以另外擋兩件事：
   1. Host 標頭必須是 IP 位址、localhost，或明確允許的名稱（擋 DNS rebinding：別人的網頁把網域指到 127.0.0.1）。
   2. 會改東西的請求（POST）必須帶自訂標頭 X-Weave-Wb，而且 Origin（如果有）要和 Host 一致（擋跨站請求）。
+- A program that embeds the workbench may pass `front`: `async front(req, answer)` gets every request that passed the two checks (pages, API, event streams)
+  and returns the Response or Stream; `await answer(req)` is what the workbench itself says. Without a front nothing is different.
 """
 import asyncio
 import ipaddress
@@ -89,14 +91,14 @@ class Stream:
             pass
 
 
-STATUS = {200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
-          405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large", 500: "Internal Server Error",
+STATUS = {200: "OK", 204: "No Content", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+          405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error",
           503: "Service Unavailable"}
 
 
 class Server:
-    def __init__(self, host="127.0.0.1", port=0, allow_hosts=(), static_dir=None):
-        self.host, self.port = host, port
+    def __init__(self, host="127.0.0.1", port=0, allow_hosts=(), static_dir=None, front=None):
+        self.host, self.port, self.front = host, port, front
         self.allow_hosts = {h.lower() for h in allow_hosts}
         self.static_dir = Path(static_dir) if static_dir else None
         self.routes = []             # (method, regex, fn)
@@ -191,7 +193,7 @@ class Server:
             if WB_HEADER not in headers or (origin and urlsplit(origin).netloc.lower() != headers.get("host", "").lower()):
                 return await self._send(writer, Response(i18n.t("srv.bad_origin", req.lang).encode(), 403, "text/plain; charset=utf-8"))
         try:
-            res = await self._dispatch(req)
+            res = await (self._dispatch(req) if self.front is None else self.front(req, self._dispatch))
         except HttpError as e:
             res = json_response({"ok": False, "error": i18n.t(e.message, req.lang, **e.params)}, e.status)
         except Exception as e:  # noqa: BLE001
