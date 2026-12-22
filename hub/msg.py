@@ -17,6 +17,8 @@ import contextvars
 import i18n
 
 PREFIX = "hub."
+# Why a call got no answer, as the Hub writes it into the reply. It can end up in a stored record (nodehealth's log_error), so cli/health.py recognizes these formats to say them in the reader's language.
+NOT_CONNECTED, WENT_AWAY, NO_ANSWER = "沒有這個節點，或它目前離線", "節點在回覆前離線了", "節點在 %.1f 秒內沒有回覆"
 _lang = contextvars.ContextVar("weave_hub_lang", default=i18n.DEFAULT)
 
 

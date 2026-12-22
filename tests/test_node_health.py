@@ -441,7 +441,8 @@ class SyncFailures(unittest.TestCase):
 
     def test_every_code_of_the_contract_has_words(self):
         import contract
-        self.assertEqual(sorted(health.FAIL_ZH), sorted(contract.base()["enums"]["FailCode"]))
+        for code in contract.base()["enums"]["FailCode"]:
+            self.assertNotEqual(health.word("fail", code), code)
 
 
 class HealthLatency(unittest.TestCase):

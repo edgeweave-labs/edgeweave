@@ -452,10 +452,10 @@ class PlainWords(unittest.TestCase):
         self.assertNotIn("證據：", out)
 
     def test_an_undecoded_record_still_names_the_task_and_the_reason(self):
-        row = dict(self.row, decoded={"state": "no_elf", "reason": "沒有 app=%s 的 ELF" % APP, "frames": [], "addrs": []})
+        row = dict(self.row, decoded={"state": "no_elf", "reason": "沒有 app=%s 的 ELF（那一版公告時沒有存符號檔，或已被清掉）" % APP, "frames": [], "addrs": []})
         self.write([row])
         code, out, err = self.weave("device", "ota", "status", "--state-dir", str(self.td))
-        self.assertIn("v0.2.31 開機失敗：nimble_host 當機（執行了不合法的指令，IllegalInstruction），pc=0x40383871（沒有解碼：沒有 app=%s 的 ELF）" % APP, out)
+        self.assertIn("v0.2.31 開機失敗：nimble_host 當機（執行了不合法的指令，IllegalInstruction），pc=0x40383871（沒有解碼：沒有 app=%s 的 ELF（那一版公告時沒有存符號檔，或已被清掉））" % APP, out)
 
     def test_an_abort_is_called_an_abort_and_its_handler_frames_are_not_the_story(self):
         """metalio-1 v0.2.31（真的 ELF 解出來的）：panic_abort ← esp_system_abort ← __assert_func ← bt_osi_mem_malloc ← ble_gatts_start …；原因在 assert 的呼叫者。"""

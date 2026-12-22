@@ -21,6 +21,7 @@ from hub.broker import Broker
 from hub.directory import Directory
 from hub import perms
 from hub import platformid
+from hub.msg import NO_ANSWER, NOT_CONNECTED, WENT_AWAY
 from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
 from hub.refusals import Refusals
@@ -498,7 +499,7 @@ class Hub:
             self._after_directory_change()
         # 還在等這個節點回覆的 RPC：回報「離線」
         for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
-            self._finish_pending(hid, ok=False, error="offline: 節點在回覆前離線了")
+            self._finish_pending(hid, ok=False, error="offline: " + WENT_AWAY)
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
             p = self.pending.pop(hid)
             p.timer.cancel()
@@ -683,7 +684,7 @@ class Hub:
 
         rec = self.registry.get(req["to"])
         if rec is None or rec.kind != "node" or rec.ep is None or not rec.ep.online:
-            return fail("offline: 沒有這個節點，或它目前離線")
+            return fail("offline: " + NOT_CONNECTED)
         decl = next((d for d in rec.caps if d["id"] == req["cap"]), None)
         if decl is None:
             return fail("no_such_capability: 節點 %s 沒有能力 %s" % (rec.name, req["cap"]))
@@ -802,7 +803,7 @@ class Hub:
 
     def _rpc_timeout(self, hid, seconds):
         if hid in self.pending:
-            self._finish_pending(hid, ok=False, error="timeout: 節點在 %.1f 秒內沒有回覆" % seconds)
+            self._finish_pending(hid, ok=False, error="timeout: " + NO_ANSWER % seconds)
 
     def _finish_pending(self, hid, ok, result=None, error=None):
         p = self.pending.pop(hid, None)

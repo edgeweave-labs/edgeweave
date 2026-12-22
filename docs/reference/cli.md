@@ -327,13 +327,13 @@ shows one row for each kind of interaction: the count, then for each phase `p50/
 longest sample, so read it as "no more than"; the third number is the real maximum. A dash means the phase has no samples. Example:
 
 ```
-metalio-1：11-20 10:00:00 到 11-20 12:59:59，共 2 次 check-in
-互動延遲（毫秒；每格是 p50／p90／最長，p50 與 p90 取直方圖桶的上緣，所以是「不超過」）：
-  種類  次數  輸入→畫完      畫完→刷新開始  刷新開始→結束
-  輕點    42  50/100/130     50/50/790      800/800/1100
-  按鍵     5  100/3600/3600  70/70/70       800/870/870
-  滑動     2  40/40/40       50/400/400     800/850/850
-  解鎖     1  20/20/20       40/40/40       900/900/900
+metalio-1: 11-20 10:00:00 to 11-20 12:59:59, 2 check-ins
+Interaction latency (ms; each cell is p50/p90/max; p50 and p90 are the upper edge of a histogram bucket, so read them as "no more than"):
+  kind    count  input→drawn    drawn→refresh starts  refresh starts→ends
+  tap        42  50/100/130     50/50/790             800/800/1100
+  key         5  100/3600/3600  70/70/70              800/870/870
+  swipe       2  40/40/40       50/400/400            800/850/850
+  unlock      1  20/20/20       40/40/40              900/900/900
 ```
 
 `--json` prints the same data under `lat`: a list of `{"kind", "count", "phases": {"draw"|"queue"|"epd": {"p50", "p90", "max"}}}`, kinds and phases in the contract's order.

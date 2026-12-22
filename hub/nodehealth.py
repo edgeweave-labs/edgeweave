@@ -45,6 +45,7 @@ RPC_TIMEOUT = 15.0
 BOOT_LINE = "=== boot #%d "  # 每次開機的第一行：`=== boot #N reset=<原因> kept=<保留的行數> ===`（契約 sys.log 的說明）
 PANIC_TAG = " lastpanic: "    # 節點開機時寫的上一次當機摘要，每行形如 `W (812) lastpanic: task=ui cause=28 …`（panic_main.cpp）
 MAX_PANIC_LINES = 8
+NO_CAP = "節點沒有 %s 能力"     # stored in resets.jsonl (log_error); cli/health.py puts it into the reader's language, so a reworded text has to stay readable there
 TRIAL_LINK_S = 120.0         # 異常開機的紀錄連上這麼久之內存好的試開機 log（同一次連線讀到的）
 
 
@@ -168,7 +169,7 @@ class NodeHealth:
         reg = self.hub.registry.get(node_id)
         decl = next((d for d in (getattr(reg, "caps", None) or []) if d["kind"] == kind), None)
         if decl is None:
-            raise RuntimeError("節點沒有 %s 能力" % kind)
+            raise RuntimeError(NO_CAP % kind)
         return await self._caller.call(node_id, decl["id"], method, args, timeout=self.rpc_timeout)
 
     async def _epoch(self, nid):
@@ -259,7 +260,7 @@ class NodeHealth:
             loop = asyncio.get_running_loop()
             decoded = await loop.run_in_executor(None, lambda: crashdecode.decode_panic(self.firmware_dir, panic, tool=self.addr2line, runner=self.decode_runner))
         except Exception as e:  # noqa: BLE001
-            decoded = {"state": crashdecode.FAILED, "reason": "解碼失敗：%s" % str(e)[:200], "frames": []}
+            decoded = {"state": crashdecode.FAILED, "reason": crashdecode.FAILED_WHY % str(e)[:200], "frames": []}
         self._update(name, key, decoded=decoded)
 
     async def _ack_crash(self, nid, name, key, crash_id):
