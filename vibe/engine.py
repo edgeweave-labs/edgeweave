@@ -37,8 +37,8 @@ def tree_digest(app_dir):
     return h.hexdigest()
 
 
-PREV_RE = re.compile(r"^\s*(回到上一版|上一版|回上一版|undo)\s*[。.!！]?\s*$", re.I)
-VER_RE = re.compile(r"^\s*回到第\s*(\d+)\s*版\s*[。.!！]?\s*$")
+PREV_RE = re.compile(r"^\s*(回到上一版|上一版|回上一版|undo)\s*(?:[。.!！]\s*)?$", re.I)         # one run of blanks is asked for once: two in a row try every way to share it
+VER_RE = re.compile(r"^\s*回到第\s*(\d{1,9})\s*版\s*(?:[。.!！]\s*)?$")
 SLUG_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+){0,3}")
 
 

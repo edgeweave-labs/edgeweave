@@ -152,7 +152,7 @@ class Http:
         return self._request(url, max_bytes, hosts=IMAGE_HOSTS)[0]
 
 
-_TAG = re.compile(r"<[^>]*>")
+_TAG = re.compile(r"<[^<>]*>")
 
 
 def _text(value):

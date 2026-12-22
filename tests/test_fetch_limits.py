@@ -104,6 +104,20 @@ class AddressTests(unittest.TestCase):
 
 
 class CrashTextTests(unittest.TestCase):
+    def test_what_somebody_types_or_a_site_answers_is_read_once(self):
+        from hostnode import photoweb
+        from vibe import engine
+        n = 50_000
+        for what, f in {"back": lambda: engine.PREV_RE.match("undo" + " " * n + "x"), "version": lambda: engine.VER_RE.match("回到第1版" + " " * n + "x"),
+                        "number": lambda: engine.VER_RE.match("回到第%s版" % ("9" * n)), "tag": lambda: photoweb._TAG.search("<" * n)}.items():
+            t0 = time.process_time()
+            self.assertIsNone(f(), what)
+            self.assertLess(time.process_time() - t0, 0.5, what)                             # of the processor; with the square it is 1 to 15
+        for text, prev, version in (("undo", True, None), (" 上一版 。 ", True, None), ("回上一版!", True, None), ("回到第 12 版 .", False, "12"), ("上一版 x", False, None)):
+            m = engine.VER_RE.match(text)
+            self.assertEqual((bool(engine.PREV_RE.match(text)), m and m.group(1)), (prev, version), text)
+        self.assertEqual(photoweb._TAG.sub("", 'a <b class="x">c</b>'), "a c")
+
     def test_the_work_grows_with_the_length_and_not_with_its_square(self):
         text = "Guru Meditation Error: x\nBacktrace: " + " ".join("0x%08x:0x3fc00000" % (0x42000000 + i) for i in range(40_000)) + "\n"
         t0 = time.process_time()
