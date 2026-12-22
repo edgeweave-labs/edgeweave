@@ -61,6 +61,8 @@ plugin provides a *source* of apps (next section) instead of putting apps into i
 4. **Contract version.** `requires_contract` is the **lowest** contract version the plugin works with (`>=`): the platform loads it when its own `contract_version` is the same or higher, so a platform that moves on does not lock out a plugin that still works. A platform with a lower version refuses the plugin before anything is loaded.
 5. **One registry.** The platform registers its own providers with `plugins.registry.register(kind, cls)` at import time; a plugin's `register(reg)`
    receives a registrar whose `add(kind, cls)` only accepts kinds in its namespace. Providers are registered all-or-nothing per plugin.
+   The capabilities of a device (its screen, buttons, sensors, sleep) are not in that table. A class of node that stands for a device, for example the simulated
+   devices of a plugin, is a subclass of `hostnode.node.HostNode` and names their providers itself in `provider_class(kind)`.
 
 ## Writing a provider
 
