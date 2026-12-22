@@ -136,6 +136,7 @@ function fitScreen(stage, frame, img, w, h2, { maxH = 640, cap = 1, floor = 160,
 function screenPicture(src, alt, w, h2, fit) {
   const img = h('img', { class: 'shot', src, alt, onclick: () => lightbox(src) });
   const stage = h('div', { class: 'stage still' }, img);
+  img.style.width = img.style.height = '0';               // no size of its own: until it is fitted a large picture would push the page wide for a moment
   if (w && h2) fitScreen(stage, null, img, w, h2, fit);
   else img.addEventListener('load', () => fitScreen(stage, null, img, img.naturalWidth, img.naturalHeight, fit), { once: true });
   return stage;
@@ -147,6 +148,7 @@ function screenView(node, scr, opts = {}) {
   const base = opts.base || '';          // App 的模擬環境的網址前綴（/f/<名稱>）；主工作台是空的
   const kind = scr.refresh === 'slow' ? 'epaper' : 'lcd';
   const img = h('img', { alt: T('screen.alt', { name: nameOf(node.name) }), draggable: 'false', width: scr.width, height: scr.height, src: BLANK });
+  img.style.width = img.style.height = '0';               // until it is fitted (screenPicture)
   const frame = h('div', { class: 'frame ' + kind }, img);
   const stage = h('div', { class: 'stage' }, frame);
   const view = { el: stage, img, frame, cur: null };
