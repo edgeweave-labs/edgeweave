@@ -1,7 +1,7 @@
 """The state folder of the Live Hub: which apps are installed, which version, bound to whom, setting overrides, recently installed versions.
 It lives outside the repository and everything survives a restart.
 
-    <state>/state.json        the one state file (written atomically: temp file, fsync, rename)
+    <state>/state.json        the one state file (written as a whole through hub/storage.py: the event loop never waits for the disk)
     <state>/hub.lock          one Live Hub per state folder (flock)
     <state>/hub.json          connection info of this run (127.0.0.1, port, token, pid; 0600), read by weave deploy
     <state>/versions/<app>/<sha>/   installed versions: the app folder taken out of a git commit (used read-only)
@@ -11,6 +11,7 @@ It lives outside the repository and everything survives a restart.
 
 Default ~/.local/state/edgeweave/; the environment variable EDGEWEAVE_STATE_DIR or --state-dir changes it. Tests always use a temporary folder under /var/tmp.
 """
+import contextvars
 import fcntl
 import json
 import os
@@ -18,9 +19,11 @@ import time
 from pathlib import Path
 
 from hub import msg
+from hub.storage import Storage
 
 SCHEMA = 1
 TRACE_KEEP_S = 7 * 24 * 3600
+_answering = contextvars.ContextVar("state_saves", default=None)       # the call that is being worked on: {"last": the ticket of its newest save}
 
 
 class StateError(Exception):
@@ -50,6 +53,7 @@ class StateDir:
         for sub in ("versions", "evidence", "checks", "logs"):
             (self.path / sub).mkdir(exist_ok=True, mode=0o700)
         self._lock_fd = None
+        self.storage = Storage()           # a Deployer puts the Hub's here: one order for all files of the Hub
 
     # ---- 路徑
 
@@ -128,11 +132,28 @@ class StateDir:
         return data
 
     def save(self, data):
-        tmp = self.state_file.with_name("state.json.tmp-%d" % os.getpid())
-        raw = json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.state_file)
+        """Hand the state over as it is now. It returns at once on the event loop; the ticket says when it is on the disk (hub/storage.py). A save that fails is tried again with the next write."""
+        ticket = self.storage.put(self.state_file, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), keep=True)
+        call = _answering.get()
+        if call is not None:
+            call["last"] = ticket
+        return ticket
+
+    async def kept(self, work, reads=False):
+        """Await `work` (what a tool asked for) and then until the state it saved is on the disk: an answer "done" is only given for what a restart will find. Work that saved
+        nothing is answered at once, however slow the disk is, and so is a question (`reads`), which may note something on the side but promises nothing.
+        Raises StateError when the state could not be stored."""
+        if reads:
+            return await work
+        call = {"last": None}
+        token = _answering.set(call)
+        try:
+            result = await work
+        finally:
+            _answering.reset(token)
+        if call["last"] is not None:
+            try:
+                await call["last"]
+            except OSError as e:
+                raise StateError(msg.M("state.not_stored", path=self.state_file, err=e)) from e
+        return result

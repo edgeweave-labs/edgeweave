@@ -5,7 +5,6 @@ app 在 Hub 眼中是一個端點（AppEndpoint）：訂閱、RPC 都走和真�
 """
 import asyncio
 import json
-import os
 import tomllib
 from collections import deque
 from pathlib import Path
@@ -431,16 +430,18 @@ class AppHost:
         return self.store_dir / (self.spec["id"] + ".json") if self.store_dir else None
 
     def _load_store(self):
-        """啟動時讀一次。檔案不存在＝全新；壞了（不是 JSON、不是物件）＝用空的（預設值），留一筆 app_log，下一次 set 會寫成好的。"""
+        """啟動時讀一次（上一個行程剛寫、還沒落地的也讀得到：hub/storage.py）。檔案不存在＝全新；壞了（不是 JSON、不是物件）＝用空的（預設值），留一筆 app_log，下一次 set 會寫成好的。"""
         self.store = {}
         p = self.store_path
-        if p is None or not p.exists():
+        if p is None:
             return
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
+            data = json.loads(self.hub.storage.read_text(p))
             if not isinstance(data, dict):
                 raise ValueError("最外層不是物件")
             self.store = data
+        except (FileNotFoundError, NotADirectoryError):
+            return
         except (OSError, ValueError) as e:
             self.hub.trace.emit("app_log", node_id=self.ep.node_id, app=self.spec["id"],
                                 msg="設定檔 %s 讀不了（%s），這一輪用預設值" % (p, e))
@@ -463,16 +464,10 @@ class AppHost:
             raw = json.dumps(self.store, ensure_ascii=False, indent=1, sort_keys=True)
             if len(raw.encode("utf-8")) > STORE_MAX_BYTES:
                 raise ValueError("整份超過 %d KB" % (STORE_MAX_BYTES // 1024))
-            p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = p.with_name(p.name + ".tmp-%d" % os.getpid())
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(raw)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, p)
-        except (OSError, ValueError) as e:
+        except ValueError as e:
             err("設定存不下來（%s）：%s" % (p, e))
+            return
+        self.hub.storage.put(p, raw, keep=True, on_error=lambda what, e: err("設定存不下來（%s）：%s" % (what, e)))
 
     def _subscribe(self, msg):
         cap = self.handles.get(msg.get("handle"))

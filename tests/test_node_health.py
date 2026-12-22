@@ -16,6 +16,7 @@ from pathlib import Path
 from cli import health
 from hub import nodehealth
 from hub.hub import Hub
+from hub.storage import Storage
 from hub.trace import Trace
 from sim.node import SimNode
 from tests.test_timeline import Fixture, at, checkin
@@ -612,7 +613,7 @@ class RecorderBase(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="edgeweave-nh-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         caps = [{"id": "log", "kind": "sys.log"}, {"id": "fw", "kind": "sys.firmware"}]
-        self.hub = types.SimpleNamespace(trace=Trace(), registry={NID: types.SimpleNamespace(caps=caps, name=NODE, boot_id="b1")},
+        self.hub = types.SimpleNamespace(trace=Trace(), storage=Storage(), registry={NID: types.SimpleNamespace(caps=caps, name=NODE, boot_id="b1")},
                                          register_app=lambda ep: None)
 
     def make(self, rpc, **kw):

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from hub.blob import MAX_BLOB
+from hub.storage import Storage, sync_dir
 
 ENV = "EDGEWEAVE_PHOTO_INBOX_DIR"
 DEFAULT = "~/Pictures/edgeweave-inbox"
@@ -22,11 +23,17 @@ def _fail(error):
 
 
 class PhotoInbox:
-    def __init__(self, folder=None, clock=time.time):
+    def __init__(self, folder=None, clock=time.time, storage=None):
         self.folder = Path(folder) if folder is not None else inbox_dir()
         self.clock = clock
+        self.storage = storage or Storage()
+
+    async def receive(self, data, type):
+        """`save` for a node that serves requests: only this answer waits for the disk."""
+        return await self.storage.run(self.save, data, type)
 
     def save(self, data, type):
+        """File a picture and answer when it is on the disk. It waits for the disk: on an event loop use `receive`."""
         if type != TYPE:
             return _fail("bad_type: only %s is accepted (got %r)" % (TYPE, type))
         data = bytes(data)
@@ -50,6 +57,7 @@ class PhotoInbox:
                     os.link(tmp, self.folder / name)      # fails if the name exists: never overwrites
                 except FileExistsError:
                     continue
+                sync_dir(self.folder)
                 return {"ok": True, "name": name, "bytes": len(data), "sha256": digest}
             return _fail("unavailable: no free file name in %s" % self.folder)
         except OSError as e:

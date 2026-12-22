@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from hub.nodehealth import node_dir
+from hub.storage import write_file
 
 FILE = "ops.jsonl"
 MAX_BYTES = 256 * 1024         # over this the oldest half goes (about a thousand operations stay)
@@ -124,6 +125,11 @@ def clean_error(error, args, shown, names=()):
     return _text(error, ERROR_MAX)
 
 
+def _summary(e):
+    shown = (e.get("args") or {}).get("shown") or {}
+    return {"at": e.get("at"), "cap": e.get("cap"), "method": e["method"], "app": shown.get("app") or (shown.get("id") if e.get("cap") == "sys.install" else None)}
+
+
 class OpsLog:
     """Attached to the production Hub (cli/deploy.py): the Hub calls begin() for every request of a tool and finish() for every answer."""
 
@@ -132,6 +138,7 @@ class OpsLog:
         self.hub, self.dir, self.clock, self.max_bytes = hub, Path(state_dir), clock, max_bytes
         self.read_only = {**READ_ONLY, "hub.deploy": deploy.READ_ONLY, "hub.devices": devices.READ_ONLY, "hub.apps": appinstall.READ_ONLY}      # each interface owns its list
         self._last = {}                  # device -> (what the file looked like, its last operation)
+        self._fresh = {}                 # device -> (ticket, its last operation) while that is on its way to the file
         self.open = {}                   # (caller node id, its rpc id) -> (monotonic start, devices, arguments, the entry)
         hub.ops = self
 
@@ -180,13 +187,17 @@ class OpsLog:
         entry.update(ok=ok, error=None if ok or error is None else clean_error(error, args, entry["args"]["shown"], names), ms=int((time.monotonic() - t0) * 1000))
         for name in names:
             if ok or self._known(name):                                    # a mistyped name leaves no folder behind
-                try:
-                    self._append(name, entry)
-                except OSError as e:                                       # a full disk must not take the answer away from the tool; it is reported where the Hub reports everything
-                    self.hub.trace.emit("ops_error", node=name, error=str(e)[:200])
+                ticket = self.hub.storage.run(self._append, name, entry)       # the answer to the tool does not wait for it; what goes wrong is reported by the Hub (storage_error)
+                if ok and entry["cap"] not in NOT_LAST:
+                    self._fresh[name] = (ticket, _summary(entry))
 
     def last(self, name):
         """The latest operation on a device that worked: {"at", "cap", "method", "app"}, or None. `app` is the app that the call named. Read again only when the record has changed."""
+        ticket, summary = self._fresh.get(name, (None, None))
+        if ticket is not None:
+            if not ticket.done():
+                return summary                                             # on its way to the file
+            del self._fresh[name]
         p = path_of(self.dir, name)
         try:
             st = p.stat()
@@ -195,9 +206,7 @@ class OpsLog:
         sig = (str(p), st.st_mtime_ns, st.st_size)
         if self._last.get(name, (None,))[0] != sig:
             e = next((e for e in reversed(read(self.dir, name)) if e.get("ok") is True and e.get("cap") not in NOT_LAST), None)
-            shown = ((e or {}).get("args") or {}).get("shown") or {}
-            app = shown.get("app") or (shown.get("id") if e and e["cap"] == "sys.install" else None)
-            self._last[name] = (sig, {"at": e.get("at"), "cap": e.get("cap"), "method": e["method"], "app": app} if e else None)
+            self._last[name] = (sig, _summary(e) if e else None)
         return self._last[name][1]
 
     def close(self):
@@ -208,6 +217,7 @@ class OpsLog:
         return path_of(self.dir, name).parent.is_dir() or any(r.name == name and r.kind == "node" for r in self.hub.registry.values())
 
     def _append(self, name, entry):
+        """In the thread of hub/storage.py: a device that is being removed or restored has its folder moved in the same order."""
         p = path_of(self.dir, name)
         p.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -221,8 +231,4 @@ class OpsLog:
                 if room < 0:
                     break
                 keep.append(line)
-            tmp = p.with_suffix(".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.writelines(reversed(keep))
-            os.replace(tmp, p)
+            write_file(p, b"".join(reversed(keep)))

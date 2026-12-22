@@ -18,6 +18,8 @@ import re
 import time
 from pathlib import Path
 
+from hub.storage import Storage
+
 DEFAULT_WINDOW = "03:00-05:00"
 ENV = "EDGEWEAVE_WASH_WINDOW"
 
@@ -53,6 +55,7 @@ class NightWash:
         self.window = parse_window(window)
         self.wall = wall
         self.state_path = Path(state_path) if state_path else None
+        self.storage = Storage()            # 裝進 Hub 時換成 Hub 的（同一個寫檔順序）
         self.last = {}                      # 節點名稱 → 洗過的日期 "YYYY-MM-DD"（本地）
         if self.state_path is not None and self.state_path.exists():
             try:
@@ -81,9 +84,4 @@ class NightWash:
     def done(self, node_name):
         self.last[node_name] = self._now()[0]
         if self.state_path is not None:
-            tmp = self.state_path.with_suffix(".tmp")
-            try:
-                tmp.write_text(json.dumps({"v": 1, "last": self.last}, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, self.state_path)
-            except OSError:
-                pass                        # 記不起來最壞是多洗一次，不要讓 show 的回覆失敗
+            self.storage.put(self.state_path, json.dumps({"v": 1, "last": self.last}, ensure_ascii=False), keep=True)      # 不等落地：記不起來最壞是多洗一次，show 的回覆不受影響

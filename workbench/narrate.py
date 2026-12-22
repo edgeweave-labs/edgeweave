@@ -120,6 +120,8 @@ def narrate(ev, ctx):
         return put(Tr("tl.cap_rejected", name=who(name)[0], cap=ev.get("cap"), reason=ev.get("reason")), "error", nodes=[name])
     if e in ("manifest_rejected", "rpc_rejected", "protocol_error"):
         return put(Tr("tl.msg_rejected", name=who(name)[0], reason=ev.get("reason") or ev.get("detail", "")), "error", nodes=[name])
+    if e == "storage_error":
+        return put(Tr("tl.storage_error", file=ev.get("file"), error=ev.get("error")), "error")
     if e == "directory":
         return put(Tr("tl.directory", rev=ev.get("rev")), main=False)
     if e in ("app_up", "app_down"):

@@ -28,13 +28,13 @@ Hub 經契約的 sys.firmware.last_crash 讀摘要（當機的 task、例外原�
 """
 import asyncio
 import json
-import os
 import re
 import time
 from pathlib import Path
 
 import contract
 from hub import crashdecode, debuglog, triallog
+from hub.storage import write_file
 
 ABNORMAL = ("panic", "int_wdt", "task_wdt", "other_wdt", "brownout", "cpu_lockup", "pwr_glitch")
 DUMP_RESETS = ("panic", "int_wdt", "task_wdt", "other_wdt")      # 經過 panic 處理、會寫 core dump 的重置原因（其餘的異常原因沒有 dump 可讀）
@@ -207,7 +207,7 @@ class NodeHealth:
             if crash is None:                                         # 節點沒有這個方法（舊韌體）、不支援或這次讀失敗：舊辦法，節點開機時寫進 log 的行
                 entry["panic"] = log_panic
                 entry["panic_source"] = "log" if log_panic else None
-            self._append(name, entry)
+            await self._append(name, entry)
             for hook in list(getattr(self.hub, "crash_hooks", ())):      # 紀錄存好了：韌體的 rejected 記錄在等它（hub/firmware.py）
                 try:
                     hook(name, entry)
@@ -219,7 +219,7 @@ class NodeHealth:
             if trial is None:                                                      # 同一次連線 node_up 的觸發已經讀走了：連上那一筆（只放 key）
                 trial = triallog.latest_since(self.dir, name, entry["at"] - TRIAL_LINK_S)
             if trial is not None:
-                self._update(name, key, trial_key=trial["key"])
+                await self._update(name, key, trial_key=trial["key"])
             if entry["panic"]:
                 await self._decode(name, key, entry["panic"])        # ack 之後才解碼：解碼慢（外部程式）也不能拖住證據的交接
         except Exception as e:  # noqa: BLE001 記錄壞掉不能拖垮 Hub
@@ -261,7 +261,7 @@ class NodeHealth:
             decoded = await loop.run_in_executor(None, lambda: crashdecode.decode_panic(self.firmware_dir, panic, tool=self.addr2line, runner=self.decode_runner))
         except Exception as e:  # noqa: BLE001
             decoded = {"state": crashdecode.FAILED, "reason": crashdecode.FAILED_WHY % str(e)[:200], "frames": []}
-        self._update(name, key, decoded=decoded)
+        await self._update(name, key, decoded=decoded)
 
     async def _ack_crash(self, nid, name, key, crash_id):
         """證據已經存進 resets.jsonl，現在讓裝置清掉那一份。清不掉不是這一輪的錯：證據還在裝置上，紀錄標 panic_acked＝False 並留一筆 trace。"""
@@ -271,7 +271,7 @@ class NodeHealth:
             acked = True
         except Exception as e:  # noqa: BLE001
             self.hub.trace.emit("nodehealth_error", error="ack_crash %s: %s" % (name, str(e)[:160]))
-        self._update(name, key, panic_acked=acked)
+        await self._update(name, key, panic_acked=acked)
 
     async def _read_pre_boot_log(self, nid, boot):
         """回 (最多 40 行, 有沒有找到本次開機的分隔行, 節點開機後自己報的上一次當機摘要)。
@@ -300,27 +300,30 @@ class NodeHealth:
 
     # ---- 存
 
-    def _append(self, name, entry):
-        rows = read_resets(self.dir, name) + [entry]
-        rows = rows[-self.max_entries:]
-        p = resets_path(self.dir, name)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-        os.replace(tmp, p)
+    async def _append(self, name, entry):
+        """Returns when the record is on the disk: only then may the device drop its evidence."""
+        await self.hub.storage.run(_append, self.dir, name, entry, self.max_entries)
 
-
-    def _update(self, name, key, **fields):
+    async def _update(self, name, key, **fields):
         """把這個 key 的那一筆補上幾個欄位（整份檔原子地換掉）。找不到（被上限擠掉）就算了。"""
-        rows = read_resets(self.dir, name)
-        for r in rows:
-            if r.get("key") == key:
-                r.update(fields)
-                p = resets_path(self.dir, name)
-                tmp = p.with_suffix(".tmp")
-                tmp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
-                os.replace(tmp, p)
-                return
+        await self.hub.storage.run(_update, self.dir, name, key, fields)
+
+
+def _write_rows(state_dir, name, rows):
+    write_file(resets_path(state_dir, name), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+
+def _append(state_dir, name, entry, max_entries):
+    _write_rows(state_dir, name, (read_resets(state_dir, name) + [entry])[-max_entries:])
+
+
+def _update(state_dir, name, key, fields):
+    rows = read_resets(state_dir, name)
+    for r in rows:
+        if r.get("key") == key:
+            r.update(fields)
+            _write_rows(state_dir, name, rows)
+            return
 
 
 def _panic_lines(texts):

@@ -87,6 +87,16 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
 - `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
+The Hub never waits for the disk while it serves devices ([`hub/storage.py`](../../hub/storage.py)): every file above that it writes while it runs is handed over to one thread that writes in the
+order in which things happened (the trace has a thread of its own). A file is replaced as a whole and synced, so after a crash it is the old or the new version; several changes that wait
+together become one write of the newest. What that means for a caller:
+
+- An answer to a tool that changes something (install, rename, pair, schedule ...) is given when the change is on the disk. When the disk is slow only that answer is late; questions, devices and
+  other tools are served meanwhile. When the change cannot be stored the answer is an error that says so.
+- Evidence that a device keeps until the Hub has it (a crash, the log of a trial boot) is acknowledged only when it is on the disk.
+- A failed write is the trace event `storage_error` (also in the workbench) and a line in the log of the service. The state file and the settings of apps are tried again with the next write.
+- The settings of an app (`weave.store`), the operations record and the trace may lack the last moments after a power loss or a kill; nothing was promised for them. A Hub that is stopped writes everything first.
+
 A damaged state file is **not** silently rebuilt, because that would make everything that is live disappear: the Hub stops with an error.
 Back the file up, then fix it.
 

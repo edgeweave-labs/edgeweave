@@ -376,6 +376,7 @@ class RestartAndOldBehaviourTests(Base):
                 await env.nodes["e1"].inject("key1", "click")
                 await env.settle()
                 self.assertEqual(env.deployer.data["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})
+                await env.hub.storage.settled()
                 saved = json.loads((env.state_path / "state.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved["schedules"]["e1/screen"]["page"], {"slot": 0, "index": 1})     # 寫進狀態檔
                 await env.restart()
@@ -874,6 +875,7 @@ class UnansweredWakeTests(Base):
                 warns = env.events("schedule_wake_warning", app="pa")
                 self.assertEqual(len(warns), 1, warns)
                 self.assertEqual(warns[0]["consecutive_missed"], 3)
+                await env.hub.storage.settled()
                 saved = json.loads((env.state_path / "state.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved["schedules"]["e1/screen"]["health"]["missed"], v["wake_health"]["missed"])
                 self.assertEqual(saved["schedules"]["e1/screen"]["health"]["last_held_reason"]["reason"],

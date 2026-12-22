@@ -9,10 +9,11 @@ Hub 經契約的 sys.debug.log 分頁讀（不清除任何東西），**存好�
 """
 import asyncio
 import json
-import os
 import re
 import time
 from pathlib import Path
+
+from hub.storage import write_file
 
 MAX_ENTRIES = 20             # 每個節點最多留幾段除錯 log
 MAX_PAGES = 24               # 一段最多讀幾頁（一頁最多約 2400 位元組；裝置最多保存 28 KB 內的量）
@@ -66,20 +67,12 @@ def read_log(state_dir, name, key):
 
 
 def _write_index(state_dir, name, rows):
-    p = index_path(state_dir, name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    os.replace(tmp, p)
+    write_file(index_path(state_dir, name), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
 def _store(state_dir, name, entry, text, max_entries):
-    """存 log 檔與索引（整份檔原子地換掉）；超過上限的舊紀錄連它的 log 檔一起刪。在執行緒裡跑。"""
-    lp = log_path(state_dir, name, entry["key"])
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    tmp = lp.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, lp)
+    """存 log 檔與索引（整份檔原子地換掉）；超過上限的舊紀錄連它的 log 檔一起刪。在存檔執行緒裡跑（hub/storage.py），回來時已經落地，才可以 ack。"""
+    write_file(log_path(state_dir, name, entry["key"]), text)
     rows = [r for r in read_sessions(state_dir, name) if r.get("key") != entry["key"]] + [entry]
     for gone in rows[:-max_entries]:
         try:
@@ -175,7 +168,7 @@ class DebugLogs:
         if len(text.encode("utf-8")) > MAX_BYTES:
             text = text.encode("utf-8")[:MAX_BYTES].decode("utf-8", "ignore")
             entry["truncated"] = True
-        await asyncio.get_running_loop().run_in_executor(None, _store, self.dir, name, entry, text, self.max_entries)
+        await self.hub.storage.run(_store, self.dir, name, entry, text, self.max_entries)
         await self._ack(nid, name, key, first["id"])                 # 存好之後才讓裝置清掉
         return next((r for r in read_sessions(self.dir, name) if r["key"] == key), entry)
 
@@ -187,4 +180,4 @@ class DebugLogs:
             acked = bool(r.get("ok"))
         except Exception as e:  # noqa: BLE001
             self._trace("ack_log %s: %s" % (name, str(e)[:160]))
-        await asyncio.get_running_loop().run_in_executor(None, lambda: _update(self.dir, name, key, acked=acked))
+        await self.hub.storage.run(lambda: _update(self.dir, name, key, acked=acked))

@@ -153,6 +153,7 @@ class OnePlannerTests(unittest.TestCase):
                 self.assertFalse(rig.store_fit(spec)["fits"])                       # nothing says that it has one
                 self.assertTrue(rig.launch(spec)[0])
                 self.assertTrue(rig.store_fit(spec)["fits"])
+                await rig.env.hub.storage.settled()
                 saved = rig.env.deployer.state.load()                                # what a Hub that starts again reads
                 self.assertIn({"id": "own-audio.mic", "kind": "audio.mic"}, saved["nodes"]["dev"]["own"])
                 picky = dict(spec, needs=dict(need, mic=dict(need["mic"], where={"rate": 16000})))

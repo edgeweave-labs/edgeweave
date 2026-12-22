@@ -57,6 +57,10 @@ def _clean(v):
     return json.loads(json.dumps(v, ensure_ascii=False, default=str))
 
 
+def _read_file(path):
+    return path.read_bytes() if path.is_file() else None
+
+
 class _Caller(Endpoint):
     """An endpoint inside the Hub: sends RPCs to devices for the Deployer (read back a picture, ask a device to stay awake) through the same checkpoints as an app."""
     kind = "app"
@@ -136,6 +140,7 @@ class Deployer:
         sources: where apps come from (plugins.sources.app_sources(): the workspace and the examples; each app is taken from its own repository's commit); default: the configured ones."""
         self.hub = hub
         self.state = state_dir if isinstance(state_dir, StateDir) else StateDir(state_dir)
+        self.state.storage = hub.storage
         self.sources = list(sources) if sources else plugin_sources.app_sources()
         self.clock, self.rt_path, self.virtual_clock = clock, Path(rt_path), virtual_clock
         self.fault_threshold, self.keep_versions, self.hold_seconds = fault_threshold, keep_versions, hold_seconds
@@ -204,7 +209,8 @@ class Deployer:
         return t
 
     def save(self):
-        self.state.save(self.data)
+        """The state as it is now goes to the disk; awaiting what this returns waits until it is there (hub/storage.py)."""
+        return self.state.save(self.data)
 
     # ================================================================ 知道哪些裝置
 
@@ -457,7 +463,7 @@ class Deployer:
         verified = imaging.sha256(s["pixels"]) == s["sha256"]
         identity_ok = s["node_id"] == nid and s["boot_id"] == d.get("boot_id")
         png = self.state.evidence_dir(rec["app"]) / ("%s-%s.png" % (rec["short"], node))
-        imaging.save_png(png, s["width"], s["height"], s["palette"], s["pixels"])
+        self.state.storage.run(imaging.save_png, png, s["width"], s["height"], s["palette"], s["pixels"])      # before the state that names it, which is saved after this
         kind = self._kind_of(node)
         return {"node": node, "node_id": "0x%016x" % s["node_id"],
                 "boot_id": s["boot_id"], "sha256": s["sha256"], "sha256_verified": verified, "identity_matches_pool": identity_ok,
@@ -892,8 +898,8 @@ class Deployer:
         rec["approved_permissions"] = [p for p in self.c["permissions"] if p in set(rec["approved_permissions"]) | set(c["permissions"]["uses"])]
         rec["history"].insert(0, {"version": sha, "short": sha[:8], "subject": c["subject"], "at": now, "action": action, "targets": nodes})
         del rec["history"][HISTORY_MAX:]
-        self._prune(app, rec)
         self.save()
+        await self._prune(app, rec)
         self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
         run = await self._launch(app)
         if wait and wait > 0:
@@ -937,7 +943,7 @@ class Deployer:
             del self.data["deployments"][app]
             self.save()
 
-    def _prune(self, app, rec):
+    async def _prune(self, app, rec):
         """只留最近 keep_versions 個上線過的版本；其他的版本資料夾刪掉（剛取出、還沒用的也一起；prune_min_age 秒內才取出的不動）。"""
         keep = {h["version"] for h in self._distinct_versions(rec)[:self.keep_versions]} | {rec["version"]}
         base = self.state.path / "versions" / app
@@ -945,8 +951,8 @@ class Deployer:
             return
         for d in base.iterdir():
             if d.name not in keep and d.is_dir() and time.time() - d.stat().st_mtime >= self.prune_min_age:
-                shutil.rmtree(d, ignore_errors=True)
                 self._specs.pop((app, d.name), None)
+                await self.state.storage.run(shutil.rmtree, d, True)
 
     # ================================================================ 對外的方法（契約 hub.deploy）
 
@@ -1060,11 +1066,11 @@ class Deployer:
             if not left:
                 store = self.state.path / "appdata" / (app + ".json")
                 for d in (self.state.path / "versions" / app, self.state.evidence_dir(app)):
-                    await asyncio.to_thread(shutil.rmtree, d, ignore_errors=True)
+                    await self.state.storage.run(shutil.rmtree, d, True)       # in its turn: after a picture that is still on its way into it
                 for key in [k for k in self._specs if k[0] == app]:
                     del self._specs[key]
                 if a.get("delete_data"):
-                    store.unlink(missing_ok=True)
+                    await self.state.storage.remove(store)
             self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("delete_data")))
             return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
                     "deployment": self._describe(app) if left else None}
@@ -1157,13 +1163,14 @@ class Deployer:
             return self._fail("no_evidence", why, [why])
         base = (self.state.path / "evidence").resolve()
         path = (self.state.path / ev["png"]).resolve()
-        if base not in path.parents or not path.is_file():
+        png = await self.state.storage.run(_read_file, path) if base in path.parents else None      # in its turn: the picture may still be on its way to the disk
+        if png is None:
             return self._fail("no_evidence", msg.M("evidence.file_gone"), [msg.M("evidence.file_gone")])
         ev = self._ev_view(ev)
         return {"ok": True, "message": msg.M("evidence.last", app=app, node=node), "reasons": [], "conflicts": [], "needs_confirm": [],
                 "app": app, "node": node, "sha256": ev.get("sha256"), "at": ev.get("at"), "width": ev.get("width"),
                 "height": ev.get("height"), "real_device": bool(ev.get("real_device")), "node_kind": ev.get("node_kind"),
-                "note": ev.get("note") or "", "png_base64": base64.b64encode(path.read_bytes()).decode("ascii")}
+                "note": ev.get("note") or "", "png_base64": base64.b64encode(png).decode("ascii")}
 
     def _repo(self, app):
         """The AppLoc (git repo + where the app lies in it) of `app`: the first source that has it; the workspace's (missing) location when none does."""
@@ -1336,7 +1343,7 @@ class Deployer:
     async def _run(self, ep, req, args):
         h = self.hub
         try:
-            result = _clean(await self._method(req["method"])(args))
+            result = _clean(await self.state.kept(self._method(req["method"])(args), reads=req["method"] in READ_ONLY))
             h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
