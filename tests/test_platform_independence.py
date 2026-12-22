@@ -4,6 +4,7 @@ Dependency runs one way: board packs and device products -> SDK <- platform. The
 folder next to this repository; what they need of a real board comes as a fixture (tests/fixtures/) or from the simulated boards of boards/.
 (Documents may talk about the repositories: they are not code.)
 """
+import ast
 import re
 import subprocess
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 THIS = Path(__file__).resolve().relative_to(ROOT).as_posix()
 CODE = {".py", ".toml", ".mk", ".sh", ".json", ".yml", ".yaml", ".cfg", ".txt", ".cmake", ".c", ".h", ".lua", ".env", ""}
+TESTS_ONLY = ("tests/", "sim/")                  # folders no program uses
 FORBIDDEN = [
     (re.compile(r"edgeweave-(board-[a-z0-9]+|metalio(?!-\d))"), "names a board pack or the device product"),
     (re.compile(r"\.\./edgeweave\b"), "a path next to this repository"),
@@ -44,6 +46,16 @@ class Independence(unittest.TestCase):
                     if rx.search(line):
                         bad.append("%s:%d: %s: %s" % (rel, n, why, line.strip()[:110]))
         self.assertEqual(bad, [], "\n".join(bad[:30]))
+
+    def test_what_ships_does_not_use_what_is_only_for_the_tests(self):
+        """The stand-in device and the rest of the tests' own code can change with a test, and a program that uses them would break with it."""
+        bad = []
+        for rel, p in tracked():
+            if p.suffix == ".py" and not rel.startswith(TESTS_ONLY):
+                for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                    names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
+                    bad += ["%s:%d: import of %s" % (rel, node.lineno, n) for n in names if (n + "/").replace(".", "/").startswith(TESTS_ONLY)]
+        self.assertEqual(bad, [], "\n".join(bad))
 
     def test_the_check_sees_the_files_that_matter(self):
         names = {rel for rel, _ in tracked()}
