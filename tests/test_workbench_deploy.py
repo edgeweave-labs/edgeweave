@@ -542,6 +542,21 @@ class RemoveTests(Base):
         run(go())
 
 
+    def test_remove_through_the_page_really_takes_the_app_off(self):
+        async def go():
+            async with WbProd() as t:
+                env = t.env
+                env.repo.show_app("hello", "one")
+                await env.add_node("e1")
+                self.assertTrue((await env.deploy("hello", ["e1"]))["ok"])
+                await t.payload(lambda x: x["deploy"]["deployments"])
+                st, r = await t.http.post("/api/deploy/remove?lang=en", {"app": "hello", "delete_data": True})
+                self.assertEqual((st, r["ok"]), (200, True), r)
+                await t.payload(lambda x: not x["deploy"]["deployments"])
+                self.assertEqual((await env.call("status"))["deployments"], [])
+        run(go())
+
+
 class NotAProductionHubTests(Base):
     def test_everything_is_switched_off_with_a_plain_reason_when_the_hub_is_not_production(self):
         async def go():

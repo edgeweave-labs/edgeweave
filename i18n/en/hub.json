@@ -112,6 +112,7 @@
  "hub.schedule.page_reason": "Page {app}: {why}",
  "hub.schedule.set": "Set the schedule of {key} ({slots} slot(s), {pages} page(s))",
  "hub.settings.bad_type": "The setting \"{key}\" has the wrong type (default {default})",
+ "hub.settings.positive": "it has to be a positive number of minutes",
  "hub.settings.bad_value": "The value of the setting \"{key}\" is not valid: {why}",
  "hub.settings.done": "Updated the settings of {app} (no new version was made)",
  "hub.settings.none": "none",

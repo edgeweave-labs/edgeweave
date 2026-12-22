@@ -112,6 +112,7 @@
  "hub.schedule.page_reason": "頁面 {app}：{why}",
  "hub.schedule.set": "已設定 {key} 的排程（{slots} 個時段、{pages} 個頁面）",
  "hub.settings.bad_type": "設定「{key}」的型別不對（預設值 {default}）",
+ "hub.settings.positive": "要是大於 0 的分鐘數",
  "hub.settings.bad_value": "設定「{key}」的值不對：{why}",
  "hub.settings.done": "已更新 {app} 的設定（沒有產生新版本）",
  "hub.settings.none": "沒有",

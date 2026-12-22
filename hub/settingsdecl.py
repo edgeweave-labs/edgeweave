@@ -28,6 +28,7 @@
 值照舊經 weave.settings.<鍵> 讀；舊的 `key = value` 寫法完全不變（保留原意，不出現在設定頁）。
 沒有 kind 的子表是舊寫法的值（原樣保留）；kind 是這四種之一的子表才是宣告。
 """
+import math
 import re
 from hub import msg
 
@@ -189,4 +190,6 @@ def check_values(spec, values):
                  (isinstance(d, str) and isinstance(v, str))
             if not ok:
                 bad.append(msg.M("settings.bad_type", key=k, default="***" if looks_secret(k, d) else repr(d)))
+            elif k == "interval_minutes" and not (math.isfinite(v) and v > 0):          # the rule app.toml follows (hub/apphost.py load_app)
+                bad.append(msg.M("settings.bad_value", key=k, why=msg.M("settings.positive")))
     return bad

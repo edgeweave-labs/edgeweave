@@ -148,6 +148,13 @@ class Validate(unittest.TestCase):
         self.assertIn("a", why)                                          # 原因要說出有哪些選項
         self.assertIn("b", why)
 
+    def test_the_update_interval_stays_a_positive_number(self):
+        """app.toml refuses an interval_minutes of 0 or less; a change from outside must not bring one in."""
+        spec = {"settings": {"interval_minutes": 15}, "decls": {}}
+        self.assertEqual(SD.check_values(spec, {"interval_minutes": 0.5}), [])
+        for v in (0, -5, float("nan"), float("inf")):
+            self.assertEqual(len(SD.check_values(spec, {"interval_minutes": v})), 1, v)
+
     def test_check_values_uses_declarations_and_falls_back_to_plain_types(self):
         spec = load_app(make_app('plain = 3\n[settings]\nname = "x"\n[settings.mode]\nkind = "choice"\noptions = ["a", "b"]\ndefault = "a"\n'))
         self.assertEqual(SD.check_values(spec, {"mode": "b", "name": "y"}), [])
