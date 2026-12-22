@@ -334,8 +334,6 @@ def lines_nodes(nodes, now):
 
 
 def run(a, die, Report):
-    from hub import msg
-    msg.use(cli_lang())                           # sentences of errors raised in this process (a bad --slot, a locked state folder)
     words = list(a.words)
     sub = words[0] if words and words[0] in SUBCOMMANDS else None
     if sub is None and words:

@@ -20,6 +20,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from hub import msg
+
 APP_SHA_OFFSET = 176           # esp_app_desc_t.app_elf_sha256 在映像裡的位置：app desc 在 32，欄位在 desc 的 144
 APP_SHA_LEN = 32
 SYMBOLS = "symbols"
@@ -31,6 +33,11 @@ MAX_ADDRS = 24
 
 # decoded.state
 OK, NO_APP, NO_ELF, NO_TOOL, MISMATCH, FAILED, NO_ADDR = "ok", "no_app", "no_elf", "no_tool", "sha_mismatch", "failed", "no_addr"
+
+# The stored `reason` of the state "failed", the only one the state does not say in full: cli/health.py recognizes these formats to say them in the reader's language.
+FAILED_WHY = "解碼失敗：%s"
+TOOL_EXIT = "addr2line 結束碼 %d：%s"
+NO_FRAMES = "addr2line 一個位址都解不出來（ELF 的符號不含這些位址？）"
 
 
 def symbols_dir(firmware_dir):
@@ -67,15 +74,15 @@ def store_elf(firmware_dir, image, elf_path, board, version, keep=SYMBOLS_KEEP, 
     只有 sha256 對得上映像裡記的 ELF sha256 才存：不存「看起來像」的檔案（建置目錄裡的 ELF 會被下一次建置蓋掉，存錯版本比沒有更糟）。"""
     want = app_elf_sha(image)
     if want is None:
-        return {"state": "unchecked", "reason": "映像沒有記 ELF 的 sha256（不是 ESP-IDF 建出來的映像），沒辦法確認 ELF 是同一次建置，沒有保存", "sha256": None}
+        return {"state": "unchecked", "reason": msg.M("crash.elf_unchecked"), "sha256": None}
     if elf_path is None or not Path(elf_path).is_file():
-        return {"state": "missing", "reason": "找不到這個映像的 ELF（%s）：之後這一版當機，Hub 只能留原始位址、解不出函式與行號" % ("沒有給" if elf_path is None else elf_path), "sha256": want}
+        return {"state": "missing", "reason": msg.M("crash.elf_none") if elf_path is None else msg.M("crash.elf_missing", path=elf_path), "sha256": want}
     try:
         got = file_sha256(elf_path)
     except OSError as e:
-        return {"state": "missing", "reason": "讀不了 ELF：%s" % e, "sha256": want}
+        return {"state": "missing", "reason": msg.M("crash.elf_unreadable", err=e), "sha256": want}
     if got != want:
-        return {"state": "mismatch", "reason": "%s 不是這個映像的建置產物（ELF sha256 %s…，映像記的是 %s…），沒有保存" % (elf_path, got[:12], want[:12]), "sha256": want}
+        return {"state": "mismatch", "reason": msg.M("crash.elf_other", path=elf_path, got=got[:12], want=want[:12]), "sha256": want}
     d = symbols_dir(firmware_dir)
     d.mkdir(parents=True, exist_ok=True)
     dst = d / (want + ".elf")
@@ -203,7 +210,7 @@ def run_addr2line(tool, elf, addrs, timeout=TOOL_TIMEOUT_S, runner=None):
     else:
         r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         if r.returncode != 0:
-            raise RuntimeError("addr2line 結束碼 %d：%s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
+            raise RuntimeError(TOOL_EXIT % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
         text = r.stdout
     out, cur = {}, None
     rows = [l for l in text.splitlines() if l.strip()]
@@ -261,17 +268,38 @@ def decode_panic(firmware_dir, lines, tool=None, timeout=TOOL_TIMEOUT_S, runner=
                 res["frames"].append(dict(f, addr=a))
         res["state"] = OK if res["frames"] else FAILED
         if not res["frames"]:
-            res["reason"] = "addr2line 一個位址都解不出來（ELF 的符號不含這些位址？）"
+            res["reason"] = NO_FRAMES
         return res
     except Exception as e:  # noqa: BLE001 解碼壞了不能讓當機紀錄不見
-        res.update(state=FAILED, reason="解碼失敗：%s" % str(e)[:200])
+        res.update(state=FAILED, reason=FAILED_WHY % str(e)[:200])
         return res
+
+
+def _after(fmt, text):
+    """The values of the two-part format `fmt` (its last one is %s) in `text`, or None when the text was not written with it."""
+    m = re.fullmatch(re.escape(fmt).replace("%d", r"(-?\d+)").replace("%s", "(.*)"), text, re.S)
+    return m.groups() if m else None
+
+
+def reason_text(decoded, lang=None):
+    """Why a crash was not decoded, in the reader's language, or None when it was. A record keeps the `state`, which is the code; only "failed" needs its stored `reason` too."""
+    state, stored = decoded.get("state"), decoded.get("reason") or ""
+    if state == OK:
+        return None
+    if state in (NO_ADDR, NO_APP, NO_ELF, NO_TOOL, MISMATCH):
+        return msg.say(msg.T("crash." + state, app=decoded.get("app") or "?", tool=TOOL), lang)
+    if stored in (NO_FRAMES, BAD_CHIP):
+        return msg.say(msg.T("crash.no_frames" if stored == NO_FRAMES else "crash.bad_chip"), lang)
+    why = (_after(FAILED_WHY, stored) or (stored or str(state),))[0]
+    tool = _after(TOOL_EXIT, why)
+    return msg.say(msg.T("crash.failed", why=msg.T("crash.tool_exit", code=tool[0], why=tool[1]) if tool else why), lang)
 
 
 # ---------------------------------------------------------------- IDF 序列埠當機文字（收成上面那種摘要，再走 decode_panic）
 
 # 這一整類不走 S3 的 addr2line。沒有在文字裡出現就照 S3，不為單一板子另開路。
 _UNSUPPORTED_CHIPS = ("esp32c3", "esp32c5", "esp32c6", "esp32c61", "esp32h2", "esp32h4", "esp32p4")
+BAD_CHIP = "不支援這種晶片，沒有對應的 addr2line（位址留著）"      # a stored `reason`, like FAILED_WHY
 _ELF_SHA_LINE = re.compile(r"ELF file SHA256:\s*([0-9a-fA-F]{64})\b")
 _REG_PC = re.compile(r"\bPC\s*:\s*(0x[0-9a-fA-F]+)")
 _ABORT_PC = re.compile(r"abort\(\) was called at PC\s+(0x[0-9a-fA-F]+)")
@@ -364,6 +392,6 @@ def decode_idf_panic(firmware_dir, text, tool=None, timeout=TOOL_TIMEOUT_S, runn
     """
     parsed = parse_idf_panic(text)
     if _unsupported_chip(text):
-        return {"state": FAILED, "reason": "不支援這種晶片，沒有對應的 addr2line（位址留著）",
+        return {"state": FAILED, "reason": BAD_CHIP,
                 "app": parsed.get("app"), "elf": None, "addrs": addresses(parsed), "frames": []}
     return decode_panic(firmware_dir, _idf_summary_lines(parsed), tool=tool, timeout=timeout, runner=runner)

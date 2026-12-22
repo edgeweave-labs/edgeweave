@@ -16,6 +16,7 @@ import contract  # noqa: E402
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
 from cli import describe, doctor, hubfile, imaging, scaffold, shot  # noqa: E402
+from i18n import cli_lang  # noqa: E402
 from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
 
@@ -618,6 +619,15 @@ def cmd_version(a):
 
 
 def main(argv=None):
+    from hub import msg
+    token = msg.use(cli_lang())                   # sentences of errors raised in this process (a missing secrets file, a bad app.toml)
+    try:
+        return _main(argv)
+    finally:
+        msg.reset(token)
+
+
+def _main(argv):
     ap = parser()
     a = ap.parse_args(argv)
     if a.show_version:

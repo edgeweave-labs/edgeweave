@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import msg
 from hub.apphost import AppError, load_app
 
 UNKNOWN = "net.cellular-not-in-this-contract"
@@ -33,6 +34,7 @@ class LoadUnknownOptional(unittest.TestCase):
         self.assertEqual(a.get("unknown_optional"), {})
 
     def test_required_unknown_kind_is_still_refused(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(AppError) as cm:
                 load_app(make_app(tmp, 'id = "t"\n' + SCREEN + '[needs.cell]\nkind = "%s"\ncount = "one"\n' % UNKNOWN))

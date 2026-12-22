@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 from tools import appicon
+from hub import msg
 from hub.apphost import AppError, ContractTooOld, load_app
 from runtime import app_manifest
 
@@ -38,7 +39,7 @@ def load_app_dict(app_dir, lib=None, name=None):
     with open(sub / "app.toml", "rb") as f:
         raw = tomllib.load(f)
     if spec["id"] != (name or sub.name):
-        raise PackError("%s：app.toml 的 id（%s）要和目錄名稱一樣" % (sub, spec["id"]) if name is None else "%s: the id in app.toml (%s) is not the app's name (%s)" % (sub, spec["id"], name))
+        raise PackError(msg.M("app.folder_name", path=sub, id=spec["id"]) if name is None else "%s: the id in app.toml (%s) is not the app's name (%s)" % (sub, spec["id"], name))
     icon = None
     if spec.get("icon"):
         try:

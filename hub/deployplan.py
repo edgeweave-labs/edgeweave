@@ -66,12 +66,12 @@ def perms_used(spec):
 
 def contract_gap(need, have, device=None):
     """The one rule for `requires_contract` in app.toml (the lowest contract_version the app works with, as in plugin.toml): None when `have` is enough, else the sentence that
-    names both versions and says what has to be updated. `have` is the Hub's version, or with `device` (its name) the version that device declared."""
+    names both versions and says what has to be updated (a msg.T message). `have` is the Hub's version, or with `device` (its name) the version that device declared."""
     if need <= have:
         return None
     if device is None:
-        return msg.M("plan.contract_hub", need=need, have=have)
-    return msg.M("plan.contract_device", need=need, have=have, node=device)
+        return msg.T("plan.contract_hub", need=need, have=have)
+    return msg.T("plan.contract_device", need=need, have=have, node=device)
 
 
 def describe_where(where):
@@ -223,7 +223,7 @@ def verdict(spec, node, caps, extra=(), storage=None, package_bytes=None, device
     world = list(caps) + list(extra)
     _, lacks = node_fit(spec, node, world)
     gap = contract_gap(spec.get("requires_contract", 0), device_contract, node)
-    lacks = ([gap] if gap else []) + list(lacks)                  # first: an older contract is usually why the rest is missing
+    lacks = ([msg.say(gap)] if gap else []) + list(lacks)                  # first: an older contract is usually why the rest is missing
     for m in missing_needs(plan(spec, [node], world)):
         lacks.append(msg.M("check.missing", what=m["label"], why=m["reason"]))
     room = storage_room(storage, package_bytes)

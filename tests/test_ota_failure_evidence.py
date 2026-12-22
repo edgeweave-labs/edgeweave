@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hub import crashdecode, nodehealth
+from hub import crashdecode, msg, nodehealth
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from sim.node import SimNode
@@ -50,6 +50,7 @@ def store(fwdir, elf=ELF, board=EPD_BOARD, version="v0.2.31", at=1000.0):
 
 class PublishKeepsTheSymbols(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         fake_board_packs(self)
         self.td = tmpdir(self)
         self.build = self.td / "build"
@@ -135,6 +136,7 @@ class GithubReleaseSymbols(unittest.TestCase):
         return run_
 
     def test_an_elf_asset_of_the_release_is_fetched_and_kept_and_a_release_without_one_only_says_so(self):
+        self.addCleanup(msg.reset, msg.use("zh-TW"))
         from hub.molt_release import publish_from_github
         image = fake_app_image("edgeweave_epd154g", "v0.2.31", 3000, elf_sha=SHA)
         files = {"edgeweave_epd154g.bin": image, "edgeweave_epd154g.elf": ELF}
