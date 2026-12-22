@@ -113,7 +113,7 @@ contract version. The note names the kind and says what helps: a newer Hub, or l
   replacing.
 - A device is removed only when it is offline, no app is installed on it and it has no screen schedule; the removal can be undone for 30 days.
 - Firmware writes to a device go through one command path (`weave device`) so that two tools cannot write the same board at once without noticing. Before a
-  new board is first flashed, the factory firmware is read twice, compared and saved, and flashing refuses to run without that verified backup.
+  new board is first flashed, the factory firmware is read, checked against the device's own MD5 and saved, and flashing refuses to run without that verified backup.
 
 ## Firmware
 

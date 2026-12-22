@@ -102,7 +102,7 @@
  "dev.add.usb.unsupported": "This model has no firmware in the platform yet, so it cannot be written from here. Use network pairing if the device already runs it, or add a simulated device to try the model.",
  "dev.add.usb.plan": "What will happen",
  "dev.add.usb.plan.build": "Build the firmware with this device's key",
- "dev.add.usb.plan.backup": "Read the factory firmware twice and compare, then save it. Nothing is written yet",
+ "dev.add.usb.plan.backup": "Read the factory firmware, check it against the device and save it. Nothing is written yet",
  "dev.add.usb.plan.flash": "Write the platform's firmware (only after the backup is saved and checked)",
  "dev.add.usb.hint": "Connect the device with a USB cable before you press the button.",
  "dev.add.usb.go": "Back up and write",

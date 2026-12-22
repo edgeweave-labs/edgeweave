@@ -50,7 +50,7 @@ bin/weave device build epd154g [--fw-version v0.1.1]   # real values from the bo
                                                  # the build runs on the board pack's own SDK (deps/edgeweave-sdk) and the image lands in <board pack>/build/fw/idf-<board>/ (a line says when the pack's SDK is not the platform's)
 bin/weave device ports                           # which serial ports exist (does not open them); with several boards, check which is which by MAC prefix
 bin/weave device backup  <board> [--port P] [--wait S]            # plan only
-bin/weave device backup  <board> --port P --execute               # reads the whole flash twice, compares, writes the .json (verified)
+bin/weave device backup  <board> --port P --execute               # reads the whole flash, has the device check it by MD5, writes the .json (verified)
 bin/weave device flash   <board> --backup out/backups/<file>.bin [--port P] # plan only
 bin/weave device flash   <board> --backup out/backups/<file>.bin --port P --execute
 bin/weave device restore <board> --backup out/backups/<file>.bin [--port P] [--execute]   # back to the firmware the backup was taken from

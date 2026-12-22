@@ -533,25 +533,34 @@ def sha256_file(p):
     return h.hexdigest()
 
 
+def private_file(path):
+    """先建好只有自己能讀寫（0600）的空檔，之後不論誰往裡面寫（esptool、這支程式）權限都不變：整顆 flash 含 Wi-Fi 密碼與裝置金鑰。"""
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+    os.chmod(path, 0o600)
+
+
 def backup_plan(key, port, out_dir):
-    """備份整顆 flash：先確認身分（chip_id），讀兩次、雜湊要一樣，才算備份驗證過。回傳 (步驟清單, 備份檔路徑)。"""
+    """備份整顆 flash：先確認身分（chip_id），讀一次存檔，再請裝置自己把整顆 flash 算一次 MD5 和檔案比對（verify_flash），一樣才算備份驗證過。
+    裝置算 MD5 時重新讀了一遍 flash，所以讀錯、傳錯、存檔壞掉都抓得到，不必把整顆再傳一次（16MB 經原生 USB 傳一次約 25 分鐘）。
+    flash 的三個參數明寫 keep：否則 esptool 會先改映像檔頭再比，比的就不是備份檔。回傳 (步驟清單, 備份檔路徑)。"""
     info = BOARDS[key]
     out_dir = Path(out_dir)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    a, b = out_dir / ("%s-%s-a.bin" % (key, stamp)), out_dir / ("%s-%s-b.bin" % (key, stamp))
+    path = out_dir / ("%s-%s.bin" % (key, stamp))
     n = "0x%x" % info["flash_bytes"]
     size = "0x%x" % info["flash_bytes"]
     steps = [
         (T("cli.device.step.identity", mac=info["mac_prefix"]), esptool(info, port, "chip_id")),
         (T("cli.device.step.flash_size", hex=size, n=info["flash_bytes"]),
          esptool(info, port, "flash_id")),
-        (T("cli.device.step.read1", file=a), esptool(info, port, "read_flash", "0x0", n, str(a))),
-        (T("cli.device.step.read2", file=b), esptool(info, port, "read_flash", "0x0", n, str(b))),
-        (T("cli.device.step.compare", n=info["flash_bytes"]), None),
+        (T("cli.device.step.read_all", file=path), esptool(info, port, "read_flash", "0x0", n, str(path))),
+        (T("cli.device.step.verify_backup"),
+         esptool(info, port, "verify_flash", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep", "0x0", str(path))),
+        (T("cli.device.step.check_backup", n=info["flash_bytes"]), None),
         (reboot_title(info, T("cli.device.step.to_app")),
          esptool(info, port, "chip_id", after=reset_after(info))),
     ]
-    return steps, a
+    return steps, path
 
 
 def verify_backup_manifest(path):
@@ -715,21 +724,17 @@ def run_steps(steps, cwd, log, mac_prefix=None, flash_bytes=None):
     return results
 
 
-def finish_backup(a_path, b_path, flash_bytes, port_info=None):
-    """比對兩份備份、寫 manifest。回傳 manifest；不合就丟 DeviceError。"""
-    a, b = Path(a_path), Path(b_path)
-    if a.stat().st_size != flash_bytes or b.stat().st_size != flash_bytes:
+def finish_backup(path, flash_bytes):
+    """檢查備份檔的大小與分區表、寫 manifest。只在 backup_plan 的每一步都成功之後呼叫（裝置的 MD5 已經和檔案對上）。回傳 manifest；不合就丟 DeviceError。"""
+    path = Path(path)
+    if path.stat().st_size != flash_bytes:
         raise DeviceError(T("cli.device.err.backup_size", n=flash_bytes))
-    ha, hb = sha256_file(a), sha256_file(b)
-    if ha != hb:
-        raise DeviceError(T("cli.device.err.backup_differs", a=ha[:12], b=hb[:12]))
-    data = a.read_bytes()[0x8000:0x8002]
-    if data != b"\xaa\x50":
+    if path.read_bytes()[0x8000:0x8002] != b"\xaa\x50":
         raise DeviceError(T("cli.device.err.backup_magic"))
-    b.unlink()
-    meta = {"verified": True, "sha256": ha, "size": flash_bytes, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "read_twice_identical": True}
-    a.with_suffix(".json").write_text(json.dumps(meta, indent=1))
+    meta = {"verified": True, "sha256": sha256_file(path), "size": flash_bytes, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "device_md5_matched": True}
+    private_file(path.with_suffix(".json"))
+    path.with_suffix(".json").write_text(json.dumps(meta, indent=1))
     return meta
 
 
@@ -1628,6 +1633,8 @@ def run(a):
             rep.fail(T("cli.device.plan.changed"))
             return rep.finish()
         Path(getattr(a, "out", ROOT / "out" / "backups")).mkdir(parents=True, exist_ok=True)
+        if a.dev_cmd == "backup":
+            private_file(first)
         cwd = build_dir(key, rescue=getattr(a, "rescue", False)) if a.dev_cmd == "flash" else ROOT
         res = run_steps(steps, cwd, rep.log_path.with_suffix(".esptool.log"), info["mac_prefix"], info["flash_bytes"])
         rep.data["executed"] = True
@@ -1635,8 +1642,7 @@ def run(a):
         if any(r not in (0, "manual") for _, r in res):
             rep.fail(T("cli.device.plan.failed", log=rep.log_path.with_suffix(".esptool.log")))
         elif a.dev_cmd == "backup":
-            first = Path(first)
-            meta = finish_backup(first, first.with_name(first.name.replace("-a.bin", "-b.bin")), info["flash_bytes"])
+            meta = finish_backup(first, info["flash_bytes"])
             rep.say(T("cli.device.backup.ok", path=first, sha=meta["sha256"][:16]))
             rep.data.update(backup=str(first), **meta)
         return rep.finish()
