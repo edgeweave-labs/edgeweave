@@ -12,7 +12,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 include $(SDKDIR)/mk/fw.mk
 SDKMAKE = $(MAKE) -s -C $(SDKDIR) BUILD=$(BUILD)
 
-.PHONY: all sdk gen test clean firmware check-clean check-publish check-docs FORCE
+.PHONY: all sdk gen test clean firmware check-clean check-publish check-docs check-deadcode-cross-repo FORCE
 
 # ---- Test nodes: the SDK's Linux node (firmware/host) for the board profiles of tests/fixtures/ (copies of real profiles; the board packs own the originals)
 FIX = $(CURDIR)/tests/fixtures
@@ -73,6 +73,13 @@ check-publish:
 # Documentation check: every relative link in the Markdown documents resolves
 check-docs:
 	@$(PY) tools/check_doc_links.py
+
+# Dead-code audit guard: before removing a public helper, grep the dependent repos next to this checkout
+# (tools/check_deadcode_cross_repo.py); exits 1 while a dependent repo still references SYMBOL. Added after 7a59433
+# deleted ewfont.parse_ewf on a platform-only zero-call verdict (a dependent repo's tests still called it).
+check-deadcode-cross-repo:
+	@test -n "$(SYMBOL)" || { echo "usage: make check-deadcode-cross-repo SYMBOL=<name>"; exit 1; }
+	@$(PY) tools/check_deadcode_cross_repo.py $(SYMBOL) --dependent-root $(abspath ..)
 
 clean:
 	rm -rf build out
