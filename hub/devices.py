@@ -338,14 +338,14 @@ class Devices:
                           [texts[w] for w in why], device=self._one(name))
         now = self.now()
         record = self.d.data["nodes"].pop(name, {})
-        entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": False}
-        src = node_dir(self.d.state.path, name)
+        entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": True}
+        src, dst = node_dir(self.d.state.path, name), self._stash(name)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(dst, ignore_errors=True)
         if src.is_dir():
-            dst = self._stash(name)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.rmtree(dst, ignore_errors=True)
             shutil.move(str(src), str(dst))
-            entry["stash"] = True
+        else:
+            dst.mkdir()                               # a device without records yet: this removal is its first one (hub/opslog.py)
         self.removed[name] = entry
         self.d.save()
         self.hub.trace.emit("device_removed", node=name)

@@ -18,6 +18,7 @@ from hub.borrowhttp import BorrowHttp
 from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
+from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
 from hub.trace import Trace
 from link import message as M
@@ -167,6 +168,7 @@ class Hub:
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
         self.devbind = None                # hub.bind（裝置上的 app 綁定能力、以 app 為單位的權限）；由 hub/devbind.py 的 DeviceBinder 掛上
+        self.ops = None                    # hub.opslog.OpsLog：主人的工具（CLI、工作台）對裝置做的每個操作（ops.jsonl）；有狀態目錄的 Live Hub 才掛上
         self.crash_hooks = []              # nodehealth 存好一筆異常重開機紀錄時的 callback（節點名, 紀錄）；韌體的 rejected 記錄用它連上當機證據
         self.trial_hooks = []              # hub/triallog.py 存好一次試開機的 log 時的 callback（節點名, 索引那一筆）；韌體的 rejected 記錄用它連上試開機 log
         self.node_down_hooks = []          # 節點下線時的 callback（ep）；devbind 忘掉它綁著的 app
@@ -198,6 +200,8 @@ class Hub:
         for p in list(self.pending.values()):
             p.timer.cancel()
         self.pending.clear()
+        if self.ops is not None:
+            self.ops.close()
         for t in list(self._tasks):
             t.cancel()
         if self._server:
@@ -283,6 +287,7 @@ class Hub:
                 return await deny(wire.RESET_REJECTED, "名稱 %s 已屬於別的 node_id" % manifest["name"])
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.contract_version = declared
+        ep.tool = manifest["board"] if mode == "token" and manifest["board"] in TOOL_BOARDS and not manifest["caps"] else None      # the owner's own tool (hub/opslog.py)
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
             old = rec.ep
@@ -462,7 +467,10 @@ class Hub:
         for hid in [h for h, p in self.pending.items() if p.target_id == ep.node_id]:
             self._finish_pending(hid, ok=False, error="offline: 節點在回覆前離線了")
         for hid in [h for h, p in self.pending.items() if p.caller_id == ep.node_id]:
-            self.pending.pop(hid).timer.cancel()
+            p = self.pending.pop(hid)
+            p.timer.cancel()
+            if self.ops is not None:                     # the device got the call, but nobody hears the answer any more
+                self.ops.finish(p.caller_id, p.caller_rpc, None, error="the caller left before the answer")
 
     def _after_directory_change(self):
         snap = self.directory.snapshot()
@@ -596,6 +604,8 @@ class Hub:
     # ================================================================ RPC
 
     def _send_reply(self, caller_id, caller_rpc, source_id, ok, result=None, error=None):
+        if self.ops is not None:                         # every answer to every request passes here, whether a device or the Hub itself gives it
+            self.ops.finish(caller_id, caller_rpc, ok, result, error)
         rec = self.registry.get(caller_id)
         if rec is None or rec.ep is None or not rec.ep.online:
             return
@@ -612,6 +622,8 @@ class Hub:
         except (cbor.CborError, ValueError) as e:
             self.trace.emit("rpc_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
+        if self.ops is not None and getattr(ep, "tool", None) and req.get("app") is None:
+            self.ops.begin(ep, req)
         if req["to"] == self.hub_id and self.control is not None:      # 對 Hub 自己的呼叫（hub.control、hub.apps、hub.bind…）
             if req.get("app") is not None and self.devbind is not None:
                 kind = self.devbind.kind_of(req["to"], req["cap"])

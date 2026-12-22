@@ -149,6 +149,8 @@ async def _serve(a):
         HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
         from hub.nodehealth import NodeHealth
         NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
+        from hub.opslog import OpsLog
+        OpsLog(hub, state.path)                          # what the owner's tools did to each device: <state>/nodes/<device>/ops.jsonl (weave device ops reads it)
         await deployer.start()
         from hub.devices import Devices
         devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)

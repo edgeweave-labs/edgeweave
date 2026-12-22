@@ -36,6 +36,7 @@ workbench and the CLI.
 | **Interaction latency** | **互動延遲** | How long a device takes to answer one input (**tap** / 輕點, **key** / 按鍵, **swipe** / 滑動, **unlock** / 解鎖), from the input to the end of the panel refresh, split into three phases: input to drawn, drawn to the panel starting, the panel refresh. Reported with the power record; see [sleep cycle](sleep-cycle.md#power-record-and-interaction-latency). |
 | **Reboot** | **重開機** | The device restarts its firmware (`weave device reboot`). Apps are *restarted* / 重新啟動, devices are *rebooted*. |
 | **Boot count** | **開機序號** | The number a device gives each of its boots; it starts again at 1 after a power loss. Together with the **log epoch** (the identity of the device's log buffer, new at every boot) it is the evidence that a device really rebooted; a new boot id is not, because every connection makes one. |
+| **Operations record** | **操作紀錄** | What the owner's tools (command line, workbench) did to a device, kept by the Hub (`weave device ops`). What apps do is not in it. |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |
 | **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
 | **Host rendering** | **主機算圖** | The Hub draws a scene for a screen that draws only images (no font tiers, a `max_image_bytes`) and sends the result as an image element; the device only pastes it onto its panel (`weave show`, the check of `weave device add`). |

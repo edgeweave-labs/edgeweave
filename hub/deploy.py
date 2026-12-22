@@ -1215,6 +1215,11 @@ class Deployer:
 
     # ================================================================ RPC 入口（hub.control 的 extensions 轉進來）
 
+    def devices_of(self, app):
+        """The devices an app is installed on: what a call that names only the app (stop, rollback, retry, set_settings) acts on (hub/opslog.py)."""
+        rec = self.data["deployments"].get(app) if self.data is not None and isinstance(app, str) else None
+        return list(rec["targets"]) if rec else []
+
     def handle_rpc(self, ep, req):
         h = self.hub
         mdef = self.c["capabilities"]["hub.deploy"]["methods"].get(req["method"])
