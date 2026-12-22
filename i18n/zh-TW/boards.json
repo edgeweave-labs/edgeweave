@@ -127,7 +127,7 @@
  "board.err.edit_failed": "無法安全地更新檔案（{key}）；什麼都沒有改。",
  "board.err.verify_not_mine": "{id} 不是你的型號，不能在這裡標成已驗證。",
  "board.err.verify_has_todo": "{id} 還有 {count} 個欄位待確認。請先確認並清掉 todo 清單。",
- "board.err.url_refused": "不能抓這個網址：只能抓公開的 http 或 https 網址。",
+ "board.err.url_refused": "不能抓這個網址：{detail}。",
  "board.err.url_failed": "抓不到這個連結：{detail}",
  "board.err.link_not_ready": "工作台還不能從連結匯入。請用 `weave board import <連結>`，或上傳檔案。",
  "cli.board.help": "型號庫：列出、檢查、匯入、驗證板子設定檔",

@@ -274,6 +274,8 @@ class Research:
                 (self.work / "uploads" / fname).write_bytes(data)
             if fetched:
                 self.emit({"step": "prefetch", "n": len(fetched)})
+            if self.stopped:                      # there was no agent to stop yet
+                raise ResearchError("stopped")
         self._nar.aliases = {f: u for f, u, _ in fetched}
         session = vagent.new_session()
         res = await self._call(self._task(name, urls, uploads, fetched), out, session=session)

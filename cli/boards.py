@@ -126,10 +126,8 @@ def cmd_validate(a):
 
 def cmd_import(a):
     src = a.source
-    if src.lower().startswith(("http://", "https://")):
-        text = modelfetch.fetch_text(src)
-    elif "://" in src:
-        raise boardlib.LibraryError("url_refused")                       # file://, ftp://, ...: only http(s)
+    if "://" in src:
+        text = modelfetch.fetch_text(src)                                # only http(s): it refuses file://, ftp://, ...
     else:
         try:
             raw = Path(src).expanduser().read_bytes()

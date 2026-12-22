@@ -29,5 +29,5 @@ def where(path, lang="en"):
 
 def error_dict(err, lang="en"):
     """{code, message, problems} of a `boardlib.LibraryError`, in `lang`."""
-    return {"code": err.code, "message": i18n.t("board.err." + err.code, lang, **err.params),
+    return {"code": err.code, "message": i18n.text(i18n.Tr("board.err." + err.code, **err.params), lang),
             "problems": explain_all(err.problems, lang)}

@@ -1,8 +1,11 @@
-"""weave fetch: fetch a picture from the web into <app>/assets/.
+"""Getting a file from a link, and `weave fetch`, which puts a picture from the web into <app>/assets/.
 
-Defences: only http/https, no internal network (including the resolution and every redirect), only content that really is svg/png/jpg/webp,
-2 MB per file, written only into <app>/assets/.
-check_url is the one owner of the list of internal addresses (the vibe guard calls it directly).
+`download` is the one place of the platform that gets a file from an address that somebody typed or a page named: pictures (here), model files (cli/modelfetch.py) and documents for the model
+research (boardai/prefetch.py). The address check, the size and time limits and the words of its errors are all in it; a caller says how much and how long (tests/test_fetch_limits.py keeps it
+the only one). check_url is the one owner of the list of internal addresses (the guards of the agents call it directly).
+
+Defences of `weave fetch`: only http/https, no internal network (including the resolution and every redirect), only content that really is svg/png/jpg/webp, 2 MB per file, written only
+into <app>/assets/.
 """
 import http.client
 import ipaddress
@@ -12,27 +15,52 @@ import ssl
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
+from collections import namedtuple
 from pathlib import Path
 
 from cli.lang import T
+from i18n import Tr, cli_lang, text
 
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 2 * 1024 * 1024      # a picture
 MAX_REDIRECTS = 3
 TIMEOUT = 15                     # seconds for one step (connect, one read)
-TOTAL = 30                       # seconds for the whole fetch
+TOTAL = 30                       # seconds for the whole download, when the caller does not say
 PORTS = (80, 443, 8080, 8443)    # where web servers are: anything else is not a link to a picture or a file but a way to try the ports of a stranger
 USER_AGENT = "weave-fetch/1.0"
 _NET100 = ipaddress.ip_network((ipaddress.IPv4Address(bytes((100, 64, 0, 0))), 10))      # shared address space (carrier-grade NAT, tailnets)
 
 
+Got = namedtuple("Got", "data type")          # the bytes and the content type that the server names (lower case)
+
+
 class FetchError(Exception):
+    """Why a file was not taken. `why` is a message that a surface writes in the language of its reader (i18n.text); str() is the one of the command line."""
+
+    def __init__(self, key, /, **params):
+        super().__init__(key)
+        self.why = Tr(key, **params)
+
+    def __str__(self):
+        return text(self.why, cli_lang())
+
+
+class Refused(FetchError):
+    """The address is not one to ask."""
+
+
+class TooBig(FetchError):
     pass
 
 
+def _size(n):
+    return "%d MB" % (n >> 20) if n >= 1 << 20 else "%d KB" % (n >> 10)
+
+
 def _default_resolve(host):
-    return [ai[4][0] for ai in socket.getaddrinfo(host, None)]
+    return list(dict.fromkeys(ai[4][0] for ai in socket.getaddrinfo(host, None)))
 
 
 def _internal(ip):
@@ -46,56 +74,55 @@ def _internal(ip):
 
 def _own(ip):
     """Whether this computer has the address, also when it is a public one: a socket can only be bound to such an address."""
-    with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
+    try:
+        with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.bind((str(ip), 0))
             return True
-        except OSError:
-            return False
+    except OSError:                              # not one of its addresses, or it has none of this kind (a kernel without IPv6)
+        return False
 
 
 def check_url(url, resolve=None):
-    """Returns (host, port, [ip, ...]) when the URL passes; otherwise raises FetchError."""
+    """Returns (host, port, [ip, ...]) when the URL passes; otherwise raises Refused. A name that has no address and one that has an internal address read the same: which names the internal
+    network has is not told to whoever typed the link."""
     try:
         u = urllib.parse.urlsplit(url or "")
         host, port = u.hostname, u.port
     except ValueError:
-        raise FetchError(T("cli.fetch.err.bad_url"))
+        raise Refused("cli.fetch.err.bad_url") from None
     if u.scheme not in ("http", "https"):
-        raise FetchError(T("cli.fetch.err.scheme"))
+        raise Refused("cli.fetch.err.scheme")
     if not host:
-        raise FetchError(T("cli.fetch.err.no_host"))
+        raise Refused("cli.fetch.err.no_host")
     port = port or (443 if u.scheme == "https" else 80)
     h = host.lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
-        raise FetchError(T("cli.fetch.err.internal", host=host))
+        raise Refused("cli.fetch.err.internal", host=host)
     try:
-        addrs = [str(ipaddress.ip_address(h.split("%")[0]))]
+        addrs, why = [str(ipaddress.ip_address(h.split("%")[0]))], "cli.fetch.err.internal"
     except ValueError:
+        why = "cli.fetch.err.no_public"
         try:
             addrs = list((resolve or _default_resolve)(host))
-        except Exception as e:  # noqa: BLE001
-            raise FetchError(T("cli.fetch.err.resolve", host=host, err=e))
-    if not addrs:
-        raise FetchError(T("cli.fetch.err.resolve_none", host=host))
-    for a in addrs:
-        try:
-            ip = ipaddress.ip_address(str(a).split("%")[0])
-        except ValueError:
-            raise FetchError(T("cli.fetch.err.bad_resolution", host=host, ip=a))
-        if _internal(ip) or _own(ip):
-            raise FetchError(T("cli.fetch.err.internal_ip", host=host, ip=a))
+        except Exception:  # noqa: BLE001  whatever the resolver says, there is no address
+            addrs = []
+    try:
+        ips = [ipaddress.ip_address(str(a).split("%")[0]) for a in addrs]
+    except ValueError:
+        ips = []
+    if not ips or any(_internal(ip) or _own(ip) for ip in ips):
+        raise Refused(why, host=host)
     if port not in PORTS:
-        raise FetchError(T("cli.fetch.err.port", port=port, ports=", ".join(map(str, PORTS))))
+        raise Refused("cli.fetch.err.port", port=port, ports=", ".join(map(str, PORTS)))
     return host, port, addrs
 
 
 def _check_out(out):
     p = Path(os.path.realpath(os.path.abspath(os.path.expanduser(str(out)))))
     if p.parent.name != "assets" or not (p.parent.parent / "app.toml").is_file():
-        raise FetchError(T("cli.fetch.err.out_dir", out=out))
+        raise FetchError("cli.fetch.err.out_dir", out=out)
     if not p.name or p.name.startswith(".") or p.name == "SOURCES.md":
-        raise FetchError(T("cli.fetch.err.file_name", name=p.name))
+        raise FetchError("cli.fetch.err.file_name", name=p.name)
     return p
 
 
@@ -110,7 +137,7 @@ def _sniff(data):
     if head[:1] == b"<":
         low = data.lower()
         if b"<!doctype" in low or b"<!entity" in low:
-            raise FetchError(T("cli.fetch.err.svg_dtd"))
+            raise FetchError("cli.fetch.err.svg_dtd")
         try:
             root = ET.fromstring(data)
         except ET.ParseError:
@@ -119,10 +146,10 @@ def _sniff(data):
             return None
         for el in root.iter():
             if el.tag.rpartition("}")[2].lower() in ("script", "foreignobject"):
-                raise FetchError(T("cli.fetch.err.svg_script"))
+                raise FetchError("cli.fetch.err.svg_script")
             for k in el.attrib:
                 if k.rpartition("}")[2].lower().startswith("on"):
-                    raise FetchError(T("cli.fetch.err.svg_event", name=k))
+                    raise FetchError("cli.fetch.err.svg_event", name=k)
         return "svg"
     return None
 
@@ -131,16 +158,16 @@ def save_image(data, out, source):
     """Check the content and the path, write atomically and add a line to SOURCES.md. Returns the real path."""
     path = _check_out(out)
     if len(data) > MAX_BYTES:
-        raise FetchError(T("cli.fetch.err.too_big"))
+        raise TooBig("cli.fetch.err.too_big", limit=_size(MAX_BYTES))
     kind = _sniff(data)
     if kind is None:
-        raise FetchError(T("cli.fetch.err.not_image"))
+        raise FetchError("cli.fetch.err.not_image")
     ext = path.suffix.lower().lstrip(".")
     ext = {"jpeg": "jpg"}.get(ext, ext)
     if ext != kind:
-        raise FetchError(T("cli.fetch.err.ext_mismatch", ext=ext or T("cli.fetch.err.no_ext"), kind=kind))
+        raise FetchError("cli.fetch.err.ext_mismatch", ext=ext or Tr("cli.fetch.err.no_ext"), kind=kind)
     if not path.parent.is_dir():
-        raise FetchError(T("cli.fetch.err.no_folder", path=path.parent))
+        raise FetchError("cli.fetch.err.no_folder", path=path.parent)
     fd, tmp = tempfile.mkstemp(prefix=".fetch-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -159,11 +186,12 @@ def save_image(data, out, source):
 
 
 class Limit:
-    """The time that one fetch may take, with all its redirects. A server that sends a byte now and then keeps every single read alive, the headers too, so the socket is shut when the time is
-    over: whoever reads from it gets an error or a short answer, and `over` says why. `with Limit() as limit:` around the whole fetch."""
+    """The time that one download may take, with all its redirects. A server that sends a byte now and then keeps every single read alive, the headers too, so the socket is shut when the time is
+    over: whoever reads from it gets an error or a short answer, and `over` says why. `with Limit(seconds) as limit:` around the whole download."""
 
-    def __init__(self):
-        self.over, self._sock, self._timer = False, None, threading.Timer(TOTAL, self._cut)
+    def __init__(self, seconds):
+        self.over, self._sock, self._timer = False, None, threading.Timer(seconds, self._cut)
+        self._end = time.monotonic() + seconds
         self._timer.daemon = True
 
     def __enter__(self):
@@ -172,6 +200,10 @@ class Limit:
 
     def __exit__(self, *exc):
         self._timer.cancel()
+
+    def step(self):
+        """Seconds that the next step (connect, one read) may take."""
+        return max(0.05, min(TIMEOUT, self._end - time.monotonic()))
 
     def hold(self, sock):
         self._sock = sock
@@ -187,80 +219,90 @@ class Limit:
                 pass
 
 
-class _PinnedHTTP(http.client.HTTPConnection):
-    """Connects only to the address already checked (between the check and the connection DNS may change)."""
+def _reach(addrs, port, limit):
+    """A connection to the first of the checked addresses that takes one (a name can have an IPv6 address that this computer cannot use)."""
+    for i, ip in enumerate(addrs):
+        try:
+            sock = socket.create_connection((ip, port), limit.step())
+            sock.settimeout(TIMEOUT)
+            return sock
+        except OSError:
+            if limit.over or i == len(addrs) - 1:
+                raise
 
-    def __init__(self, host, port, ip, limit, **kw):
-        super().__init__(host, port, **kw)
-        self._ip, self._limit = ip, limit
+
+class _PinnedHTTP(http.client.HTTPConnection):
+    """Connects only to the addresses already checked (between the check and the connection DNS may change)."""
+
+    def __init__(self, host, port, addrs, limit):
+        super().__init__(host, port)
+        self._addrs, self._limit = addrs, limit
 
     def connect(self):
-        self.sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = _reach(self._addrs, self.port, self._limit)
         self._limit.hold(self.sock)
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
-    def __init__(self, host, port, ip, limit, **kw):
-        super().__init__(host, port, context=ssl.create_default_context(), **kw)
-        self._ip, self._limit = ip, limit
+    def __init__(self, host, port, addrs, limit):
+        super().__init__(host, port, context=ssl.create_default_context())
+        self._addrs, self._limit = addrs, limit
 
     def connect(self):
-        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        sock = _reach(self._addrs, self.port, self._limit)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False)
         self._limit.hold(self.sock)
         self.sock.do_handshake()
 
 
-def _get(url, host, port, ip, limit):
+def _get(url, host, port, addrs, limit, accept):
     u = urllib.parse.urlsplit(url)
-    cls = _PinnedHTTPS if u.scheme == "https" else _PinnedHTTP
-    conn = cls(host, port, ip, limit, timeout=TIMEOUT)
+    conn = (_PinnedHTTPS if u.scheme == "https" else _PinnedHTTP)(host, port, addrs, limit)
     target = urllib.parse.quote((u.path or "/") + ("?" + u.query if u.query else ""), safe="%/:=&?~#+!$,;'@()*[]")
     try:
-        conn.request("GET", target, headers={"User-Agent": USER_AGENT, "Accept": "image/*", "Connection": "close"})
+        conn.request("GET", target, headers={"User-Agent": USER_AGENT, "Accept": accept, "Connection": "close"})
         return conn, conn.getresponse()
     except BaseException:
         conn.close()
         raise
 
 
-def download(url, resolve=None):
-    """Download the picture bytes; redirects are handled here (every hop is checked again, at most 3 hops) and it stops at once beyond MAX_BYTES or after TOTAL seconds."""
-    with Limit() as limit:
-        return _download(url, resolve, limit)
-
-
-def _download(url, resolve, limit):
+def download(url, max_bytes=None, seconds=None, accept="image/*"):
+    """The file behind an http(s) link as Got(data, type), or a FetchError with the reason (Refused: the address was not asked; TooBig). Public addresses only, checked again at every redirect (at
+    most MAX_REDIRECTS); at most `max_bytes`, in at most `seconds` for all of it. One sentence says that no usable answer came: a port that is closed, one that is silent and one that speaks something
+    else are not told apart."""
+    max_bytes, seconds = MAX_BYTES if max_bytes is None else max_bytes, TOTAL if seconds is None else seconds
     cur = url
-    for _ in range(MAX_REDIRECTS + 1):
-        host, port, addrs = check_url(cur, resolve)
-        try:
-            conn, resp = _get(cur, host, port, addrs[0], limit)
-        except (OSError, http.client.HTTPException, ValueError) as e:
-            raise FetchError(T("cli.fetch.err.connect", err="timeout" if limit.over else e))
-        try:
-            if resp.status in (301, 302, 303, 307, 308):
-                loc = resp.getheader("Location")
-                if not loc:
-                    raise FetchError(T("cli.fetch.err.no_location"))
-                cur = urllib.parse.urljoin(cur, loc)
-                continue
-            if resp.status != 200:
-                raise FetchError(T("cli.fetch.err.http", status=resp.status))
-            cl = resp.getheader("Content-Length")
-            if cl and cl.isdigit() and int(cl) > MAX_BYTES:
-                raise FetchError(T("cli.fetch.err.too_big"))
-            data = resp.read(MAX_BYTES + 1)
-            if limit.over:
-                raise TimeoutError("timeout")
-            if len(data) > MAX_BYTES:
-                raise FetchError(T("cli.fetch.err.too_big"))
-            return data
-        except (OSError, http.client.HTTPException) as e:
-            raise FetchError(T("cli.fetch.err.interrupted", err=e))
-        finally:
-            conn.close()
-    raise FetchError(T("cli.fetch.err.redirects", n=MAX_REDIRECTS))
+    with Limit(seconds) as limit:
+        for _ in range(MAX_REDIRECTS + 1):
+            host, port, addrs = check_url(cur)
+            try:
+                conn, resp = _get(cur, host, port, addrs, limit, accept)
+            except (OSError, http.client.HTTPException, ValueError):
+                raise FetchError("cli.fetch.err.no_answer") from None
+            try:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.getheader("Location")
+                    if not loc:
+                        raise FetchError("cli.fetch.err.no_location")
+                    cur = urllib.parse.urljoin(cur, loc)
+                    continue
+                if resp.status != 200:
+                    raise FetchError("cli.fetch.err.http", status=resp.status)
+                cl = resp.getheader("Content-Length")
+                if cl and cl.isdigit() and int(cl) > max_bytes:
+                    raise TooBig("cli.fetch.err.too_big", limit=_size(max_bytes))
+                data = resp.read(max_bytes + 1)
+                if limit.over:
+                    raise FetchError("cli.fetch.err.slow", seconds="%g" % seconds)
+                if len(data) > max_bytes:
+                    raise TooBig("cli.fetch.err.too_big", limit=_size(max_bytes))
+                return Got(data, (resp.getheader("Content-Type") or "").lower())
+            except (OSError, http.client.HTTPException):
+                raise FetchError("cli.fetch.err.slow", seconds="%g" % seconds) if limit.over else FetchError("cli.fetch.err.interrupted") from None
+            finally:
+                conn.close()
+    raise FetchError("cli.fetch.err.redirects", n=MAX_REDIRECTS)
 
 
 def add_parser(sub):
@@ -273,8 +315,7 @@ def add_parser(sub):
 def run(a):
     try:
         _check_out(a.out)
-        check_url(a.url)
-        data = download(a.url)
+        data = download(a.url).data
         path = save_image(data, a.out, a.url)
     except FetchError as e:
         print(T("cli.fetch.failed", err=e), file=sys.stderr)

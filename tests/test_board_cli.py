@@ -238,7 +238,7 @@ class Import(Case):
         for url in ("file:///etc/passwd", "ftp://example.com/x.toml"):
             rc, _, err = weave("board", "import", url)
             self.assertEqual(rc, 2, url)
-            self.assertIn("only public http or https addresses", err)
+            self.assertIn("Only http/https", err)
 
     def test_import_error_language(self):
         rc, _, err = weave("board", "import", "ftp://example.com/x.toml", lang="zh-TW")
@@ -296,7 +296,7 @@ class FromLink(Case):
         base = self.serve(CLEAN.encode())
         rc, _, err = weave("board", "import", base + "/ok.toml")
         self.assertEqual(rc, 2)
-        self.assertIn("only public http or https addresses", err)
+        self.assertIn("Internal addresses are not fetched", err)
         self.assertFalse(self.mine.exists())
 
     def test_import_from_a_link(self):

@@ -94,7 +94,7 @@ class CatalogUseTests(unittest.TestCase):
     def test_every_key_the_cli_asks_for_exists_and_no_retired_word_is_in_the_catalog(self):
         used = set()
         for p in list((ROOT / "cli").glob("*.py")) + [ROOT / "vibe" / "cli.py", ROOT / "workbench" / "session.py"]:
-            used |= set(re.findall(r'\bT\(\s*"(cli\.[a-zA-Z0-9_.\-]*[a-zA-Z0-9_])"', p.read_text(encoding="utf-8")))
+            used |= set(re.findall(r'\b(?:Tr?|FetchError|Refused|TooBig)\(\s*"(cli\.[a-zA-Z0-9_.\-]*[a-zA-Z0-9_])"', p.read_text(encoding="utf-8")))
         self.assertGreater(len(used), 200)
         for lang in i18n.LANGS:
             cat = i18n.catalog(lang)

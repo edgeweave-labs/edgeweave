@@ -353,7 +353,7 @@ The model library: built-in models (the host services and the boards of the test
 | --- | --- |
 | `list` | Every model with its origin, draft or verified, and fields still to confirm |
 | `validate FILE` | What is wrong with a model file; exit `1` when it is not valid |
-| `import SOURCE [--id ID] [--force] [--trust-status]` | Import a `.toml` file or an `http(s)` link as a **draft** |
+| `import SOURCE [--id ID] [--force] [--trust-status]` | Import a `.toml` file or an `http(s)` link (at most 256 KB; the address rules of [`weave fetch`](#weave-fetch-url--o-appassetsname)) as a **draft** |
 | `verify ID` | Mark one of your models verified (nothing may be left to confirm) |
 | `generate [ITEMS...] [--name N] [--file F] [--id ID] [--keep-work]` | Draft a model with AI from a board name, links and your own documents; saved as a draft |
 

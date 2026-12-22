@@ -127,7 +127,7 @@
  "board.err.edit_failed": "The file could not be updated safely ({key}); nothing was changed.",
  "board.err.verify_not_mine": "{id} is not one of your models, so it cannot be marked verified here.",
  "board.err.verify_has_todo": "{id} still has {count} field(s) to confirm. Confirm them and clear the todo list first.",
- "board.err.url_refused": "This address cannot be fetched: only public http or https addresses are allowed.",
+ "board.err.url_refused": "This address cannot be fetched: {detail}.",
  "board.err.url_failed": "The link could not be fetched: {detail}",
  "board.err.link_not_ready": "Importing from a link is not available in the workbench yet. Use `weave board import <link>` or upload the file.",
  "cli.board.help": "Model library: list, check, import and verify board profiles",

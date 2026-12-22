@@ -131,10 +131,8 @@ def mount(wb, get, post, jobs=None):
     async def import_link(req):
         lang, a = lang_of(req), req.json()
         url = a.get("url")
-        if not isinstance(url, str) or not url.strip():
-            return refuse(boardlib.LibraryError("url_refused"), lang, 400)
         try:
-            text = await asyncio.to_thread(modelfetch.fetch_text, url.strip())
+            text = await asyncio.to_thread(modelfetch.fetch_text, url.strip() if isinstance(url, str) else "")
             r = library.import_text(text, a.get("id") or None, bool(a.get("force")))
         except boardlib.LibraryError as e:
             return refuse(e, lang, 409 if e.code in ("exists", "id_taken") else 400)
