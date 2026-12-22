@@ -100,7 +100,7 @@ def system_provides(need, have=()):
 
 def known_of(ref, online=True):
     """A Known from a directory.CapRef (what the Hub lends to apps and what the device reports as its own are CapRefs)."""
-    return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.spec, "data": ref.data, "methods": ref.methods}, online)
+    return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.device_spec, "data": ref.data, "methods": ref.methods}, online)
 
 
 def query(caps, kind, where):

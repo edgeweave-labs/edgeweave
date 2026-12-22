@@ -794,7 +794,7 @@ class Deployer:
         for t in targets:
             mine = [c for c in caps if c.node_name == t]
             profiles.append(simcheck.profile_of(mine[0].board, self._sleepy(t, caps),
-                                                [c.spec for c in mine if c.kind == "display.scene"]))
+                                                [c.device_spec for c in mine if c.kind == "display.scene"]))
         uniq = [dict(p) for p in {json.dumps(p, sort_keys=True): p for p in profiles}.values()]
         borrowed = sorted({c.kind for item in pl for c in item["borrowed"]})
         key = simcheck.cache_key(app, sha, uniq, settings)

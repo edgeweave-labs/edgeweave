@@ -158,5 +158,6 @@
  "hub.remove.no_nodes": "請指定裝置；不給裝置清單就是全部移除",
  "hub.remove.scheduled": "{app} 是 {screens} 螢幕排程裡的一頁：先改掉或清除排程",
  "hub.remove.data_in_use": "不能刪 {app} 的資料：它還裝在 {nodes}",
- "hub.versions.count": "{app} 有 {n} 個可以安裝的版本"
+ "hub.versions.count": "{app} 有 {n} 個可以安裝的版本",
+ "hub.hostrender.too_big": "畫出來的範圍（{w}x{h}）至少要 {need} bytes，這塊螢幕最多收 {limit}。請少畫一點，或只用兩個顏色"
 }

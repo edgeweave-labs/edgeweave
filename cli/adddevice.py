@@ -291,9 +291,10 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
     skip_button when the board has neither. Returns {node, boot_id, screen: {cap, width, height, sha256, png} | None, button: {cap} | None}.
     The screen is checked the way the platform checks a drawing: what the device reports back must match its own sha256, come from this
     device and this boot, and equal what the same renderer draws for the test scene. A screen that draws only images gets the test screen drawn on the host
-    and sent as an image element (cli/hostrender.py); a screen without snapshot is not read back (screen.read_back is false): the press proves it."""
+    and sent as an image element (hub/hostrender.py); a screen without snapshot is not read back (screen.read_back is false): the press proves it."""
     from hub.client import RpcError
-    from cli import hostrender, imaging
+    from cli import imaging
+    from hub import hostrender
     emit({"step": "online"})
     n = await wait_for_node(client, node, online_s)
     if expect_board and n.get("board") and n["board"] != expect_board:
@@ -310,7 +311,7 @@ async def check_device(client, node, emit, online_s=120.0, show_s=90.0, button_s
             spec = contract.checker().fields(cdef["spec"], cap["spec"], "spec")
         except ValueError as e:
             raise AddError("screen_rejected", detail=_short(e)) from None
-        host = hostrender.image_only(spec)                 # a screen that draws only images: the host draws the test screen (cli/hostrender.py)
+        host = hostrender.image_only(spec)                 # a screen that draws only images: the host draws the test screen (hub/hostrender.py)
         scene = testscreen.build(hostrender.render_spec(spec) if host else spec, node, frame=not host)
         if scene is None:
             raise AddError("screen_rejected", detail="the screen is too small for the test screen")

@@ -12,6 +12,7 @@ import contract
 from contract import cbor
 from hub import auth as hub_auth
 from hub import borrowhttp
+from hub import hostrender
 from hub import ids
 from hub import nightwash
 from hub.borrowhttp import BorrowHttp
@@ -672,7 +673,20 @@ class Hub:
                     return fail("bad_args: %s" % e)
                 req = {**req, "cap": cap_id, "method": method}
                 base = {**base, "cap": cap_id, "method": method}
+        sent, drawn = args, {}
+        if decl["kind"] == "display.scene" and req["method"] == "show" and self._draws_for(ep, req):
+            try:
+                sent, drawn = self._host_render(decl["spec"], args)
+            except hostrender.HostRenderError as e:                     # the answer a screen gives to a picture it refuses, given before anything is sent
+                res = {"ok": False, "error": e.reason()}
+                self.trace.emit("rpc_request", status="refused", args=args, **base)
+                self.trace.emit("rpc_reply", node_id=rec.node_id, caller=ep.name, target=rec.name, cap=req["cap"], method=req["method"], rpc=req["id"],
+                                hub_rpc=None, ok=True, result=res, error=None)
+                self._send_reply(ep.node_id, req["id"], self.hub_id, True, res)
+                return M.ACK_ACCEPTED
         args, wash = self._night_wash(rec, decl, req["method"], args)
+        if "refresh" in args:
+            sent = dict(sent, refresh=args["refresh"])
         self._rpc_seq += 1
         hid = self._rpc_seq
         loop = asyncio.get_event_loop()
@@ -680,10 +694,23 @@ class Hub:
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
         self.rpc_last[rec.node_id] = self.clock()
-        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **({"night_wash": True} if wash else {}))
-        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": args}
+        self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **drawn, **({"night_wash": True} if wash else {}))
+        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": sent}
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
         return M.ACK_ACCEPTED
+
+    @staticmethod
+    def _draws_for(ep, req):
+        """Apps (on the Hub or on a device) do not know which screens draw only images: the Hub draws for them. A tool on its own connection sends what it means to send."""
+        return req.get("app") is not None or not isinstance(ep, ConnEndpoint)
+
+    @staticmethod
+    def _host_render(spec, args):
+        """(the args to send, the note for the trace) for a scene to a screen with this declared spec; the args as they are when the device draws them itself."""
+        if not hostrender.image_only(spec) or hostrender.draws_itself(spec, args["scene"]):
+            return args, {}
+        scene, _ = hostrender.to_images(spec, args["scene"])
+        return dict(args, scene=scene), {"host_render": {"bytes": sum(len(e["bits"]) for e in scene["elements"])}}
 
     def rpc_timeout_for(self, rec, kind):
         """對節點 rec 的 kind 能力的請求，Hub 等多久：能力種類自己的值（rpc_timeouts）或預設；會睡的慢面板再提高到不低於 SLOW_PANEL_RPC_TIMEOUT。"""

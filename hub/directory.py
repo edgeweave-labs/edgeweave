@@ -1,4 +1,10 @@
 """能力池目錄：合併各節點的宣告，可用種類＋規格條件查詢。"""
+from hub import hostrender
+
+
+def offered_spec(kind, spec):
+    """The spec an app gets: the declared one, except that a screen that draws only images is offered with the host renderer's abilities (the Hub draws for it)."""
+    return hostrender.render_spec(spec) if kind == "display.scene" and hostrender.image_only(spec) else spec
 
 
 class CapRef:
@@ -7,7 +13,8 @@ class CapRef:
     def __init__(self, node_id, node_name, board, decl):
         self.node_id, self.node_name, self.board = node_id, node_name, board
         self.id, self.kind = decl["id"], decl["kind"]
-        self.spec, self.data, self.methods = decl["spec"], decl["data"], decl["methods"]
+        self.device_spec, self.data, self.methods = decl["spec"], decl["data"], decl["methods"]
+        self.spec = offered_spec(self.kind, self.device_spec)          # what an app draws for; device_spec is what the device declared
 
 
 def match_where(spec, where):
@@ -56,9 +63,9 @@ class Directory:
             for decl in n["caps"]:
                 if kind is not None and decl["kind"] != kind:
                     continue
-                if not match_where(decl["spec"], where):
-                    continue
-                out.append(CapRef(node_id, n["name"], n["board"], decl))
+                ref = CapRef(node_id, n["name"], n["board"], decl)
+                if match_where(ref.spec, where):
+                    out.append(ref)
         return out
 
     def find_node(self, ref):

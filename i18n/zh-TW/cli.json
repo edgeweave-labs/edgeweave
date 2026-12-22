@@ -621,6 +621,6 @@
  "cli.show.done": "{name} 已顯示場景",
  "cli.show.done_host": "{name} 已顯示場景（主機算圖：{n} 個 image 元素，{bytes} bytes）",
  "cli.show.refused": "{name} 拒絕這個場景：{err}",
- "cli.show.err.too_big": "畫出來的範圍（{w}x{h}，每像素 {bpp} 位元）要 {need} bytes，這塊螢幕最多收 {limit}。請少畫一點，或只用兩個顏色",
+ "cli.show.err.too_big": "畫出來的範圍（{w}x{h}）至少要 {need} bytes，這塊螢幕最多收 {limit}。請少畫一點，或只用兩個顏色",
  "cli.show.err.rejected": "這個場景畫不出來（第 {element} 個元素，{rule}）：{message}"
 }

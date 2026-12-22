@@ -158,5 +158,6 @@
  "hub.remove.no_nodes": "Say which devices, or leave the list out for all of them",
  "hub.remove.scheduled": "{app} is a page of the screen schedule of {screens}: change or clear the schedule first",
  "hub.remove.data_in_use": "The data of {app} cannot be deleted: it is still installed on {nodes}",
- "hub.versions.count": "{app} has {n} versions that can be installed"
+ "hub.versions.count": "{app} has {n} versions that can be installed",
+ "hub.hostrender.too_big": "The drawn part ({w}x{h}) needs at least {need} bytes; the screen takes at most {limit}. Draw less, or use two colors"
 }

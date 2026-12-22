@@ -7,7 +7,7 @@
 # 啟動器 recovery 本身也能當精簡節點（P1，選裝 CONFIG_EDGEWEAVE_NODE，預設關；FoloToy/ai-passport-miniapp-installer 分支
 # aipassport-tls-heap）：Wi-Fi TCP 連 Hub 的 --listen-lan，金鑰走 `weave device add --pair`、用 USB `!U PAIR <64hex>` 寫進 netcfg NVS。
 # 它宣告同一組能力 id（screen、key_up／key_down／key_ok），但 recovery 的堆積放不下渲染器的畫面緩衝，screen 改宣告成只收 image
-# （font_tiers 空、max_image_bytes 9600、max_elements 8、只有 show）：場景由 Hub 端主機算圖（`weave show`，平台 cli/hostrender.py）。
+# （font_tiers 空、max_image_bytes 9600、max_elements 8、只有 show）：場景由 Hub 端主機算圖（`weave show`，平台 hub/hostrender.py）。
 id   = "ai-passport-c3"
 name = "AI Passport (ESP32-C3)"
 chip = "esp32c3"

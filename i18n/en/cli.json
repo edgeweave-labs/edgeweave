@@ -621,6 +621,6 @@
  "cli.show.done": "{name} shows the scene",
  "cli.show.done_host": "{name} shows the scene, drawn on the host ({n} image element(s), {bytes} bytes)",
  "cli.show.refused": "{name} refused the scene: {err}",
- "cli.show.err.too_big": "The drawn part ({w}x{h} at {bpp} bit(s) per pixel) needs {need} bytes; the screen takes at most {limit}. Draw less, or use two colors",
+ "cli.show.err.too_big": "The drawn part ({w}x{h}) needs at least {need} bytes; the screen takes at most {limit}. Draw less, or use two colors",
  "cli.show.err.rejected": "The scene cannot be drawn (element {element}, {rule}): {message}"
 }

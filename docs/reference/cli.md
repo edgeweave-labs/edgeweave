@@ -158,9 +158,12 @@ bin/weave show aipassport-1 scene.json --preview out/aipassport-1.png
 
 **Host rendering.** A screen that draws only images declares no font tiers and a `max_image_bytes` (the AI Passport recovery node: its ESP32-C3 has no
 room for the renderer's framebuffer). For such a screen the host draws the scene with the same renderer the simulator uses, as if the screen had every font
-tier, and sends one image element: the box around everything that is not the background, with the fewest bits per pixel that hold the colors used. The
-device pastes it onto its panel band by band. That element must fit in `max_image_bytes`, the device's whole frame budget: a scene that needs more is
-refused before anything is sent (draw less, or use two colors: one bit per pixel). `--host-render` forces host rendering for any screen,
+tier, and sends image elements: the box around everything that is not the background, with the fewest bits per pixel that hold the colors used, or, when
+that is too big, the box in strips of rows (at most `max_elements`) with the bits each strip needs. The device pastes them onto its panel band by band.
+Together they must fit in `max_image_bytes`, the device's whole frame budget: a scene that needs more is refused before anything is sent (draw less, or
+use two colors: one bit per pixel). The Hub does the same for apps, on the Hub or on a device: `weave.need("display.scene")` offers such a screen with
+every font tier, and the app draws as on any other screen; a refused picture comes back as `{ok = false, error = "too_big: ..."}`. In `weave show`,
+`--host-render` forces host rendering for any screen,
 `--no-host-render` sends the scene as it is; `--preview PNG` saves the host's drawing, to compare with a picture read back from the device.
 
 ### `weave mock`

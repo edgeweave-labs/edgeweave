@@ -1,6 +1,6 @@
 """weave show: show a scene file on a device's screen through the running Hub (display.scene.show).
 
-A screen that draws only images (cli/hostrender.py: no font tiers, a max_image_bytes) gets the scene drawn on the host and sent as an image element;
+A screen that draws only images (hub/hostrender.py: no font tiers, a max_image_bytes) gets the scene drawn on the host and sent as an image element;
 `--host-render` forces that for any screen, `--no-host-render` sends the scene as it is. `--preview` saves what the screen will show (the host's drawing),
 so a picture read back from the device can be compared with it.
 """
@@ -36,7 +36,8 @@ def _screen(c, ref, cap):
 
 def run(a, die, Report):
     import contract                               # not at import time: `weave --help` must not need the renderer or Pillow
-    from cli import hostrender, hubfile, imaging, scenefile
+    from cli import hubfile, imaging, scenefile
+    from hub import hostrender
     rep = Report("show", a.json)
 
     async def go():

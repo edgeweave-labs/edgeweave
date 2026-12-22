@@ -160,7 +160,7 @@ def parser():
     from cli import image as _image
     _image.add_parser(sub)                   # weave image：照片轉成螢幕的 image 元素（縮放、裁切、實拍色抖動）
     from cli import show as _show
-    _show.add_parser(sub)                    # weave show：場景檔送上裝置螢幕；只收 image 的螢幕由主機算圖（cli/hostrender.py）
+    _show.add_parser(sub)                    # weave show：場景檔送上裝置螢幕；只收 image 的螢幕由主機算圖（hub/hostrender.py）
     return ap
 
 
