@@ -82,7 +82,7 @@
  "cli.deploy.hash_bad": " (hash mismatch!)",
  "cli.deploy.help": "Install apps on devices of the live Hub: install, check, status, rollback, stop, remove, retry, devices, versions, set, device-kind, schedule",
  "cli.deploy.help.clear": "schedule: clear the schedule and go back to a single app",
- "cli.deploy.help.confirm": "Agree to the new permission classes (read / control / capture / network, repeatable or comma-separated)",
+ "cli.deploy.help.confirm": "Agree to the permission classes (read / control / network / ..., repeatable or comma-separated)",
  "cli.deploy.help.keep": "schedule --clear: which app to keep (default is the page on the screen now)",
  "cli.deploy.help.limit": "versions: how many to list",
  "cli.deploy.help.next_key": "schedule: the key for the next page (default is the RIGHT key the model declares)",

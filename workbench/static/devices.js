@@ -35,6 +35,17 @@ function stateText(r) {
   }
   return r.last_seen_at ? T('dev.state.offline_for', { dur: dur(now - r.last_seen_at) }) : T('dev.state.offline');
 }
+/* Hub 沒有接受的宣告（hub/refusals.py）：沒接受什麼、哪一邊要更新；和 cli/mydevices.py refused_text 同一組句子 */
+function refusedText(x) {
+  const what = x.what === 'caps' ? T('dev.refused.caps', { list: x.caps.map(c => c.id).join(T('sep')) }) : T('dev.refused.whole');
+  return what + ' ' + T('dev.refused.' + (x.declared == null ? 'unreadable' : x.update), { declared: x.declared, hub: x.hub });
+}
+const refusedWhy = x => (x.what === 'caps' ? x.caps.map(c => c.id + ': ' + c.reason) : [x.reason]).map(reason => T('dev.refused.reason', { reason }));
+function refusedNote(x) {
+  const { h, icon } = E();
+  return h('div', { class: 'dv-refused' }, h('span', { class: 'pill bad' }, icon('warn'), T('dev.refused.badge')), h('span', {}, refusedText(x)),
+    h('span', { class: 'why' }, refusedWhy(x).join(' ')));
+}
 const dotClass = r => r.online ? 'on' : (r.sleepy && (r.link === 'sleeping') ? 'warn' : r.link === 'overdue' || r.link === 'lost' ? 'bad' : '');
 
 function batteryOf(n) {
@@ -47,7 +58,8 @@ function rowOf(dev, n) {
   const caps = dev ? dev.caps : (node ? node.caps : []);
   const hasScreen = caps.some(c => c.kind === 'display.scene');
   const kind = dev ? dev.kind : kindOfNode(node);
-  const cls = !hasScreen ? 'service' : kind === 'unknown' ? 'pending' : kind === 'device' ? 'physical' : 'simulated';
+  const refused = dev ? dev.refused || null : null;
+  const cls = refused && !dev.added && !caps.length ? 'refused' : !hasScreen ? 'service' : kind === 'unknown' ? 'pending' : kind === 'device' ? 'physical' : 'simulated';
   return {
     name: dev ? dev.name : node.name, label: dev ? dev.label : null,
     model: node ? node.board_name : (dev ? dev.board : ''), boardId: dev ? dev.board : (node ? node.board : ''),
@@ -55,7 +67,7 @@ function rowOf(dev, n) {
     online: dev ? dev.online : node.online, sleepy: dev ? dev.sleepy : false, asleep: dev ? dev.asleep : false, link: dev ? dev.link : (node.online ? 'online' : 'offline'),
     last_seen_at: dev ? dev.last_seen_at : null, next_wake_at: dev ? dev.next_wake_at : null,
     battery: (dev && dev.battery) || batteryOf(node), firmware: dev ? dev.firmware : null,
-    apps: dev ? dev.apps : [], removable: dev ? dev.removable : false, why_not: dev ? dev.why_not : [], live: !!dev,
+    apps: dev ? dev.apps : [], removable: dev ? dev.removable : false, why_not: dev ? dev.why_not : [], refused, live: !!dev,
   };
 }
 function allRows() {
@@ -141,6 +153,7 @@ function factsCard(n, dev) {
   ].filter(Boolean);
   const card = h('div', { class: 'card panel' }, h('h2', {}, T('devices.about')),
     h('div', { class: 'speclist' }, rows.map(([k, v]) => h('div', { class: 'it' }, h('div', { class: 'k' }, k), h('div', {}, v)))));
+  if (r.refused) card.append(refusedNote(r.refused));
   if (dev && !dev.removable) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.cannot_remove', { why: whyText(dev) })));
   if (!dev) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.sim_hub_note')));
   return h('div', {}, card, debugPanel(n, dev));
@@ -220,7 +233,8 @@ function row(r) {
     h('div', { class: 'dv-cell dv-apps', 'data-label': T('dev.col.apps') }, apps),
     h('div', { class: 'dv-act' }, r.cls === 'pending'
       ? h('button', { class: 'btn small primary', onclick: () => addGuide(r) }, icon('plus'), T('devices.add'))
-      : (dev && dev.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: shown(r) }), title: T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash')) : null)));
+      : (dev && dev.removable ? h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: shown(r) }), title: T('devices.remove'), onclick: () => confirmRemove(dev) }, icon('trash')) : null)),
+    r.refused ? refusedNote(r.refused) : null);
 }
 function head() {
   const { h } = E();
@@ -231,6 +245,14 @@ function section(title, hint, rows, extra) {
   const { h } = E();
   return h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, title), hint ? h('p', { class: 'muted dv-hint' }, hint) : null,
     h('div', { class: 'card dv-table' }, head(), rows.map(row)), extra || null);
+}
+/* 從來沒有被接受過的裝置：只知道名字和原因，沒有自己的頁面可以打開 */
+function refusedList(rows) {
+  const { h, agoEl } = E();
+  return h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, T('dev.refused.title', { n: rows.length })),
+    h('p', { class: 'muted dv-hint' }, T('dev.refused.hint')),
+    h('div', { class: 'card dv-removed' }, rows.map(r => h('div', { class: 'dv-rem' },
+      h('div', {}, h('div', { class: 'title' }, shown(r)), h('div', { class: 'sub' }, agoEl(r.refused.at)), refusedNote(r.refused))))));
 }
 function removedList() {
   const { h, icon } = E();
@@ -383,13 +405,15 @@ const Page = {
     const by = k => rows.filter(r => r.cls === k && r.added);
     const mine = rows.filter(r => r.added && r.cls !== 'service');
     const services = by('service');
-    const pending = rows.filter(r => r.cls === 'pending' || (!r.added && r.cls !== 'service'));
+    const pending = rows.filter(r => r.cls === 'pending' || (!r.added && r.cls !== 'service' && r.cls !== 'refused'));
+    const refused = rows.filter(r => r.cls === 'refused');
     const parts = [];
     if (!hubOn()) parts.push(h('div', { class: 'note-box' }, icon('info'), h('div', {}, T('devices.sim_hub_note'))));
     parts.push(mine.length ? section(T('devices.mine', { n: mine.length }), null, mine)
       : h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, T('devices.mine', { n: 0 })), h('div', { class: 'empty' }, h('h3', {}, T('devices.none_title')), T('devices.none_text'))));
     if (services.length) parts.push(section(T('home.sec.service') + ' (' + services.length + ')', T('devices.services_hint'), services));
     if (pending.length) parts.push(section(T('home.sec.pending') + ' (' + pending.length + ')', T('devices.pending_hint'), pending));
+    if (refused.length) parts.push(refusedList(refused));
     const rem = removedList();
     if (rem) parts.push(rem);
     this.body.replaceChildren(...parts);
@@ -398,5 +422,5 @@ const Page = {
 };
 setInterval(() => { const p = Page; if (p.body && p.body.isConnected) p.draw(); }, 30000);       // 「離線多久」每半分鐘更新一次
 
-window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, debugPanel };
+window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, refusedText, debugPanel };
 })();

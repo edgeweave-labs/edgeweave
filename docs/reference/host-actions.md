@@ -12,8 +12,8 @@ The capability is provided by the **host services** device (`boards/host-service
 
 - **The caller can only send an action id.** Commands, arguments and environment are fixed in the host's configuration file. An app that borrows
   `host.actions` cannot run anything else on the host. With no configuration file there are no actions at all.
-- **The permission class is `control`** (it does things on the host). When the permission is `ask` or `deny`, the whole capability is blocked
-  by the permission check, like any other control capability.
+- **The permission class is `control`** (it does things on the host). When the class is `deny`, the whole capability is blocked
+  by the permission check, like any other control capability; when it is `ask`, only apps you approved for `control` and your own tools can use it.
 - **Commands never go through a shell.** Each command is an argv list; `;`, `$()`, `*` and `~` are ordinary characters. Use absolute paths
   (a service started by systemd has a short `PATH`).
 - **Output stays on the host.** The stdout and stderr of a command are not logged, not put into error messages and not sent to the app.

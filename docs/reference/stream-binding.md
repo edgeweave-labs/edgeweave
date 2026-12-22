@@ -96,7 +96,7 @@ The topics the platform uses on top of the Message profile are defined in [`cont
   Any other PUBLISH below `0x0100` is answered `REJECTED`. A PUBLISH on a data topic must be declared in the node's manifest and its
   payload must match the contract type, otherwise `REJECTED`.
 - An `RpcRequest` may carry `app` (`AppIdentity`: `id`, `version`, `contract_version`): a device's system layer sends it for the calls of the app that runs on it (after `hub.bind`). The Hub then checks the
-  permission for that app first ([apps that use the Hub](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)) and then for the node as for every node. Requests without it (tools, Hub apps) are unchanged.
+  permission for that app first ([apps that use the Hub](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)) together with the mode of the permission class (one decision); a request without `app` is checked for the node itself. Requests without it (tools, Hub apps) are unchanged.
 - To deliver an RPC request, the Hub sends a DELIVER to the target node with `source_node_id` set to the verified id of the caller; the
   reply goes back the same way. There is **no matching SUBSCRIBE**: the target could not have subscribed in advance because it does not
   know who will call. This is the one place where the platform steps outside the text of PROTOCOL.md.

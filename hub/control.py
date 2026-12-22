@@ -332,8 +332,8 @@ class HubControl:
                 args = self.ck.fields(mdef["args"], req["args"], "args")
             except ValueError as e:
                 err = "bad_args: %s" % e
-        if err is None and not self._allowed(ep, req["method"]):
-            err = "permission_denied: 權限類別「%s」目前不允許" % self.c["permissions"]["control"]
+        if err is None:                              # read-only methods pass the checkpoint too, but leave no trace event (clients poll them)
+            err = h.permission_error(ep, "control", "hub.control", req["method"], app=req.get("app"), quiet=req["method"] in READ_ONLY)
         if err is not None:
             h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
@@ -341,11 +341,6 @@ class HubControl:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return M.ACK_ACCEPTED
-
-    def _allowed(self, ep, method):
-        if method in READ_ONLY:
-            return h_decide(self.hub.policy)
-        return self.hub._permit(ep.name, "control", "hub.control", method, "hub")
 
     async def _run(self, ep, req, args):
         h = self.hub
@@ -410,8 +405,3 @@ class HubControl:
 
 
 READ_ONLY = {"info", "trace_since", "apps_list"}
-
-
-def h_decide(policy):
-    """只讀方法也要過權限，但不寫 trace（輪詢太頻繁）。"""
-    return policy.decide("control")[0] == "allow"

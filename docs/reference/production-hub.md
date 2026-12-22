@@ -79,7 +79,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
   (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
   first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
-  `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
+  `contract_version` (what the device declared), `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
 - `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
@@ -118,7 +118,7 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 
 `weave deploy check <app> --to <device>` (`weave deploy <app> ...` runs the same checks first):
 
-1. The version exists, `app.toml` is valid and its `id` equals the folder name.
+1. The version exists, `app.toml` is valid, its `id` equals the folder name, and the Hub's contract version is not lower than the app's `requires_contract` (when it is, that is the reason given, with both numbers).
 2. **Does the device fit.** Each device reports `fits` and `reasons`. Every required `count = "all"` need (a screen, for example) must be provided by the
    device itself, and at least one need must be something it can supply. A `count = "one"` need (usage, a thermometer) prefers this device and borrows from
    another device in the capability pool when it has none.
@@ -126,8 +126,9 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
    one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
    devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
-5. **Permission classes** (`read`, `control`, `capture`, `network`). The first install lists and records the classes used; a later version that uses one more
-   gets `needs_confirm` and needs `--confirm <class>`.
+5. **Permission classes** (`read`, `control`, `capture`, `network`, ...). The first install lists and records the classes used; a later version that uses one more
+   gets `needs_confirm` and needs `--confirm <class>`. A class whose mode is `ask` (the `permissions` setting, see [configuration](configuration.md#permission-classes)) is in `needs_confirm` on the first install too,
+   until it is in the app's `approved_permissions`.
 6. **Simulated check.** On a Hub that exists for a few seconds, simulated devices with the same model and screen spec (a sleeping target gets a sleeping
    simulated device, woken once) run this version on a virtual clock. Borrowed capabilities (usage, Chinese text layout) come from stand-in providers
    (usage uses built-in sample data). An `app_error`, an abnormal exit or a rejected picture blocks the install; no picture at all is only a warning, because
@@ -175,13 +176,35 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 a `message` and `reasons`. Permissions: everything except `nodes`, `versions`, `check`, `status`, `evidence` and `schedule_get` passes the "control output"
 check point.
 
+## The permission checkpoint
+
+Every RPC and every subscription passes one function (`Hub.permission_error`; the decision is `Policy.decide` in `hub/perms.py`), by the permission class of the capability and the class's mode
+([setting](configuration.md#permission-classes)). In mode `auto` everybody passes, in mode `deny` nobody. In mode `ask` it depends on who asks, and that is decided by how the connection came to be, never
+by the name or anything else a peer says about itself:
+
+| Who | How the Hub knows | In mode `ask` |
+| --- | --- | --- |
+| The owner's tool (command line, workbench) | it connected on the local listener with the Hub's token and has never declared a capability on that connection | allowed: the owner is the one acting |
+| The Hub itself (reading a picture back, screen schedules, firmware) | an endpoint inside the Hub | allowed |
+| An app that runs on the Hub | an endpoint inside the Hub; its approvals are attached to the installed copy the Hub started, not to the app's id | allowed when its install approved the class, else `ask: ...` with the command |
+| An app on a device | the request names the app the device has bound (`hub.bind`) | the owner's answer on the device is the yes, for the classes a device asks about (`control`, `network`, `overlay`, `mic`); the other classes are refused |
+| A device, a provider or a simulated device for itself | anything else, also a device that declares nothing but came in with its key | refused: nobody can approve a device, so set the class to `auto` |
+
+The per-app answer of a device app is checked on top in every mode. `hub.bind` itself works in mode `ask`, because it is how those answers reach the Hub; everything the app then uses is checked by itself.
+Why a device or an app cannot pose as the owner's tool: a physical device comes in through the network listener, which takes a device key and never the token; an app has no connection of its own, its
+process only has a pipe to the Hub. The token is new at every start and stands in `hub.json` (mode 0600). A program that runs under your account and reads that file **is** you for the Hub; the modes do not
+protect against it.
+
+A device app never gets `ask: ...` because of the Hub's mode: the device would open its question page, and the answer there could not change it. It gets `denied: ...`.
+
 ## Apps on devices (`hub.apps`)
 
 `hub.apps` (`hub/appinstall.py`; the live Hub mounts it) is the Hub's side of the apps that live on a device such as the Metalio PDA. The design is in
 [apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the command line is `weave app install|remove|rollback|on`.
 
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
-  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out;
+  the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out, and so are
+  apps whose `requires_contract` is above the Hub's contract version or the one this device declared (none declared: 0; `nodes.<device>.contract_version` keeps the last one); `install` says which of the two is too old;
   the device's built-in apps are not offered. Sorted with `update` first, then by name; each row also has `at` (when that version was made) and `bytes` (the package size).
   Whether a device can take an app is the one rule of `hub/deployplan.py` (`verdict`), the same answer the workbench's check and the launch (`hub.bind`) give: `where` conditions are honoured, and the
   system layer's kinds count as provided only when asked for without a condition. When the device has reported its free room (`sys.status.storage`, if it declares `sys.status` to the Hub), each row has
@@ -215,6 +238,11 @@ records of `state.json`.
   firmware version (asked from `sys.firmware.status` while online, then remembered), apps installed on it (`app_version` is the `version` of
   `app.toml`, or null; `deployed_at` is when it was installed), whether it can be removed and why not; plus the recently removed devices that can still be
   restored.
+  `refused` is null, or what the Hub refused of the device's declaration (`hub/refusals.py`): `what` (`device`: the whole declaration; `caps`: single capabilities, listed in `caps` with `id`, `kind` and
+  `reason`), `declared` (its contract version, 0 when it declared none, null when it cannot be read), `sdk_version`, `hub` (the Hub's contract version), `reason`, `at`, and `update`, the side that has
+  to be updated: `device` (declared < Hub's: a firmware update), `hub` (declared > Hub's: update this Hub), `mistake` (equal: a mistake in the firmware). The Hub accepts nothing more because of it. A
+  device that was never accepted has a row too (`added = false`, not removable, `why_not = ["refused"]`). Only a peer that has authenticated leaves a record (the name its key proves, or a declaration
+  with the Hub's token); it is kept in memory for at most 64 devices and goes when the device next connects properly or is removed. `weave device list|show` and the Devices page show it.
 - `rename`: changes only the name people see (1 to 40 characters, not equal to another device's name or id; empty = restore). The device's own
   id never changes, because bindings, schedules and install records use it.
 - `remove`: moves the device's records (announcement, last seen, sleep hint, stability records in `<state>/nodes/<id>/`) to `removed_nodes` in

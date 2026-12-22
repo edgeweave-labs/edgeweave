@@ -28,6 +28,7 @@ import signal
 import time
 from pathlib import Path
 
+import plugins
 from cli.lang import T
 from i18n import cli_lang
 
@@ -105,7 +106,7 @@ def serve(a, die):
         return die(str(e), a.json, 1)
     except StateError as e:
         return die(str(e), a.json, 1)
-    except (ValueError, ConnectionError, OSError) as e:
+    except (ValueError, ConnectionError, OSError, plugins.PluginError) as e:
         return die(str(e), a.json, 1)
 
 
@@ -116,7 +117,9 @@ async def _serve(a):
     from hub.deploy import Deployer
     from hub.deploystate import StateDir
     from hub.hub import Hub
+    from hub.perms import Policy
     from hub.trace import Trace
+    modes = plugins.permission_modes()                   # a mistake in the setting stops the start: it must not turn into "auto"
     state = StateDir(state_dir_of(a))
     state.lock()
     trace = None
@@ -133,7 +136,7 @@ async def _serve(a):
         tpath = state.new_trace_path()
         trace = Trace(tpath, max_events=5000)
         from hub.nightwash import NightWash
-        hub = Hub(token, trace=trace, port=a.port, night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
+        hub = Hub(token, trace=trace, port=a.port, policy=Policy(modes, modes), night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
         await hub.start()
         control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
         from plugins import sources as plugin_sources

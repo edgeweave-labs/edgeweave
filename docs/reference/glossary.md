@@ -32,9 +32,11 @@ workbench and the CLI.
 | **Online** | **線上** | The device is connected right now. (Also the word for *Live*; the context tells which: a device is online, a Hub is live.) |
 | **Asleep** | **睡眠中** | A device that sleeps between wake-ups; shown with its **next wake** / 下次醒來. |
 | **Offline** | **離線** | Not connected; shown with how long ago it was last seen. |
+| **Refused** | **未接受** | The device reached the Hub, but what it declares (or one of its capabilities) does not fit the contract; shown with the reason and which side needs an update. |
 | **Battery** | **電量** | Last reported charge. |
 | **Interaction latency** | **互動延遲** | How long a device takes to answer one input (**tap** / 輕點, **key** / 按鍵, **swipe** / 滑動, **unlock** / 解鎖), from the input to the end of the panel refresh, split into three phases: input to drawn, drawn to the panel starting, the panel refresh. Reported with the power record; see [sleep cycle](sleep-cycle.md#power-record-and-interaction-latency). |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |
+| **Contract version** | **契約版本** | The number of the capability contract a Hub, a device's firmware or an app was made for. When two do not match, the text names both numbers and says which side needs an update. |
 | **Model** | **型號** | The description of a kind of board: screen, buttons, sensors, pins (`boards/*.toml`). Code and the TOML format call it a *board profile*. |
 | **Host rendering** | **主機算圖** | The Hub draws a scene for a screen that draws only images (no font tiers, a `max_image_bytes`) and sends the result as an image element; the device only pastes it onto its panel (`weave show`, the check of `weave device add`). |
 
@@ -48,6 +50,7 @@ workbench and the CLI.
 | **Update** | **更新** | Install a newer version of the app that is already installed. |
 | **Roll back** | **退回上一版** | Go back to the version that was installed before. |
 | **Updates when the device wakes (about 07:00)** | **裝置醒來後更新（約 07:00）** | The device is asleep; the new version arrives at its next wake. |
+| **Permission class** | **權限類別** | What kind of thing an app may do (read data, control outputs, use the network…). The owner sets each to **automatic** / 自動, **ask** / 先問我 or **deny** / 不允許. |
 | **Version** | **版本** | Shown as the app's own version (`version` in `app.toml`) with the **updated** date: "v1.3 · updated 11/24". Commit message and SHA only on the detail page. |
 
 ## Model library

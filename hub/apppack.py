@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 from tools import appicon
-from hub.apphost import AppError, load_app
+from hub.apphost import AppError, ContractTooOld, load_app
 from runtime import app_manifest
 
 MANIFEST = "app.cbor"
@@ -31,6 +31,8 @@ def load_app_dict(app_dir, lib=None, name=None):
     sub = Path(app_dir)
     try:
         spec = load_app(sub)
+    except ContractTooOld as e:
+        raise PackError(str(e)) from None            # a sentence for the user as it is: nothing is wrong with the file, this platform is too old for the app
     except AppError as e:
         raise PackError("%s: %s" % (sub, e)) from None
     with open(sub / "app.toml", "rb") as f:

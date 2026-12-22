@@ -116,7 +116,7 @@ The Hub forwards RPC requests and fills in the verified source of each message, 
   device: the node's own providers come first ([design](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)).
 - **Derived capabilities.** An app can provide a capability itself (for example, "comfort" computed from several devices' temperature and humidity) and publish it back
   to the pool, so higher-level features stack up.
-- **Permissions.** Four categories, each either automatic or ask: read data, control outputs (lights, screens, speakers), microphone and camera, borrow the network.
+- **Permissions.** Classes, each automatic, ask or deny ([setting](reference/configuration.md#permission-classes)): read data, control outputs (lights, screens), borrow the network, microphone, camera and so on.
   The category of each capability kind is declared in the contract, and an app's permissions are derived from its `needs` instead of being written twice.
 - **Sleeping devices.** A device that sleeps cannot be called while it sleeps. It wakes, connects, declares itself and announces that it woke; the app then answers with a new scene or a
   "nothing changed, wake me again in N seconds" hint. See [sleep-cycle.md](reference/sleep-cycle.md) for the wake-up sequence.

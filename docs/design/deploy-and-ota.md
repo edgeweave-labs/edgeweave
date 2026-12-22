@@ -50,7 +50,12 @@ affect a physical device. The Live Hub keeps its state outside the repository, s
 
 The checks are a gate: if one fails nothing is installed, and the reason is stated in plain words with the option that would allow it, when there is one.
 
-1. **Version and manifest**: the commit exists, `app.toml` is valid and its `id` matches the folder name.
+1. **Version and manifest**: the commit exists, `app.toml` is valid and its `id` matches the folder name. An app may say `requires_contract = N`, the lowest `contract_version` it works with. The
+   rule is one function (`contract_gap` in `hub/deployplan.py`) and it is asked before anything else about the app, so a Hub that is too old answers with that sentence and both numbers, not with
+   "unknown capability". It holds wherever an app is read: the check and the install, the app host, the catalogue for devices, the packager. For an app that lives **on a device** the version the device
+   declared counts too, because the app's code runs there: a device that declared nothing is version 0 (firmware of version 0 omits the field, see
+   [the evolution rule](../../deps/edgeweave-sdk/docs/capability-contract.md#evolution-rule)). For an app that runs on the Hub only the Hub's version counts; what it uses of a device is judged by capability fit.
+   One limit: `hub.bind` does not carry `requires_contract`, so an app that somebody copied onto the card by hand is not judged by version at launch, only by its needs.
 2. **Capability fit**: every required need can be bound in the current capability pool, including its spec conditions (screen size, palette). A device
    that lacks what the app requires of that device (for example a screen) is refused with the reason; needs of a different kind (usage data,
    Chinese text rendering) are borrowed from other providers such as host services. A required need nobody provides stops the install.
@@ -64,12 +69,16 @@ The checks are a gate: if one fails nothing is installed, and the reason is stat
 
 ### Permissions follow from needs
 
-There are four permission classes: read data, control outputs, microphone and camera, borrow network. Every capability in the contract is tagged with
+The permission classes are the contract's (`[permissions]`): read data, control outputs, borrow network, microphone, camera and so on. Every capability in the contract is tagged with
 one class. An app does not write a second list of permissions: **the classes are derived from its `needs`**, which cannot drift from what the app
 really uses. The Live Hub lists them at the first install and records them; if a later version uses a class the earlier ones did not, it asks for
 confirmation again. At run time every RPC and every subscription passes the Hub's permission checkpoint by the capability's class, and an app only
-gets the capabilities its `needs` bound. Each class has a mode (automatic, ask, deny); at the moment every class is automatic and "ask" counts as not
-granted, because there is no approval interface yet.
+gets the capabilities its `needs` bound.
+
+Each class has a mode, set by the owner ([`permissions`](../reference/configuration.md#permission-classes)): automatic (the default), ask, or deny. With "ask" the install stops for the owner's yes, on the
+first install too, and the yes is recorded with the install; at run time the checkpoint lets an app through when its install has it. The owner's own tools are the owner acting, so "ask" does not stop
+them; "deny" stops everybody. Who is asking follows from how a connection came to be, not from what it says, so an app or a device cannot pose as the owner's tool
+([who is who](../reference/production-hub.md#the-permission-checkpoint)). An app on a device keeps its own answer, given on the device, on top.
 
 ### Failure, settings, schedules
 
@@ -89,6 +98,13 @@ A result is only reported as achieved with a **live read-back**: for an install,
 hash, matched against the identity in the capability pool and saved as an image. A sleeping device is asked to stay awake a few seconds at its first wake so
 it can be read; when that is impossible the state says "no read-back" with the reason instead of claiming success. Results from simulated devices and
 from the Linux build of the device program are marked as not physical.
+
+### A device whose declaration does not fit
+
+The check of what a device declares is strict (the [evolution rule](../../deps/edgeweave-sdk/docs/capability-contract.md#evolution-rule)) and stays so: the Hub never speaks a format it does not know.
+But the device is **named**, not silently dropped: the device list, `weave device list|show` and the Devices page say which device was refused, both contract versions, the reason and which side has to
+change. Declared lower than the Hub's: the device needs a firmware update. Higher: this Hub needs an update. Equal: a mistake in the firmware. The same holds for a single refused capability of a device
+that is otherwise connected. Only an authenticated peer can leave such a note. Fields and limits: [production-hub.md](../reference/production-hub.md).
 
 ### Device ownership
 
@@ -156,12 +172,6 @@ from the Linux build of the device program are marked as not physical.
 
 - **Distributing apps to other people.** An app folder is already a self-contained unit, but there is no signing and no source trust model, so the
   platform does not offer a public catalogue. That needs a decision on trust and signatures first.
-- **Contract version in the app.** The install gate does not yet compare a contract version declared by the app with the Hub's `contract_version`; it
-  binds needs against the capabilities actually present.
-- **Refusing a device with an incompatible contract version.** The intent is that the Hub names "this device needs a firmware update" instead of speaking a
-  wrong format; there is no such check yet.
-- **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class
-  appears.
 - **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md): the package (`app.cbor` and the app's files),
   the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`). They are a third kind of install, next to
   the Hub-run install above and the firmware OTA: the Hub keeps the one record of which version is on which device, from what the device reports. Other boards have no
