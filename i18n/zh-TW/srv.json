@@ -72,6 +72,7 @@
  "srv.frame_gone": "這一格歷史已經不在了",
  "srv.launcher_no_live": "啟動器裝置要透過線上 Hub 管理，而這個工作台接的是試用的 Hub。請先啟動線上 Hub（bin/weave hub --production），再把工作台接上去（bin/weave --hub-file <狀態目錄>/hub.json ui）。",
  "srv.live_silent": "線上 Hub 沒有回應（{method}）：{why}",
+ "srv.too_large": "一次送的內容太多了，請分少一點再送。",
  "srv.no_app": "沒有這個 App：{name}",
  "srv.no_control": "這個 Hub 沒有開管理介面，不能在這裡啟動或停止 App",
  "srv.no_control_short": "這個 Hub 沒有開管理介面",

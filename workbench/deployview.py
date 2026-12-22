@@ -51,7 +51,7 @@ class DeployView:
     # ------------------------------------------------------------------ 對 Hub 的呼叫
 
     async def call(self, method, timeout=180.0, lang=None, **args):
-        from workbench.core import WorkbenchError
+        from workbench.core import WorkbenchError, hub_failed
         if not self.enabled:
             raise WorkbenchError("srv.no_live", 409)
         if lang:
@@ -59,7 +59,7 @@ class DeployView:
         try:
             return hide_secrets(await self.wb.client.rpc(self.wb.client.hub_id, "deploy", method, args, timeout=timeout))
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout") from None
+            raise hub_failed(method, e) from None
 
     def poke(self):
         self._poke.set()

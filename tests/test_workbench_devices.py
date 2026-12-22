@@ -32,6 +32,16 @@ class Base(unittest.TestCase):
 
 
 class LiveHubTests(Base):
+    def test_a_name_too_long_for_one_message_fails_alone(self):
+        async def go():
+            async with WbDev() as t:
+                await t.env.add_node("e1", EPAPER)
+                st, r = await t.http.post("/api/device/rename", {"node": "e1", "name": "x" * 1_200_000})
+                self.assertEqual((st, r["ok"], "too much" in r["error"]), (413, False, True), str(r)[:200])
+                self.assertTrue(t.wb.connected and not t.wb.client.closed.is_set())
+                self.assertEqual((await t.http.post("/api/device/rename", {"node": "e1", "name": "Kitchen"}))[0], 200)
+        run(go())
+
     def test_the_list_is_in_the_state_and_follows_rename(self):
         async def go():
             async with WbDev() as t:

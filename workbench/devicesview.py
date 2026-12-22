@@ -29,14 +29,14 @@ class DevicesView:
         self._poke.set()
 
     async def call(self, method, timeout=30.0, **args):
-        from workbench.core import WorkbenchError
+        from workbench.core import WorkbenchError, hub_failed
         if not self.enabled:
             raise WorkbenchError("srv.no_devices_api", 409)
         c = self.wb.client
         try:
             return await c.rpc(c.hub_id, "devices", method, args, timeout=timeout)
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout") from None
+            raise hub_failed(method, e) from None
 
     async def refresh(self):
         """抓一次。第一次也當偵測：Hub 沒有 hub.devices 就回 False，之後不再試。"""

@@ -22,7 +22,7 @@ from hub.broker import Broker
 from hub.directory import Directory
 from hub import perms
 from hub import platformid
-from hub.msg import NO_ANSWER, NOT_CONNECTED, WENT_AWAY
+from hub.msg import NO_ANSWER, NOT_CONNECTED, WENT_AWAY, too_large
 from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
 from hub.refusals import Refusals
@@ -44,11 +44,17 @@ KIND_RPC_TIMEOUT = {"sys.firmware": 60.0, "photo.library": 90.0}
 SLOW_PANEL_RPC_TIMEOUT = 45.0
 
 
+# What one DELIVER carries over a connection. The Hub asks before it passes something on: a message that does not fit fails alone (an error answer, a refused publish), never the connection.
+MAX_PAYLOAD = session.DEFAULT_MAX_MESSAGE - M.DELIVER_HEADER
+
+
 class Endpoint:
     """Hub 眼中的一個通訊對象。"""
     kind = "node"
     role = perms.DEVICE                 # who this is for the permission checkpoint (hub/perms.py). Set by the Hub from how the endpoint came to be, never from what the peer says; the least by default
     approved = frozenset()              # the permission classes the owner approved for an installed app (role APP; hub/deploy.py sets it)
+
+    max_payload = None                  # the longest payload of one DELIVER; None = no limit (inside this process)
 
     def __init__(self, node_id, name):
         self.node_id, self.name = node_id, name
@@ -72,6 +78,8 @@ class Endpoint:
 
 
 class ConnEndpoint(Endpoint):
+    max_payload = MAX_PAYLOAD
+
     def __init__(self, node_id, name, sess):
         super().__init__(node_id, name)
         self.session = sess
@@ -637,6 +645,9 @@ class Hub:
             self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, status="REJECTED", why="沒宣告的數據點")
             return M.ACK_REJECTED
         decl, dn = info
+        if len(payload) > MAX_PAYLOAD:               # it came in (PUBLISH has the shorter header) and cannot go out
+            self.trace.emit("publish", node_id=ep.node_id, name=ep.name, topic=topic, cap=decl["id"], data=dn, status="NO_CAPACITY", why=too_large(len(payload), MAX_PAYLOAD))
+            return M.ACK_NO_CAPACITY
         dtype = self.c["capabilities"][decl["kind"]]["data"][dn]["type"]
         try:
             value = self._peer_ck(ep).check(dtype, cbor.loads(payload))
@@ -688,17 +699,18 @@ class Hub:
     # ================================================================ RPC
 
     def _send_reply(self, caller_id, caller_rpc, source_id, ok, result=None, error=None):
+        rec = self.registry.get(caller_id)
+        ep = rec.ep if rec is not None and rec.ep is not None and rec.ep.online else None
+        payload = None
+        if ep is not None:
+            payload = cbor.dumps({"id": caller_rpc, "ok": True, "result": result} if ok else {"id": caller_rpc, "ok": False, "error": error})
+            if ep.max_payload is not None and len(payload) > ep.max_payload:
+                ok, result, error = False, None, too_large(len(payload), ep.max_payload)
+                payload = cbor.dumps({"id": caller_rpc, "ok": False, "error": error})
         if self.ops is not None:                         # every answer to every request passes here, whether a device or the Hub itself gives it
             self.ops.finish(caller_id, caller_rpc, ok, result, error)
-        rec = self.registry.get(caller_id)
-        if rec is None or rec.ep is None or not rec.ep.online:
-            return
-        rep = {"id": caller_rpc, "ok": ok}
-        if ok:
-            rep["result"] = result
-        else:
-            rep["error"] = error
-        rec.ep.send_deliver(rec.ep.alloc_id(), source_id, self.T["rpc_reply"], cbor.dumps(rep))
+        if ep is not None:
+            ep.send_deliver(ep.alloc_id(), source_id, self.T["rpc_reply"], payload)
 
     def _rpc_request(self, ep, payload):
         try:
@@ -797,14 +809,16 @@ class Hub:
             sent = dict(sent, refresh=args["refresh"])
         self._rpc_seq += 1
         hid = self._rpc_seq
+        fwd = cbor.dumps({"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": sent})
+        if rec.ep.max_payload is not None and len(fwd) > rec.ep.max_payload:      # it may have grown here: the bytes of a blob, a picture drawn for the screen
+            return fail(too_large(len(fwd), rec.ep.max_payload))
         loop = asyncio.get_event_loop()
         timeout = self.rpc_timeout_for(rec, decl["kind"])
         timer = loop.call_later(timeout, self._rpc_timeout, hid, timeout)
         self.pending[hid] = Pending(ep.node_id, req["id"], rec.node_id, req["cap"], req["method"], timer, wash=wash)
         self.rpc_last[rec.node_id] = self.clock()
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **drawn, **({"night_wash": True} if wash else {}))
-        fwd = {"id": hid, "to": rec.node_id, "cap": req["cap"], "method": req["method"], "args": sent}
-        rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], cbor.dumps(fwd))
+        rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], fwd)
         return M.ACK_ACCEPTED
 
     @staticmethod

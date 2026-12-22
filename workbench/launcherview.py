@@ -16,14 +16,14 @@ class LauncherView:
         self.wb = wb
 
     async def call(self, method, timeout=60.0, **args):
-        from workbench.core import WorkbenchError
+        from workbench.core import WorkbenchError, hub_failed
         if not self.wb.deploy.enabled:             # only the Live Hub has hub.launcher
             raise WorkbenchError("srv.launcher_no_live", 409)
         c = self.wb.client
         try:
             return await c.rpc(c.hub_id, "launcher", method, args, timeout=timeout)
         except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout") from None
+            raise hub_failed(method, e) from None
 
 
 def reason(lang, code):

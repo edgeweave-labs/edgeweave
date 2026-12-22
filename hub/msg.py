@@ -22,6 +22,7 @@ import i18n
 PREFIX = "hub."
 # Why a call got no answer, as the Hub writes it into the reply. It can end up in a stored record (nodehealth's log_error), so cli/health.py recognizes these formats to say them in the reader's language.
 NOT_CONNECTED, WENT_AWAY, NO_ANSWER = "沒有這個節點，或它目前離線", "節點在回覆前離線了", "節點在 %.1f 秒內沒有回覆"
+TOO_LARGE = "too_large: "                # how the error of a call begins when its request or its answer is more than one message holds (link/session.py)
 _lang = contextvars.ContextVar("weave_hub_lang", default=i18n.DEFAULT)
 
 
@@ -50,6 +51,11 @@ def current():
 def M(code, /, **params):
     """The text of catalog key `hub.<key>` in the current language. A list parameter is joined with the language's list separator."""
     return i18n.text(i18n.Tr(PREFIX + code, **params), _lang.get())
+
+
+def too_large(size, limit):
+    """The error of a call whose request or answer (`size` bytes) does not fit into one message (`limit` bytes)."""
+    return TOO_LARGE + "%d kB do not fit into one message (%d kB)" % (-(-size // 1024), limit // 1024)
 
 
 def T(code, /, **params):

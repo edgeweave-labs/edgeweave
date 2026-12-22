@@ -72,6 +72,7 @@
  "srv.frame_gone": "That step of the history is gone",
  "srv.launcher_no_live": "Launcher devices are managed through the Live Hub, and this workbench is attached to a Hub for trying things out. Start the Live Hub (bin/weave hub --production), then attach the workbench (bin/weave --hub-file <state dir>/hub.json ui).",
  "srv.live_silent": "The Live Hub did not answer ({method}): {why}",
+ "srv.too_large": "That is too much for one request. Send less at a time.",
  "srv.no_app": "There is no app called {name}",
  "srv.no_control": "This Hub has no management interface, so apps cannot be started or stopped here",
  "srv.no_control_short": "This Hub has no management interface",

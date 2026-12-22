@@ -18,7 +18,7 @@ import i18n
 import plugins.offers as offers
 from cli import imaging
 from hub import appicons, apptext, platformid
-from hub.client import Client, RpcError
+from hub.client import Client, RpcError, TooLarge
 from hub.directory import view_only
 from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
@@ -42,6 +42,13 @@ class WorkbenchError(Exception):
     def __init__(self, message, status=400, **params):
         super().__init__(message)
         self.status, self.params = status, params
+
+
+def hub_failed(method, e):
+    """The WorkbenchError for a call to the Hub that gave no result (RpcError, no answer in time, no connection)."""
+    if isinstance(e, TooLarge):
+        return WorkbenchError("srv.too_large", 413)
+    return WorkbenchError("srv.live_silent", 503, method=method, why=e or "timeout")
 
 
 class Frame:
