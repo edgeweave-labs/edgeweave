@@ -60,7 +60,7 @@ function thumbsRow(thumbs, cls) {
 // ------------------------------------------------------------------ 首頁
 V.home = () => {
   const { h, icon, act } = E();
-  const ta = h('textarea', { class: 'vinput', rows: 2, placeholder: T('vibe.home.ph'), 'aria-label': T('vibe.home.aria') });
+  const ta = h('textarea', { class: 'vinput', rows: 1, placeholder: T('vibe.home.ph'), 'aria-label': T('vibe.home.aria') });
   const sel = h('select', { 'aria-label': T('vibe.home.target_aria') }, TARGETS.map(([k, t]) => h('option', { value: k }, T(t))));
   const go = h('button', { class: 'btn primary' }, icon('sparkles'), T('vibe.home.go'));
   const submit = async () => {
@@ -76,9 +76,7 @@ V.home = () => {
   const list = h('div', { class: 'vrecent' });
   const needs = h('div', {});
   const root = h('section', { class: 'vhome' },
-    h('div', { class: 'card vstart' }, h('h1', {}, T('vibe.home.title')),
-      h('p', { class: 'muted', style: { margin: '4px 0 12px' } }, T('vibe.home.intro')),
-      ta, h('div', { class: 'vrow' }, h('label', { class: 'muted vlab' }, T('vibe.home.put_on'), sel), h('div', { class: 'grow' }), go)),
+    h('div', { class: 'vstart' }, ta, sel, go),
     list, needs);
   const draw = () => {
     const mine = V.projects.filter(p => p.touched).slice(0, 8);

@@ -417,7 +417,7 @@ const Page = {
     const services = by('service');
     const pending = rows.filter(r => r.cls === 'pending' || (!r.added && r.cls !== 'service' && r.cls !== 'refused'));
     const refused = rows.filter(r => r.cls === 'refused');
-    const parts = [];
+    const parts = [h('div', {}, h('a', { class: 'btn', href: '#/devices/screens' }, icon('monitor'), T('home.screens')))];
     if (!hubOn()) parts.push(h('div', { class: 'note-box' }, icon('info'), h('div', {}, T('devices.sim_hub_note'))));
     parts.push(mine.length ? section(T('devices.mine', { n: mine.length }), null, mine)
       : h('section', { class: 'dev-sec' }, h('h2', { class: 'sec-title' }, T('devices.mine', { n: 0 })), h('div', { class: 'empty' }, h('h3', {}, T('devices.none_title')), T('devices.none_text'))));
