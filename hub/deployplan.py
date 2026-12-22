@@ -108,6 +108,14 @@ def system_provides(need, have=()):
     return need["kind"] in have
 
 
+def draft_world(caps, nodes):
+    """What a draft on these simulated devices may bind: everything the pool offers except a capability of the permission class `control` that is not on one of
+    the draft's own devices. A draft reads the real services (entities, photos, usage) and acts on nothing real: no screen of a physical device, no host action,
+    no Home Assistant service call. The one rule for both the question "does it fit" (verdict) and the binding of the running draft."""
+    own = set(nodes if not isinstance(nodes, str) else [nodes])
+    return [c for c in caps if c.node_name in own or perm_of(c.kind) != "control"]
+
+
 def known_of(ref, online=True):
     """A Known from a directory.CapRef (what the Hub lends to apps and what the device reports as its own are CapRefs)."""
     return Known(ref.node_id, ref.node_name, ref.board, {"id": ref.id, "kind": ref.kind, "spec": ref.device_spec, "data": ref.data, "methods": ref.methods}, online)
@@ -241,6 +249,14 @@ def missing_needs(pl):
             out.append({"need": item["name"], "kind": item["kind"], "label": label(item["kind"]),
                         "reason": item["why"] or msg.M("plan.no_provider", what=label(item["kind"]))})
     return out
+
+
+def without(targets, nodes):
+    """The install list after these devices are taken off: (rest, unknown). `unknown` are the names that are not in the list (nothing is taken off then);
+    `rest` keeps the order it had, and is empty when every device is gone."""
+    targets, nodes = list(targets), list(nodes)
+    unknown = [n for n in nodes if n not in targets]
+    return [t for t in targets if t not in nodes], unknown
 
 
 def cap_name(c):

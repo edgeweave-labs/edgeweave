@@ -40,8 +40,6 @@ max_budget_usd = 2.0            # cost limit of one call (handed to the agent co
 check_timeout_seconds = 12     # when the workbench reads back to verify: the longest wait for the app to draw a picture on every screen
 max_fix_attempts = 2            # how many times a refused picture or an app error that the workbench finds is handed back to the agent to fix
 max_concurrent_rounds = 2       # how many rounds may run at the same time in the whole workbench
-max_fields = 4                  # how many simulated fields may be open at the same time (one per app)
-field_idle_seconds = 900        # a simulated field that nobody watches and that runs no round is closed after this long
 
 [naming]
 # A new app needs a folder name in English; one cheap call makes it. On failure the name is app-<random>.
@@ -49,10 +47,6 @@ enabled = true
 argv = ["claude", "-p", "--restricted", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"]
 model = "haiku"
 timeout_seconds = 60
-
-[field]
-# The simulated field of each app: a Hub of its own + these fake boards (both when the target is "all screens") + the host services device (the platform's host-services, and the host service boards that plugins bring; all with fake data)
-boards = { epaper = "waveshare-esp32-s3-epaper-1.54g", c6 = "waveshare-esp32-c6-touch-lcd-1.83" }
 
 [network]
 # A coarse switch for the internet, off by default. Only when on are WebSearch, WebFetch (no internal network) and

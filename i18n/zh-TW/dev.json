@@ -2,6 +2,7 @@
  "dev.cli.json": "輸出 JSON（給 agent）",
  "dev.cli.state_dir": "線上 Hub 的狀態目錄（預設 ~/.local/state/edgeweave，或環境變數 EDGEWEAVE_STATE_DIR）",
  "dev.cli.help_list": "列出我的裝置：名稱、型號、狀態、電量、韌體、裝了哪些 App",
+ "dev.cli.list_trial": "連 App 複製出來的試跑裝置也列出來（預設不顯示）",
  "dev.cli.help_show": "看一台裝置的詳細資料",
  "dev.cli.help_rename": "改裝置給人看的名字（裝置自己的 id 不變）；名字留空就改回它原本的名字",
  "dev.cli.help_remove": "移除一台離線、而且沒有裝 App 的裝置；30 天內可以復原",

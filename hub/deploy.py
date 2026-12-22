@@ -37,6 +37,9 @@ from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
+from hub.drafts import Drafts
+from hub.scope import Scope
+from hub.simfleet import SimFleet
 from hub.hub import Endpoint
 from link import message as M
 
@@ -49,7 +52,7 @@ DEFAULT_WAIT = 15.0
 DEBOUNCE = 0.6
 HISTORY_MAX = 50
 NODE_KINDS = ("fw-host", "device", "unknown")
-READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get"}
+READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get", "drafts"}
 
 
 def _clean(v):
@@ -152,6 +155,8 @@ class Deployer:
         self._tasks = set()
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
+        self.fleet = SimFleet(self)             # the simulated devices of this Hub (hub/simfleet.py): started here, kept in the state file
+        self.drafts = Drafts(self)              # apps from their working folders on simulated devices (hub/drafts.py)
 
     # ================================================================ 啟動／結束
 
@@ -164,6 +169,7 @@ class Deployer:
         self._started = True
         self.sched.start()
         self._on_directory()
+        await self.fleet.start()                # before the apps: an installed app may have a simulated device as its target
         for app, rec in sorted(self.data["deployments"].items()):
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
@@ -175,6 +181,7 @@ class Deployer:
                 if rec is not None and rec["state"] == "active" and (run is None or run.host is None) and not rec.get("not_running"):
                     self._note_not_running(app, msg.T("fault.resume_not_started", app=app),
                                            sorted(set(rec["targets"]) & set(self._online())) or sorted(rec["targets"]))
+        await self.drafts.start()
 
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
@@ -188,6 +195,8 @@ class Deployer:
             t.cancel()
         for run in list(self.runs.values()):
             await self._halt(run)
+        await self.drafts.shutdown()
+        await self.fleet.stop()
         if self.caller.online:
             self.hub.unregister_app(self.caller)
 
@@ -631,7 +640,7 @@ class Deployer:
     # ================================================================ 規劃：檢查
 
     def _claims_map(self, exclude=None):
-        """{(節點, 能力 id): app}：目前被哪個小專案佔著（停止的不算；故障的還算，畫面還是它的）。"""
+        """{(節點, 能力 id): app}：目前被哪個小專案佔著（停止的不算；故障的還算，畫面還是它的）。草稿不在這裡：它只跑在自己 App 的試跑複製品上，不會和誰搶螢幕。"""
         caps, out = self._known(), {}
         for app, rec in self.data["deployments"].items():
             if app == exclude or rec["state"] == "stopped":
@@ -655,7 +664,8 @@ class Deployer:
         mine = [c for c in caps if c.node_name == name]
         now = self.clock()
         v = {"name": name, "node_id": "0x%016x" % ids.node_id_for(name), "board": info.get("board") or (mine[0].board if mine else ""),
-             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS,
+             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS, "fleet": self.fleet.has(name),
+             "owner": self.fleet.owner_of(name), "source": (self.fleet.entries.get(name) or {}).get("source"),
              "online": online, "sleepy": sleepy, "asleep": sleepy and not online, "boot_id": info.get("boot_id"),
              "last_seen_at": info.get("last_seen"), "next_wake_at": info.get("next_wake_at"),
              "wake_in_seconds": max(0, int(info["next_wake_at"] - now)) if info.get("next_wake_at") else None,
@@ -731,7 +741,10 @@ class Deployer:
         names = self._known_names(caps)
         claims = self._claims_map(exclude=app)
         for name in names:
-            out["nodes"].append(self._node_view(name, caps, P.node_fit(spec, name, caps), claims))
+            fit = P.node_fit(spec, name, caps)
+            if self.fleet.owner_of(name):                   # a trial device belongs to its app's draft: nothing is installed on it
+                fit = (False, [msg.M("check.trial_device", app=self.fleet.owner_of(name))])
+            out["nodes"].append(self._node_view(name, caps, fit, claims))
         view = {n["name"]: n for n in out["nodes"]}
         targets = []
         for t in nodes:
@@ -903,15 +916,18 @@ class Deployer:
 
     async def _displace(self, app, nodes, by):
         """被別的小專案取代：這些裝置從它的上線清單拿掉；清單空了就停掉它。"""
+        await self._take_off(app, nodes, "displaced", msg.T("deploy.displaced", by=by, nodes=sorted(nodes)))
+        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
+
+    async def _take_off(self, app, nodes, action, why, keep_empty=True, relaunch=True, keep_shown=False):
+        """Take these devices out of an app's install list (the caller holds `_mut`). The others are not reinstalled: the app's process is started again on the
+        devices that are left (it binds "all screens" when it starts), the devices keep their last picture. Without any left the app is stopped and its record stays
+        (`keep_empty`) or its record goes. `why` is the history note (text, or a message that is written in English into the record).
+        keep_shown: the devices that are left keep what is known of them (they show the app's picture and have their read-back), so they stay "running" while the process starts again."""
         rec = self.data["deployments"].get(app)
         if rec is None:
             return
-        await self._take_off(app, nodes, "displaced", msg.say(msg.T("deploy.displaced", by=by, nodes=sorted(nodes)), "en"), keep_empty=True)
-        self.hub.trace.emit("deploy_displaced", app=app, nodes=sorted(nodes), by=by)
-
-    async def _take_off(self, app, nodes, action, subject, keep_empty):
-        """These devices leave the app's install list. With devices left an active app starts again on them; without any it is stopped (`keep_empty`) or its record goes."""
-        rec = self.data["deployments"][app]
+        subject = why if isinstance(why, str) else msg.say(why, "en")
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
         rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": subject, "at": self.clock(), "action": action, "targets": list(rec["targets"])})
         del rec["history"][HISTORY_MAX:]
@@ -920,11 +936,15 @@ class Deployer:
             await self._halt(old)
         if rec["targets"]:
             rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
+            rec["last_update"] = {k: v for k, v in rec["last_update"].items() if k in rec["targets"]}
             self.save()
-            if rec["state"] == "active":
-                await self._launch(app)
+            if relaunch and rec["state"] == "active":
+                run = await self._launch(app)
+                if keep_shown and old is not None:
+                    run.last_show.update({n: t for n, t in old.last_show.items() if n in rec["targets"]})
+                    run.evidence_pending -= {n for n in rec["targets"] if n in rec["evidence"]}
         elif keep_empty:
-            rec["state"] = "stopped"
+            rec["state"], rec["fault"] = "stopped", None
             self.save()
         else:
             del self.data["deployments"][app]
@@ -1005,11 +1025,24 @@ class Deployer:
                                   a.get("wait", DEFAULT_WAIT), "rollback")
 
     async def m_stop(self, a):
+        """Stop an app. `nodes`: only on those devices (they are taken off the install list, the others keep running it; no devices left = stopped as a whole);
+        omitted: on every device."""
         async with self._mut:
             app = a["app"]
             rec = self.data["deployments"].get(app)
             if rec is None:
                 return self._fail("not_deployed", msg.M("not_installed", app=app))
+            nodes = list(dict.fromkeys(a.get("nodes") or []))
+            if a.get("nodes") is not None and not nodes:
+                return self._fail("no_targets", msg.M("stop.no_devices"))
+            rest, unknown = P.without(rec["targets"], nodes) if nodes else (None, [])
+            if unknown:
+                return self._fail("not_there", msg.M("stop.not_there", app=app, nodes=unknown), [msg.M("stop.not_there", app=app, nodes=unknown)])
+            if rest:                                   # some devices stay: the others are not touched
+                await self._take_off(app, nodes, "stopped_on", msg.T("deploy.stopped_on", nodes=sorted(nodes)), relaunch=rec["state"] == "active", keep_shown=True)
+                self.hub.trace.emit("deploy_stop_nodes", app=app, nodes=sorted(nodes))
+                return {"ok": True, "message": msg.M("stop.done_on", app=app, nodes=sorted(nodes)), "reasons": [],
+                        "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
             run = self.runs.pop(app, None)
             if run is not None:
                 await self._halt(run)
@@ -1048,6 +1081,23 @@ class Deployer:
             self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("delete_data")))
             return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
                     "deployment": self._describe(app) if left else None}
+    async def m_draft_start(self, a):
+        async with self._mut:
+            return await self.drafts.start_draft(a["app"])
+
+    async def m_drafts(self, a):
+        return {"drafts": self.drafts.views(a.get("app"))}
+
+    async def m_draft_token(self, a):
+        """A narrow token for the agent of one app (hub/scope.py). Only a full-access connection gets here: the Hub refuses this method to a scoped one."""
+        app = a["app"]
+        if a.get("revoke"):
+            n = self.hub.revoke_scopes(app)
+            return {"ok": True, "message": msg.M("draft.revoked", app=app, n=n), "reasons": []}
+        if not self.drafts.targets_of(app):
+            return self._fail("not_a_draft", msg.M("draft.none", app=app))
+        token = self.hub.mint_scope(Scope(app, lambda app=app: self.drafts.targets_of(app)))
+        return {"ok": True, "message": msg.M("draft.token", app=app), "reasons": [], "token": token}
 
     async def m_retry(self, a):
         async with self._mut:

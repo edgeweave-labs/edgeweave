@@ -92,7 +92,7 @@ class FrontTests(unittest.IsolatedAsyncioTestCase):
         for front, want in ((closed, 401), (None, 200)):
             with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
                 ready, stop = asyncio.get_running_loop().create_future(), asyncio.Event()
-                t = asyncio.create_task(session.run(hub_file=str(Path(d) / "hub.json"), apps=(), defaults=False, seed=False, vibe=False, say=lambda m: None,
+                t = asyncio.create_task(session.run(hub_file=str(Path(d) / "hub.json"), vibe=False, say=lambda m: None,
                                                     ready=lambda url, info: ready.set_result(url), stop_event=stop, **({"front": front} if front else {})))
                 await asyncio.wait({t, ready}, timeout=60, return_when=asyncio.FIRST_COMPLETED)
                 if t.done():

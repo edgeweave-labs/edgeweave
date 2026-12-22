@@ -90,10 +90,6 @@ class DeadCodeRemovedTest(unittest.TestCase):
             self.assertEqual(guard.main(["some_other_name", "--root", str(dep_root)]), 0)
             self.assertEqual(guard.main(["parse_ewf", "--dependent-root", d]), 1)
 
-    def test_field_screen_nodes_gone(self):
-        from vibe.field import Field
-        self.assertFalse(hasattr(Field, "screen_nodes"))
-
     def test_touch_provider_kept(self):
         # Excluded false positive: cross-repo test double (edgeweave-apps touch-bar tests).
         from sim.node import SimNode

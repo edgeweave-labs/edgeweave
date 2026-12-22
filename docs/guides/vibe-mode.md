@@ -10,8 +10,8 @@ physical device. Putting a version on a device is a separate step: see [deploy-a
 
 ## The loop
 
-1. **Say it.** The top of the workbench home page has the box "What do you want to make?". Pick the target devices (all screens, or only one
-   kind of screen) and type, for example: *a screen that shows today's calendar, on the e-paper*. For an app that already exists, open it in
+1. **Say it.** The top of the workbench home page has the box "What do you want to make?". Type, for example: *a screen that shows today's calendar*.
+   The simulated devices start as the models of your registered physical devices and can be changed per app in "Where it runs". For an app that already exists, open it in
    **Apps** and use "Change it with a sentence": the same conversation continues.
 2. **Look at designs first.** For something new, the agent first hands in two or three designs, drawn at the real size and colors of the target
    screens (the same renderer as `weave mock`). Click one, or type "the second one, but bigger numbers". A small change (a color, a text, a font size)
@@ -43,8 +43,8 @@ after that the round stops and tells you what it is stuck on. The thumbnail of a
 - The conversation, the version list, the thumbnails, designs and the raw output of each agent call are in `<workspace>/<app>/.vibe/`. This folder is
   not versioned (`.gitignore` has `.vibe/`).
 - An app that existed before gets the version "original" (version 0) the first time you change it, so you can always get back.
-- Each app has **its own simulated environment**: a separate Hub with simulated boards and the host services, so what you try in one app never
-  overwrites the pictures of another. It is closed after `field_idle_seconds` without use.
+- Each app is tried on **its own trial devices** in the live Hub: simulated copies of a device or a model that belong to that app ("Try on" in "Where it runs"), so what you try
+  in one app never overwrites the pictures of another or of an installed app. The agent works with a credential that reaches only those copies.
 - One round runs at a time per app; a new sentence while one is running waits in line (and there is a **Stop** button). The number of rounds
   running at once on the whole workbench is limited (`max_concurrent_rounds`).
 
@@ -56,9 +56,8 @@ code. Paths are relative to the platform repository; the apps themselves live in
 | Section | Keys | Meaning |
 | --- | --- | --- |
 | `[agent]` | `argv`, `tools`, `model`, `effort`, `new_session_argv`, `resume_argv`, `prompt_via`, `env_drop_prefixes` | The command line and its placeholders `{tools}` `{model}` `{effort}` `{settings}` `{system}` `{max_budget}` `{session}`. The default runs Claude Code in headless mode with model `sonnet` and effort `medium`; later sentences of the same app resume the same session. The workbench reads the agent's output as Claude Code's `stream-json` events, so another agent has to produce the same stream (a small wrapper is enough). `env_drop_prefixes` keeps the environment of an outer session out of the agent. |
-| `[limits]` | `timeout_seconds`, `max_turns`, `max_budget_usd`, `check_timeout_seconds`, `max_fix_attempts`, `max_concurrent_rounds`, `max_fields`, `field_idle_seconds` | Limits of one agent call and of the whole workbench (defaults: 600 s, 60 turns, 2.0 USD, 12 s, 2 fixes, 2 rounds, 4 simulated environments, 900 s). |
+| `[limits]` | `timeout_seconds`, `max_turns`, `max_budget_usd`, `check_timeout_seconds`, `max_fix_attempts`, `max_concurrent_rounds` | Limits of one agent call and of the whole workbench (defaults: 600 s, 60 turns, 2.0 USD, 12 s, 2 fixes, 2 rounds). |
 | `[naming]` | `enabled`, `argv`, `model`, `timeout_seconds` | A cheap call that gives a new app a short folder name; when it fails the name is `app-<random>`. |
-| `[field]` | `boards` | The simulated boards of the per-app environment. |
 | `[network]` | `enabled`, `tools` | The internet switch (below). |
 | `[board_research]` | many | The engine of "Generate with AI" in the model library (`weave board generate`); it reuses `[agent]` when `argv` is empty. Not part of vibe mode itself. |
 

@@ -99,7 +99,7 @@ class SerialRoute(unittest.TestCase):
     def test_post_returns_frames_and_a_plain_failure(self):
         self.assertIsNotNone(importlib.util.find_spec("workbench.serialview"))
         self.assertIn("serialview", (ROOT / "workbench" / "server.py").read_text(encoding="utf-8"))
-        deploy = (ROOT / "cli" / "deploy.py").read_text(encoding="utf-8")
+        deploy = (ROOT / "hub" / "stack.py").read_text(encoding="utf-8")
         self.assertIn("serialdecode", deploy)
         self.assertRegex(deploy, r"""extensions\[\s*['"]serial['"]\s*\]""")
         self.assertIn("NightWash.from_env(", deploy)

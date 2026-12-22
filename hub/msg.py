@@ -14,6 +14,7 @@ parameters (`dump`), and put into words (`load`) when someone asks, so it follow
 
 The command line (cli/main.py) chooses the language of its process at its start, for the sentences of errors raised in it.
 """
+import contextlib
 import contextvars
 
 import i18n
@@ -32,6 +33,14 @@ def use(lang):
 def reset(token):
     """Back to the language before the `use` that returned `token`."""
     _lang.reset(token)
+@contextlib.contextmanager
+def using(lang):
+    """The language for the code inside the block only (the reasons a planner returns are written when it runs); the previous one comes back afterwards."""
+    token = _lang.set(i18n.normalize(lang) or i18n.DEFAULT)
+    try:
+        yield
+    finally:
+        _lang.reset(token)
 
 
 def current():

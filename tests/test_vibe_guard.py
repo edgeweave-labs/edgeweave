@@ -253,7 +253,7 @@ class EventTests(unittest.TestCase):
         return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id_, "content": text, "is_error": err}]}}
 
     def test_plain_words_for_the_main_steps(self):
-        tr = events.Translator("foo")
+        tr = events.Translator("foo", lambda b: "C6 彩色螢幕" if "c6" in b else b)
         a = "/x/foo/"
         self.assertEqual(tr.feed(self.tool("Write", {"file_path": a + "main.lua"}))[0]["text"], "正在寫畫面的程式（main.lua）")
         self.assertIn("app.toml", tr.feed(self.tool("Edit", {"file_path": a + "app.toml"}))[0]["text"])

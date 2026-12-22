@@ -31,7 +31,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(c["permission"], "control")
         self.assertEqual(sorted(c["methods"]), sorted(
             ["nodes", "versions", "check", "deploy", "rollback", "stop", "remove", "retry", "set_settings", "register_node", "status", "evidence",
-             "schedule_get", "schedule_set", "schedule_clear"]))
+             "schedule_get", "schedule_set", "schedule_clear", "draft_start", "drafts", "draft_token"]))
         for name in ("deploy", "rollback", "stop", "remove", "retry", "set_settings", "register_node", "schedule_set", "schedule_clear"):
             self.assertIn("message", c["methods"][name]["result"], name)
             self.assertIn("ok", c["methods"][name]["result"], name)

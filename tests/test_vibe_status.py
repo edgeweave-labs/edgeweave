@@ -22,9 +22,9 @@ def run(coro_fn):
     return wrapper
 
 
-async def make(env, sentence="做一個倒數計時器", name="countdown", target="all"):
+async def make(env, sentence="做一個倒數計時器", name="countdown"):
     env.engine._unique_name = lambda t: asyncio.sleep(0, name)
-    await env.engine.create(sentence, target)
+    await env.engine.create(sentence)
     return env.engine.proj(name)
 
 

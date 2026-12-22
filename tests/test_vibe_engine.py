@@ -8,7 +8,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from tests.support_vibe import (LUA_BAD, LUA_CRASH, VibeEnv, app_toml, lua_ok, make_workspace)
+from tests.support_vibe import (LUA_BAD, LUA_CRASH, VibeEnv, app_toml, copy_name, lua_ok, make_workspace)
+
+CE, CC = copy_name("countdown", "phys-epaper"), copy_name("countdown", "phys-c6")      # the trial devices of the app countdown
 from tests.support_async import asynctest as _unused  # noqa: F401
 from vibe import store
 from vibe.engine import EngineError
@@ -36,9 +38,9 @@ def px(path):
     return Image.open(path).convert("RGB").tobytes()
 
 
-async def make(env, sentence="做一個倒數計時器", name="countdown", target="all"):
+async def make(env, sentence="做一個倒數計時器", name="countdown"):
     env.engine._unique_name = lambda t: asyncio.sleep(0, name)
-    await env.engine.create(sentence, target)
+    await env.engine.create(sentence)
     return env.engine.proj(name)
 
 
@@ -78,7 +80,7 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(len(p.store.versions), 1)
         v = p.store.versions[0]
         self.assertTrue(v["ok"])
-        self.assertEqual(sorted(t["node"] for t in v["thumbs"]), ["c6", "epaper"])
+        self.assertEqual(sorted(t["node"] for t in v["thumbs"]), sorted([CC, CE]))
         for t in v["thumbs"]:
             self.assertTrue((p.store.dir / t["file"]).is_file())
         self.assertEqual(env.git("log", "-1", "--format=%s"), "選第 1 個設計：大數字\n")
@@ -90,29 +92,30 @@ class EngineFlowTests(unittest.TestCase):
 
     @run
     async def test_each_screen_really_shows_it_and_other_projects_are_isolated(self, env):
-        """驗收：每個小專案有自己的模擬場，彼此的畫面不會蓋掉。"""
+        """驗收：每個小專案有自己的草稿和自己的模擬裝置（同型號再建一台，一個螢幕同時只屬於一個 App），彼此的畫面不會蓋掉。"""
         env.script(good("countdown", 12))
         a = await make(env)
         await env.wait_idle("countdown")
         env.script(good("second", 99), app="second")
         b = await make(env, "做另一個", "second")
         await env.wait_idle("second")
-        fa, fb = env.engine.field_of("countdown"), env.engine.field_of("second")
-        self.assertNotEqual(fa.info["port"], fb.info["port"])
+        da, db = await env.engine.draft_of("countdown"), await env.engine.draft_of("second")
+        self.assertEqual(sorted(da["targets"]), sorted([CC, CE]), "copies of the two registered devices")
+        self.assertEqual(sorted(db["targets"]), sorted([copy_name("second", "phys-c6"), copy_name("second", "phys-epaper")]))
+        self.assertTrue(set(da["targets"]).isdisjoint(db["targets"]), "each app has devices of its own")
+        sims = env.stack.deployer.data["sims"]
+        self.assertEqual({sims[n]["owner"] for n in da["targets"]}, {"countdown"})
+        self.assertEqual(sorted(sims), sorted(da["targets"] + db["targets"]), "the Hub keeps every copy; there is no fleet device")
         shots_a = {t["node"]: px(a.store.dir / t["file"]) for t in a.store.versions[-1]["thumbs"]}
         shots_b = {t["node"]: px(b.store.dir / t["file"]) for t in b.store.versions[-1]["thumbs"]}
-        self.assertEqual(set(shots_a), {"c6", "epaper"})
-        for node in shots_a:
-            self.assertNotEqual(shots_a[node], shots_b[node], "兩個小專案畫的數字不同，畫面一定不同")
-        # 即時讀回（不是縮圖）：A 的模擬場現在還是 12
-        from cli import hubfile
-        c = await hubfile.tool_client(fa.info, "t")
-        try:
-            n = c.find_node("epaper")
-            snap = await c.rpc(n["node_id"], "screen", "snapshot", {})
-            self.assertEqual(len(set(snap["pixels"])) > 1, True)
-        finally:
-            await c.close()
+        self.assertEqual(set(shots_a), {CC, CE})
+        self.assertEqual(set(shots_b), set(db["targets"]))
+        for na, nb in zip(sorted(shots_a), sorted(shots_b)):
+            self.assertNotEqual(shots_a[na], shots_b[nb], "兩個小專案畫的數字不同，畫面一定不同")
+        # 即時讀回（不是縮圖）：A 的複製品現在還是 12
+        n = env.stack.deployer.fleet.nodes[CE]
+        snap = await env.client.rpc(n.client.node_id, "screen", "snapshot", {})
+        self.assertEqual(len(set(snap["pixels"])) > 1, True)
         self.assertEqual(len(env.git("log", "--oneline").splitlines()), 2)
 
     @run
@@ -244,17 +247,26 @@ class EngineFlowTests(unittest.TestCase):
         self.assertIn("被擋下", b[0]["text"])
 
 
-class EngineFieldTests(unittest.TestCase):
+class EngineDraftTests(unittest.TestCase):
     @run
-    async def test_opening_the_page_while_a_round_starts_shares_one_field(self, env):
-        """一輪開始和使用者打開頁面同時要模擬場：只能有一個（以前會開兩個 Hub，畫面對不上）。"""
+    async def test_opening_the_page_while_a_round_starts_shares_one_draft(self, env):
+        """一輪開始和使用者打開頁面同時要草稿：只能有一個、一組模擬裝置（不會建出多的）。"""
         env.script(good("countdown"))
         p = await make(env)
-        fields = await asyncio.gather(*[env.engine.open_field("countdown") for _ in range(4)])
-        self.assertEqual(len({id(f) for f in fields}), 1)
+        drafts = await asyncio.gather(*[env.engine.ensure_draft("countdown", restart=False) for _ in range(4)])
+        self.assertEqual(len({tuple(d["targets"]) for d in drafts}), 1)
         await env.wait_idle("countdown")
-        self.assertEqual(len(env.engine.fields), 1)
-        self.assertIs(env.engine.field_of("countdown"), fields[0])
+        self.assertEqual([d["app"] for d in env.stack.deployer.drafts.views()], ["countdown"])
+        self.assertEqual(sorted(env.stack.deployer.data["sims"]), sorted([CC, CE]), "two copies, made once")
+
+    @run
+    async def test_the_agent_gets_a_scoped_hub_file_for_the_round_and_it_is_gone_after(self, env):
+        env.script(good("countdown"))
+        p = await make(env)
+        await env.wait_idle("countdown")
+        self.assertFalse((env.root / "out" / "vibe" / "countdown" / "hub.json").exists(), "the credential is removed when the round ends")
+        self.assertEqual(env.stack.hub.scopes, {}, "and taken back in the Hub")
+        self.assertEqual(env.stack.hub.trace.find("scope_denied"), [], "the agent and the judge needed nothing outside the credential")
 
     @run
     async def test_design_files_alone_do_not_make_a_version(self, env):

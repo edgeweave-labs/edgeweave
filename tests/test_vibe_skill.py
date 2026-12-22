@@ -6,9 +6,8 @@ import shutil
 import unittest
 
 from tests.support import ROOT, build
-from tests.support_vibe import make_workspace, test_config
+from tests.support_vibe import DraftHub, make_workspace
 from vibe import check
-from vibe.field import Field
 
 SKILL = (ROOT / ".agents" / "skills" / "weave-app" / "SKILL.md").read_text(encoding="utf-8")
 
@@ -54,12 +53,8 @@ class SkillRecipeTests(unittest.TestCase):
             d.mkdir()
             (d / "app.toml").write_text(APP)
             (d / "main.lua").write_text(lua)
-            f = Field(root, "foo", test_config(), "all", code_root=ROOT)
-            await f.start()
-            try:
+            async with DraftHub(root, "foo") as f:
                 return await check.run_check(f.info, "foo", root / "out/vibe/foo/shots", timeout=8.0, app_dir=d)
-            finally:
-                await f.stop()
         res = asyncio.run(go())
         self.assertTrue(res["ok"], res["problems"])
         for s in res["screens"]:

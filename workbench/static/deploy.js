@@ -175,6 +175,7 @@ D.open = async function open(app, opts = {}) {
   S.version = (byShort(want) || rows[0] || {}).version || null;
   const dep = S.info.deployment;
   if (dep) dep.targets.forEach(t => S.picked.add(t.node));
+  (opts.nodes || []).forEach(n => S.picked.add(n));                      // 「在哪裡跑」勾了某台：預選它（原本裝著的那些照舊）
   for (const n of S.chk.nodes) if (!n.fits) S.picked.delete(n.name);
 
   const vlabel = r => {
@@ -496,7 +497,7 @@ D.fillNode = function fillNode(el, n) {
   el.hidden = false;
   const kids = [];
   const run = d.runs[0];
-  if (!d.runs.length) kids.push(h('div', { class: 'dp-line muted' }, icon('rocket'), T('node.no_apps')));
+  if (!d.runs.length && !(d.drafts || []).length) kids.push(h('div', { class: 'dp-line muted' }, icon('rocket'), T('node.no_apps')));
   for (const r of d.runs) {
     const bad = r.state === 'faulted';
     const asleepWait = r.state === 'waiting_wake' && d.next_wake_at ? T('wake.updates_at', { time: hhmm(d.next_wake_at) }) : null;
@@ -513,6 +514,9 @@ D.fillNode = function fillNode(el, n) {
         (now.keys_lent ? ' ' + T('sched.keys', { prev: sc.keys.prev, next: sc.keys.next }) : ' ' + T('sched.one_page')))));
     if (sc.wake_warning) kids.push(h('div', { class: 'dp-line dp-bad' }, icon('alert'),
       h('span', {}, T('sched.wake_warning', { app: sc.wake_warning.app || T('sched.no_page'), n: sc.wake_warning.consecutive_missed }))));
+  }
+  for (const dr of d.drafts || []) {                            // 草稿佔著這台模擬裝置的畫面：看得出是哪個 App 的草稿
+    kids.push(h('div', { class: 'dp-line' + (dr.state === 'failed' ? ' dp-bad' : '') }, icon('info'), h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(dr.app) }, T('rt.draft_of', { app: dr.app })))));
   }
   const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
   if (w) kids.push(w);
@@ -548,6 +552,16 @@ D.appsSection = function appsSection() {
   return box;
 };
 
+/* 讓這個 App 在某一台裝置上停止（其他裝置照舊）：問過再做 */
+D.stopOn = (app, node) => {
+  const { act, api, toast } = E();
+  const name = E().nameOf(node);
+  confirmDialog(T('rt.stop_title', { name }), T('rt.stop_text', { name }), T('rt.stop_here'), async () => {
+    const r = await act(() => api('/api/deploy/stop', { app, nodes: [node] }));
+    if (r) toast(r.message, !r.ok);
+  }, true);
+};
+D.kindPill = kindPill;
 D.NO_DEPLOY = NO_DEPLOY;
 D.verLabel = verLabel;
 window.Deploy = D;

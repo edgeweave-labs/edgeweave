@@ -97,9 +97,7 @@ its own (two simulated boards, host services and the `comfort` app); with a Hub 
 | --- | --- |
 | `--host HOST`, `--port PORT` | Address to listen on (default `127.0.0.1`, any free port). There is no login; do not put it on an open network. |
 | `--allow-host NAME` | Also accept being opened by this name (repeatable) |
-| `--app NAME` / `--no-app` | Apps to start on its own Hub (default `comfort`) / none |
-| `--no-watch` | Do not restart apps when files are saved |
-| `--no-seed`, `--empty` | No demo sensor values / no default simulated boards |
+| `--state-dir DIR` | Where the Hub it starts itself keeps its state (default: `ui-state` next to the connection file) |
 | `--no-vibe` | Do not offer vibe mode |
 
 ```
@@ -234,7 +232,7 @@ Installs apps on the **Live** Hub and manages them there. The first word is an a
 | `weave deploy check APP [--to ...]` | Everything that would be checked, without installing. `--no-sim` skips the simulated check; `--recheck` repeats it. |
 | `weave deploy status [APP] [--readback]` | What runs where. `--readback` reads the online screens back as evidence. |
 | `weave deploy rollback APP [--version COMMIT]` | Go back to the previous (or a recently installed) version. |
-| `weave deploy stop APP`, `retry APP` | Stop an app (devices keep their last picture) / start the current version again after a fault or a stop. |
+| `weave deploy stop APP [--to DEVICE]`, `retry APP` | Stop an app, with `--to` only on those devices (the others keep running it; none left = stopped) (devices keep their last picture) / start the current version again after a fault or a stop. |
 | `weave deploy remove APP [--to DEVICE ...] [--delete-data]` | Take an app off these devices (no `--to`: all of them). Without a device left its install record, kept versions and pictures go; the devices keep their last picture and are free for another app, or to be removed. `--delete-data` also deletes what the app stored. Refused while the app is a page of a screen schedule. |
 | `weave deploy devices` | The devices the Live Hub knows: kind, online or not, which app uses them. |
 | `weave deploy versions APP [--limit N]` | Installable versions and recently installed ones. |

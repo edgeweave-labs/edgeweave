@@ -12,7 +12,6 @@ Object.assign(window.ICONS = window.ICONS || {}, {
 });
 
 const statusText = s => (window.I18N.has('vibe.status.' + s) ? T('vibe.status.' + s) : s);
-const TARGETS = [['all', 'vibe.target.all'], ['epaper', 'vibe.target.epaper'], ['c6', 'vibe.target.c6']];
 const nodeName = n => (window.I18N.has('vibe.node.' + n) ? T('vibe.node.' + n) : n);
 let EW = null;
 const E = () => EW || (EW = window.EW);
@@ -53,7 +52,7 @@ function statusPill(s, n) {
 function thumbsRow(thumbs, cls) {
   const { h, lightbox } = E();
   return h('div', { class: 'vthumbs ' + (cls || '') }, (thumbs || []).map(t =>
-    h('img', { class: 'vthumb ' + (t.refresh === 'slow' ? 'epaper' : 'lcd'), src: t.url, alt: T('screen.alt', { name: nodeName(t.node) }), title: nodeName(t.node),
+    h('img', { class: 'vthumb ' + (t.refresh === 'slow' ? 'slow' : 'fast'), src: t.url, alt: T('screen.alt', { name: nodeName(t.node) }), title: nodeName(t.node),
       width: t.width, height: t.height, onclick: () => lightbox(t.url) })));
 }
 
@@ -61,13 +60,12 @@ function thumbsRow(thumbs, cls) {
 V.home = () => {
   const { h, icon, act } = E();
   const ta = h('textarea', { class: 'vinput', rows: 1, placeholder: T('vibe.home.ph'), 'aria-label': T('vibe.home.aria') });
-  const sel = h('select', { 'aria-label': T('vibe.home.target_aria') }, TARGETS.map(([k, t]) => h('option', { value: k }, T(t))));
   const go = h('button', { class: 'btn primary' }, icon('sparkles'), T('vibe.home.go'));
   const submit = async () => {
     const text = ta.value.trim();
     if (!text) { ta.focus(); return; }
     go.disabled = true;
-    const r = await act(() => V.vapi('/new', { text, target: sel.value }));
+    const r = await act(() => V.vapi('/new', { text }));
     go.disabled = false;
     if (r) { ta.value = ''; location.hash = '#/make/' + encodeURIComponent(r.name); }
   };
@@ -76,7 +74,7 @@ V.home = () => {
   const list = h('div', { class: 'vrecent' });
   const needs = h('div', {});
   const root = h('section', { class: 'vhome' },
-    h('div', { class: 'vstart' }, ta, sel, go),
+    h('div', { class: 'vstart' }, ta, go),
     list, needs);
   const draw = () => {
     const mine = V.projects.filter(p => p.touched).slice(0, 8);
@@ -113,7 +111,7 @@ const Page = {
     this.open = new Set();
     this.header = h('div', { class: 'page-head' });
     this.chat = h('div', { class: 'vchat' });
-    this.field = h('div', { class: 'vfield' }, h('div', { class: 'muted' }, T('vibe.field.preparing')));
+    this.cardsBox = h('div', { class: 'vnodes' });             // 勾著的裝置的畫面卡（和首頁同一種卡片）
     this.ta = h('textarea', { class: 'vinput', rows: 2, placeholder: T('vibe.page.ph_more'), 'aria-label': T('vibe.page.say_aria') });
     this.send = h('button', { class: 'btn primary', 'aria-label': T('vibe.page.send') }, icon('up'), T('vibe.page.send'));
     this.stopBtn = h('button', { class: 'btn danger', hidden: true }, icon('square'), T('app.stop'));
@@ -131,27 +129,29 @@ const Page = {
     const composer = h('div', { class: 'vcomposer' }, this.ta, h('div', { class: 'vrow' }, h('span', { class: 'muted hint' }, T('vibe.page.keys')), h('div', { class: 'grow' }), this.stopBtn, this.send));
     this.dnote = h('div', { class: 'vdnote' });            // 「裝到裝置」停用時的白話原因
     this.dpanel = window.Deploy ? window.Deploy.panel(name, this.deployCtx()) : null;        // 線上狀態
+    this.rpanel = window.RunTargets ? window.RunTargets.panel(name, this.deployCtx()) : null;   // 在哪裡跑
     main.append(this.header, this.dnote, h('div', { class: 'vpage' },
       h('div', { class: 'vleft card' }, this.chat, composer),
-      h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.field)));
+      h('div', { class: 'vright' }, this.dpanel ? this.dpanel.el : null, this.rpanel ? this.rpanel.el : null, this.cardsBox)));
     this.fn = (k, d) => {
       if (!main.isConnected) { V.listeners.delete(this.fn); return; }
       if (k === 'event' && d.project === name) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 120); }
     };
     V.listeners.add(this.fn);
     this.chat.addEventListener('scroll', () => { this.stick = this.chat.scrollHeight - this.chat.scrollTop - this.chat.clientHeight < 60; });
-    this.load().then(() => this.openField());
+    this.cards = new Map();
+    if (this.rpanel) this.rpanel.listeners.add(() => this.syncCards());
+    this.load().then(() => this.openDraft());
   },
   async load() {
     try { this.d = await V.vapi('/p/' + encodeURIComponent(this.name)); } catch (e) { this.d = null; this.err = e.message; }
     this.draw();
   },
-  async openField() {
-    const { h } = E();
-    try { await V.vapi('/p/' + encodeURIComponent(this.name) + '/open', {}); } catch (e) { this.field.replaceChildren(h('div', { class: 'err' }, e.message)); return; }
-    this.connectField('/f/' + encodeURIComponent(this.name));
+  async openDraft() {
+    try { await V.vapi('/p/' + encodeURIComponent(this.name) + '/open', {}); } catch (e) { E().toast(e.message, true); }
+    if (this.rpanel) this.rpanel.reload();
   },
-  onData() {},
+  onData(kind) { if (kind === 'nodes' || kind === 'deploy' || kind === 'hello') this.syncCards(); },
   /* 給「線上狀態」用：現在這一版是哪個 commit、vibe 的版本清單 */
   deployCtx() {
     return { vibe: () => this.d, latest: () => { const v = this.d && this.d.versions; return v && v.length ? v[v.length - 1].commit || null : null; },
@@ -245,7 +245,7 @@ const Page = {
     return h('div', { class: 'vdesigns' }, h('div', { class: 'vq' }, e.question || T('vibe.page.pick_design')),
       h('div', { class: 'vopts' }, e.options.map((o, idx) => h('div', { class: 'card vopt' + (chosen === idx ? ' chosen' : '') + (chosen != null && chosen !== idx ? ' dim' : '') },
         h('div', { class: 'vtitle' }, (idx + 1) + '. ' + o.title), o.desc ? h('div', { class: 'muted' }, o.desc) : null,
-        h('div', { class: 'vthumbs' }, (o.imgs || []).map(m => h('img', { class: 'vthumb ' + (m.refresh === 'slow' ? 'epaper' : 'lcd'), src: m.url, alt: T('vibe.page.design_alt'), onclick: () => lightbox(m.url) }))),
+        h('div', { class: 'vthumbs' }, (o.imgs || []).map(m => h('img', { class: 'vthumb ' + (m.refresh === 'slow' ? 'slow' : 'fast'), src: m.url, alt: T('vibe.page.design_alt'), onclick: () => lightbox(m.url) }))),
         h('button', { class: 'btn small ' + (chosen == null ? 'primary' : ''), disabled: chosen != null || this.busy(),
           onclick: () => act(() => V.vapi('/p/' + encodeURIComponent(this.name) + '/say', { text: T('vibe.page.pick_say', { n: idx + 1, title: o.title }), choice: { kind: 'design', entry: e.id, index: idx } })) },
           chosen === idx ? [icon('check'), T('vibe.page.picked')] : T('vibe.page.pick'))))),
@@ -282,45 +282,18 @@ const Page = {
     const text = e.status === 'ok' ? T('common.done') : e.text;
     return h('div', { class: 'vresult ' + cls }, h('div', { class: 'vr-main' }, icon(ic), h('span', {}, text)), meta.length ? h('div', { class: 'faint vr-meta' }, meta.join(' · ')) : null);
   },
-  // ---- 右邊：這個小專案自己的模擬場（和首頁同一套畫面元件）
-  connectField(base) {
-    const { h, icon, store } = E();
-    if (this.es) this.es.close();
-    this.base = base;
-    this.fnodes = [];
-    this.cards = new Map();
-    this.fieldHead = h('div', { class: 'vfield-head' }, h('h2', {}, T('vibe.field.title')), h('span', { class: 'muted' }, T('vibe.field.hint')));
-    this.fieldBody = h('div', { class: 'vnodes' });
-    this.field.replaceChildren(this.fieldHead, this.fieldBody);
-    const es = this.es = new EventSource(base + '/api/events');
-    const upd = nodes => { this.fnodes = nodes; this.syncField(); };
-    es.addEventListener('hello', e => upd(JSON.parse(e.data).nodes));
-    es.addEventListener('nodes', e => upd(JSON.parse(e.data).nodes));
-    const t = setInterval(() => { if (!this.field.isConnected) { es.close(); clearInterval(t); } }, 2000);
-  },
-  syncField() {
-    const { h, icon, screenView, controlsView } = E();
-    const nodes = this.fnodes.filter(n => n.screens.length);
+  // ---- 右邊：勾著的裝置的畫面卡：實體裝置顯示讀回的圖，模擬裝置顯示即時畫面、按鍵和感測值（首頁同一種卡片，同一份節點資料）
+  syncCards() {
+    const { store, nodeCard } = E();
+    if (!this.rpanel || !this.cardsBox.isConnected) return;
+    const names = this.rpanel.ticked();
+    const nodes = names.map(n => store.nodes.find(x => x.name === n)).filter(Boolean);
     for (const n of nodes) {
       let c = this.cards.get(n.name);
-      if (!c) {
-        const screens = n.screens.map(s => { const sv = screenView(n, s, { base: this.base, maxH: 300 }); return { s, sv, meta: h('div', { class: 'meta' }) }; });
-        const ctrl = controlsView(n, this.base);
-        const el = h('div', { class: 'card node vnode' }, h('div', { class: 'node-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, nodeName(n.name)), h('div', { class: 'sub' }, n.board_name + ' · ' + T('pill.simulated')))),
-          screens.map(x => h('div', {}, x.sv.el, x.meta)), ctrl.el);
-        c = { el, screens, ctrl };
-        this.cards.set(n.name, c);
-        this.fieldBody.append(el);
-      }
-      c.screens.forEach(x => {
-        const s = n.screens.find(y => y.cap === x.s.cap) || x.s;
-        x.sv.node = n;
-        x.sv.update(n, s);
-        x.meta.replaceChildren(h('span', {}, s.ver ? E().agoEl(s.updated, 'screen.updated') : T('screen.none')), s.refresh === 'slow' ? h('span', {}, T('screen.epaper')) : h('span', {}, T('screen.lcd')));
-      });
-      c.ctrl.update(n);
+      if (!c) { c = nodeCard(n); this.cards.set(n.name, c); this.cardsBox.append(c.el); }
+      c.update(n);
     }
-    if (!nodes.length) this.fieldBody.replaceChildren(h('div', { class: 'muted' }, T('vibe.field.starting')));
+    for (const [name, c] of [...this.cards]) if (!nodes.some(n => n.name === name)) { c.el.remove(); this.cards.delete(name); }
   },
 };
 

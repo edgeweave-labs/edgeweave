@@ -2,6 +2,7 @@
  "dev.cli.json": "Print JSON (for agents)",
  "dev.cli.state_dir": "State directory of the Live Hub (default: ~/.local/state/edgeweave or EDGEWEAVE_STATE_DIR)",
  "dev.cli.help_list": "List my devices: name, model, state, battery, firmware, installed apps",
+ "dev.cli.list_trial": "Also list the trial devices that apps made as copies (hidden by default)",
  "dev.cli.help_show": "Show one device",
  "dev.cli.help_rename": "Change the name people see for a device (the device's own id stays); an empty name shows its own name again",
  "dev.cli.help_remove": "Remove a device that is offline and has no app installed; it can be restored for 30 days",

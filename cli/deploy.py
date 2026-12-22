@@ -5,7 +5,7 @@
   weave deploy check <app> [--to ...] [--version ...]   only the checks before installing, no install
   weave deploy status [<app>] [--readback]           live status (--readback: read the picture back from online screens as evidence)
   weave deploy rollback <app> [--version <commit>]   go back to the previous version (or a recently installed one)
-  weave deploy stop <app>                            stop (the devices keep their last picture)
+  weave deploy stop <app> [--to ...]                 stop (the devices keep their last picture); --to: only on these devices
   weave deploy retry <app>                           start the current version again after a fault or a stop
   weave deploy nodes                                 the devices the Live Hub knows: kind, online or not, who uses them
   weave deploy versions <app>                        installable versions and recently installed versions
@@ -23,7 +23,6 @@ The output is a plain summary by default, --json is for agents; the full output 
 import asyncio
 import json
 import os
-import secrets
 import signal
 import time
 from pathlib import Path
@@ -106,87 +105,29 @@ def serve(a, die):
 
 async def _serve(a):
     from cli import hubfile
-    from hub import auth as hub_auth
-    from hub.control import HubControl
-    from hub.deploy import Deployer
-    from hub.deploystate import StateDir
-    from hub.hub import Hub
-    from hub.perms import Policy
-    from hub.trace import Trace
-    modes = plugins.permission_modes()                   # a mistake in the setting stops the start: it must not turn into "auto"
-    state = StateDir(state_dir_of(a))
-    state.lock()
-    trace = None
-    hub = deployer = None
+    from hub.stack import Stack
+    stack = Stack(state_dir_of(a), workspace=getattr(a, "workspace", None), port=a.port,
+                  listen_lan=getattr(a, "listen_lan", None), secrets_file=getattr(a, "secrets", None))
+    await stack.start()
     try:
-        lan_kw = {}
-        if getattr(a, "listen_lan", None):
-            host, _, lport = a.listen_lan.rpartition(":")
-            hub_auth.check_listen(host, {"x": b""})
-            from hub.devices import load_pairing
-            keys = {**load_pairing(state.path), **hub_auth.keys_from_env(hub_auth.load_env(a.secrets))}      # keys made by `weave device add` / the workbench, then the secrets file
-            lan_kw = {"keys": keys, "lan_listen": (host, int(lport or 0))}
-        token = secrets.token_hex(16)
-        tpath = state.new_trace_path()
-        trace = Trace(tpath, max_events=5000)
-        from hub.nightwash import NightWash
-        hub = Hub(token, trace=trace, port=a.port, policy=Policy(modes, modes), night_wash=NightWash.from_env(state_path=state.path / "nightwash.json"), **lan_kw)   # 每天夜間洗白一次（hub/nightwash.py）
-        await hub.start()
-        control = HubControl(hub, state.path / "no-dev-apps")      # 正式場不跑開發目錄裡的 app：只有上線的版本
-        from plugins import sources as plugin_sources
-        if getattr(a, "workspace", None):
-            srcs = [plugin_sources.workspace_source(Path(a.workspace).expanduser()), plugin_sources.examples_source()]
-        else:
-            srcs = plugin_sources.app_sources()
-        deployer = Deployer(hub, state, sources=srcs)    # 工作區（每個 app 自己的 repo）、範例（平台 repo）
-        control.extensions["deploy"] = deployer
-        from hub.firmware import FirmwareManager
-        fwmgr = FirmwareManager(hub, state.path / "firmware", state_dir=state.path)   # 韌體 OTA 公告在 <state>/firmware/latest.json
-        control.extensions["firmware"] = fwmgr            # 裝置的更新畫面：有沒有新版、現在更新、取消（hub.firmware，hub/firmware.py）
-        from hub.settle import HubSettle
-        HubSettle(hub, fwmgr)                            # 節點醒來連上後，排隊的東西送完就告訴它「沒有更多了」（node.sleep.settled）
-        from hub.nodehealth import NodeHealth
-        NodeHealth(hub, state.path)                      # 節點異常重開機的證據在 <state>/nodes/<名稱>/resets.jsonl（weave device health 讀）
-        from hub.opslog import OpsLog
-        OpsLog(hub, state.path)                          # what the owner's tools did to each device: <state>/nodes/<device>/ops.jsonl (weave device ops reads it)
-        await deployer.start()
-        from hub.devices import Devices
-        devices = Devices(deployer)                      # my devices: rename, remove (undoable), restore (hub/devices.py)
-        control.extensions["devices"] = devices
-        from hub.serialdecode import SerialDecode
-        control.extensions["serial"] = SerialDecode(hub, control, state.path / "firmware")   # 序列埠當機文字解碼（hub.serial，hub/serialdecode.py）
-        from hub.launcher import Launcher
-        control.extensions["launcher"] = Launcher(hub, control)   # 啟動器型裝置的 app 管理（hub.launcher，hub/launcher.py）
-        devices.expire()
-        from hub.appinstall import AppInstaller
-        control.extensions["apps"] = AppInstaller(deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
-        info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "mode": "production",
-                "state_dir": str(state.path), "platform": hub.platform}
-        if hub.lan_port:
-            info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
-        hubfile.write(info, state.hub_file)
+        info = {**stack.info, "pid": os.getpid()}
+        hubfile.write(info, stack.state.hub_file)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
-        print(T("cli.deploy.serving", port=hub.port, state=state.path, trace=tpath), flush=True)
-        if hub.lan_port:
-            print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
-        n = len(deployer.data["deployments"])
+        print(T("cli.deploy.serving", port=stack.hub.port, state=stack.state.path, trace=stack.trace_path), flush=True)
+        if stack.hub.lan_port:
+            print(T("cli.hub.lan", host=stack.hub.lan[0], port=stack.hub.lan_port), flush=True)
+        n = len(stack.deployer.data["deployments"])
         print(T("cli.deploy.serving_apps", n=n), flush=True)
         await stop.wait()
     finally:
-        if deployer is not None:
-            await deployer.shutdown()
-        if hub is not None:
-            await hub.stop()
-        if trace is not None:
-            trace.close()
         try:
-            hubfile.remove_if(state.hub_file, os.getpid(), hub.port if hub is not None else None)   # never delete a file another owner has since written
+            hubfile.remove_if(stack.state.hub_file, os.getpid(), stack.info["port"])   # never delete a file another owner has since written
         except OSError:
             pass
-        state.unlock()
+        await stack.stop()
     return 0
 
 
@@ -481,6 +422,8 @@ async def _dispatch(a, sub, rest, rep):
         args = {"app": _need(rest, T("cli.deploy.need.app"))}
         if sub == "retry" and a.wait is not None:
             args["wait"] = a.wait
+        if sub == "stop" and a.to:
+            args["nodes"] = a.to
         return _show_reply(rep, await rpc(a, sub, args), now)
     if sub == "set":
         app = _need(rest, T("cli.deploy.need.app"))

@@ -260,8 +260,8 @@ class Pairing(Base):
                     self.assertEqual((st, r["code"]), (409, "not_live"))
                     st, o = await http.gj("/api/add/options")
                     self.assertEqual(o["live"], False)
-                    st, r = await http.post("/api/add/sim", {"model": MONO})                       # a simulated device still works
-                    self.assertEqual((st, r["ok"]), (200, True))
+                    st, r = await http.post("/api/add/sim", {"model": MONO})                       # simulated devices are the live Hub's: a Hub without one cannot make them
+                    self.assertEqual(st, 409)
                 finally:
                     await srv.stop()
                     await wb.stop()

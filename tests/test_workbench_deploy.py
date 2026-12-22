@@ -596,12 +596,12 @@ class FrontEndSourceTests(unittest.TestCase):
         html = (static / "index.html").read_text(encoding="utf-8")
         self.assertIn('/deploy.js', html)
         self.assertIn('/deploy.css', html)
-        for part in ('/i18n.js', '/devices.js', '/devices.css', '/boards.js', '/boards.css'):
+        for part in ('/i18n.js', '/runtargets.js', '/devices.js', '/devices.css', '/boards.js', '/boards.css'):
             self.assertIn(part, html)
         node = shutil.which("node")
         if node is None:
             self.skipTest("這台沒有 node")
-        for js in ("deploy.js", "app.js", "vibe.js", "devices.js", "i18n.js", "ia.js", "boards.js"):
+        for js in ("deploy.js", "runtargets.js", "app.js", "vibe.js", "devices.js", "i18n.js", "ia.js", "boards.js"):
             r = subprocess.run([node, "--check", str(static / js)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, "%s：%s" % (js, r.stderr))
 

@@ -82,7 +82,7 @@ function rowOf(dev, n) {
 function allRows() {
   const byName = new Map(store().nodes.map(n => [n.name, n]));
   if (hubOn()) {
-    return store().devices.devices.map(d => rowOf(d, byName.get(d.name)));
+    return store().devices.devices.filter(d => !d.owner).map(d => rowOf(d, byName.get(d.name)));       // a trial device is an app's, not a device of yours
   }
   return store().nodes.map(n => rowOf(null, n));
 }

@@ -42,8 +42,7 @@ class HubfileOwnershipTests(unittest.TestCase):
     def _run_session(self, infos):
         stop = asyncio.Event()
         task = asyncio.create_task(session.run(
-            host="127.0.0.1", port=0, hub_file=str(self.hub_file), apps=(), watch=False,
-            seed=False, defaults=False, vibe=False, say=lambda *a: None,
+            host="127.0.0.1", port=0, hub_file=str(self.hub_file), vibe=False, say=lambda *a: None,
             ready=lambda url, info: infos.append(dict(info)), stop_event=stop))
         return task, stop
 

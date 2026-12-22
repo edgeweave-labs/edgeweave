@@ -24,10 +24,7 @@ Options (`weave ui --help`):
 | --- | --- |
 | `--host ADDRESS`, `--port N` | Where to listen. Default `127.0.0.1` and a free port. **There is no login**, so do not listen on a public network. Use a private network (for example a VPN) when you want to open it from a phone. |
 | `--allow-host NAME` | Besides IP addresses, accept this host name in the address bar (the workbench checks the `Host` header). |
-| `--app NAME` | App to start on the Hub the workbench starts itself (default `comfort`; repeatable). `--no-app` starts none. |
-| `--no-watch` | Do not turn on "restart on save" by default (see Apps). |
-| `--no-seed` | Do not seed demo temperature and humidity values. |
-| `--empty` | Do not create the two default simulated boards. |
+| `--state-dir DIR` | Where the Hub the workbench starts itself keeps its state (default: `ui-state` next to the connection file). With a Hub already running it attaches to that one and starts nothing. |
 | `--no-vibe` | Leave out "say one sentence to build an app" ([vibe-mode.md](vibe-mode.md)). |
 
 The language of the interface follows the browser's choice in the switch at the bottom of the sidebar; the command line follows `EDGEWEAVE_LANG`
@@ -46,8 +43,13 @@ the Hub.
 
 ### Home
 
-The box "What do you want to make?" ([vibe mode](vibe-mode.md)), your recent apps, and below them the devices. The home page tells which Hub you are
-looking at: **Live** (the Hub that physical devices use) or **Simulated** (only on this computer).
+button. When nothing does, the top is the date and the weather, and "All done" if that was really read: a list that cannot be read keeps the last count
+[write-a-plugin.md](write-a-plugin.md)); without one the top is just the date.
+
+Devices are not listed here. One line appears when a device you added needs attention: a sleeping device the Hub lost, another one that has been
+offline for more than a day, or a battery at 15% or less. It opens the device, or the Devices page when there are several.
+
+Below: the box "What do you want to make?" ([vibe mode](vibe-mode.md)) and your recent apps. A trial device that an app made for itself is not on the Devices page but on that app's page.
 
 ### Devices
 
@@ -104,6 +106,22 @@ follows. It is what makes vibe mode feel live: the agent or you change a file an
 
 The app page shows its log, what it needs and which device each need is bound to (optional needs that are not bound are marked), every picture it sent
 (and whether the screen accepted it) and the button "Change it with a sentence".
+
+#### Where it runs
+
+On the app's page (vibe mode: right of the conversation) the block "Where it runs" has two groups:
+
+- **Install on:** the devices of the fleet (physical devices and the simulated devices made on the home page), each with the Hub's check. The tick is the Hub's install
+  state, not a setting of the workbench: ticking opens the usual install dialog (check, simulation check, confirmation) with that device selected; unticking stops the app
+  on that device only (`hub.deploy.stop` with `nodes`; the others keep it).
+- **Try on:** the app's **trial devices**: simulated copies, made for this app only, of any device (a physical one too: a simulated twin of the same model) or of any model
+  of the library, with a button to remove each. A copy takes the model and the last sensor values the Hub knows (and nothing that identifies or controls the source, which is
+  not called). The draft of the app, the folder as it is now, runs on its trial devices and runs again when a file is saved; a new app starts on copies of your
+  registered devices. Trial devices are not on the home page and are removed with the app (at most four per app).
+
+A row says whether the app fits (`hub.deployplan.verdict`, the one rule; a draft reads real services and acts on nothing real) and shows the shortest missing part when
+it does not. Under the lists are the cards of what is shown: the live picture, buttons and sensor values of the trial devices, the picture read back from the installed ones.
+`tools/migrate_sim_fleet.py` moves the old per-app choice (`target`, or `sims` of an intermediate version) to trial devices once.
 
 ### Model library
 

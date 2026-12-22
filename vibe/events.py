@@ -8,17 +8,6 @@ kind：start／write／design／sim／shot／press／ask／needs／read／blocke
 """
 import re
 
-BOARD_ZH = [("epaper", "電子紙"), ("c6", "C6 彩色螢幕")]
-
-
-def _board_zh(b):
-    b = str(b or "").lower()
-    for k, v in BOARD_ZH:
-        if k in b:
-            return v
-    return str(b)
-
-
 def _ev(kind, text, lvl="info", main=True, detail=None):
     return {"kind": kind, "text": text, "lvl": lvl, "main": main, "detail": detail}
 
@@ -40,8 +29,10 @@ def _bash_args(cmd):
 
 
 class Translator:
-    def __init__(self, app):
+    def __init__(self, app, board_name=None):
+        """board_name: model id -> the name people know it by (the engine passes the model library's); default: the id itself."""
         self.app = app
+        self.board_name = board_name or str
         self.tools = {}            # tool_use id -> (name, input)
 
     def feed(self, msg):
@@ -98,7 +89,7 @@ class Translator:
         s0 = sub[0] if sub else ""
         if s0 == "mock":
             board = sub[1] if len(sub) > 1 else ""
-            return _ev("design", "畫設計圖（%s）" % _board_zh(board), detail=cmd)
+            return _ev("design", "畫設計圖（%s）" % self.board_name(board), detail=cmd)
         if s0 == "shot":
             return _ev("shot", "從 %s 讀回畫面" % (sub[1] if len(sub) > 1 else "節點"), detail=cmd)
         if s0 == "press":

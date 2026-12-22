@@ -40,7 +40,8 @@ def extend(device_parser):
         q.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=_t("dev.cli.json"))
         q.add_argument("--state-dir", default=None, metavar="DIR", help=_t("dev.cli.state_dir"))
         return q
-    mk("list", "dev.cli.help_list")
+    q = mk("list", "dev.cli.help_list")
+    q.add_argument("--trial", action="store_true", help=_t("dev.cli.list_trial"))
     q = mk("show", "dev.cli.help_show")
     q.add_argument("device", help=_t("dev.cli.arg_device"))
     q = mk("rename", "dev.cli.help_rename")
@@ -199,6 +200,8 @@ async def _run(a, die, Report, as_json):
     listing = await call(a, "list")
     now = listing["now"]
     if a.dev_cmd == "list":
+        if not getattr(a, "trial", False):           # a trial device is an app's copy, not a device of yours: shown only when asked for
+            listing = {**listing, "devices": [d for d in listing["devices"] if not d.get("owner")]}
         return _list(rep, listing, now)
     d = find(listing, a.device)
     if d is None:

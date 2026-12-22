@@ -10,7 +10,6 @@
 """
 import asyncio
 import io
-import re
 import time
 from collections import OrderedDict, deque
 
@@ -19,8 +18,7 @@ import i18n
 from cli import imaging
 from hub import platformid
 from hub.client import Client, RpcError
-from sim.node import SimNode, load_board
-from workbench import narrate, outline
+from workbench import labels, narrate, outline
 from workbench.deployview import DeployView
 from workbench.devicesview import DevicesView
 from workbench.launcherview import LauncherView
@@ -34,7 +32,6 @@ SENSOR_RANGE = {"sense.temperature": (-20.0, 60.0, 0.5), "sense.humidity": (0.0,
                 "sense.battery": (0.0, 100.0, 1.0)}
 APP_EVENTS = {"app_start", "app_exit", "app_error", "bind", "bind_failed", "app_control", "app_reload", "watch",
               "app_cap_lost", "directory", "app_up", "app_down", "node_down", "manifest"}
-NAME_RE = re.compile(r"^[^\s/\\?#%][^/\\?#%\x00-\x1f]{0,31}$")
 
 
 class WorkbenchError(Exception):
@@ -105,7 +102,6 @@ class Workbench:
         self.pending_shows = OrderedDict()
         self.shows = {}                       # 顯示者（app 名）-> deque
         self.apps = []
-        self.sims = {}                        # 我們起的假節點
         self.streams = set()
         self._tasks = set()
         self._conn_tasks = set()              # the tasks that belong to one connection (the event pump); cancelled when it ends
@@ -202,12 +198,6 @@ class Workbench:
                 await t
             except BaseException:  # noqa: BLE001
                 pass
-        for n in list(self.sims.values()):
-            try:
-                await n.close()
-            except Exception:  # noqa: BLE001
-                pass
-        self.sims.clear()
         if self.client is not None:
             try:
                 await self.client.close()
@@ -268,52 +258,32 @@ class Workbench:
         self._broadcast("hub", lambda lang: self.hub_view())
         return r
 
-    # ------------------------------------------------------------------ 假節點的新增與移除
+    # ------------------------------------------------------------------ 模擬裝置：歸 Hub（hub/simfleet.py），這裡只是轉給它
 
-    def suggest_name(self, board_id):
-        from cli.demo import HOST, STANDARD
-        for b, n in list(STANDARD) + [HOST]:
-            if b == board_id and n not in self.nodes:
-                return n
-        base = board_id[:24]
-        name, i = base, 1
-        while name in self.nodes or name in self.sims:
-            i += 1
-            name = "%s-%d" % (base[:20], i)
-        return name
+    async def add_sim(self, board_id, name=None):
+        """Ask the Hub for a simulated device of this model (it is kept in the Hub's state and comes back after a restart). Returns its name."""
+        r = await self.devices.call("sim_add", board=str(board_id), **({"name": str(name)} if name else {}))
+        self.devices.poke()
+        await self.deploy.refresh()                 # the cards say "removable" from what the Hub says of the device
+        if not r.get("ok"):
+            raise self._sim_error(r)
+        return r["device"]["name"]
 
-    async def add_sim(self, board_id, name=None, sources=None):
-        try:
-            board = load_board(board_id)
-        except (FileNotFoundError, ValueError) as e:
-            raise WorkbenchError("srv.no_such_board", why=e) from None
-        name = (name or "").strip() or self.suggest_name(board["id"])
-        if not NAME_RE.match(name):
-            raise WorkbenchError("srv.bad_sim_name")
-        if name in self.sims or (name in self.nodes and self.nodes[name]["online"]):
-            raise WorkbenchError("srv.name_in_use", 409, name=name)
-        # 工作台的模擬裝置跑的是還沒驗證過的 app：動作目錄一律用假的，不碰主機真正的設定檔
-        node = SimNode(board["id"], name, self.info["token"], sandbox=True, sources=sources)
-        try:
-            await node.connect(self.info["host"], self.info["port"])
-        except (ConnectionError, OSError, asyncio.TimeoutError) as e:
-            raise WorkbenchError("srv.hub_unreachable", 409, why=e) from None
-        self.sims[name] = node
-        self._spawn(self._reap_when_closed(name, node))
-        return name
+    async def remove_sim(self, name, replace=False):
+        r = await self.devices.call("sim_remove", node=str(name), **({"replace": True} if replace else {}))
+        self.devices.poke()
+        await self.deploy.refresh()
+        if not r.get("ok"):
+            raise self._sim_error(r)
+        self.forget(str(name))                      # a device that is gone is not "offline"
 
-    async def _reap_when_closed(self, name, node):
-        await node.client.closed.wait()
-        if self.sims.get(name) is node:
-            self.sims.pop(name, None)
-
-    async def remove_sim(self, name):
-        node = self.sims.get(name)
-        if node is None:
-            raise WorkbenchError("srv.not_my_sim", 409, name=name)
-        await node.close()
-        self.sims.pop(name, None)
-        self.forget(name)
+    @staticmethod
+    def _sim_error(r):
+        code = r.get("code")
+        status = 409 if code in ("name_taken", "in_use", "scheduled", "no_such_sim", "cannot_start") else 400
+        key = {"no_such_board": "srv.no_such_board", "bad_board": "srv.sim_host_board", "bad_name": "srv.bad_sim_name", "name_taken": "srv.name_in_use",
+               "no_such_sim": "srv.not_my_sim", "in_use": "srv.sim_in_use", "scheduled": "srv.sim_scheduled", "cannot_start": "srv.sim_cannot_start"}.get(code, "srv.failed")
+        return WorkbenchError(key, status, why=r.get("message") or "", name=r.get("name") or "")
 
     def forget(self, name):
         self.nodes.pop(name, None)
@@ -322,14 +292,6 @@ class Workbench:
         for k in [k for k in self.values if k[0] == name]:
             del self.values[k]
         self._notify_nodes()
-
-    async def seed_values(self, values):
-        """示範用：對 epaper 之類有感測器的假節點注入起始值。values: {(node, cap): number}"""
-        for (node, cap), v in values.items():
-            try:
-                await self.inject(node, cap, v)
-            except WorkbenchError:
-                pass
 
     # ------------------------------------------------------------------ 能力池 → 節點
 
@@ -390,7 +352,7 @@ class Workbench:
         sim = any(c["kind"] == "sim.control" for c in info["caps"])
         return {"name": name, "board": info["board"], "board_name": self.board_names.get(info["board"], info["board"]),
                 "mode": "sim" if sim else "real", "online": info["online"], "since": info["since"],
-                "removable": name in self.sims, "screens": screens, "buttons": buttons, "touches": touches,
+                "removable": bool((self.deploy.node_info(name) or {}).get("fleet")), "screens": screens, "buttons": buttons, "touches": touches,
                 "sensors": sensors, "caps": [c for c in caps if c["kind"] != "sim.control"], "wake": None, **self._deploy_fields(name)}
 
     def _deploy_fields(self, name):

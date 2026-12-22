@@ -1,11 +1,10 @@
-"""vibe 的 HTTP 介面：開始一個小專案、對話、版本、模擬場轉送（/f/<名稱>/…）、即時事件。用假 agent。"""
+"""vibe 的 HTTP 介面：開始一個小專案、對話、版本、草稿和模擬裝置（都在 Hub 裡）、「在哪裡跑」的列。用假 agent。"""
 import asyncio
 import json
 import unittest
 
 from tests.support import ROOT
-from tests.support_async import TOKEN, HubEnv
-from tests.support_vibe import VibeEnv, app_toml, lua_ok
+from tests.support_vibe import C6_ID, EPAPER_ID, VibeEnv, app_toml, copy_name, lua_ok
 from tests.test_workbench import Http
 from vibe import web as vibe_web
 from workbench import server
@@ -17,18 +16,16 @@ def run(fn):
     def wrapper(self):
         async def go():
             async with VibeEnv(self) as venv:
-                async with HubEnv(self) as henv:
-                    wb = Workbench({"host": "127.0.0.1", "port": henv.hub.port, "token": TOKEN}, TEST_BOARDS)
-                    await wb.start()
-                    henv.clients.append(wb.client)
-                    srv = server.build(wb)
-                    vibe_web.mount(srv, venv.engine)
-                    await srv.start()
-                    try:
-                        await asyncio.wait_for(fn(self, venv, Http(srv.port), srv), 120)
-                    finally:
-                        await srv.stop()
-                        await wb.stop()
+                wb = Workbench({"host": "127.0.0.1", "port": venv.stack.hub.port, "token": venv.stack.token}, TEST_BOARDS)
+                await wb.start()
+                srv = server.build(wb)
+                vibe_web.mount(srv, venv.engine)
+                await srv.start()
+                try:
+                    await asyncio.wait_for(fn(self, venv, Http(srv.port), srv), 120)
+                finally:
+                    await srv.stop()
+                    await wb.stop()
         asyncio.run(go())
     wrapper.__name__ = fn.__name__
     return wrapper
@@ -36,17 +33,18 @@ def run(fn):
 
 class VibeWebTests(unittest.TestCase):
     @run
-    async def test_new_project_chat_versions_thumbnails_and_field_proxy(self, venv, http, srv):
+    async def test_new_project_chat_versions_thumbnails_and_the_draft_on_its_trial_devices(self, venv, http, srv):
+        CE, CC = copy_name("countdown", "phys-epaper"), copy_name("countdown", "phys-c6")
         venv.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(21)},
                      {"weave": ["vibe", "check"]}, {"result": "做好了"}])
         venv.engine._unique_name = lambda t: asyncio.sleep(0, "countdown")
-        st, r = await http.post("/api/vibe/new", {"text": "做一個倒數計時器", "target": "all"})
+        st, r = await http.post("/api/vibe/new", {"text": "做一個倒數計時器"})
         self.assertEqual((st, r["name"]), (200, "countdown"))
         await venv.wait_idle("countdown")
         st, s = await http.gj("/api/vibe/state")
         p = next(x for x in s["projects"] if x["name"] == "countdown")
         self.assertEqual((p["status"], p["versions"], p["sentence"]), ("idle", 1, "做一個倒數計時器"))
-        self.assertEqual(sorted(t["node"] for t in p["thumbs"]), ["c6", "epaper"])
+        self.assertEqual(sorted(t["node"] for t in p["thumbs"]), sorted([CC, CE]))
         st, png = await http.get(p["thumbs"][0]["url"])
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
         st, d = await http.gj("/api/vibe/p/countdown")
@@ -54,31 +52,70 @@ class VibeWebTests(unittest.TestCase):
         self.assertEqual(kinds[0], "user")
         self.assertIn("version", kinds)
         self.assertEqual(kinds[-1], "result")
-        self.assertIn("螢幕", d["target_text"])
+        self.assertIn("200×200", d["sims_text"])
         self.assertEqual(d["versions"][0]["ok"], True)
-        # 模擬場轉送：開了才有；和主工作台同一套路由
-        st, _ = await http.gj("/f/countdown/api/state")
-        self.assertEqual(st, 200 if venv.engine.field_of("countdown") else 404)
+        # the copies are the Hub's devices: the workbench's own list has them (with owner), with their pictures
         st, r = await http.post("/api/vibe/p/countdown/open", {})
-        self.assertEqual((st, r["field"]), (200, "/f/countdown"))
-        st, f = await http.gj("/f/countdown/api/state")
-        self.assertEqual(sorted(n["name"] for n in f["nodes"]), ["c6", "epaper", "host"])
-
-        async def drawn():
-            _, f = await http.gj("/f/countdown/api/state")
-            return all(n["screens"][0]["ver"] > 0 for n in f["nodes"] if n["screens"])
+        self.assertEqual((st, sorted(r["draft"]["targets"])), (200, sorted([CC, CE])))
         for _ in range(60):
-            if await drawn():
+            st, ms = await http.gj("/api/state")
+            nodes = {n["name"]: n for n in ms["nodes"]}
+            if {CC, CE} <= set(nodes) and all(nodes[n]["screens"] and nodes[n]["screens"][0]["ver"] > 0 for n in (CC, CE)) \
+                    and all([d["state"] for d in (nodes[n].get("deploy") or {}).get("drafts") or []] == ["running"] for n in (CC, CE)):
                 break
-            await asyncio.sleep(0.1)
-        self.assertTrue(await drawn())
-        st, png = await http.get("/f/countdown/api/screen/epaper/screen.png")
+            await asyncio.sleep(0.2)
+        self.assertTrue({CC, CE, "host"} <= set(nodes))
+        for n in (CC, CE):
+            self.assertTrue(nodes[n]["removable"] and nodes[n]["mode"] == "sim")
+            self.assertEqual(nodes[n]["deploy"]["owner"], "countdown")
+            self.assertEqual(nodes[n]["deploy"]["drafts"], [{"app": "countdown", "state": "running"}])
+        st, png = await http.get("/api/screen/%s/screen.png" % CE)
         self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
-        st, _ = await http.post("/f/countdown/api/inject", {"node": "c6", "cap": "boot", "value": "click"})
+        st, _ = await http.post("/api/inject", {"node": CC, "cap": "boot", "value": "click"})
         self.assertEqual(st, 200)
-        # 主工作台自己的畫面不受影響：沒有 epaper
-        st, ms = await http.gj("/api/state")
-        self.assertEqual([n["name"] for n in ms["nodes"]], [])
+
+    @run
+    async def test_the_rows_of_try_on_and_making_and_removing_a_copy(self, venv, http, srv):
+        st, d = await http.gj("/api/vibe/p/neighbour/trial")
+        self.assertEqual(st, 200)
+        rows = d["rows"]
+        self.assertEqual({r["kind"] for r in rows}, {"device", "model"}, "no copy yet: the registered devices and the models are what it can copy")
+        self.assertEqual(sorted((r["name"], r["dev_kind"]) for r in rows if r["kind"] == "device"), [("phys-c6", "device"), ("phys-epaper", "device")])
+        self.assertNotIn("host-services", [r["board"] for r in rows])
+        self.assertTrue(all(r["fits"] and r["why"] == "" and r["copyable"] for r in rows))
+        # a simulated fleet device is a source too, with its kind
+        r = await venv.stack.deployer.fleet.add(EPAPER_ID, "fleet-1")
+        await asyncio.sleep(0.3)
+        st, d = await http.gj("/api/vibe/p/neighbour/trial")
+        dev = next(x for x in d["rows"] if x["kind"] == "device" and x["name"] == "fleet-1")
+        self.assertEqual((dev["name"], dev["dev_kind"], dev["board"], dev["copyable"]), ("fleet-1", "sim", EPAPER_ID, True))
+        # copy it, then copy a model
+        st, r = await http.post("/api/vibe/p/neighbour/trial", {"clone_of": "fleet-1"})
+        self.assertEqual((st, r["name"]), (200, copy_name("neighbour", "fleet-1")))
+        st, r = await http.post("/api/vibe/p/neighbour/trial", {"board": C6_ID})
+        self.assertEqual(st, 200)
+        st, d = await http.gj("/api/vibe/p/neighbour/trial")
+        copies = [x for x in d["rows"] if x["kind"] == "copy"]
+        self.assertEqual(sorted(x["board"] for x in copies), sorted([EPAPER_ID, C6_ID]))
+        self.assertEqual(next(x for x in copies if x["board"] == EPAPER_ID)["source"], "fleet-1")
+        st, dr = await http.gj("/api/vibe/p/neighbour")
+        self.assertEqual(sorted(venv.stack.deployer.drafts.targets_of("neighbour")), sorted(x["name"] for x in copies))
+        # remove one: the draft goes on with the other; remove the last: the draft stops
+        first, second = copies[0]["name"], copies[1]["name"]
+        st, _ = await http.post("/api/vibe/p/neighbour/trial/remove", {"node": first})
+        self.assertEqual(st, 200)
+        self.assertEqual(venv.stack.deployer.drafts.targets_of("neighbour"), [second])
+        st, _ = await http.post("/api/vibe/p/neighbour/trial/remove", {"node": "fleet-1"})
+        self.assertEqual(st, 404, "a fleet device is not the app's to remove")
+        st, _ = await http.post("/api/vibe/p/neighbour/trial/remove", {"node": second})
+        self.assertEqual(st, 200)
+        self.assertNotIn("neighbour", venv.stack.deployer.drafts.runs)
+        self.assertEqual(sorted(venv.stack.deployer.data["sims"]), ["fleet-1"], "the fleet device is untouched")
+        # bad requests
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/trial", {}))[0], 400)
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/trial", {"clone_of": "a", "board": "b"}))[0], 400)
+        self.assertEqual((await http.post("/api/vibe/p/neighbour/trial", {"clone_of": "ghost"}))[0], 409)
+        self.assertEqual((await http.gj("/api/vibe/p/nope/trial"))[0], 404)
 
     @run
     async def test_guards_on_the_http_layer(self, venv, http, srv):
@@ -87,7 +124,7 @@ class VibeWebTests(unittest.TestCase):
         st, d = await http.post("/api/vibe/new", {"text": "   "})
         self.assertEqual(st, 400)
         self.assertIn("說想做什麼", d["error"])
-        for path in ("/api/vibe/p/nope", "/f/nope/api/state", "/api/vibe/p/nope/file/shots/a.png"):
+        for path in ("/api/vibe/p/nope", "/api/vibe/p/nope/file/shots/a.png"):
             st, _ = await http.get(path)
             self.assertEqual(st, 404, path)
         st, _ = await http.post("/api/vibe/p/nope/say", {"text": "hi"})

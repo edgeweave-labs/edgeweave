@@ -19,7 +19,7 @@ from workbench.httpd import HttpError, Response, json_response
 REFRESH_SECONDS = 5.0
 ARGS = {"check": ("app", "version", "nodes", "recheck", "sim"),
         "deploy": ("app", "version", "nodes", "replace", "confirm", "recheck", "wait"),
-        "rollback": ("app", "to", "replace", "wait"), "stop": ("app",), "retry": ("app", "wait"),
+        "rollback": ("app", "to", "replace", "wait"), "stop": ("app", "nodes"), "retry": ("app", "wait"),
         "set_settings": ("app", "values", "reset"), "remove": ("app", "nodes", "delete_data")}
 
 
@@ -42,6 +42,7 @@ class DeployView:
         self.nodes = []              # Hub 的 nodes 方法（去掉每次都會變的 wake_in_seconds）
         self.available = []          # Hub 的 status 方法：還沒安裝的 App
         self.deployments = []        # Hub 的 status 方法
+        self.drafts = []             # Hub 的 drafts 方法：工作資料夾的 App 在哪些模擬裝置上試跑
         self.schedules = []          # Hub 的 schedule_get 方法（去掉每分鐘都會變的欄位）；舊的正式場沒有這個方法就是空的
         self.now = None
         self._sig = None
@@ -90,11 +91,15 @@ class DeployView:
         for x in schedules:
             x.pop("to_boundary_seconds", None)
             x["now"].pop("time", None)
-        sig = json.dumps([nodes, deps, avail, schedules], sort_keys=True, ensure_ascii=False, default=str)
+        try:
+            drafts = [{k: d[k] for k in ("app", "targets", "state")} for d in (await c.rpc(c.hub_id, "deploy", "drafts", {}, timeout=15.0))["drafts"]]
+        except (RpcError, asyncio.TimeoutError, ConnectionError):
+            drafts = []
+        sig = json.dumps([nodes, deps, avail, schedules, drafts], sort_keys=True, ensure_ascii=False, default=str)
         self.now = st["now"]
         if sig != self._sig or first:
             self._sig = sig
-            self.nodes, self.deployments, self.available, self.schedules = nodes, deps, avail, schedules
+            self.nodes, self.deployments, self.available, self.schedules, self.drafts = nodes, deps, avail, schedules, drafts
             self.wb._notify_nodes()
             self.wb._broadcast("deploy", lambda lang: self.payload(lang))
         return True
@@ -115,7 +120,7 @@ class DeployView:
         if not self.enabled:
             return {"enabled": False}
         return {"enabled": True, "nodes": self.nodes, "deployments": self._in_words(lang), "available": self.available,
-                "schedules": self.schedules, "now": self.now}
+                "schedules": self.schedules, "drafts": self.drafts, "now": self.now}
 
     def _in_words(self, lang):
         """The deployments with the sentences the Hub stores as codes (why an app stopped, notes on evidence) written in `lang`."""
@@ -130,6 +135,10 @@ class DeployView:
             d["targets"] = [dict(t, evidence=Deployer._ev_view(t.get("evidence"), lang)) for t in d["targets"]]
             out.append(d)
         return out
+
+    def physical_devices(self):
+        """The registered physical devices ([{name, board}]: what the live Hub knows as real hardware)."""
+        return [{"name": n["name"], "board": n["board"]} for n in self.nodes if n.get("real_device") and n.get("board")]
 
     # ------------------------------------------------------------------ 併進裝置卡片
 
@@ -151,9 +160,10 @@ class DeployView:
                              "state": t["state"], "app_state": d["state"], "last_update": t["last_update"],
                              "evidence": ev.get("sha256"), "evidence_note": ev.get("note") or "",
                              "evidence_real": bool(ev.get("real_device")), "evidence_reason": ev.get("reason")})
-        return {"kind": nv["kind"], "real_device": nv["real_device"], "sleepy": nv["sleepy"],
+        return {"kind": nv["kind"], "real_device": nv["real_device"], "fleet": bool(nv.get("fleet")), "owner": nv.get("owner"), "source": nv.get("source"), "sleepy": nv["sleepy"],
                 "asleep": nv["asleep"], "link": nv["link"], "next_wake_at": nv["next_wake_at"], "last_seen_at": nv["last_seen_at"],
-                "runs": runs, "schedules": [x for x in self.schedules if x["node"] == name]}
+                "runs": runs, "drafts": [{"app": d["app"], "state": d["state"]} for d in self.drafts if name in d["targets"]],
+                "schedules": [x for x in self.schedules if x["node"] == name]}
 
     def offline_nodes(self, known):
         """Live Hub 知道、但工作台的目錄裡現在沒有的裝置（睡覺中、離線）：照樣給首頁一張卡。"""

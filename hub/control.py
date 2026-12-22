@@ -14,6 +14,10 @@ from pathlib import Path
 
 import contract
 from hub.apphost import AppError, AppHost, load_app
+from hub.appwatch import POLL as WATCH_POLL
+from hub.appwatch import QUIET as WATCH_QUIET
+from hub.appwatch import changed as _changed
+from hub.appwatch import signature as _signature
 from hub.blob import Blobs
 from hub.devbind import DeviceBinder
 from plugins import sources as plugin_sources
@@ -21,8 +25,6 @@ from link import message as M
 
 TRACE_LIMIT_MAX = 2000
 WAIT_MAX = 25.0
-WATCH_POLL = 0.4
-WATCH_QUIET = 0.25          # 檔案停止變動這麼久才重啟（編輯器常常連寫兩次）
 
 
 class _Entry:
@@ -36,29 +38,6 @@ class _Entry:
         self.sig = None                 # 檔案簽章：{檔名: (mtime_ns, size)}
         self.pending = None             # (簽章, 第一次看到的時間)：檔案變了但還沒安靜下來
         self.lock = asyncio.Lock()
-
-
-SIGNATURE_SKIP_DIRS = {".vibe", ".git", "shots", "design", "fixtures", "tests"}      # 和 plugins/gitsource.EXCLUDE_DIRS 同一批：不會被 app 載入的東西
-
-
-def _signature(path):
-    """app 目錄裡會影響執行的檔案簽章：{相對路徑: (mtime_ns, size)}。app.toml 和所有 .lua（含 require 用的子目錄模組）。"""
-    out = {}
-    base = str(path)
-    try:
-        for root, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in SIGNATURE_SKIP_DIRS]
-            for name in files:
-                if name.endswith(".lua") or (name == "app.toml" and root == base):
-                    full = os.path.join(root, name)
-                    try:
-                        st = os.stat(full)
-                    except OSError:
-                        continue
-                    out[os.path.relpath(full, base).replace(os.sep, "/")] = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        pass
-    return out
 
 
 class HubControl:
@@ -308,8 +287,7 @@ class HubControl:
             await self._reload(e, sig, old)
 
     async def _reload(self, e, sig, old=None):
-        old = old or {}
-        changed = sorted(k for k in set(sig) | set(old) if sig.get(k) != old.get(k))
+        changed = _changed(sig, old)
         self._emit("app_reload", e.name, files=changed or ["?"])
         await self.restart_app(e.name, "檔案有變動")
 
@@ -346,7 +324,8 @@ class HubControl:
         h = self.hub
         method = req["method"]
         try:
-            result = await getattr(self, "m_" + method)(args)
+            fn = getattr(self, "m_" + method)
+            result = await (fn(args, ep) if method == "trace_since" else fn(args))
             h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
@@ -365,7 +344,7 @@ class HubControl:
         return {"wall0": t.wall0, "now": t.now(), "first": first, "last": last,
                 "rev": self.hub.directory.rev, "watch": self.watch}
 
-    async def m_trace_since(self, a):
+    async def m_trace_since(self, a, ep=None):
         t = self.hub.trace
         limit = max(1, min(a["limit"], TRACE_LIMIT_MAX))
         wait = max(0.0, min(a["wait"], WAIT_MAX))
@@ -381,6 +360,9 @@ class HubControl:
                 self._wake.discard(ev)
             evs = t.since(a["after"], limit)
         first, last = self._range()
+        scope = getattr(ep, "scope", None) if ep is not None else None
+        if scope is not None:                              # the agent of vibe mode sees the events of its own app only (hub/scope.py)
+            evs = [e for e in evs if scope.sees(e)]
         return {"events": evs, "first": first, "last": last}
 
     async def m_apps_list(self, a):

@@ -1,7 +1,7 @@
 """一個小專案的 vibe 紀錄（<工作區>/<名稱>/.vibe/，不進 git）和版本（git commit，在這個小專案自己的 repo 裡）。
 
 .vibe/
-  meta.json      顯示名稱、目標、session id、狀態、最後一句話…
+  meta.json      顯示名稱、session id、狀態、最後一句話…
   chat.json      對話：使用者的話、白話進度、設計稿、版本、結果（工作台顯示用）
   versions.json  版本：序號 → commit、使用者那句話、成不成功、縮圖
   shots/         每個版本當時從模擬節點讀回的畫面
@@ -98,6 +98,7 @@ class Store:
         self.meta["updated"] = now()
         self.init()
         _write_json(self.dir / "meta.json", self.meta)
+
 
     # ------------------------------------------------------------------ 對話
 

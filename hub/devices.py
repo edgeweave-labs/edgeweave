@@ -33,7 +33,7 @@ import secrets
 import shutil
 from pathlib import Path
 
-from hub import ids
+from hub import ids, msg
 from hub.nodehealth import node_dir
 from link import message as M
 from link.ble_bridge import norm_addr
@@ -206,7 +206,8 @@ class Devices:
                 "added": nv["kind"] != "unknown", "online": nv["online"], "sleepy": nv["sleepy"], "asleep": nv["asleep"],
                 "link": nv["link"], "last_seen_at": nv["last_seen_at"], "next_wake_at": nv["next_wake_at"],
                 **ble_state(info), "battery": info.get("battery"), "firmware": info.get("firmware"), "caps": [{"id": c["id"], "kind": c["kind"]} for c in nv["caps"]],
-                "apps": apps, "removable": not why, "why_not": why, "refused": self.hub.refusals.get(name)}
+                "apps": apps, "removable": not why, "why_not": why, "refused": self.hub.refusals.get(name),
+                "fleet": nv.get("fleet", False), "owner": nv.get("owner"), "source": nv.get("source")}
 
     async def m_list(self, a):
         self.expire()
@@ -379,6 +380,30 @@ class Devices:
         self.d.save()
         self.hub.trace.emit("device_restored", node=name)
         return _reply(True, None, "%s is back" % name, device=self._one(name))
+
+    # ------------------------------------------------------------------ the simulated fleet (hub/simfleet.py owns it; this is its interface)
+
+    async def m_sim_add(self, a):
+        name, err = await self.d.fleet.add(a.get("board"), a.get("name"), a.get("owner"), a.get("clone_of"))
+        if err is not None:
+            return _reply(False, err[0], err[1])
+        return _reply(True, None, "%s was added" % name, device=self._one(name))
+
+    async def m_sim_remove(self, a):
+        name = a["node"]
+        if not self.d.fleet.has(name):
+            return _reply(False, "no_such_sim", "%s is not a simulated device of this Hub" % name)
+        apps = self._used_by(name)
+        if self.d.sched.keys_for_node(name):
+            return _reply(False, "scheduled", "%s has a screen schedule; remove that first" % name)
+        if apps and not a.get("replace"):
+            using = ", ".join(apps)
+            return _reply(False, "in_use", "apps use it: %s" % using, ["apps use it: %s" % using])
+        async with self.d._mut:
+            for app in apps:
+                await self.d._take_off(app, [name], "removed", msg.T("deploy.sim_removed", node=name))
+            await self.d.fleet.remove_trial(name)
+        return _reply(True, None, "%s was removed" % name)
 
     # ------------------------------------------------------------------ network pairing
 
