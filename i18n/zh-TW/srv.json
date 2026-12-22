@@ -134,6 +134,7 @@
  "tl.publish_rejected": "{node} 的數據被拒絕：{why}",
  "tl.reject": "第 {n} 個元素{rule}",
  "tl.rpc_call": "{caller} 呼叫 {target} 的 {method}",
+ "tl.rpc_late": "{caller} 已經不等了，{target} 才回覆 {method}",
  "tl.rpc_dropped": "{caller} 沒等到 {target} 回覆 {method} 就離開了",
  "tl.rpc_failed": "{caller} 呼叫 {target} 的 {method} 失敗：{why}",
  "tl.rpc_inject": "{caller} 在 {target} 注入 {cap}",

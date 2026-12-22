@@ -316,7 +316,7 @@ class HubControl:
         if err is None:                              # read-only methods pass the checkpoint too, but leave no trace event (clients poll them)
             err = h.permission_error(ep, "control", "hub.control", req["method"], app=req.get("app"), quiet=req["method"] in READ_ONLY)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         task = asyncio.ensure_future(self._run(ep, req, args))
         self._tasks.add(task)
@@ -329,11 +329,11 @@ class HubControl:
         try:
             fn = getattr(self, "m_" + method)
             result = await (fn(args, ep) if method == "trace_since" else fn(args))
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
+            h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
 
     # ------------------------------------------------------------ 方法
 

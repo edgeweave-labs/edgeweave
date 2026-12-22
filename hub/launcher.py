@@ -100,7 +100,7 @@ class Launcher:
             read = req["method"] in READ_ONLY
             err = h.permission_error(ep, "read" if read else "control", "hub.launcher", req["method"], app=req.get("app"), quiet=read)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         task = asyncio.ensure_future(self._run(ep, req, args))
         self._tasks.add(task)
@@ -111,9 +111,9 @@ class Launcher:
         h = self.hub
         try:
             out = await asyncio.to_thread(self._call, req["method"], args)
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=out)
+            h._send_reply(ep, req["id"], h.hub_id, True, result=out)
         except Exception as e:  # noqa: BLE001  玩具不通不能讓 Hub 掛掉
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s" % e)
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s" % e)
 
     def _call(self, method, args):
         base = args["launcher"].rstrip("/")

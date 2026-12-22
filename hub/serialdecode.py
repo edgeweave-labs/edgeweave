@@ -42,7 +42,7 @@ class SerialDecode:
         if err is None:
             err = h.permission_error(ep, "read", "hub.serial", req["method"], app=req.get("app"), quiet=True)
         if err is not None:
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error=err)
+            h._send_reply(ep, req["id"], h.hub_id, False, error=err)
             return M.ACK_ACCEPTED
         task = asyncio.ensure_future(self._run(ep, req, args))
         self._tasks.add(task)
@@ -53,8 +53,8 @@ class SerialDecode:
         h = self.hub
         try:
             out = await asyncio.get_running_loop().run_in_executor(None, decode, args["text"], self.firmware_dir)
-            h._send_reply(ep.node_id, req["id"], h.hub_id, True, out)
+            h._send_reply(ep, req["id"], h.hub_id, True, out)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
-            h._send_reply(ep.node_id, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
+            h._send_reply(ep, req["id"], h.hub_id, False, error="internal: %s: %s" % (type(e).__name__, e))
