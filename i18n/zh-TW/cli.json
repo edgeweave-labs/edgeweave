@@ -1087,7 +1087,7 @@
  "cli.usb.locked": "裝置鎖著：這時只有滑桿和電源鍵有用。`weave device usb unlock` 可以解鎖。",
  "cli.usb.word_locked": "鎖著",
  "cli.usb.word_unlocked": "沒鎖",
- "cli.usb.status1": "{name}：韌體 {version}、節點 {node}、第 {boots} 次開機、{port}",
+ "cli.usb.status1": "{name}：韌體 {version}、ID {node}、第 {boots} 次開機、{port}",
  "cli.usb.status2": "前景：{app}；{state}；電量 {battery}%",
  "cli.usb.status_power": "除錯模式開著（接電源，不限時）",
  "cli.usb.status_battery": "除錯模式開著（用電池，剩 {n} 分鐘）",

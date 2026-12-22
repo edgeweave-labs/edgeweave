@@ -1087,7 +1087,7 @@
  "cli.usb.locked": "The device is locked: only the slider and the power key do anything. `weave device usb unlock` opens it.",
  "cli.usb.word_locked": "locked",
  "cli.usb.word_unlocked": "unlocked",
- "cli.usb.status1": "{name}: firmware {version}, node {node}, boot number {boots}, {port}",
+ "cli.usb.status1": "{name}: firmware {version}, ID {node}, boot number {boots}, {port}",
  "cli.usb.status2": "In front: {app}; {state}; battery {battery}%",
  "cli.usb.status_power": "Debug Mode is on (external power: no time limit)",
  "cli.usb.status_battery": "Debug Mode is on ({n} minutes left on battery)",
