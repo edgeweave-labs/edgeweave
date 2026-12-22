@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from contract import cbor
-from hub import ids, msg, nodehealth, perms, triallog
+from hub import ids, msg, nodehealth, perms, private, triallog
 from hub.hub import Endpoint
 from hub.molt_release import should_update
 from link import message as M
@@ -181,7 +181,7 @@ class FirmwareManager:
         self.max_retries = max_retries
         self.hub = hub
         self.dir = Path(firmware_dir)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        private.folder(self.dir)
         self.state_dir = Path(state_dir) if state_dir else self.dir.parent
         self.caller = _Caller(hub)
         self.busy = set()
@@ -292,7 +292,7 @@ class FirmwareManager:
 
     def _write_status(self, name, d):
         try:
-            (self.dir / ("ota-status-%s.json" % name)).write_text(json.dumps(d, ensure_ascii=False, indent=1))
+            private.replace(self.dir / ("ota-status-%s.json" % name), json.dumps(d, ensure_ascii=False, indent=1))
         except OSError:
             pass
 

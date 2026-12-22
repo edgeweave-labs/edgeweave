@@ -10,6 +10,7 @@ import json
 import math
 import time
 
+from hub import private
 from hub.settingsdecl import looks_secret
 
 HIDDEN = "[hidden]"
@@ -60,7 +61,7 @@ class Trace:
         self.max_events = max_events      # 長時間執行時只留最近這麼多筆（檔案照寫）；None＝全留
         self.wall0 = time.time()          # trace 開始的牆上時間（epoch 秒）；事件的 t 加上它就是當時的時間
         self.listeners = []               # 每筆新事件呼叫一次（工作台的長輪詢靠它被叫醒）
-        self._f = open(path, "w", encoding="utf-8") if path else None
+        self._f = private.open_file(path) if path else None
         self._clock = clock
         self._t0 = clock()
         self._n = 0

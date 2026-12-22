@@ -33,7 +33,7 @@ import secrets
 import shutil
 from pathlib import Path
 
-from hub import ids, msg
+from hub import ids, msg, private
 from hub.nodehealth import node_dir
 from link import message as M
 from link.ble_bridge import norm_addr
@@ -346,12 +346,12 @@ class Devices:
         record = self.d.data["nodes"].pop(name, {})
         entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": True}
         src, dst = node_dir(self.d.state.path, name), self._stash(name)
-        dst.parent.mkdir(parents=True, exist_ok=True)
+        private.folder(dst.parent)
         shutil.rmtree(dst, ignore_errors=True)
         if src.is_dir():
             shutil.move(str(src), str(dst))
         else:
-            dst.mkdir()                               # a device without records yet: this removal is its first one (hub/opslog.py)
+            private.folder(dst)                               # a device without records yet: this removal is its first one (hub/opslog.py)
         self.removed[name] = entry
         self.hub.refusals.clear(name)
         self.d.save()
@@ -375,7 +375,7 @@ class Devices:
         if entry.get("stash"):
             dst = node_dir(self.d.state.path, name)
             if not dst.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
+                private.folder(dst.parent)
                 shutil.move(str(self._stash(name)), str(dst))
         del self.removed[name]
         self.d.save()
