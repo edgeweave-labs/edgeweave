@@ -28,7 +28,8 @@ sys.path.insert(2, str(ROOT / "tools"))
 
 import contract  # noqa: E402
 import plugins  # noqa: E402,F401  (the catalogue includes the plugins' capability kinds)
-from hub import apppack  # noqa: E402
+from hub import apppack, msg  # noqa: E402
+from i18n import cli_lang  # noqa: E402
 import embed_apps  # noqa: E402  (runtime/embed_apps.py: the embedding format)
 from embed_apps import EmbedError  # noqa: E402
 
@@ -78,4 +79,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    msg.use(cli_lang())           # the sentences of a refused app.toml, in the language of the person who builds (as cli/main.py does)
     sys.exit(main(sys.argv))
