@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=()):
-    srv = Server(host, port, allow_hosts, STATIC)
+def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
+    srv = Server(host, port, allow_hosts, STATIC, front)
 
     def wrap(fn):
         async def inner(req, *a):

@@ -52,9 +52,10 @@ def is_loopback(host):
 
 
 async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort",), watch=True, seed=True,
-              defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None):
+              defaults=True, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None, front=None):
     """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
-    vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。"""
+    vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。
+    front: see workbench/httpd.py; for a program that embeds the workbench."""
     if vibe and vibe_engine is None:
         from vibe import agent as vibe_agent, config as vibe_config
         lost = [c for c, found in vibe_agent.preflight(vibe_config.load()) if not found]
@@ -109,7 +110,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, apps=("comfort
                         await wb.app_action(a, "start")
                     except Exception as e:  # noqa: BLE001
                         say(T("cli.ui.app_failed", app=a, err=e))
-            srv = server.build(wb, host, port, allow_hosts)
+            srv = server.build(wb, host, port, allow_hosts, front)
             if vibe:
                 from vibe import web as vibe_web
                 from vibe.engine import Engine
