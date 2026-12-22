@@ -1,11 +1,10 @@
 /* 說一句話做出功能：首頁的輸入框、小專案對話頁。沿用 style.css 的色彩（中性近黑＋單一強調色）。 */
 .vhome { margin-bottom: 30px; display: flex; flex-direction: column; gap: 18px; }
-.vstart { padding: 22px 22px 18px; }
-.vstart h1 { font-size: 26px; }
+.vstart { display: flex; gap: 10px; align-items: stretch; }
+.vstart .vinput { flex: 1; min-width: 0; min-height: 46px; height: 46px; padding: 10px 14px; }
 .vinput { width: 100%; resize: vertical; min-height: 64px; padding: 12px 14px; font-size: 16px; line-height: 1.5; border-radius: 10px; }
 .vrow { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .vrow .grow { flex: 1; }
-.vlab { display: inline-flex; gap: 8px; align-items: center; font-size: 13.5px; }
 .vh { margin: 0 0 12px; font-size: 15px; }
 .vcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
 .vcard { padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; transition: border-color .12s; }
@@ -96,8 +95,9 @@
 .vnodes { display: flex; flex-direction: column; gap: 14px; }
 
 @media (max-width: 760px) {
-  .vstart { padding: 16px; }
-  .vstart h1 { font-size: 22px; }
+  .vstart { flex-wrap: wrap; }
+  .vstart .vinput { flex-basis: 100%; }
+  .vstart select { flex: 1; min-width: 0; }
   .vpage { grid-template-columns: minmax(0, 1fr); }
   .vright { order: -1; }
   .vleft { position: static; height: auto; min-height: 0; max-height: none; }
