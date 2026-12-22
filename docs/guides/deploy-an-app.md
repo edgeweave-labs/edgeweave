@@ -1,6 +1,6 @@
 # Deploy an app
 
-An app is written and tried on **simulated devices**; when you are happy you **install** one version of it on one or more **physical devices**.
+You write an app in your workspace and **install** one version of it on one or more **devices**.
 This guide shows both sides, the same in the workbench and on the command line. The reasons behind the rules are in
 [../design/deploy-and-ota.md](../design/deploy-and-ota.md). Words follow [../reference/glossary.md](../reference/glossary.md).
 
@@ -14,19 +14,12 @@ Two different things can be put on a device, and they are updated in different w
 | If it goes wrong | **Roll back** to the previous version; the firmware was not touched | The device returns to the previous firmware by itself; worst case rescue over USB |
 | One per board? | No: one app can be installed on many devices | One build per model, **independent of the apps** |
 
-## One Hub, installed versions and trials
+## One Hub, installed versions
 
-There is one Hub: the live Hub (`weave hub --production`, or the one a standalone `weave ui` starts in its own state folder). It has the physical devices and
-the **simulated devices**, which are kept in its state and come back after a restart.
+There is one Hub: the live Hub (`weave hub --production`, or the one a standalone `weave ui` starts in its own state folder). It runs a commit of the app, and keeps it running
+without the workbench; never the folder you are editing.
 
-| | Installed version | Trial (a draft) |
-| --- | --- | --- |
-| Runs on | Devices of the fleet: physical ones and the simulated ones made on the home page | The app's **trial devices**: simulated copies of a device or a model that belong to that app |
-| Runs | A commit of the app, kept running without the workbench | The folder you are editing; restarts on save |
-| Through | The install procedure below, with its checks and confirmations | `hub.devices.sim_add` with an owner (the app page's "Try on") |
-
-A draft is never put on a device of the fleet and nothing is installed on a trial device, so a trial never takes a screen from an installed app, and nothing
-you try can reach a physical device. See [../reference/production-hub.md](../reference/production-hub.md) for the state folder, the options (`--state-dir`,
+See [../reference/production-hub.md](../reference/production-hub.md) for the state folder, the options (`--state-dir`,
 `--workspace`, `--listen-lan`) and what a restart keeps. The **Install on device** button works in the workbench attached to this Hub
 (`weave --hub-file <state-dir>/hub.json ui`).
 
@@ -43,8 +36,7 @@ Open the app and press **Install on device**:
    Needs other than the screen (usage readers, Chinese text) are connected to host services automatically.
 2. If a screen is already used by another app, the workbench says so and asks whether to replace it. If this version uses a kind of permission the app
    did not use before, it asks you to agree.
-3. The Live Hub runs a **simulated check** of this version on a simulated device of the same model first (unless it already did for this version
-   and screen). Then it installs, waits for the device to draw its first picture and reads it back so you can see it.
+3. The Live Hub installs, waits for the device to draw its first picture and reads it back so you can see it.
 4. A device that sleeps shows "Updates when the device wakes (about 07:00)" and changes to running after the wake-up.
 
 ### On the command line
@@ -61,12 +53,12 @@ weave deploy <app> --to <device> [--to <device> ...]
 | `--replace` | Allow replacing another app that uses the same screen (or other exclusive output). |
 | `--confirm CLASS` | Agree to a permission class that needs your yes (a new one, or one whose mode is `ask`, see [configuration](../reference/configuration.md#permission-classes)): `read`, `control`, `network`, ... (repeat, or separate with commas). |
 | `--set KEY=VALUE` | Override a setting of the app for this installation (repeatable); see "Settings". |
-| `--recheck` | Run the simulated check again instead of reusing the result for the same version and screen (`check` and install). |
-| `--no-sim` | `check` only: skip the simulated check. |
+| `--recheck` | Try the version again instead of reusing the result for the same version and screen (`check` and install; only with a plugin that brings devices to try apps on). |
+| `--no-sim` | `check` only: do not try the version. |
 | `--wait SECONDS` | How long to wait for online devices to draw the first picture and read it back (default 15; `0` = do not wait). |
 
 `weave deploy check` prints, for every device the Hub knows, whether it fits and why not, what the app would use, who is using it now, which
-permission classes the app uses (and which are new), and the simulated check result. Every refusal comes with the reason and the option that
+permission classes the app uses (and which are new). Every refusal comes with the reason and the option that
 would allow it (`--replace`, `--confirm`). Add `--json` for scripts.
 
 ### What is checked before anything is installed
@@ -78,8 +70,8 @@ All of these must pass; nothing is installed "and then found out":
 3. every required capability exists somewhere on the Live Hub (for example a host service);
 4. no other app is using the same screen, unless you replace it;
 5. no new permission class, and none whose mode is `ask`, is used without your confirmation;
-6. the **simulated check**: this version runs on a simulated device of the same model (a sleeping one wakes once) with a virtual clock, with no app
-   error and no rejected picture. It is a simulation, not a result from the physical device.
+6. the version is **tried first**, when a plugin brings devices for that ([write-a-plugin.md](write-a-plugin.md#devices-to-try-apps-on)): an app error or a rejected picture stops the
+   install. Without one the step is skipped, and the result says so.
 
 ## See what is installed
 
@@ -91,15 +83,14 @@ weave device list                      # my devices: name, model, state, battery
 ```
 
 The proof that something is running on a physical device is a picture **read back from the device** (device id, boot id, pixel hash), not the
-message "install succeeded". For a simulated device or the Linux build of the device program the read-back is marked as not coming from a physical
+message "install succeeded". For the Linux build of the device program the read-back is marked as not coming from a physical
 device.
 
 ## Update and roll back
 
 - **Update** is installing a newer version of an app that is already installed: run `weave deploy <app>` again (or press **Install on device**). The same
   checks run again.
-- **Roll back** goes back to the version that was installed before, in seconds. It does not run the simulated check again (that version was
-  checked when it was installed). The Live Hub keeps the last five installed versions of every app.
+- **Roll back** goes back to the version that was installed before, in seconds. The version is not tried again. The Live Hub keeps the last five installed versions of every app.
 
   ```
   weave deploy rollback <app>                  # the previous version

@@ -13,7 +13,7 @@ The version of an app that goes live is a commit of its own repository; an examp
 <app>/
   app.toml     id, one-line summary, tags, the capabilities it needs
   main.lua     logic (only the capabilities from weave.need(); no board names or pixel sizes)
-  design/      scene drafts for `weave mock` (optional)
+  design/      scene drafts (optional)
   fixtures/    fake data for tests (optional)
   tests/       unittest of the app (optional; `weave app test <app>`); it does not go live with the app
 ```
@@ -29,5 +29,5 @@ Rules for an app (examples and your own):
 | --- | --- |
 | `comfort` | temperature and humidity of one node on every screen, any button changes the page |
 | `layout-demo` | `weave.layout` page layouts drawn from fake data, for design review |
-| `metalio-brief` | An app for the Metalio PDA (`examples/metalio-*` are device apps): system status bar, soft keys, list, `net.http`, store, settings, a notification, the minute event, a widget, an icon. Runs on the simulated device; `bin/weave app test examples/metalio-brief` |
+| `metalio-brief` | An app for the Metalio PDA (`examples/metalio-*` are device apps): system status bar, soft keys, list, `net.http`, store, settings, a notification, the minute event, a widget, an icon. Tests on the Linux build of the device: `bin/weave app test examples/metalio-brief` |
 | `photo-example` | `photo.library` on a slow six-colour panel: palette conversion, a slow refresh, and no redraw when nothing changed |

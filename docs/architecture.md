@@ -2,7 +2,7 @@
 
 EdgeWeave turns different ESP32 boards into one platform. Every device registers what it can do as **capabilities**, and all
 capabilities go into one **capability pool**. An app is written against the pool, never against a board, so the same app runs on
-different boards, on several devices at once, and in the simulator.
+different boards, and on several devices at once.
 
 This page explains the pieces and how they fit. Words follow the [glossary](reference/glossary.md).
 
@@ -13,7 +13,7 @@ Each name stands for one thing.
 | Name | What it is |
 |---|---|
 | **EdgeWeave** | The brand and the whole project. |
-| **EdgeWeave platform** | This repository (`edgeweave`): the Hub, the workbench, the simulator, deployment and vibe mode. Its command line is `weave`. |
+| **EdgeWeave platform** | This repository (`edgeweave`): the Hub, the workbench, deployment and vibe mode. Its command line is `weave`. |
 | **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](../deps/edgeweave-sdk/docs/capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It lives in its own repository, `edgeweave-sdk`, which this one pins as the submodule `deps/edgeweave-sdk`. |
 | **Board pack** | One board, one repository (`edgeweave-board-<id>`): its profile `board.toml` and its ESP-IDF board layer `idf/`. It depends on a pinned SDK; the platform finds it through the `boards` setting and never imports it. `weave device build` runs the build **on the pack's pinned SDK** and writes the image into the pack's own `build/`; the facts `weave device` needs about the board (short name, MAC prefix, secrets file, reset mode) are the `[device]` table of `board.toml`, not a table in the platform. |
 | **Device product** | A device with its own system layer, system apps and design (`edgeweave-metalio`), downstream of the SDK like a board pack. Day-to-day device work happens there, not in the platform. |
@@ -36,7 +36,6 @@ flowchart TB
     subgraph platform["EdgeWeave platform (this repository)"]
         hub["Hub: capability pool, bindings, permissions, RPC routing, evidence"]
         rt["App runner (Lua)"]
-        sim["Simulator: simulated devices"]
         dep["Deploy: install, roll back, OTA"]
     end
 
@@ -66,7 +65,6 @@ flowchart TB
     bl <--> dev1
     bl <--> dev2
     hub --- svc
-    sim --- hub
     dep --> hub
     devrt --> dev1
     devrt --> dev2
@@ -81,8 +79,7 @@ flowchart TB
   and "one temperature sensor" gets whatever matches, from any board.
 - **The contract is the generic layer.** `contract/capabilities.toml` is the single definition of capability kinds, methods, data points and
   topics. Boards differ only in which capabilities they provide and with what specification.
-- **The simulator is a device.** A simulated device provides the same capabilities over the same connection, so an app does not change between the
-  simulator and hardware, and the renderer is the same C code on both.
+- **One renderer.** The renderer is the same C code in the firmware and on the computer, so a test compares the picture that the panel shows.
 - **Smart things happen on the computer.** Devices are thin capability providers. Apps and agents run on the Hub's computer by default; devices do not call language
   models.
 - **One thing, one owner.** The wire format lives in BorrowLink, capability definitions in `contract/`, board data in `boards/`, updates in Molt.
@@ -124,8 +121,7 @@ The Hub forwards RPC requests and fills in the verified source of each message, 
 
 ### The capability contract
 
-`contract/capabilities.toml` generates the Lua API reference for app authors, the C headers and CBOR codecs for firmware, the topic table, and the
-simulator's interface. See [capability-contract.md](../deps/edgeweave-sdk/docs/capability-contract.md). The kinds that exist today include the screen (`display.scene`), input
+`contract/capabilities.toml` generates the Lua API reference for app authors, the C headers and CBOR codecs for firmware, and the topic table. See [capability-contract.md](../deps/edgeweave-sdk/docs/capability-contract.md). The kinds that exist today include the screen (`display.scene`), input
 (`input.button`, `input.touch`), sensors (`sense.temperature`, `sense.humidity`, `sense.battery`), simple outputs (`actuator.led`, `audio.tone`), host-provided
 services (`raster.text`, `photo.library`, `host.status`, `host.actions`, `ai.llm`, `net.http`) and `node.sleep` and `sys` for sleep, time and logs.
 
@@ -133,7 +129,7 @@ Text for scripts that a device font cannot hold (Chinese, for example) comes fro
 
 The screen capability takes a declarative **scene**: text, rectangles, polylines, one-bit masks and indexed-pixel images, validated against the screen's specification
 (size, palette, font tiers, element limits, refresh behaviour). A scene that fails validation is rejected as a whole, never trimmed or clamped. The renderer and the
-validator are pure C functions shared by the simulator and the firmware.
+validator are pure C functions shared by the computer and the firmware.
 
 ### Apps
 
@@ -176,12 +172,11 @@ A device that runs apps itself (the Metalio PDA) keeps them on its SD card or in
 The device firmware is split into a board layer, a thin glue layer, a portable core (`node_core`) and two external libraries (BorrowLink, Molt) that do not know
 the platform. Dependencies only point downward. The rules for each layer are in [design/firmware-layers.md](../deps/edgeweave-sdk/docs/design/firmware-layers.md).
 
-### Simulator, workbench and vibe mode
+### Workbench and vibe mode
 
-- The **simulator** is a fake device built from a board profile (`boards/*.toml`). It runs the same renderer, produces PNGs and event traces, and supports several devices at once.
 - The **workbench** (`weave ui`) is a browser client of the Hub: devices and their live pictures, apps, a debugging timeline and the model library
   ([guide](guides/workbench.md)).
-- **Vibe mode** lets a person say what they want and watch the result; an agent writes the app in the workspace and verifies it in the simulator
+- **Vibe mode** lets a person say what they want and watch the result; an agent writes the app in the workspace and the workbench checks it
   ([guide](guides/vibe-mode.md)). The principles behind it are in [design/agent-workflow.md](design/agent-workflow.md).
 
 ### Plugins and host services
@@ -195,8 +190,9 @@ itself; they have no screen and are listed apart from screens.
 The repository is open and stays complete without any plugin. A service that is not open source (anything that runs on someone's servers) joins as a
 plugin from a private repository, through the same registries the platform's own parts use: capability kinds and providers, boards, and
 **extension points** (`plugins/extensions.py`: one declaration in `plugin.toml`, one registrar for every point). The first point is the
-[app source](guides/write-a-plugin.md#app-sources), the interface through which apps reach the Hub from somewhere other than the workspace or `examples/`; the second is the
-This repository
+[app source](guides/write-a-plugin.md#app-sources), the interface through which apps reach the Hub from somewhere other than the workspace or `examples/`; others are the
+[workbench's pages](guides/write-a-plugin.md#a-part-of-the-workbench), [commands](guides/write-a-plugin.md#a-command) and
+[devices to try apps on](guides/write-a-plugin.md#devices-to-try-apps-on). This repository
 carries no code or address of such a service, and `make check-clean` keeps it that way.
 
 ### What the SDK may know
@@ -214,8 +210,8 @@ deps/edgeweave-sdk  the SDK (submodule): contract, link/, runtime/, scene/, firm
 link/            only ble_bridge.py and ble_bridges.py: the BLE bridge needs the Hub's connection file (the package `link` itself is the SDK's)
 hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence, the Hub's network lent to devices (borrowhttp.py)
 hostnode/        the host services: a program on this computer that offers capabilities to the Hub (text pictures, photos, Home Assistant, the computer's state)
-sim/             simulated devices (generated from board profiles)
-boards/          the simulated boards and the host's services; the real boards come from board packs (the `boards` setting)
+sim/             a stand-in device made from a board profile, for the tests; no command and no page starts one
+boards/          the boards of the tests and the host's services; the real boards come from board packs (the `boards` setting)
 workbench/       the browser workbench
 vibe/            vibe mode: agent runner, guard, versions
 plugins/         the plugin loader, and where apps and boards come from (app sources, model folders)
@@ -230,7 +226,7 @@ docs/            documentation
 - It does not put an agent on a board or let a device call a language model.
 - It does not invent a language, a VM, a mesh network or a UI toolkit.
 - Sensor-only or switch-only nodes without a screen are better served by ESPHome and Home Assistant; a Home Assistant bridge brings their data into the pool.
-- The simulator works at the capability level (app logic and pictures); it does not emulate a whole chip.
+- It has no simulated devices to use an app on: an app is looked at on a physical device. A plugin can bring devices to try apps on ([guide](guides/write-a-plugin.md#devices-to-try-apps-on)).
 
 ## Open points
 

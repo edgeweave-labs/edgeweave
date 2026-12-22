@@ -35,8 +35,8 @@ On the Waveshare 3.49, for example, the panel has no power until PWR is long-pre
 2. **Real-device commands print a plan by default.** `backup`, `flash` and `restore` open the serial port only with `--execute`; read the plan first.
 3. **Write nothing before a verified backup exists.** `flash` and `restore` check the `.json` next to the backup file (`verified`, sha256, size) and refuse when it does not match.
 4. **An image built from fake values cannot be flashed.** `--test-values` marks the image as test, and `flash` refuses it.
-5. **Acceptance needs live evidence; cached evidence does not count.** You need the device id, the `boot_id` (different on every boot) and the screen read back from the device (`weave shot`: the pixel sha256, compared with the simulation).
-   "Flashed", "reconnected" and "sent ok" are not acceptance. A simulation or a host (Linux) build result must never be reported as a real-device result.
+5. **Acceptance needs live evidence; cached evidence does not count.** You need the device id, the `boot_id` (different on every boot) and the screen read back from the device (`weave shot`: the pixel sha256, compared with the expected picture).
+   "Flashed", "reconnected" and "sent ok" are not acceptance. A result of a test or of a host (Linux) build must never be reported as a real-device result.
 6. **Secrets never enter the repository, logs, commits or reports.** Wi-Fi name and password and device keys live only in the secrets file (0600). Do not search for or read a real Wi-Fi password; if the file is missing, say so and ask for it. An image holds those secrets, so images and flash backups are secrets too.
 7. Command output is a short summary; the full log is under `out/logs/`: search it by keyword, do not read it whole.
 8. A board belongs to its owner: ask the owner to press buttons, replug or cut power; use a software reboot when one exists. Do not leave serial-port readers running; a second program on the port makes esptool fail with `The chip stopped responding`.
@@ -65,8 +65,8 @@ bin/weave device wake    <board> [--hold S]      # wake a wired deep-sleeping de
 
 ### What a real-device acceptance covers
 
-The device appears in the pool (`weave pool`: node id, boot id); the screen shows the expected picture and `weave shot` matches the simulation; one awake round is measured; the serial port is quiet during sleep; the device wakes by itself on time (the boot id changes); holding BOOT enters safe mode;
-a backup restores the product firmware. What simulation cannot show, and must be reported as not measured when it is not: deep-sleep current (needs a meter).
+The device appears in the pool (`weave pool`: node id, boot id); the screen shows the expected picture and `weave shot` gives that picture; one awake round is measured; the serial port is quiet during sleep; the device wakes by itself on time (the boot id changes); holding BOOT enters safe mode;
+a backup restores the product firmware. What tests cannot show, and must be reported as not measured when it is not: deep-sleep current (needs a meter).
 
 ## Over-the-air update and remote log (no USB cable)
 

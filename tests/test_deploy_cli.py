@@ -117,8 +117,7 @@ class CliTests(unittest.TestCase):
                 # 上線前檢查：含模擬檢查
                 code, j = await weave_json("deploy", "check", "photo-example", "--to", "e1", state=self.state)
                 self.assertEqual(code, 0, j)
-                self.assertEqual(j["sim_check"]["state"], "ran")
-                self.assertTrue(j["sim_check"]["ok"])
+                self.assertEqual(j["sim_check"]["state"], "skipped")                 # nothing here to try it on (plugins/tryout.py)
                 # 不符合的裝置：被擋下、說原因、退出碼不是 0
                 code, out, err = await weave("deploy", "photo-example", "--to", "host", state=self.state)
                 self.assertEqual(code, 1)

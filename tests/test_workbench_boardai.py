@@ -75,7 +75,7 @@ class Api(BoardAiCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual((res["ok"], res["id"], res["status"], res["revision_uncertain"], res["conflicts"]), (True, "acme-epaper-2-9", "draft", True, 1))
         self.assertIn("版次不明", res["summary"])
         self.assertEqual(res["render"]["status"], "ok")
-        self.assertIn("模擬的板子", res["render"]["text"])
+        self.assertIn("測試畫面", res["render"]["text"])
         self.assertEqual(res["docs"], [WIKI, "ACME_datasheet.txt"])
         # the same job in English; "since" gives only the new events
         st, v2 = await self.c.get("/api/models/generate/%s?lang=en" % r["job"])

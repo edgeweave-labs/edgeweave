@@ -381,30 +381,6 @@ class Devices:
         self.hub.trace.emit("device_restored", node=name)
         return _reply(True, None, "%s is back" % name, device=self._one(name))
 
-    # ------------------------------------------------------------------ the simulated fleet (hub/simfleet.py owns it; this is its interface)
-
-    async def m_sim_add(self, a):
-        name, err = await self.d.fleet.add(a.get("board"), a.get("name"), a.get("owner"), a.get("clone_of"))
-        if err is not None:
-            return _reply(False, err[0], err[1])
-        return _reply(True, None, "%s was added" % name, device=self._one(name))
-
-    async def m_sim_remove(self, a):
-        name = a["node"]
-        if not self.d.fleet.has(name):
-            return _reply(False, "no_such_sim", "%s is not a simulated device of this Hub" % name)
-        apps = self._used_by(name)
-        if self.d.sched.keys_for_node(name):
-            return _reply(False, "scheduled", "%s has a screen schedule; remove that first" % name)
-        if apps and not a.get("replace"):
-            using = ", ".join(apps)
-            return _reply(False, "in_use", "apps use it: %s" % using, ["apps use it: %s" % using])
-        async with self.d._mut:
-            for app in apps:
-                await self.d._take_off(app, [name], "removed", msg.T("deploy.sim_removed", node=name))
-            await self.d.fleet.remove_trial(name)
-        return _reply(True, None, "%s was removed" % name)
-
     # ------------------------------------------------------------------ network pairing
 
     def _lan(self):
@@ -450,13 +426,17 @@ class Devices:
 
     # ------------------------------------------------------------------ RPC entry (hub.control's extensions hand requests here)
 
+    def _method(self, name):
+        """What answers a method of this capability: this object, or the try-out devices a plugin added (plugins/tryout.py). None: nobody here."""
+        return self.d.tryout.methods.get(("devices", name)) or getattr(self, "m_" + name, None)
+
     def handle_rpc(self, ep, req):
         h = self.hub
         mdef = self.c["capabilities"]["hub.devices"]["methods"].get(req["method"])
         err, args = None, {}
         if self.d.data is None:
             err = "unavailable: the Hub's state is not started yet"
-        elif mdef is None:
+        elif mdef is None or self._method(req["method"]) is None:
             err = "no_such_method: hub.devices has no method %s" % req["method"]
         else:
             try:
@@ -475,7 +455,7 @@ class Devices:
     async def _run(self, ep, req, args):
         h = self.hub
         try:
-            result = json.loads(json.dumps(await getattr(self, "m_" + req["method"])(args), ensure_ascii=False, default=str))
+            result = json.loads(json.dumps(await self._method(req["method"])(args), ensure_ascii=False, default=str))
             h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise

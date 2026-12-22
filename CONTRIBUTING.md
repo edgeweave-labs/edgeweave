@@ -24,8 +24,8 @@ make check-clean                              # only the cleanliness check
 python3 tools/check_doc_links.py              # only the documentation link check
 ```
 
-The suite uses `unittest` (no pytest). A change needs a test that fails without it. A change that touches a picture should come with the PNG that `bin/weave demo` or `weave shot` produced, and you have looked at it.
-Say plainly what you did not verify; never present a simulation result as a hardware result.
+The suite uses `unittest` (no pytest). A change needs a test that fails without it. A change that touches a picture should come with the PNG that `weave shot` read back, and you have looked at it.
+Say plainly what you did not verify; never present a test result as a hardware result.
 
 ## The rules
 

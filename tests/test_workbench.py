@@ -319,8 +319,7 @@ class WorkbenchServerTests(WbCase):
             self.assertEqual(sc.last.sha, snap["sha256"])
             self.assertTrue(by["epaper"]["screens"][0]["readback_ok"])
             v0 = {k: by[k]["screens"][0]["ver"] for k in by}
-            st, r = await self.http.post("/api/inject", {"node": "c6", "cap": "boot", "value": "click"})
-            self.assertEqual((st, r["ok"]), (200, True))
+            await env.tool_inject("c6", "boot", "click")
 
             async def changed():
                 st, s2 = await self.http.gj("/api/state")
@@ -395,27 +394,11 @@ class WorkbenchServerTests(WbCase):
                         raise AssertionError("SSE 沒等到 %r：%r" % (marker, buf[-300:]))
                     buf += await asyncio.wait_for(r.read(65536), left)
             await read_until(b"event: hello")
-            await self.http.post("/api/inject", {"node": "epaper", "cap": "temp", "value": 22.5})
+            await env.tool_inject("epaper", "temp", 22.5)
             await read_until(b"event: timeline")
             await read_until(b"reported temperature 22.5")
             w.close()
             await w.wait_closed()
-        await self.scenario(env, go)
-
-    @asynctest
-    async def test_only_sim_nodes_can_be_injected(self, env):
-        from tests.support_async import screen_decl
-        real = await env.client("realboard", [screen_decl("screen")])       # 沒有 sim.control：當作真機
-
-        async def go():
-            st, s = await self.http.gj("/api/state")
-            n = s["nodes"][0]
-            self.assertEqual((n["name"], n["mode"]), ("realboard", "real"))
-            st, r = await self.http.post("/api/inject", {"node": "realboard", "cap": "screen", "value": 1})
-            self.assertEqual(st, 409)
-            self.assertIn("physical device", r["error"])
-            st, r = await self.http.post("/api/inject?lang=zh-TW", {"node": "realboard", "cap": "screen", "value": 1})
-            self.assertIn("實體裝置", r["error"])
         await self.scenario(env, go)
 
     @asynctest
@@ -474,14 +457,14 @@ class WorkbenchServerTests(WbCase):
             self.assertFalse([k for k in en if k.startswith("cli.")])                      # the command line's words stay out of the browser
             self.assertEqual((await self.http.get("/i18n/xx.json"))[0], 404)
             # the browser says its language with ?lang=, X-Weave-Lang or Accept-Language; English when it says nothing
-            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1})
-            self.assertEqual(r["error"], "nobody is not online right now")
-            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1}, {"X-Weave-Lang": "zh-TW"})
-            self.assertEqual(r["error"], "nobody 現在不在線上")
-            st, r = await self.http.post("/api/inject", {"node": "nobody", "cap": "x", "value": 1}, {"Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"})
-            self.assertEqual(r["error"], "nobody 現在不在線上")
-            st, r = await self.http.post("/api/inject?lang=en", {"node": "nobody", "cap": "x", "value": 1}, {"Accept-Language": "zh-TW"})
-            self.assertEqual(r["error"], "nobody is not online right now")               # ?lang= beats the header
+            r = json.loads((await self.http.get("/api/node/nobody"))[1])
+            self.assertEqual(r["error"], "There is no device called nobody")
+            r = json.loads((await self.http.get("/api/node/nobody", {"X-Weave-Lang": "zh-TW"}))[1])
+            self.assertEqual(r["error"], "沒有這個裝置：nobody")
+            r = json.loads((await self.http.get("/api/node/nobody", {"Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"}))[1])
+            self.assertEqual(r["error"], "沒有這個裝置：nobody")
+            r = json.loads((await self.http.get("/api/node/nobody?lang=en", {"Accept-Language": "zh-TW"}))[1])
+            self.assertEqual(r["error"], "There is no device called nobody")               # ?lang= beats the header
             st, s_en = await self.http.gj("/api/state")
             st, s_zh = await self.http.gj("/api/state?lang=zh-TW")
             self.assertEqual((s_en["lang"], s_zh["lang"]), ("en", "zh-TW"))
@@ -605,26 +588,21 @@ class WeaveUiProcessTests(unittest.TestCase):
             self.assertEqual(s0["nodes"], [], "a Hub of its own starts with no simulated device: the fleet is made on the page")
             self.assertEqual(s0["hub"]["mode"], "own")
             self.assertTrue(s0["deploy"]["enabled"], "the Hub it starts is the live Hub: the install interface is there")
-            st, r = await http_.post("/api/sim/add", {"board": C6, "name": "c6"})
-            self.assertEqual((st, r["name"]), (200, "c6"))
+            for path, body in (("/api/sim/add", {"board": C6, "name": "c6"}), ("/api/inject", {"node": "c6", "cap": "boot", "value": "click"})):
+                self.assertEqual((await http_.post(path, body))[0], 404, "%s belongs to a plugin (plugins/extensions.py)" % path)
+            self.assertEqual((await http_.gj("/api/vibe/p/demo/trial"))[0], 404)
+            self.assertEqual((await http_.gj("/parts.json"))[1], {"scripts": [], "styles": []})
+            dev = await asyncio.create_subprocess_exec("/usr/bin/python3", "-m", "tests.device_process", self.hubfile, C6, "c6",
+                                                       stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, cwd=ROOT)
             end = time.monotonic() + 15
-            s = None
             while time.monotonic() < end:
                 st, s = await http_.gj("/api/state")
                 if len(s["nodes"]) == 1 and s["nodes"][0]["online"]:
                     break
                 await asyncio.sleep(0.2)
-            self.assertEqual([n["name"] for n in s["nodes"]], ["c6"])
-            self.assertTrue(s["nodes"][0]["removable"])
-            st, tr = await http_.gj("/api/vibe/p/demo/trial")
-            self.assertEqual(st, 200, "the vibe engine of a workbench with its own Hub talks to that Hub")
-            self.assertTrue({r["kind"] for r in tr["rows"]} >= {"device", "model"})
-            self.assertTrue(any(r["kind"] == "device" and r["name"] == "c6" for r in tr["rows"]))
-            # 同一個 Hub 也接得上 weave 的其他指令
-            q = await asyncio.create_subprocess_exec(str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "press", "c6", "boot",
-                                                      stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT)
-            o, _ = await q.communicate()
-            self.assertEqual(q.returncode, 0, o.decode())
+            self.assertEqual([n["name"] for n in s["nodes"]], ["c6"], "a device that connects to the Hub of the workbench is on the page")
+            dev.terminate()
+            await dev.wait()
             await self.stop_ui(p)
             self.assertEqual(p.returncode, 0)
             self.assertFalse(port_open(port))

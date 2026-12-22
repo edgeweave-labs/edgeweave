@@ -1,7 +1,6 @@
 """The workbench's "Add a device" guide: what /api/add/... says. The steps themselves are cli/adddevice.py (the same code as `weave device add`).
 
     GET  /api/add/options?model=<id>    {model, live, usb: {supported, key}, pending: [devices the Hub sees but nobody added]}
-    POST /api/add/sim      {model, name?}                   -> {ok, node}            a simulated device in this workbench
     POST /api/add/pair     {name}                           -> {ok, node, key, listening, hub_host, hub_port}   a key for a network device
     POST /api/add/unpair   {name}                           -> {ok, withdrawn}       take back a key nobody used (the guide was left); withdrawn is false
                                                              when the device has connected already (its key stays) or there is no such key
@@ -121,21 +120,6 @@ def mount(wb, get, post):
         return json_response(info)
 
     # ------------------------------------------------------------ step 2: connect
-
-    @post("/api/add/sim")
-    async def add_sim(req):
-        try:
-            a = body(req)
-            model = text_arg(a, "model")
-            ad.model_data(model)
-            from workbench.core import WorkbenchError
-            try:
-                node = await wb.add_sim(model, a.get("name") or None)
-            except WorkbenchError as e:
-                raise HttpError(e.status, str(e), **e.params) from None
-        except ad.AddError as e:
-            return refuse(e, req.lang)
-        return json_response({"ok": True, "node": node})
 
     @post("/api/add/pair")
     async def pair(req):

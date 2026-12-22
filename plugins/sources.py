@@ -1,7 +1,7 @@
 """Where boards and apps come from. Apps come from **app sources** (plugins/appsource.py is the interface): the platform's examples
 (examples/, versioned with the platform) and the workspace (a plain folder; every app in it is its own git repository with app.toml at its
 root) are the two built-in ones (plugins/gitsource.py), and a plugin can add more (plugin.toml `[extensions.app_source."<plugin>.<name>"]`, the extension points of plugins/extensions.py).
-Everything that lists, loads or deploys an app (Hub, workbench, simcheck, deploy, vibe) asks here instead of looking at one hard-coded folder."""
+Everything that lists, loads or deploys an app (Hub, workbench, deploy, vibe) asks here instead of looking at one hard-coded folder."""
 from pathlib import Path
 
 import plugins
@@ -59,7 +59,7 @@ def pack_board_id(pack):
 
 
 def board_sources():
-    """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (the simulated and host boards,
+    """[(folder, origin)] of every folder with board descriptions, in precedence order: the platform's own boards/ (the host services and the boards of the tests,
     origin "builtin"), the folders of the `boards` setting (a board pack, a folder with a board.toml, is one board; any other folder holds <id>.toml files; origin
     "pack:<name of the folder>": the boards that are maintained in a repository of their own, next to the platform and not in it), each plugin's (origin "plugin:<id>"), then my models, the `boards_dir` setting (origin "mine"; listed only once
     the folder exists). When a model id exists in more than one folder the first one wins."""

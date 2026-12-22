@@ -14,11 +14,11 @@ Start with the [architecture](architecture.md), then read what you need. Words f
 | Guide | For |
 |---|---|
 | [write-an-app.md](guides/write-an-app.md) | Writing an app for the Metalio PDA: status bar, soft keys, network, store, widgets; one complete example |
-| [write-a-hub-app.md](guides/write-a-hub-app.md) | Writing, testing and previewing an app that runs on the Hub and uses any device |
+| [write-a-hub-app.md](guides/write-a-hub-app.md) | Writing and testing an app that runs on the Hub and uses any device |
 | [deploy-an-app.md](guides/deploy-an-app.md) | Installing an app on devices, updating, rolling back, screen schedules |
 | [workbench.md](guides/workbench.md) | The browser workbench |
 | [vibe-mode.md](guides/vibe-mode.md) | One sentence, one app: how the agent loop works and how it is configured |
-| [add-a-device.md](guides/add-a-device.md) | Adding a physical or simulated device |
+| [add-a-device.md](guides/add-a-device.md) | Adding a device |
 | [write-a-plugin.md](guides/write-a-plugin.md) | Adding capabilities, providers and boards from your own repository |
 
 ## Reference: what exactly is

@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds capability kinds, providers, boards and app sources to EdgeWeave without touching the platform repository.
+A plugin adds capability kinds, providers, boards, app sources, commands, parts of the workbench and devices to try apps on to EdgeWeave without touching the platform repository.
 The platform never imports a plugin by name: it reads a list, validates every plugin as a whole, and lets the plugin register
 what it provides through the same registries the platform uses for its own capabilities.
 
@@ -88,8 +88,7 @@ def register(reg):
     reg.add("acme.thermostat", Thermostat)
 ```
 
-- `HostNode(..., sources={"acme.thermostat": fake})` injects a source (tests); `sandbox=True` (workbench simulated devices, the simulation field of vibe,
-  the pre-deploy simulation check, `weave demo`) makes `make_source` return fixture data and never touch the host.
+- `HostNode(..., sources={"acme.thermostat": fake})` injects a source (tests); `sandbox=True` (`weave service --sandbox`, and wherever an app is only tried) makes `make_source` return fixture data and never touch the host.
 - `HostNode(..., options={...})` carries provider options (poll intervals) that the platform does not interpret.
 - A provider may offer named status sources to `host.actions` (`status_builtins()` returning `{name: async callable}`) and demo actions for the sandbox
   (`sandbox_host_actions()`); see [host-actions.md](../reference/host-actions.md).
@@ -97,7 +96,7 @@ def register(reg):
 
 ## App sources
 
-An **app source** is a place apps come from. The Hub, the workbench, `weave deploy` and the simulation check ask the sources instead of one fixed
+An **app source** is a place apps come from. The Hub, the workbench and `weave deploy` ask the sources instead of one fixed
 folder, so a source that a plugin adds behaves like the built-in ones: its apps are listed (with the source's name), checked, deployed to a device
 and read back. The two built-in sources are the workspace (label "Mine") and `examples/` (label "Example"); a plugin's sources come after them, so a
 plugin cannot shadow an app of yours. App sources are one **extension point** (`plugins/extensions.py`): a plugin declares what it adds to a point in
@@ -140,11 +139,105 @@ def register_extensions(reg):
 - If a plugin's module fails to import, only that plugin's extensions are skipped; the reason is printed once and `weave plugins` shows it. Declaration
   mistakes in `plugin.toml` (an unknown point, a name that does not start with the plugin id, an unknown `tag`, no `module`) refuse the plugin as a whole.
 - The code of a source lives in the plugin's own repository. The open-source repository never contains it or the address of the service behind it.
-- `tests/plugin_appsource/` is a complete small example (a source without git) and `tests/test_app_sources.py` runs it all the way to a read-back from a simulated device.
+- `tests/plugin_appsource/` is a complete small example (a source without git) and `tests/test_app_sources.py` runs it all the way to a read-back from a device.
+
+## The home page
+
+
+```toml
+label = "Acme"
+module = "acme_edgeweave.homepage"
+```
+
+```python
+
+    async def todo(self, pool):          # None = this source has no such list
+        r = await pool.call("acme.tickets", "list")     # asks the capability pool by kind; NotOffered when nobody offers it now
+        return {"count": r["open"], "items": [{"title": t["title"], "detail": "tickets", "since": t["opened_at"]} for t in r["tickets"]]}
+
+def register_extensions(reg):
+```
+
+- `today(pool)` returns `{"days": [{"condition", "high", "low"}, ...]}`, today first; `condition` is a Home Assistant condition code.
+- A read that fails must raise, also when only a part could be read: the page keeps the last answer and says from when it is. A smaller count would hide things.
+- The page only shows; it has no way to answer a decision.
+- A platform older than this point refuses a plugin that declares it (unknown extension point): update the platform first.
+
+## A command
+
+The point `cli_command` adds a command to `weave`. plugin.toml names it, so `weave --help` lists it, and the code of the plugin is loaded only when somebody asks for that command.
+A command of the platform cannot be replaced.
+
+```toml
+[extensions.cli_command."acme.hello"]
+command = "hello"                    # weave hello
+label = "say hello"                  # its line in `weave --help`; a text `cli.help.hello` of the plugin translates it
+module = "acme_edgeweave.commands"
+```
+
+```python
+from cli.command import Command
+
+class Hello(Command):
+    command = "hello"
+    def add_arguments(self, parser): ...     # an argparse parser that has --json and --hub-file already
+    def run(self, args): ...                 # returns the exit code
+
+def register_extensions(reg):
+    reg.add("cli_command", "acme.hello", Hello())
+```
+
+`cli/report.py` and `cli/tool.py` have what the platform's own commands use (the short output, the connection to the Hub).
+
+## A part of the workbench
+
+The point `workbench_part` adds routes, scripts and style sheets to the workbench (`workbench/part.py`).
+
+```python
+from pathlib import Path
+from plugins.offers import PLAIN
+from workbench.httpd import json_response
+from workbench.part import Part
+
+class Notes(Part):
+    static = Path(__file__).parent / "page"          # only the files named below are served, at /part/<plugin id>/<file>
+    scripts = ("notes.js",)
+    styles = ("notes.css",)
+    routes = {("GET", "/api/notes"): PLAIN}          # every route of `mount` with its kind (workbench/routes.py): a program that offers only some kinds refuses the others
+    def mount(self, wb, get, post):
+        @get("/api/notes")
+        async def notes(req):
+            return json_response({"notes": []})
+
+def register_extensions(reg):
+    reg.add("workbench_part", "acme.notes", Notes())
+```
+
+A script fills the places that the page keeps open: `Parts.add("<place>", thing)`. The places and what each one takes are listed at the top of
+`workbench/static/parts.js`; without a plugin nothing is shown there. The scripts run after the page's own helpers (`window.EW`, `T()`) and before the first page is drawn.
+
+## Devices to try apps on
+
+The platform has no device to spare: an app is looked at and debugged on a physical one, and the check before an install says that the version was not tried first. The point `try_out`
+(`plugins/tryout.py`) lets a plugin bring devices for that. Its object answers three questions:
+
+| Method | Asked by | Returns |
+|---|---|---|
+| `attach(deployer)` | the live Hub, once | an `Attached`: starts and stops the devices with the Hub, says which names are its, runs a version before its install (`check`), and answers the methods of `hub.deploy` and `hub.devices` that are about such devices (`methods`; the contract lists them, and without the plugin nobody answers) |
+| `trials(engine)` | vibe mode | a `vibe.trials.Trials`: where a round runs the app, how the workbench judges it, what the agent's prompt says about it and which more commands the agent may use |
+| `check_app(...)` | `weave vibe check` | the result and its lines |
+
+- A device of the plugin has a name in the Hub like any other. One with an owner (an app) runs that app's working folder and nothing else; one without is installed on like a physical device.
+- The first plugin that has some is used. `tests/plugin_tryout/` is a complete small example.
+
+## Texts
+
+`i18n = "i18n"` in plugin.toml names a folder `<language>/*.json` like the platform's. Its keys are added to the catalogs of the command line, the server and the page; a key the platform has
+already keeps the platform's text.
 
 ## Boards
 
-`boards/*.toml` of a plugin are found by `weave service`, `weave sim`, the workbench and the Hub next to the platform's own.
+`boards/*.toml` of a plugin are found by `weave service`, the workbench and the Hub next to the platform's own.
 
 ## Contract of a plugin
 

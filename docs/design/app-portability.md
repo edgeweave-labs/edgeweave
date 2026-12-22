@@ -4,7 +4,8 @@
 [../architecture.md](../architecture.md), [../reference/app-api.md](../reference/app-api.md) and the
 [capability contract](../../deps/edgeweave-sdk/docs/capability-contract.md); this page does not replace them and they are not changed by it. The words it introduces
 (shape, trait, verdict, intent) go into the [glossary](../reference/glossary.md) when the stage that uses them ships. What has been decided so far is under
-[Decided](#decided); the rest is under [Open decisions](#open-decisions).
+[Decided](#decided); the rest is under [Open decisions](#open-decisions). "The simulator" and "the simulated check" on this page mean devices to try apps on that a
+plugin brings ([write-a-plugin.md](../guides/write-a-plugin.md#devices-to-try-apps-on)); the platform itself has none.
 
 The store showed that an app is not tied to one board: it asks for capabilities and gets them. This page takes that one step further. An app declares what it
 requires, the platform decides for every device whether the app can be installed and what will be missing, and the UI kit adapts one app to different screens and
@@ -13,7 +14,7 @@ different ways of operating them: an app written for a lit colour screen runs on
 ## Summary
 
 1. **Most of the skeleton exists.** `[needs]` in `app.toml`, the capability declarations of a board, the `where` conditions (`min`, `max`, `has`), a pure planner
-   with a simulated check for the apps whose Lua runs on the Hub, and the device store's `fits` are there. Three things are missing: the two ways an app reaches a device do not
+   with a check on devices to try apps on (a plugin's) for the apps whose Lua runs on the Hub, and the device store's `fits` are there. Three things are missing: the two ways an app reaches a device do not
    share one planner (the device store's own decision is the weaker one), the UI kit does not adapt to a screen, and there is no general rule for operating an app
    with keys.
 2. **Three descriptions, one rule.** What the app requires, what the device has, what the capability pool can lend. One pure function gives the answer; the store,
@@ -42,7 +43,7 @@ different ways of operating them: an app written for a lit colour screen runs on
 | Matching a condition | `match_where` in [`hub/directory.py`](../../hub/directory.py), `ew_where_match` in the system layer | Equal, `min`, `max`, `has`; the Hub and the device follow the same rule |
 | The rule of binding | [`hub/binding.py`](../../hub/binding.py) | The device's own providers first, then the pool; one definition |
 | Planning an install of an app whose Lua runs on the Hub | [`hub/deployplan.py`](../../hub/deployplan.py) | Pure functions: which capability each need binds to (with `where`), which devices fit and why not, what is borrowed, which outputs the app takes over, which permission classes it uses |
-| A simulated check before that install | [`hub/simcheck.py`](../../hub/simcheck.py) | The version runs on a simulated device of the same model; a refused picture or an error stops the install |
+| Trying the version before that install | [`plugins/tryout.py`](../../plugins/tryout.py) | An extension point: a plugin that has devices to try apps on runs the version there first, and a refused picture or an error stops the install; without one the step is skipped and the install says so |
 | Several apps on one screen | `weave deploy schedule` | Time slots with pages; the pages are apps and two keys turn them |
 | The device store's decision | `fit` in [`hub/appinstall.py`](../../hub/appinstall.py) | A dry run of `deployplan.verdict` (stage 0): answers `fits`, `reasons` and `room` for an app that is put on the device |
 | Permissions | `[permissions]` in the contract, confirmed at install | Derived from the needs; an app does not list them twice |

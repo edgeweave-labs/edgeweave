@@ -1,5 +1,5 @@
 /* "Add a device": three steps in one page (#/devices/add, or #/devices/add/<device> for a device the Hub already sees).
-   1 Choose a model   2 Connect (already connected / USB cable / network pairing / simulated)   3 Check (test screen read back, a button press).
+   1 Choose a model   2 Connect (already connected / USB cable / network pairing / what a plugin adds)   3 Check (test screen read back, a button press).
    Data and actions: /api/add/... (workbench/addview.py); all words come from the catalog through T() (dev.add.*). */
 (() => {
 'use strict';
@@ -24,7 +24,7 @@ const Page = {
     const { h } = E();
     this.main = main;
     this.preselect = preselect ? decodeURIComponent(preselect) : null;
-    this.s = { step: 1, model: null, mode: null, node: null, label: '', name: '', ssid: '', password: '', pair: null, job: null, models: null, options: null, done: false, busy: false, error: null, sim: false };
+    this.s = { step: 1, model: null, mode: null, node: null, label: '', name: '', ssid: '', password: '', pair: null, job: null, models: null, options: null, done: false, busy: false, error: null };
     this.body = h('div', {});
     main.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, E().icon('left'), T('nav.devices')), h('h1', { style: { marginLeft: '8px' } }, T('dev.add.title'))),
       h('p', { class: 'muted', style: { margin: '-8px 0 14px' } }, T('dev.add.subtitle')), this.body);
@@ -113,11 +113,12 @@ const Page = {
       mode('existing', 'cpu', !o.live, !o.live ? T('dev.add.err.not_live') : null),
       mode('usb', 'usb', !o.live || !o.usb.supported, !o.live ? T('dev.add.err.not_live') : !o.usb.supported ? T('dev.add.usb.unsupported') : null),
       mode('network', 'wifi', !o.live, !o.live ? T('dev.add.err.not_live') : null),
-      mode('sim', 'monitor', false));
-    const form = s.mode ? this['form_' + s.mode]() : null;
+      Parts.all('add.mode').map(m => mode(m.key, m.icon, false)));
+    const form = this.part() ? this.part().form(this) : s.mode ? this['form_' + s.mode]() : null;
     return h('div', { class: 'card ad-panel' }, h('h2', {}, T('dev.add.step2')), h('p', { class: 'ad-help' }, T('dev.add.step2.help')), modes, form, this.fail(s.error),
       h('div', { class: 'ad-actions' }, h('a', { class: 'btn', href: '#/devices' }, T('dev.add.cancel')), s.locked ? null : h('button', { class: 'btn', onclick: () => { s.step = 1; s.error = null; this.draw(); } }, icon('left'), T('dev.add.back'))));
   },
+  part() { return Parts.all('add.mode').find(m => m.key === this.s.mode); },
   field(label, input, hint) {
     const { h } = E();
     return h('div', { class: 'ad-field' }, h('label', {}, label), input, hint ? h('div', { class: 'h' }, hint) : null);
@@ -149,16 +150,6 @@ const Page = {
     return h('div', { class: 'ad-form' }, this.field(T('dev.add.existing.pick'), sel),
       this.field(T('dev.add.label'), this.input('label', { maxlength: 40 })),
       this.go(T('dev.add.next'), 'right', async () => { this.toCheck(s.node); }));
-  },
-  form_sim() {
-    const s = this.s;
-    return E().h('div', { class: 'ad-form' }, this.field(T('dev.add.id'), this.input('name', { maxlength: 32, placeholder: 'sim-1' }), T('dev.add.id_hint')),
-      this.field(T('dev.add.label'), this.input('label', { maxlength: 40 })),
-      this.go(T('dev.add.sim.go'), 'plus', async () => {
-        const r = await E().api('/api/add/sim', { model: s.model, name: s.name.trim() || undefined });
-        s.sim = true;
-        this.toCheck(r.node);
-      }));
   },
   form_network() {
     const { h, icon } = E();
@@ -230,7 +221,7 @@ const Page = {
     }));
     const shot = s.result && s.result.has_png ? h('div', { class: 'ad-shot' }, h('div', { class: 'muted', style: { fontSize: '13px' } }, T('dev.add.check.test_screen', { name: s.node })),
       E().screenPicture('/api/add/job/' + s.checkJob + '/screen.png', T('dev.add.check.test_screen', { name: s.node }), 0, 0, { maxH: 320, group: 'check' })) : null;
-    const press = s.checking && s.log && s.log.some(e => e.step === 'press') ? this.pressSim() : null;
+    const press = s.checking && s.log && s.log.some(e => e.step === 'press') ? this.pressHint() : null;
     let end = null;
     if (s.result && s.result.ok) {
       end = [h('div', { class: 'ad-ok' }, icon('check'), T('dev.add.check.done', { name: s.node })),
@@ -241,15 +232,7 @@ const Page = {
     }
     return h('div', { class: 'card ad-panel' }, h('h2', {}, T('dev.add.step3')), h('p', { class: 'ad-help' }, T('dev.add.step3.help')), log, shot, press, this.fail(s.error), end);
   },
-  pressSim() {
-    const { h, icon } = E();
-    const s = this.s;
-    if (!s.sim) return h('div', { class: 'hint' }, icon('hand'), T('dev.add.check.press'));
-    const n = (E().store.nodes || []).find(x => x.name === s.node);
-    const cap = n && (n.caps || []).find(c => c.kind === 'input.button');
-    return h('div', { class: 'ad-form' }, h('div', { class: 'hint' }, icon('hand'), T('dev.add.check.press_sim')),
-      h('div', {}, h('button', { class: 'btn', disabled: !cap, onclick: async () => { try { await E().api('/api/inject', { node: s.node, cap: cap.id, value: 'click' }); } catch (e) { E().toast(e.message, true); } } }, icon('hand'), T('dev.add.check.press_sim_go'))));
-  },
+  pressHint() { return this.part() ? this.part().check(this) : E().h('div', { class: 'hint' }, E().icon('hand'), T('dev.add.check.press')); },
   async startCheck() {
     const s = this.s;
     s.checkStarted = true;
@@ -280,7 +263,7 @@ const Page = {
       location.hash = '#/devices';
     } catch (e) { s.error = e.message; s.busy = false; this.draw(); }
   },
-  onData(kind) { if (kind === 'nodes' && this.s && this.s.step === 3 && this.s.sim) this.draw(); },
+  onData(kind) { if (kind === 'nodes' && this.s && this.s.step === 3 && this.part()) this.draw(); },
 };
 window.AddDevice = { Page };
 const shown = () => !!(Page.body && Page.body.isConnected);

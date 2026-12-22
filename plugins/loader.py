@@ -10,11 +10,12 @@ import sys
 import tomllib
 from pathlib import Path
 
+import i18n
 from plugins import extensions, offers
 
 ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers", "extensions"}
+ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers", "extensions", "i18n"}
 ALLOWED_CONTRACT_KEYS = {"types", "enums", "capability"}
 RESERVED_IDS = {"core", "plugin", "plugins", "sim", "hub", "weave"}
 CONFIG_ENV, PLUGINS_ENV, WORKSPACE_ENV = "EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE"
@@ -94,6 +95,7 @@ def reset():
     global _discovery, _snapshot
     _discovery = None
     _snapshot = None
+    i18n.set_extras([])
     import contract
     contract.reset()
     from plugins import registry
@@ -333,6 +335,7 @@ class Plugin:
                                                else meta.get("python_path", ["."]))]
         self.fragment = fragment                     # {"types", "enums", "capabilities"} (already validated)
         self.boards_dir = root / "boards"
+        self.i18n_dir = root / meta["i18n"] if meta.get("i18n") else None      # <lang>/*.json: words of its commands, messages and page parts
         self.extensions = meta.get("extensions", {})      # {point: {id: declaration}} (already validated: plugins/extensions.py)
 
     def board_ids(self):
@@ -385,6 +388,7 @@ def discover():
         _snapshot = snapshot
         import contract
         contract.reset()                    # the merged contract follows the plugins' fragments
+        i18n.set_extras([p.i18n_dir for p in _discovery.loaded if p.i18n_dir])
         for r in _discovery.rejected:
             print("plugin rejected: %s (%s): %s" % (r["id"] or "?", r["path"], r["reason"]), file=sys.stderr, flush=True)
     return _discovery
@@ -458,6 +462,9 @@ def _load_one(root, base, reserved):
         v = meta.get(key, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise PluginError("`%s` must be a list of module names" % key)
+    words = meta.get("i18n")
+    if words is not None and (not isinstance(words, str) or not (root / words / i18n.DEFAULT).is_dir()):
+        raise PluginError("`i18n` must be a folder of the plugin that holds <language>/*.json, at least %s/" % i18n.DEFAULT)
     try:
         meta["extensions"] = extensions.check_declarations(meta.get("extensions", {}), pid)
     except extensions.ExtensionError as e:

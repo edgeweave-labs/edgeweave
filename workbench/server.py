@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import i18n
-from workbench import addview, boardapi, boardlist, deployview, devicesview, launcherview, serialview
+from workbench import addview, boardapi, boardlist, deployview, devicesview, launcherview, part, serialview
 from workbench.core import Workbench, WorkbenchError
 from workbench.httpd import HttpError, Response, Server, Stream, json_response
 
@@ -116,37 +116,6 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
 
     # ---------------------------------------------------------------- 寫
 
-    @post("/api/inject")
-    async def inject(req):
-        a = req.json()
-        await wb.inject(str(a.get("node")), str(a.get("cap")), a.get("value"))
-        return json_response({"ok": True})
-
-    @post("/api/touch")
-    async def touch(req):
-        """A tap at x, y; or a drag along `points` ([[x, y], ...], at most 64): the finger goes down on the first, moves along the others and lifts at the last."""
-        a = req.json()
-        try:
-            points = [(int(x), int(y)) for x, y in a.get("points") or [(a["x"], a["y"])]][:64]
-        except (KeyError, TypeError, ValueError):
-            raise HttpError(400, "srv.xy_needed") from None
-        kinds = ["tap"] if len(points) == 1 else ["down"] + ["move"] * (len(points) - 1) + ["up"]
-        for kind, (x, y) in zip(kinds, points + points[-1:]):
-            await wb.inject(str(a.get("node")), str(a.get("cap")), {"kind": kind, "x": x, "y": y})
-        return json_response({"ok": True})
-
-    @post("/api/sim/add")
-    async def sim_add(req):
-        a = req.json()
-        name = await wb.add_sim(str(a.get("board")), a.get("name"))
-        return json_response({"ok": True, "name": name})
-
-    @post("/api/sim/remove")
-    async def sim_remove(req):
-        a = req.json()
-        await wb.remove_sim(str(a.get("name")), bool(a.get("replace")))
-        return json_response({"ok": True})
-
     @post("/api/app")
     async def app_action(req):
         a = req.json()
@@ -158,6 +127,19 @@ def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
         r = await wb.set_watch(bool(req.json().get("on")))
         return json_response({"ok": True, "on": r["on"]})
 
+    @get("/parts.json")
+    async def part_list(req):
+        return json_response(part.listing())
+
+    @get(r"/part/([a-z0-9_]+)/([\w.-]+)")
+    async def part_file(req, plugin_id, name):
+        f = part.file(plugin_id, name)
+        if f is None:
+            raise HttpError(404, "srv.not_found", path=name)
+        return Response(f[0], 200, f[1])
+
+    for one in part.parts():
+        one.mount(wb, get, post)
     deployview.mount(wb, get, post)       # 安裝到裝置（接的是 Live Hub 才有用）
     devicesview.mount(wb, get, post)      # 我的裝置：改名、移除、復原（接的是 Live Hub 才有用）
     launcherview.mount(wb, get, post)     # 啟動器裝置的 app：列出、安裝、切換、刪除（接的是 Live Hub 才有用）

@@ -1,0 +1,21 @@
+# A test plugin that fills the places for a whole feature: a bench with one device to try apps on, a command, a part of the workbench and its texts.
+# Used by tests/test_plugin_places.py.
+id = "bench"
+name = "Bench (test plugin)"
+version = "0.1.0"
+summary = "One device to try apps on, `weave bench`, a page part and texts."
+requires_contract = 0
+i18n = "i18n"
+
+[extensions.try_out."bench.device"]
+label = "Bench"
+module = "bench_plugin.bench"
+
+[extensions.cli_command."bench.bench"]
+command = "bench"
+label = "say what is on the bench"
+module = "bench_plugin.bench"
+
+[extensions.workbench_part."bench.page"]
+label = "Bench"
+module = "bench_plugin.bench"

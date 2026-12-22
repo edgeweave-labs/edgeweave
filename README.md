@@ -1,12 +1,12 @@
 # EdgeWeave
 
 EdgeWeave turns different ESP32 boards into one platform. Every device registers what it can do as a **capability**, all capabilities
-go into one pool, and an app is written against the pool instead of a board. The same app runs on different boards, on several devices
-at once, and in the simulator. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-labs/borrowlink).
+go into one pool, and an app is written against the pool instead of a board. The same app runs on different boards and on several devices
+at once. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-labs/borrowlink).
 
 - **Capabilities, not boards.** Screens, buttons, sensors and host services are described once, in [one contract](deps/edgeweave-sdk/docs/capability-contract.md).
-- **A simulator that is a device.** The renderer is the same C code on the board and in the simulator, so a picture you check on your computer is the picture on the panel.
-- **Say it, see it.** A [workbench](docs/guides/workbench.md) shows every device live, and [vibe mode](docs/guides/vibe-mode.md) lets an agent write and verify an app from one sentence.
+- **Proof from the device.** A picture is read back from the device that shows it, with its identity and a checksum; "sent" is never taken for "shown".
+- **Say it, see it.** A [workbench](docs/guides/workbench.md) shows every device live, and [vibe mode](docs/guides/vibe-mode.md) lets an agent write an app from one sentence.
 - **Updates that cannot brick a device.** Apps install in seconds without touching firmware; firmware updates go through [Molt](https://github.com/edgeweave-labs/molt) with a rescue path.
 
 Status: pre-release. The platform runs real devices (e-paper and touch-LCD boards) today; interfaces may still change before a first release.
@@ -19,7 +19,6 @@ You need `git`, `gcc`, `make`, Python 3 with [Pillow](https://pypi.org/project/p
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
 make                    # builds the C parts (renderer, Lua runner, firmware host builds) and generates the contract files
-bin/weave demo          # two simulated boards + host services + an example app; writes out/epaper.png, out/c6.png and out/trace.jsonl
 bin/weave ui            # opens the browser workbench on a local address (Ctrl-C stops it)
 ```
 
@@ -37,7 +36,6 @@ flowchart TB
     subgraph platform["EdgeWeave platform (this repository)"]
         hub["Hub<br/>capability pool, bindings, permissions, RPC routing"]
         runner["App runner (Lua)"]
-        simulator["Simulator<br/>simulated devices"]
         deploy["Deploy<br/>install, roll back, firmware updates"]
     end
 
@@ -57,7 +55,6 @@ flowchart TB
     people --> workspace
     workspace --> runner --> hub
     plugins --> hub
-    simulator --- hub
     deploy --> hub
     hub --- services
     contract --> hub
@@ -70,7 +67,7 @@ flowchart TB
 
 | Piece | Where | What it is |
 |---|---|---|
-| EdgeWeave platform | this repository | Hub, workbench, simulator, deployment, vibe mode, the `weave` command |
+| EdgeWeave platform | this repository | Hub, workbench, deployment, vibe mode, the `weave` command |
 | EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) | The capability contract, the device-side runtime and the node core that devices and third parties build against (pinned as a submodule) |
 | Board packs, device products | `edgeweave-board-<id>`, `edgeweave-metalio` | One repository per board or device (`board.toml` and its ESP-IDF layer); found through the `boards` setting. The platform never depends on them |
 | BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink) (sibling repository) | The transport protocol between devices and the Hub |

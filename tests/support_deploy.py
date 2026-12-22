@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from cli import demo
+from hub.quiet import photo_pending
 from hub.client import Client
 from hub.control import HubControl
 from hub.deploy import Deployer
@@ -229,7 +229,7 @@ class ProdEnv:
             n = len(self.hub.trace.events)
             if n != last:
                 last, since = n, now
-            elif now - since >= quiet and demo.photo_pending(self.hub) <= 0:      # 還有照片在轉（執行緒裡幾百毫秒、Hub 上沒事件）就繼續等
+            elif now - since >= quiet and photo_pending(self.hub) <= 0:      # 還有照片在轉（執行緒裡幾百毫秒、Hub 上沒事件）就繼續等
                 return
             if now - t0 > timeout:
                 raise AssertionError("等了 %.0f 秒 trace 還沒靜下來" % timeout)

@@ -4,7 +4,7 @@ This guide is for apps that run on the Hub and use any device of the pool (scree
 
 An EdgeWeave app is a small Lua program that shows things on screens and reacts to sensors and buttons. It never talks to a particular
 board: it asks for **capabilities** ("a screen", "a thermometer") and the platform connects it to whichever devices offer them. The same app
-runs unchanged on an e-paper panel, on a color touch screen and on a simulated device.
+runs unchanged on an e-paper panel, and on a color touch screen.
 
 This guide builds a small app from nothing, then shows the rest of what you need: settings, Chinese text, dates, devices that sleep,
 tests and installing. Words follow [../reference/glossary.md](../reference/glossary.md). If you would rather describe the app in a sentence and let an
@@ -18,7 +18,7 @@ An app is a folder with two files, and the folder is a git repository of its own
 room-temp/
   app.toml     name, one-line summary, the capabilities it needs, its settings
   main.lua     the logic
-  design/      scene drafts for `weave mock` (optional)
+  design/      scene drafts (optional)
   fixtures/    fake data for tests (optional)
   tests/       unittest of the app (optional; not installed with it)
 ```
@@ -159,43 +159,33 @@ timer simply finishes, which is fine for an app that draws once. To split a long
 The complete list of capabilities, their data points, methods and the exact scene rules is generated from the contract. Run `make gen` and read
 `build/gen/api.md` instead of guessing; the narrative is in [../capability-contract.md](../../deps/edgeweave-sdk/docs/capability-contract.md).
 
-## 4. Run it on simulated devices
+## 4. Run it on a device
 
-A simulated device is a program that declares the same capabilities as a board, made from the model file in `boards/`. Three commands, in three
-terminals (the default location of the Hub's connection file is `out/hub.json`):
-
-```
-weave app run <workspace>/room-temp                         # a Hub, with your app loaded
-weave sim waveshare-esp32-s3-epaper-1.54g --name epaper     # a simulated e-paper device
-weave pool                                                   # what is in the pool, and the specs
-```
-
-Then push a reading in and look at what the screen shows, **read back from the device**:
+Keep the Hub that your devices are connected to running (`weave hub --production`, see [../reference/production-hub.md](../reference/production-hub.md)), commit the
+app, and install that version (more in [deploy-an-app.md](deploy-an-app.md)):
 
 ```
-weave set epaper temp 24.5                    # a sensor value (a touch event is JSON)
-weave press epaper boot                       # a button: down, up, click
-weave shot epaper -o out/epaper.png           # the screen's framebuffer as a PNG
+git -C <workspace>/room-temp add -A && git -C <workspace>/room-temp commit -m "First picture"
+weave deploy room-temp --to <device>
+weave pool                                    # what is in the pool, and the specs
+```
+
+Then look at what the screen shows, **read back from the device**:
+
+```
+weave shot <device> -o out/room-temp.png      # the screen's framebuffer as a PNG
 ```
 
 `weave shot` prints the evidence with the picture: the device's name and node id, the boot id of this boot and the pixel hash (`--json` gives
-them to a script). Open the PNG and look: nothing clipped, nothing overlapping, colors only from that screen's palette. The trace of the run
-(`out/trace.jsonl`, one JSON object per line, `--trace FILE` to move it) says what happened: `grep '"app_error"' out/trace.jsonl` should print nothing, and the
-`bind` events tell which device each need was connected to.
+them to a script). Open the PNG and look: nothing clipped, nothing overlapping, colors only from that screen's palette. `weave device errors` and the workbench's
+**Debug** page say what went wrong when it does.
 
-To try the same app on a second kind of screen, start another simulated device (`weave sim waveshare-esp32-c6-touch-lcd-1.83 --name c6`): the app
-binds to both and needs no change. `weave board list` lists the models.
+To run the same app on a second kind of screen, name both devices (`--to <one> --to <other>`): the app binds to both and needs no change. `weave board list` lists the models.
+The [workbench](workbench.md) (`weave ui`) shows the devices, their pictures and your apps in one place.
 
-### The workbench shows it all in one place
+## 5. Look before you build: `weave show`
 
-`weave ui` starts a simulated Hub with two simulated boards, host services and the demo app, and prints a web address. Your apps are listed
-next to the examples; with "restart on save" (on by default) the app restarts whenever you save `main.lua` or `app.toml`, so the loop is: edit, save,
-look. `weave ui --app room-temp` starts yours instead of the demo app. See [workbench.md](workbench.md).
-
-## 5. Look before you build: `weave mock`
-
-For a new screen design, draw it before writing logic. `weave mock` checks a scene file against a model's real screen spec and renders it,
-without a Hub and without an app:
+For a new screen design, draw it before writing logic. `weave show` puts a scene file on the screen of a connected device, without an app:
 
 ```json
 {
@@ -210,14 +200,13 @@ without a Hub and without an app:
 ```
 
 ```
-weave mock waveshare-esp32-s3-epaper-1.54g room-temp/design/a.json -o out/design-a.png
+weave show <device> room-temp/design/a.json
+weave shot <device> -o out/design-a.png
 ```
 
 A scene that breaks a rule is rejected as a whole, with the number of the element and the rule (for example an element outside the screen),
-and exit code 1; no picture is made. The `raster_text` shortcut turns any text into a mask (see "Chinese and other text" below). Put the same
-scene on a wider screen, such as the color touch model, to see whether the design holds. The picture is a **design preview**: it did not
-go through a Hub and was not read back from a device, so it is never evidence that an app works. `weave image <photo> --node <device>` (or
-`--board <model>`) converts a photo into an image scene for a screen's palette.
+and exit code 1. The `raster_text` shortcut turns any text into a mask (see "Chinese and other text" below). Put the same scene on a wider screen to see whether the design holds.
+`weave image <photo> --node <device>` (or `--board <model>`) converts a photo into an image scene for a screen's palette.
 
 ## Settings
 
@@ -328,7 +317,7 @@ weave.every(interval, draw)
 ```
 
 (`app.toml` for it: `interval_minutes = 30`, the `screen` and `clock` needs above.) Run it with
-`weave sim waveshare-esp32-s3-epaper-1.54g --name epaper` and `weave service host-services --name host`: the host-services device offers `sys.clock`,
+`weave service host-services --name host` connected to the same Hub: the host-services device offers `sys.clock`,
 `raster.text` and the other host capabilities.
 
 ## Devices that sleep
@@ -368,7 +357,7 @@ c:on("woke", function()
 end)
 ```
 
-Screens that are not asleep between rounds (simulated ones, wired ones) are driven by a timer instead (`weave.sleep(interval)` in a loop). The platform may
+Screens that are not asleep between rounds (wired ones) are driven by a timer instead (`weave.sleep(interval)` in a loop). The platform may
 shorten `next_wake_seconds`, for example at the edge of a screen schedule, so do not use it to calculate your own interval. The wake-up sequence, the
 numbers (the 20 seconds a device waits for an answer, back-off, offline marker) and how to look at a sleeping device are in
 [../reference/sleep-cycle.md](../reference/sleep-cycle.md); battery behavior is in [../reference/battery.md](../reference/battery.md).
@@ -386,7 +375,7 @@ weave app test room-temp                # runs the tests of <workspace>/room-tem
 weave app test room-temp -v             # everything after the app name goes to unittest (-k name, -v ...)
 ```
 
-The tests run with the platform on the import path, so you can use the platform's end-to-end environment, `tests.support_env.Env`: a Hub, simulated
+The tests run with the platform on the import path, so you can use the platform's end-to-end environment, `tests.support_env.Env`: a Hub, stand-in
 screens and host services, and your app, all on a **virtual clock**. This is a complete test of the first app of this guide:
 
 ```python
@@ -418,13 +407,13 @@ if __name__ == "__main__":
 ```
 
 For logic that depends on time (polling, back-off, a forced redraw every two hours) do not wait for real: `await env.tick(seconds)` advances the
-clocks of the app and the simulated devices together, and the sleeps and timers of the app fire in order. `tests/test_photo_example.py` in the platform
+clocks of the app and the stand-in devices together, and the sleeps and timers of the app fire in order. `tests/test_photo_example.py` in the platform
 repository is a larger example. Use fake data from `fixtures/` in tests instead of calling a real source, and keep real output (which can contain account
 details) out of the repository.
 
 ## Install it on a device
 
-When the app looks right on simulated devices, commit it and install that version on a physical device:
+Commit the app and install that version:
 
 ```
 git -C <workspace>/room-temp add -A && git -C <workspace>/room-temp commit -m "Show the temperature"
@@ -432,8 +421,7 @@ weave deploy check room-temp --to <device>
 weave deploy room-temp --to <device>
 ```
 
-The check is made before anything is installed (does the device fit, is the screen free, does the app need a new kind of permission, does this version
-pass a simulated run on a device of the same model), and a rejected install says which option would allow it. After the install the Hub waits for the device to draw its
+The check is made before anything is installed (does the device fit, is the screen free, does the app need a new kind of permission), and a rejected install says which option would allow it. After the install the Hub waits for the device to draw its
 first picture and reads it back; **that read-back, not the message "install succeeded", is the proof.** An app is not firmware: installing is
 a matter of seconds, takes no flashing and no reboot, and **roll back** (`weave deploy rollback room-temp`) returns to the previous version. All of
 it, including the Live Hub, updates and screen schedules, is in [deploy-an-app.md](deploy-an-app.md).
@@ -443,9 +431,8 @@ plugin ([write-a-plugin.md](write-a-plugin.md)). To make the platform support a 
 
 ## Let an agent write it: vibe mode
 
-Everything above can be done by an AI agent in the workbench. In [vibe mode](vibe-mode.md) you describe the app in a sentence, look at two or
-three designs it draws with `weave mock`, pick one, and the agent writes `app.toml` and `main.lua`, runs the app on simulated devices, reads the
-screens back and fixes what is rejected. Each round that ends is a version (a commit) of the app's repository. The agent works inside the same rules as this guide, and it is
+Everything above can be done by an AI agent in the workbench. In [vibe mode](vibe-mode.md) you describe the app in a sentence and the agent writes
+`app.toml` and `main.lua`, checks them and fixes what is wrong. Each round that ends is a version (a commit) of the app's repository. The agent works inside the same rules as this guide, and it is
 confined by tools to the app's folder and to a few `weave` commands. The rules it reads are in
 [`.agents/skills/weave-app/SKILL.md`](../../.agents/skills/weave-app/SKILL.md); the principles behind them are in
 [../design/agent-workflow.md](../design/agent-workflow.md).
@@ -460,7 +447,7 @@ confined by tools to the app's folder and to a few `weave` commands. The rules i
 | Optional needs for anything non-essential (`raster.text`, a second sensor) | The app still runs, with a simpler look, where they are missing. |
 | Put tunable values in `[settings]` | They can be changed after install without a new version. |
 | Look at the picture read back (`weave shot`), not only at exit codes | Exit code 0 means no error, not that the screen is right. |
-| Say what was not verified: simulated devices do not show e-paper ghosting, real refresh times, power use or the real connection | A result from a simulated device is never a result from hardware. |
+| Say what was not verified: tests do not show e-paper ghosting, real refresh times, power use or the real connection | A test that passes is never a result from hardware. |
 
 ## Where to go next
 

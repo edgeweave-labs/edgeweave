@@ -3,11 +3,11 @@
 [English](README.md)
 
 EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己會的事登記成「能力」，全部匯進同一個能力池，App 只對能力池寫、不對某一塊板子寫。
-所以同一份 App 能在不同板子、多台裝置和模擬器上跑。裝置透過 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 和 Hub 連線。
+所以同一份 App 能在不同板子、多台裝置上跑。裝置透過 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 和 Hub 連線。
 
 - **對能力寫，不對板子寫。** 螢幕、按鈕、感測器和主機服務都只在[一份契約](deps/edgeweave-sdk/docs/capability-contract.md)裡描述一次。
-- **模擬器就是一台裝置。** 渲染器在板子和模擬器裡是同一份 C 程式，電腦上看到的畫面就是面板上的畫面。
-- **說一句話就看到結果。** [工作台](docs/guides/workbench.md)即時顯示每台裝置；[vibe 模式](docs/guides/vibe-mode.md)讓 agent 依一句話寫出 App 並自己驗證。
+- **證據來自裝置本身。** 畫面是從顯示它的裝置讀回來的，附裝置身分和檢查碼；「送出去了」不等於「顯示了」。
+- **說一句話就看到結果。** [工作台](docs/guides/workbench.md)即時顯示每台裝置；[vibe 模式](docs/guides/vibe-mode.md)讓 agent 依一句話寫出 App。
 - **更新不會把裝置弄壞。** App 幾秒內安裝完成、不動韌體；韌體更新走 [Molt](https://github.com/edgeweave-labs/molt)，有救援路徑。
 
 狀態：正式發布前。平台目前已經在真的裝置（電子紙、觸控 LCD 板子）上運作，第一個正式版之前介面還可能調整。
@@ -20,7 +20,6 @@ EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
 make                    # 編譯 C 的部分（渲染器、Lua 執行器、韌體的主機版），並產生契約檔
-bin/weave demo          # 兩塊模擬板＋主機服務＋範例 App，輸出 out/epaper.png、out/c6.png、out/trace.jsonl
 bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束）
 ```
 
@@ -32,7 +31,7 @@ bin/weave ui            # 在本機位址開瀏覽器工作台（Ctrl-C 結束�
 
 | 部分 | 位置 | 是什麼 |
 |---|---|---|
-| EdgeWeave 平台 | 這個 repo | Hub、工作台、模擬器、安裝與部署、vibe 模式、`weave` 指令 |
+| EdgeWeave 平台 | 這個 repo | Hub、工作台、安裝與部署、vibe 模式、`weave` 指令 |
 | EdgeWeave SDK | [`deps/edgeweave-sdk`](https://github.com/edgeweave-labs/edgeweave-sdk) 內的 `contract/`、`runtime/`、`firmware/node_core` | 能力契約與裝置端 runtime，給裝置和第三方引用（以 submodule 釘版） |
 | BorrowLink | [`~/Projects/edgeweave-borrowlink`](https://github.com/edgeweave-labs/borrowlink)（sibling repo） | 裝置與 Hub 之間的傳輸協定 |
 | Molt | [`~/Projects/edgeweave-molt`](https://github.com/edgeweave-labs/molt)（sibling repo） | 裝置的 OTA 更新與救援函式庫 |

@@ -93,8 +93,6 @@ class Folders(Case):
         rows = library.list_models()
         bad = [r for r in rows if r["origin"] == "mine"][0]
         self.assertEqual((bad["id"], bad["valid"]), ("broken", False))
-        from hub import simcheck
-        self.assertEqual(simcheck._standin_board("raster.text"), "host-services")       # the loop over every board file skips it
 
 
 class List(Case):

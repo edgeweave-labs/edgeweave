@@ -209,7 +209,7 @@ class DemoPluginTests(PluginCase):
         run(go())
 
     def test_an_app_runs_on_a_plugin_node_and_a_core_screen(self):
-        from cli import demo
+        from hub.quiet import settle
         from hub.apphost import AppHost
 
         async def go():
@@ -220,7 +220,7 @@ class DemoPluginTests(PluginCase):
                 app = AppHost(env.hub, ROOT / "tests" / "apps" / "demo-counter", virtual_clock=True)
                 try:
                     await app.start()
-                    await demo.settle(env.hub, quiet=0.3)
+                    await settle(env.hub, quiet=0.3)
                     self.assertEqual([e for e in env.app_errors() if e.get("app") == "demo-counter"], [])
                     self.assertEqual(n.source("demo.counter")["count"], 1)
                     snap = await env.shot("screen0")

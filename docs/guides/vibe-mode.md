@@ -1,39 +1,36 @@
 # Vibe mode: say one sentence, get an app
 
 Vibe mode is part of the [workbench](workbench.md). You say what you want in one sentence, look at the result and change it with more sentences.
-Writing the code, running it on simulated devices, looking at the picture and fixing mistakes is done by an **agent** in the background. You do not
+Writing the code, checking it and fixing mistakes is done by an **agent** in the background. You do not
 need a terminal and you do not edit files.
 
-Vibe mode only makes **apps** in your workspace and runs them on **simulated devices**. It never changes the platform, and it never writes to a
+Vibe mode only makes **apps** in your workspace. It never changes the platform, and it never writes to a
 physical device. Putting a version on a device is a separate step: see [deploy-an-app.md](deploy-an-app.md). Words follow
 [../reference/glossary.md](../reference/glossary.md).
 
 ## The loop
 
 1. **Say it.** The top of the workbench home page has the box "What do you want to make?". Type, for example: *a screen that shows today's calendar*.
-   The simulated devices start as the models of your registered physical devices and can be changed per app in "Where it runs". For an app that already exists, open it in
+   For an app that already exists, open it in
    **Apps** and use "Change it with a sentence": the same conversation continues.
-2. **Look at designs first.** For something new, the agent first hands in two or three designs, drawn at the real size and colors of the target
-   screens (the same renderer as `weave mock`). Click one, or type "the second one, but bigger numbers". A small change (a color, a text, a font size)
-   skips this step. Whenever the agent needs a decision from you, it shows options you can click.
-3. **Watch it run.** The agent writes the app, runs it on simulated devices of its own and reads the screens back, and fixes what is rejected.
-   You see the simulated devices come alive next to the conversation and a line of plain progress per step ("drawing the screen", "the e-paper
-   rejected it: the text is out of bounds, fixing", "done"). Code and raw output are hidden; expand a step to see them.
+2. **Answer questions.** Whenever the agent needs a decision from you, it shows options you can click.
+3. **Watch it work.** The agent writes the app and runs the check, and fixes what is wrong. You see a line of plain progress per step. Code and raw output are hidden; expand a step to see them.
 4. **Change it with a sentence.** "Make the title Chinese", "flash when above 90 percent". Every round that ends is a **version**.
-5. **Go back.** Every version has a thumbnail of the picture it produced. "Go back to this version" restores that content as a **new** version;
+5. **Go back.** "Go back to this version" restores the content of a version as a **new** version;
    history is never rewritten. The conversation and the versions are stored with the app, so you can continue next time.
-6. **Put it on a device** when you are happy: [deploy-an-app.md](deploy-an-app.md).
+6. **Put it on a device** to see it: nobody has seen the picture before that. [deploy-an-app.md](deploy-an-app.md).
 
 If you ask for something the platform cannot do yet (for example sound, when no device has a speaker), the agent stops and says so. The workbench
 shows it as a to-do "This needs platform support first: ..."; the agent does not touch the platform.
 
 ## Evidence, not claims
 
-The agent saying "done" is not accepted. At the end of every round the **workbench itself** runs the app again, reads the picture back from
-every simulated screen (`display.scene.snapshot`, with the device identity and hash) and judges it. The round counts as successful only if
-the app is running, no error was reported, no picture was rejected by a screen and every screen the app is bound to drew at least once. If not, the
-problems (with an outline drawing of the rejected scene) go back to the agent for another try, at most `max_fix_attempts` times (2 by default);
-after that the round stops and tells you what it is stuck on. The thumbnail of a version is that read-back picture.
+The agent saying "done" is not accepted. At the end of every round the **workbench itself** checks the app: `app.toml` is read the way an install reads it, its `id` is
+the folder's name, and every Lua file is compiled. The app is not run, so what this proves is small, and the page says so. If a check fails, the
+problems go back to the agent for another try, at most `max_fix_attempts` times (2 by default); after that the round stops and tells you what it is stuck on.
+
+A plugin that brings devices to try apps on ([write-a-plugin.md](write-a-plugin.md#devices-to-try-apps-on)) replaces this check by a run of the app: the workbench then judges
+the pictures it reads back from those devices, and the agent gets the commands that come with them.
 
 ## Versions and where things are stored
 
@@ -43,8 +40,6 @@ after that the round stops and tells you what it is stuck on. The thumbnail of a
 - The conversation, the version list, the thumbnails, designs and the raw output of each agent call are in `<workspace>/<app>/.vibe/`. This folder is
   not versioned (`.gitignore` has `.vibe/`).
 - An app that existed before gets the version "original" (version 0) the first time you change it, so you can always get back.
-- Each app is tried on **its own trial devices** in the live Hub: simulated copies of a device or a model that belong to that app ("Try on" in "Where it runs"), so what you try
-  in one app never overwrites the pictures of another or of an installed app. The agent works with a credential that reaches only those copies.
 - One round runs at a time per app; a new sentence while one is running waits in line (and there is a **Stop** button). The number of rounds
   running at once on the whole workbench is limited (`max_concurrent_rounds`).
 
@@ -81,7 +76,7 @@ What passes the guard:
 | --- | --- |
 | Write or edit a file | Only inside `<workspace>/<app>/`, and not in its `.git/` or `.vibe/` |
 | Read a file | Inside the workspace, plus the platform's `AGENTS.md`, agent skills, `examples/`, `boards/` and the generated API reference, read-only. Not `hub.json` (it has the connection key), not `.git`, not another app's `.vibe/` |
-| Run a command | Exactly one `bin/weave` command, no shell: no pipes, redirects, variables or command substitution. Sub-commands: `mock`, `shot`, `press`, `set`, `pool`, `doctor`, `icon` and `vibe` (`check`, `designs`, `choice`, `needs`, `title`). No `--hub-file`, no `pool --demo`. Output files (`-o`) only in `out/vibe/<app>/` or in the app's folder |
+| Run a command | Exactly one `bin/weave` command, no shell: no pipes, redirects, variables or command substitution. Sub-commands: `doctor`, `icon` and `vibe` (`check`, `designs`, `choice`, `needs`, `title`), and those that a plugin's devices to try apps on bring. No `--hub-file`. Output files (`-o`) only in `out/vibe/<app>/` or in the app's folder |
 | Anything else | Refused: other tools, sub-agents, the internet (unless switched on) |
 
 The agent cannot change the platform (`hub/`, `contract/`, `workbench/` ...), cannot touch other apps or repositories and cannot write to a device.

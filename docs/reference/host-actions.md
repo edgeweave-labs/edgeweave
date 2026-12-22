@@ -19,8 +19,8 @@ The capability is provided by the **host services** device (`boards/host-service
 - **Output stays on the host.** The stdout and stderr of a command are not logged, not put into error messages and not sent to the app.
   The only text that leaves is the short status (`sub`, at most 8 ASCII characters) that the configuration extracts from a status command, and a
   plain one-line `message` for `run`.
-- **Untrusted apps never see the real catalogue.** Simulated devices in the workbench, the vibe mode, the simulated check before an install
-  (`hub/simcheck.py`) and `weave demo` run the provider in a sandbox: a fixed demo catalogue (`queue`, `mute`) with fake commands. Only a host
+- **Untrusted apps never see the real catalogue.** With `sandbox=True` (`weave service --sandbox`, and wherever an app is only tried) the provider offers
+  a fixed demo catalogue (`queue`, `mute`) with fake commands. Only a host
   services device started on purpose by the operator (`weave service host-services`) reads the real configuration file.
 
 ## The capability
@@ -148,5 +148,5 @@ output through `sandbox_host_actions()`. A name that no provider claims reads as
 - `boards/host-services.toml` declares `[[capability]] id = "actions" kind = "host.actions"`.
 - `hostnode/node.py` has the `HostActions` provider (`list`, `run`, the spec). `HostNode(host_actions=Catalog)` injects a fake catalogue and fake command
   runner for tests.
-- The workbench and the simulated check show the capability under a plain name ("host actions") through `workbench/labels.py`,
+- The workbench shows the capability under a plain name ("host actions") through `workbench/labels.py`,
   `hub/deployplan.py` and `cli/describe.py`.

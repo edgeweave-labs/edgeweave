@@ -155,12 +155,12 @@ The status bar redraws by itself every minute, so a page whose own content does 
 for paging, `net.http`, a `weave.store` document, three declared settings, one notification when something new arrived, the minute event for the age text, a home widget with the unread count, `[refresh]`
 and an icon. Read `main.lua` from the top: the state and the widget first, then `draw`, `refresh` and the key and touch wiring. It is a normal `system = false` app, so its first request asks for permission.
 
-## 10. Testing in the simulator
+## 10. Testing without a device
 
-The simulated device (`build/fw/edgeweave-sys-host`) runs the same system layer, Lua runtime and apps as the firmware, with fake time, a fake network and a fake motor. Tests drive it through
+The Linux build of the device (`build/fw/edgeweave-sys-host`) runs the same system layer, Lua runtime and apps as the firmware, with fake time, a fake network and a fake motor. Tests drive it through
 `tests/support_sys.py` (`SysHost`): `h.cmd("launch metalio-brief")`, `h.touch(x, y)`, `h.key("middle")`, `h.step(60000)` to move the clock, `h.cmd("http_set <url prefix> 200 <body>")` to script the network,
 `h.cmd("link none")`, `h.fb(path)` to read the screen back, `h.logs` for `weave.log` lines, `h.info()` for the state. Start the host with `SysHost("--net", "--haptic", kv=True)` to give it a network
-provider, a motor and persistent storage; `examples=True` puts the apps of `examples/metalio-*` on the simulated SD card (packed by `hub/apppack.py`, loaded by the same loader the device uses), and `sd=True` / `internal=True` give you the card and the internal storage as folders (`h.sd_dir`) to fill with `tests/support_apps.py`.
+provider, a motor and persistent storage; `examples=True` puts the apps of `examples/metalio-*` on its SD card (packed by `hub/apppack.py`, loaded by the same loader the device uses), and `sd=True` / `internal=True` give you the card and the internal storage as folders (`h.sd_dir`) to fill with `tests/support_apps.py`.
 
 ```
 make                                          # builds the host
@@ -168,7 +168,7 @@ bin/weave app test examples/metalio-brief     # the app's own tests (the folder 
 python3 -m unittest tests.test_app_api        # the platform's tests of the API itself
 ```
 
-Before you flash anything, look at the screen: write the framebuffer with `h.fb(...)` and convert it with `cli.imaging.to_image` (see the tests for the few lines). Hardware is for what the simulator cannot show:
+Before you flash anything, look at the screen: write the framebuffer with `h.fb(...)` and convert it with `cli.imaging.to_image` (see the tests for the few lines). Hardware is for what tests cannot show:
 real touch and keys, how the panel looks, power and the radio.
 
 ## Checklist

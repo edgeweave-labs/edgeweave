@@ -5,7 +5,6 @@
 - 畫面：呼叫節點的 display.scene.snapshot 讀回（不在這裡另外畫）；
 - 事件：hub.control 的 trace_since（長輪詢）；
 - app：hub.control 的 apps_list／app_start／app_stop／app_restart／watch；
-- 注入：節點的 sim.control.inject（和 `weave press` 同一個呼叫）。
 沒有讀 Hub 的任何內部物件。畫面、時間軸、被拒絕的畫面都存在這裡，由 server.py 轉成 HTTP／SSE。
 """
 import asyncio
@@ -229,20 +228,6 @@ class Workbench:
         n = self.client.find_node(name)
         return n["node_id"] if n else None
 
-    async def inject(self, node, cap, value):
-        info = self.nodes.get(node)
-        if info is None or not info["online"]:
-            raise WorkbenchError("srv.device_offline", 409, name=node)
-        if not any(c["kind"] == "sim.control" for c in info["caps"]):
-            raise WorkbenchError("srv.cannot_inject", 409, name=node)
-        try:
-            r = await self.client.rpc(info["node_id"], "sim", "inject", {"cap": cap, "value": value})
-        except (RpcError, asyncio.TimeoutError, ConnectionError) as e:
-            raise WorkbenchError("srv.inject_failed", 409, why=e) from None
-        if not r.get("ok"):
-            raise WorkbenchError("srv.inject_failed", 409, why=r.get("error"))
-        return r
-
     async def app_action(self, app_id, action):
         if not self.has_control:
             raise WorkbenchError("srv.no_control", 409)
@@ -262,33 +247,6 @@ class Workbench:
         self.watch = r["on"]
         self._broadcast("hub", lambda lang: self.hub_view())
         return r
-
-    # ------------------------------------------------------------------ 模擬裝置：歸 Hub（hub/simfleet.py），這裡只是轉給它
-
-    async def add_sim(self, board_id, name=None):
-        """Ask the Hub for a simulated device of this model (it is kept in the Hub's state and comes back after a restart). Returns its name."""
-        r = await self.devices.call("sim_add", board=str(board_id), **({"name": str(name)} if name else {}))
-        self.devices.poke()
-        await self.deploy.refresh()                 # the cards say "removable" from what the Hub says of the device
-        if not r.get("ok"):
-            raise self._sim_error(r)
-        return r["device"]["name"]
-
-    async def remove_sim(self, name, replace=False):
-        r = await self.devices.call("sim_remove", node=str(name), **({"replace": True} if replace else {}))
-        self.devices.poke()
-        await self.deploy.refresh()
-        if not r.get("ok"):
-            raise self._sim_error(r)
-        self.forget(str(name))                      # a device that is gone is not "offline"
-
-    @staticmethod
-    def _sim_error(r):
-        code = r.get("code")
-        status = 409 if code in ("name_taken", "in_use", "scheduled", "no_such_sim", "cannot_start") else 400
-        key = {"no_such_board": "srv.no_such_board", "bad_board": "srv.sim_host_board", "bad_name": "srv.bad_sim_name", "name_taken": "srv.name_in_use",
-               "no_such_sim": "srv.not_my_sim", "in_use": "srv.sim_in_use", "scheduled": "srv.sim_scheduled", "cannot_start": "srv.sim_cannot_start"}.get(code, "srv.failed")
-        return WorkbenchError(key, status, why=r.get("message") or "", name=r.get("name") or "")
 
     def forget(self, name):
         self.nodes.pop(name, None)

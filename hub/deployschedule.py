@@ -848,8 +848,8 @@ class Scheduler:
         key = key_of(node, cap)
         async with d._mut:
             caps = d._known()
-            if d.fleet.owner_of(node):
-                return d._fail("bad_target", msg.M("check.trial_device", app=d.fleet.owner_of(node)))
+            if d.tryout.owner_of(node):
+                return d._fail("bad_target", msg.M("check.trial_device", app=d.tryout.owner_of(node)))
             if not any(c.node_name == node and c.id == cap and c.kind == "display.scene" for c in caps):
                 have = sorted("%s/%s" % (c.node_name, c.id) for c in caps if c.kind == "display.scene")
                 return d._fail("bad_target", msg.M("schedule.no_screen", key=key, have=have or msg.M("settings.none")))

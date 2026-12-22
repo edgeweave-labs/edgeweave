@@ -109,27 +109,5 @@ class WorkbenchTests(WbCase):
         finally:
             await self.shutdown()
 
-    @asynctest
-    async def test_a_long_press_is_a_hold_not_a_click(self, env):
-        node = SimNode(C6, "c6", TOKEN)
-        await node.connect("127.0.0.1", env.hub.port)
-        env.clients.append(node.client)
-        got = []
-        node.publish_data = lambda cap, data, value: asyncio.sleep(0, got.append((cap, value)))
-        await self.boot(env)
-        try:
-            st, r = await self.http.post("/api/inject", {"node": "c6", "cap": "boot", "value": "long"})
-            self.assertEqual((st, r["ok"]), (200, True))
-            self.assertEqual(got, [("boot", "down"), ("boot", "long"), ("boot", "up")])
-            got.clear()
-            st, r = await self.http.post("/api/touch", {"node": "c6", "cap": "touch", "points": [[10, 200], [60, 200], [120, 200]]})
-            self.assertEqual(st, 200, r)
-            self.assertEqual([(v["kind"], v["x"]) for _, v in got], [("down", 10), ("move", 60), ("move", 120), ("up", 120)])
-            st, s = await self.http.gj("/api/state")
-            self.assertEqual(next(n for n in s["nodes"] if n["name"] == "c6")["engine"], "scene")
-        finally:
-            await self.shutdown()
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@ that is intent only is marked **not built yet**.
 
 ## 1. One entry point: `weave`
 
-Everything goes through `bin/weave` ([CLI reference](../reference/cli.md)): simulating, rendering, installing, building and flashing firmware.
+Everything goes through `bin/weave` ([CLI reference](../reference/cli.md)): rendering, installing, building and flashing firmware.
 Agents are told not to call `esptool` or `idf.py flash`, and not to guess flash addresses.
 
 *Why:* a tool that owns the whole path can check what a loose command cannot: that the device is the one you think, that a verified backup exists,
@@ -16,31 +16,29 @@ that the image is not a test build. `weave device flash` only prints a plan unle
 
 ## 2. Three feedback loops, in a fixed order
 
-1. **Design confirmation.** For a new look, draw the target screen at its real size and colors with `weave mock` and let a person confirm it
-   before any logic is written. Small, clear changes (a color, a text) skip this step.
-2. **Simulation.** Run the real app on simulated devices (`weave app run`, `weave sim`, `weave ui`), read the screens back, read the trace. The simulated
-   device runs the same capability contract and the same scene renderer (one C source, built for the device and for the simulator).
-3. **Device.** Only what the simulation cannot show goes to a physical device: real input, e-paper ghosting and refresh time, power use, the
-   connection.
+1. **Design confirmation.** For a new look, agree with a person on the layout before any logic is written. Small, clear changes (a color, a text) skip this step.
+2. **Tests.** Run the real app against stand-in devices on a virtual clock (`weave app test`, `tests/support_env.py`): the same capability contract and the same scene
+   renderer (one C source, built for the device and for the computer). A plugin can add devices to try apps on by hand
+   ([write-a-plugin.md](../guides/write-a-plugin.md#devices-to-try-apps-on)).
+3. **Device.** The picture, real input, e-paper ghosting and refresh time, power use and the connection are looked at on a physical device.
 
 *Why:* cheap mistakes are caught in the cheap place, and a person is only asked about what only a person can judge (what it should look like).
-A design picture is a preview, never evidence that the app works.
 
 ## 3. The evidence rule
 
 A change is accepted on **live evidence**: the device's node id, the **boot id** of this boot (it changes on every boot), and a **picture read back
 from the device** (`weave shot` prints the node id, boot id and pixel hash; `--json` gives them to a script). "Upload succeeded", "install
-succeeded", "reconnected" and "the agent says it is done" are not acceptance. A result from a simulated device or from the Linux build of the device
+succeeded", "reconnected" and "the agent says it is done" are not acceptance. A result from a test or from the Linux build of the device
 program is never reported as a hardware result: the Hub marks which kind of device a read-back came from.
 
-*Why:* it stops reports that look like success. In vibe mode the workbench itself re-runs the app and reads the screens back after each round;
+*Why:* it stops reports that look like success. In vibe mode the workbench itself checks the app after each round;
 it does not take the agent's word.
 
 ## 4. Device ownership and operation records
 
 Today: a screen is used by **one app at a time**. `weave deploy check` shows who uses what, and taking a screen over needs `--replace`. The Hub keeps
 a record of every installed app (versions, devices, when, last error) and a trace of events; `weave deploy status` and `weave device timeline`
-read them. An agent in vibe mode works in its own simulated environment per app, so agents never share a device.
+read them. An agent in vibe mode has no connection to a device at all.
 
 **Not built yet:** a claim of a physical device by one working session (others must take it over explicitly), and an operation id on every
 write with "uncertain" recorded, never retried automatically, when the connection drops mid-write.
@@ -96,4 +94,4 @@ at risk. See [deploy-and-ota.md](deploy-and-ota.md) and [firmware-layers.md](../
 - **A scene that fails validation is rejected whole**, never cropped. Renderer and validator are pure functions.
 - **Fix the class, not the case.** No hard-coded device ids or app names in platform code. What only one person needs becomes a plugin.
 - **A fix includes a test that fails without it**, and a change to a screen comes with a picture you have looked at.
-- **Say what was not verified.** If only the simulation ran, the report says so.
+- **Say what was not verified.** If only the tests ran, the report says so.

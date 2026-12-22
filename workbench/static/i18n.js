@@ -37,15 +37,18 @@ function kind(k) { return has('kind.' + k) ? t('kind.' + k) : k; }
 
 function load(lang, cat, fallback) { state.lang = lang; state.cat = cat || {}; state.fallback = fallback || {}; }
 async function fetchJson(lang) { const r = await fetch('/i18n/' + lang + '.json'); if (!r.ok) throw new Error('i18n ' + lang); return r.json(); }
-/* 載入語言檔，再依序載入頁面的程式（保證順序）；語言檔載不到就用空的（字會顯示成代碼，不會壞） */
-async function boot(scripts) {
+/* 載入語言檔，再依序載入頁面的程式、外掛的程式（/parts.json），最後是 last（保證順序）；語言檔載不到就用空的（字會顯示成代碼，不會壞） */
+async function boot(scripts, last) {
   const lang = choose(typeof navigator !== 'undefined' ? navigator.languages : []);
   let cat = {}, fb = {};
   try { [cat, fb] = await Promise.all([fetchJson(lang), lang === 'en' ? {} : fetchJson('en')]); } catch (e) { /* 見上 */ }
   load(lang, cat, fb);
   document.documentElement.lang = lang === 'zh-TW' ? 'zh-Hant' : 'en';
   document.title = t('app.title');
-  for (const src of scripts) {
+  let parts = { scripts: [], styles: [] };
+  try { const r = await fetch('/parts.json'); if (r.ok) parts = await r.json(); } catch (e) { /* 沒有外掛的部分 */ }
+  for (const href of parts.styles) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  for (const src of [...scripts, ...parts.scripts, last]) {
     await new Promise(ok => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { console.warn('missing script', src); ok(); }; document.body.append(s); });
   }
 }

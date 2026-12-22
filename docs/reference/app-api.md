@@ -27,7 +27,7 @@ Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `cod
 | Name | What it does |
 |---|---|
 | `weave.need(name)` | The capability (or list, for `count = "all"`) declared as `[needs.<name>]`; `nil` for an optional need that is absent. |
-| `weave.log(...)` | Writes a line to the device log (and the simulator's log). `print` is the same. |
+| `weave.log(...)` | Writes a line to the device log (and the log of a test run). `print` is the same. |
 | `weave.now()` | Monotonic seconds. Only for "how long since"; there is no `os.time`, use `sys.clock`. |
 | `weave.sleep(s)` | Waits `s` seconds in the current callback. |
 | `weave.defer(fn)` | Runs `fn` after the work that is already queued (the inputs that came in while the panel was busy): a burst of inputs each change their state and ask for one redraw, and the redraw happens once for the whole burst. See [Typing](#typing-and-the-on-screen-keyboard). |
@@ -237,8 +237,8 @@ check is dropped and the day starts again. The last point of `curve` and the tot
 **Not provided: wake-ups per app.** Nothing in the device counts which app caused a wake: apps cannot wake the device (there is no background app model yet) and the power record has no owner field. So an app list with
 a "wakes" column cannot be built today; it needs the refresh and wake accounting of PWR-4 first.
 
-**In the simulator** (`weave app test`, `SysHost`): the same code answers. The storages are 30 GB (`sd`) and 5408 KB (`internal`) with the real size of the simulated folders as used; memory numbers are fixed (`heap_free_kb` 200,
-`heap_min_kb` 88, `psram_free_kb` 5632). The power record follows the simulated clock (all awake time is T2) until a test adds explicit numbers with `h.power_add(...)`, `h.battery(pct)` and `h.vbus(on)`; `h.step(3600000)` then
+**In tests** (`weave app test`, `SysHost`): the same code answers. The storages are 30 GB (`sd`) and 5408 KB (`internal`) with the real size of the test's folders as used; memory numbers are fixed (`heap_free_kb` 200,
+`heap_min_kb` 88, `psram_free_kb` 5632). The power record follows the test's clock (all awake time is T2) until a test adds explicit numbers with `h.power_add(...)`, `h.battery(pct)` and `h.vbus(on)`; `h.step(3600000)` then
 moves the clock one hour.
 
 ### `net.status`
@@ -418,11 +418,11 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 Every app has a 48 x 48, 1 bit icon in the `App` panel. The panel refreshes in 1 bit, so there is no gray; dither patterns are allowed. Declare `icon = "icon.png"` (a PNG next to `app.toml`); the packager
 converts it with `tools/appicon.py` into 288 bytes (48 rows of 6 bytes, most significant bit first, `1` = ink), the exact format of a `mask` element. A PNG must be 48 x 48; transparent pixels are white;
 a gray pixel is rounded to black or white. An app without an icon gets the default one, drawn by `weave.ui`: a rounded black square with the first character of its name in white.
-`sys.apps.list` carries the bytes in `icon`, so the simulator, the workbench and remote apps can show them. The system apps carry placeholder icons; the final art is designed on the design canvas (artboard `AppIcons`).
+`sys.apps.list` carries the bytes in `icon`, so the workbench and remote apps can show them. The system apps carry placeholder icons; the final art is designed on the design canvas (artboard `AppIcons`).
 
 ## UI kit (`weave.ui`)
 
-The parts every system app is made of, built in like `weave.layout`, so an app from the SD card or the simulator has the same. It draws elements, so nothing happens on screen until `ui:flush()`.
+The parts every system app is made of, built in like `weave.layout`, so an app from the SD card has the same as one built in. It draws elements, so nothing happens on screen until `ui:flush()`.
 
 ```lua
 local ui = weave.ui.new(weave.need("screen"), weave.need("text"))

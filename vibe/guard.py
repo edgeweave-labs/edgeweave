@@ -4,10 +4,10 @@
 - 寫檔（Write／Edit／MultiEdit／NotebookEdit）：真實路徑必須在 root/<app>/ 之內（root＝工作區，app 是裡面自己的 git repo，不是平台 repo），而且不在 .vibe/（工作台的紀錄）或 .git/（版本由工作台 commit）裡。
 - 讀檔（Read／Glob／Grep）：只能在 root 之內；不能讀 hub.json（有連線金鑰）、.git、別的小專案的 .vibe。
 - Bash：只准「一個」bin/weave 指令；不准任何 shell 的組合、重新導向、變數展開；子指令只有
-  mock／shot／press／set／pool／doctor／vibe；不准 --hub-file（模擬場由環境變數指定）；輸出檔（-o）只能放在 out/vibe/<app>/。
+  doctor／vibe／icon，加上試跑裝置帶來的（vibe/trials.py 的 commands，工作台放在環境變數 EW_VIBE_COMMANDS）；不准 --hub-file（連線由環境變數指定）；輸出檔（-o）只能放在 out/vibe/<app>/。
 - 其他工具（上網、子 agent…）一律拒絕；hook 帶 --network（[network] enabled）時多放行 WebSearch、不連內網的 WebFetch、
   以及輸出在 <app>/assets/ 的 bin/weave fetch。
-這個檔案同時可以當 hook 執行（`python3 vibe/guard.py`，stdin 是 hook 的 JSON，環境變數 EW_VIBE_ROOT、EW_VIBE_APP）。
+這個檔案同時可以當 hook 執行（`python3 vibe/guard.py`，stdin 是 hook 的 JSON，環境變數 EW_VIBE_ROOT、EW_VIBE_APP、EW_VIBE_COMMANDS、EW_VIBE_READ）。
 出任何錯都當作拒絕（fail-closed）。
 """
 import json
@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # 當 hook 執行時也找得到 cli.fetch
 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
-WEAVE_SUBS = {"mock", "shot", "press", "set", "pool", "doctor", "vibe", "icon"}
+WEAVE_SUBS = {"doctor", "vibe", "icon"}
 VIBE_SUBS = {"check", "designs", "choice", "needs", "title"}
 APP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SECRET_NAMES = {"hub.json", ".env", "id_rsa", "id_ed25519"}
@@ -47,7 +47,9 @@ def _inside(path, base):
 
 
 class Guard:
-    def __init__(self, root, app, network=False, code_root=None):
+    def __init__(self, root, app, network=False, code_root=None, commands=None, readable=()):
+        self.commands = dict(commands or {})             # vibe.trials.Trials.commands
+        self.readable = [os.path.realpath(d) for d in readable]
         self.network = bool(network)
         if not APP_RE.match(app or ""):
             raise Deny("小專案名稱不合法：%r" % (app,))
@@ -79,6 +81,8 @@ class Guard:
         r = self._resolve(p)
         if self.code_root and self.code_root != self.root and any(_inside(r, os.path.join(self.code_root, c)) for c in CODE_READABLE):
             return r                                   # 平台的說明、範例、板子描述：唯讀
+        if any(_inside(r, d) for d in self.readable):
+            return r
         if not _inside(r, self.root):
             raise Deny("只能讀這個 repo 裡的檔案，不能讀 %s" % p)
         parts = os.path.relpath(r, self.root).split(os.sep)
@@ -158,9 +162,10 @@ class Guard:
             raise Deny("只能執行 bin/weave 的子指令，不能執行 %s" % exe)
         args = [a for a in argv[1:] if a != "--json"]
         if any(a == "--hub-file" or a.startswith("--hub-file=") for a in args):
-            raise Deny("不能指定 --hub-file：模擬場已經由環境指定好了")
-        if not args or (args[0] not in WEAVE_SUBS and not (self.network and args[0] == "fetch")):
-            raise Deny("bin/weave 只准用這些子指令：%s（要的是 %s）" % ("、".join(sorted(WEAVE_SUBS)), args[0] if args else "沒有子指令"))
+            raise Deny("不能指定 --hub-file：連線已經由環境指定好了")
+        subs = WEAVE_SUBS | set(self.commands)
+        if not args or (args[0] not in subs and not (self.network and args[0] == "fetch")):
+            raise Deny("bin/weave 只准用這些子指令：%s（要的是 %s）" % ("、".join(sorted(subs)), args[0] if args else "沒有子指令"))
         sub, rest = args[0], args[1:]
         if sub == "fetch":
             return self._check_fetch(rest, argv)
@@ -174,22 +179,6 @@ class Guard:
                         for part in rest[i + 3].split(","):
                             if part:
                                 self.check_out(part)
-            return argv
-        if sub == "pool" and "--demo" in rest:
-            raise Deny("pool --demo 會另起一個 Hub，不准")
-        if sub == "mock":
-            self._check_out_flags(rest, need_out=True)
-            pos = []
-            skip = False
-            for a in rest:
-                if skip:
-                    skip = False
-                elif a in ("-o", "--output", "--cap"):
-                    skip = True
-                elif not a.startswith("-"):
-                    pos.append(a)
-            if len(pos) >= 2 and not _inside(self._resolve(pos[1]), self.root):
-                raise Deny("場景檔要在這個 repo 裡：%s" % pos[1])
             return argv
         if sub == "icon":
             self._check_out_flags(rest)
@@ -208,10 +197,22 @@ class Guard:
             if not _inside(self._resolve(pos[0]), self.app_dir):
                 raise Deny("輸入圖檔要在 %s/ 裡：%s" % (self.app, pos[0]))
             return argv
-        if sub == "shot":
-            self._check_out_flags(rest, need_out=True)
-            return argv
-        self._check_out_flags(rest)
+        rule = self.commands.get(sub, {})
+        no = next((a for a in rest if a in rule.get("refuse", ())), None)
+        if no:
+            raise Deny("bin/weave %s %s 不准" % (sub, no))
+        self._check_out_flags(rest, need_out=bool(rule.get("out")))
+        if "file" in rule:
+            pos, skip = [], False
+            for a in rest:
+                if skip:
+                    skip = False
+                elif a in ("-o", "--output", "--out", *rule.get("values", ())):
+                    skip = True
+                elif not a.startswith("-"):
+                    pos.append(a)
+            if len(pos) > rule["file"] and not _inside(self._resolve(pos[rule["file"]]), self.root):
+                raise Deny("要讀的檔案要在這個 repo 裡：%s" % pos[rule["file"]])
         return argv
 
     def _check_url(self, url):
@@ -305,7 +306,8 @@ def hook_main(stdin=None, env=None, out=None, argv=None):
     try:
         ev = json.loads((stdin or sys.stdin).read())
         g = Guard(env.get("EW_VIBE_ROOT") or ev.get("cwd") or os.getcwd(), env.get("EW_VIBE_APP", ""), network=network,
-                  code_root=env.get("EW_VIBE_CODE_ROOT"))
+                  code_root=env.get("EW_VIBE_CODE_ROOT"), commands=json.loads(env.get("EW_VIBE_COMMANDS") or "{}"),
+                  readable=json.loads(env.get("EW_VIBE_READ") or "[]"))
         g.decide(ev.get("tool_name"), ev.get("tool_input"))
         decision, why = "allow", "vibe guard：符合規矩"
     except Deny as e:

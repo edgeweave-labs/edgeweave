@@ -159,98 +159,19 @@ function screenView(node, scr, opts = {}) {
   }
   view.update = (n, s, src) => {
     frame.classList.toggle('offline', !n.online);
-    const touch = n.touches.length && n.mode === 'sim' && n.online;
-    frame.classList.toggle('touchable', !!touch);
     const want = src || (s.ver ? `${base}/api/screen/${encodeURIComponent(n.name)}/${encodeURIComponent(s.cap)}.png?v=${s.ver}` : BLANK);
     if (view.cur !== want) { view.cur = want; img.src = want; }
     img.style.background = s.ver ? '' : 'var(--panel-2)';
   };
-  const at = ev => {
-    const r = img.getBoundingClientRect();
-    return [Math.min(scr.width - 1, Math.max(0, Math.floor((ev.clientX - r.left) / r.width * scr.width))),
-      Math.min(scr.height - 1, Math.max(0, Math.floor((ev.clientY - r.top) / r.height * scr.height)))];
-  };
-  let path = null;                       // the finger on the picture: where it went, one point for every 12 screen pixels
-  img.style.touchAction = 'none';
-  img.addEventListener('pointerdown', ev => {
-    const n = view.node;
-    if (!n || !n.touches.length || n.mode !== 'sim' || !n.online || ev.button) return;
-    path = [at(ev)];
-    img.setPointerCapture(ev.pointerId);
-  });
-  img.addEventListener('pointermove', ev => {
-    if (!path) return;
-    const p = at(ev), q = path[path.length - 1];
-    if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 12 && path.length < 63) path.push(p);
-  });
-  img.addEventListener('pointercancel', () => { path = null; });
-  img.addEventListener('pointerup', ev => {
-    const n = view.node, points = path;
-    path = null;
-    if (!points) return;
-    const m = h('span', { class: 'tap', style: { left: (ev.clientX - frame.getBoundingClientRect().left) + 'px', top: (ev.clientY - frame.getBoundingClientRect().top) + 'px' } });
-    frame.append(m);
-    setTimeout(() => m.remove(), 600);
-    act(() => api(base + '/api/touch', { node: n.name, cap: n.touches[0].cap, ...(points.length > 1 ? { points: [...points, at(ev)] } : { x: points[0][0], y: points[0][1] }) }));
-  });
+  for (const f of Parts.all('device.screen')) f(Object.assign(view, { base, width: scr.width, height: scr.height }));
   fitScreen(stage, frame, img, scr.width, scr.height, opts.fit);
   return view;
 }
 
-/* A button of a device: a click is a click, holding it for HOLD_MS is a long press (sent when it starts to count, like on a device). */
-const HOLD_MS = 700;
-function pressButton(label, send) {
-  let timer = null, held = false;
-  const stop = () => { clearTimeout(timer); timer = null; };
-  return h('button', { class: 'btn', title: T('ctrl.hold_hint'),
-    onpointerdown: ev => { held = false; if (!ev.button) timer = setTimeout(() => { held = true; send('long'); }, HOLD_MS); },
-    onpointerup: stop, onpointerleave: stop, onpointercancel: stop, oncontextmenu: ev => ev.preventDefault(),
-    onclick: () => { stop(); if (held) held = false; else send('click'); } }, label);
-}
-
-/* 模擬裝置的操作區：按鈕列、感測值滑桿。實體裝置、離線的裝置沒有這一區（不能操作的就不顯示）。 */
-function controlsView(node, base = '') {
-  const root = h('div', { class: 'ctrl' });
-  const sensors = new Map();
-  const build = n => {
-    root.replaceChildren();
-    sensors.clear();
-    if (n.mode !== 'sim' || !n.online) return;
-    if (n.buttons.length) {
-      root.append(h('div', { class: 'row' }, h('span', { class: 'lab' }, T('ctrl.buttons')),
-        n.buttons.map(b => pressButton(b.label, value => act(() => api(base + '/api/inject', { node: n.name, cap: b.cap, value })))),
-        h('span', { class: 'muted' }, T('ctrl.hold_hint'))));
-    }
-    if (n.engine === 'firmware') {
-      root.append(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act(() => api(base + '/api/inject', { node: n.name, cap: 'sim', value: 'power_cycle' })) }, T('ctrl.power_cycle'))));
-    }
-    for (const s of n.sensors) {
-      const slabel = T('ctrl.sensor.' + s.kind);
-      const num = h('input', { type: 'number', placeholder: '—', min: s.min, max: s.max, step: s.step, 'aria-label': slabel });
-      const rng = h('input', { type: 'range', min: s.min, max: s.max, step: s.step, 'aria-label': slabel });
-      const send = v => { if (v === '' || isNaN(+v)) return; act(() => api(base + '/api/inject', { node: n.name, cap: s.cap, value: +v })); };
-      rng.addEventListener('input', () => { num.value = rng.value; rng.dataset.active = '1'; });
-      rng.addEventListener('change', () => { delete rng.dataset.active; send(rng.value); });
-      num.addEventListener('change', () => { rng.value = num.value; send(num.value); });
-      sensors.set(s.cap, { rng, num });
-      root.append(h('div', { class: 'sensor' }, h('span', { class: 'name' }, slabel), rng, h('span', { class: 'val' }, num, h('span', { class: 'muted' }, s.unit))));
-    }
-    if (n.touches.length) root.append(h('div', { class: 'hint' }, icon('hand'), T('ctrl.touch_hint')));
-  };
-  const sig = n => [n.mode, n.online, n.buttons.map(b => b.cap).join(), n.sensors.map(s => s.cap).join(), n.touches.length].join('|');
-  let last = null;
-  return {
-    el: root,
-    update(n) {
-      const s = sig(n);
-      if (s !== last) { last = s; build(n); }
-      for (const sn of n.sensors) {
-        const e = sensors.get(sn.cap);
-        if (!e || sn.value == null || e.rng.dataset.active || document.activeElement === e.num) continue;
-        e.rng.value = sn.value; e.num.value = sn.value;
-      }
-    },
-  };
+/* What the plugins put under a device's screen (parts.js); nothing by default. */
+function controlsView(base = '') {
+  const kids = Parts.all('device.controls').map(f => f(base));
+  return { el: h('div', {}, kids.map(k => k.el)), shown: n => kids.some(k => k.shown(n)), update(n) { kids.forEach(k => k.update(n)); } };
 }
 
 /* 物理或模擬、還沒加入：不寫「只能看」這種每張卡都重複的話 */
@@ -333,38 +254,10 @@ async function loadReject(id, into) {
 }
 
 // ------------------------------------------------------------------ 頁面：裝置
-/* Pick a model and start a simulated device of it. `base`: the workbench core that gets it ('' = this one, '/f/<app>' = the simulated environment of one App);
-   `intro`: what happens then; `screens`: only models with a screen; `added(name)`: what else to do. */
-function addBoardDialog({ base = '', intro = T('addsim.intro'), title = T('addsim.title'), screens = false, added = null } = {}) {
-  const sel = { board: null };
-  const nameIn = h('input', { type: 'text', placeholder: T('addsim.name_ph'), maxlength: 32, style: { width: '100%' } });
-  const list = h('div', { class: 'boards' }, T('common.loading'));
-  const go = h('button', { class: 'btn primary', disabled: true }, icon('plus'), T('addsim.go'));
-  const box = modal(title, h('div', {}, h('div', { class: 'muted', style: { marginBottom: '10px', fontSize: '13.5px' } }, intro), list, nameIn),
-    h('div', { style: { marginTop: '16px', display: 'flex', justifyContent: 'flex-end' } }, go));
-  (async () => {
-    store.boards = store.boards || (await api('/api/boards')).boards;
-    list.replaceChildren(...store.boards.filter(b => b.screen || !screens).map(b => {
-      const r = h('input', { type: 'radio', name: 'board' });
-      const lab = h('label', { class: 'boardpick' }, r, h('span', { style: { flex: 1 } }, h('div', {}, b.name),
-        h('div', { class: 'muted', style: { fontSize: '12.5px' } }, b.screen ? T('model.screen_line', { w: b.screen.width, h: b.screen.height, colors: b.screen.palette.length, type: b.screen.refresh === 'slow' ? T('screen.type_epaper') : T('screen.type_lcd') }) : T('model.no_screen'))));
-      r.addEventListener('change', () => { sel.board = b.id; go.disabled = false; list.querySelectorAll('.boardpick').forEach(x => x.classList.remove('on')); lab.classList.add('on'); });
-      return lab;
-    }));
-  })().catch(e => { list.textContent = e.message; });
-  go.addEventListener('click', async () => {
-    go.disabled = true;
-    const r = await act(() => api(base + '/api/sim/add', { board: sel.board, name: nameIn.value }));
-    if (r) { box.remove(); toast(T('addsim.added', { name: r.name })); if (added) added(r.name); } else go.disabled = false;
-  });
-}
-
-/* 移除的按鈕：這個工作台自己起的模擬裝置直接收掉；Live Hub 記著的、現在離線也沒裝 App 的裝置，走「我的裝置」的移除（確認後可復原）。 */
+/* 移除的按鈕：外掛的裝置由它自己收掉（parts.js）；Live Hub 記著的、現在離線也沒裝 App 的裝置，走「我的裝置」的移除（確認後可復原）。 */
 function removeControl(n) {
-  if (n.removable) {
-    return [h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: nameOf(n.name) }), title: T('node.remove_sim'),
-      onclick: async () => { if (confirm(T('node.remove_sim_confirm', { name: n.name }))) act(() => api('/api/sim/remove', { name: n.name })); } }, icon('trash'))];
-  }
+  const own = Parts.all('device.remove').map(f => f(n)).filter(Boolean);
+  if (own.length) return own;
   const d = window.Devs && window.Devs.find(n.name);
   if (d && d.removable) {
     return [h('button', { class: 'btn small ghost danger', 'aria-label': T('node.remove_aria', { name: nameOf(n.name) }), title: T('devices.remove'),
@@ -377,7 +270,7 @@ function nodeCard(n) {
   const cards = [];
   const head = h('div', { class: 'node-head' });
   const body = h('div', {});
-  const ctrl = controlsView(n);
+  const ctrl = controlsView();
   const depl = h('div', { class: 'dp-node-slot', hidden: true });       // Live Hub：裝著哪些 App、哪一版、下次醒來
   const card = h('div', { class: 'card node', data: { name: n.name } }, head, body, depl, ctrl.el);
   const screens = new Map();
@@ -449,7 +342,7 @@ const Home = {
     this.venueEl = h('span', { class: 'pill venue', id: 'venue' });
     this.wrap = h('div', { class: 'sections' });
     main.append(h('div', { class: 'page-head' }, h('a', { class: 'crumb', href: '#/devices' }, icon('left'), T('nav.devices')), h('h1', {}, T('home.screens')), this.venueEl, h('div', { class: 'grow' }),
-      h('button', { class: 'btn primary', onclick: () => addBoardDialog() }, icon('plus'), T('home.add_sim'))), this.wrap);
+      Parts.all('screens.head').map(f => f())), this.wrap);
     this.empty = h('div', { class: 'empty' }, h('h3', {}, T('home.empty_title')), T('home.empty_text'));
     this.paintVenue();
     this.sync();
@@ -565,9 +458,9 @@ const Device = {
           fl.length ? [h('div', { class: 'bar' }, prev, range, next, latestBtn), now, thumbs] : h('div', { class: 'muted' }, T('history.empty')))));
       this.screens.push({ s, sv, fl, st, now, range, thumbs, latestBtn });
     }
-    const ctrl = controlsView(n);
+    const ctrl = controlsView();
     ctrl.update(n);
-    const canControl = n.mode === 'sim' && n.online;
+    const canControl = ctrl.shown(n);
     right.append(...(window.Devs ? [window.Devs.factsCard(n, dev)] : []),
       ...(canControl ? [h('div', { class: 'card panel' }, h('h2', {}, T('node.controls')), ctrl.el)] : []),
       h('div', { class: 'card panel' }, h('h2', {}, T('node.has')), h('div', { class: 'speclist' }, IA.summarizeCaps(n.caps).map(g => {

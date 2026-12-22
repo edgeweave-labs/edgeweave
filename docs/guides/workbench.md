@@ -14,7 +14,7 @@ It prints an address such as `http://127.0.0.1:41873/`; open it in a browser. Pr
 
 | You run | What happens |
 | --- | --- |
-| `weave ui` with no Hub running | It starts a **simulated** Hub of its own with two simulated boards (an e-paper and a color touch screen), a host-services device and the demo app `comfort`. This is the place to try things; nothing here touches a physical device. |
+| `weave ui` with no Hub running | It starts a Hub of its own. Devices can connect to it, and its state is kept in its own folder. |
 | `weave ui` while a Hub is running | It attaches to it. Attached to the **Live** Hub (`weave hub --production`) it also shows physical devices and can install apps on them. |
 | `weave --hub-file <state-dir>/hub.json ui` | Attaches to the Live Hub whose state folder is `<state-dir>` ([../reference/production-hub.md](../reference/production-hub.md)). |
 
@@ -66,23 +66,22 @@ button. When nothing does, the top is the date and the weather, and "All done" i
 Devices are not listed here. One line appears when a device you added needs attention: a sleeping device the Hub lost, another one that has been
 offline for more than a day, or a battery at 15% or less. It opens the device, or the Devices page when there are several.
 
-Below: the box "What do you want to make?" ([vibe mode](vibe-mode.md)) and your recent apps. A trial device that an app made for itself is not on the Devices page but on that app's page.
+Below: the box "What do you want to make?" ([vibe mode](vibe-mode.md)) and your recent apps. 
 
 ### Devices
 
-Devices are grouped: physical devices, simulated devices, devices not added yet (the Live Hub sees them, nobody added them) and host services (no
+The page lists your devices. **Screens** (`#/devices/screens`) shows them as cards with their picture and controls, and tells which Hub you are looking
+at: **Live** (the Hub that physical devices use) or one for trying things out. There, devices are grouped: physical devices, devices not added yet (the Live Hub sees them, nobody added them) and host services (no
 screen, for example text rendering or the photo folder). A card shows:
 
 - the screen as it is now, enlarged by whole numbers so pixels stay sharp (e-paper and LCD look different), read back from the device
   (`display.scene.snapshot`), never drawn a second time in the browser, so a physical device shows its real picture on the same page. A screen that does not declare `snapshot` (an image-only screen) is never asked: the
   card says "This screen cannot be read back" instead;
-- the name, simulated or physical, online, asleep (with the next wake) or offline, and how long ago the picture changed. The words are the same as in
+- the name, online, asleep (with the next wake) or offline, and how long ago the picture changed. The words are the same as in
   `weave device list`: a device that sleeps between wake-ups is **Asleep** until its expected wake time has passed by too much; only then is it
   **Offline**;
-- on a simulated device you can press: tap the screen for touch, press the button row, move a slider for a sensor value. A physical device can only be
-  watched.
 
-"Add a simulated device" starts another simulated board from the model list and a trash button removes it. "Add a device" is the three-step guide of
+"Add a device" is the three-step guide of
 [add-a-device.md](add-a-device.md) (choose a model, connect, check). When you cancel or leave the guide before a device with a new pairing key has
 connected, the key is withdrawn.
 
@@ -128,19 +127,14 @@ The app page shows its log, what it needs and which device each need is bound to
 
 #### Where it runs
 
-On the app's page (vibe mode: right of the conversation) the block "Where it runs" has two groups:
+On the app's page (vibe mode: right of the conversation) the block "Where it runs" lists where the app is installed:
 
-- **Install on:** the devices of the fleet (physical devices and the simulated devices made on the home page), each with the Hub's check. The tick is the Hub's install
-  state, not a setting of the workbench: ticking opens the usual install dialog (check, simulation check, confirmation) with that device selected; unticking stops the app
+- **Install on:** your devices, each with the Hub's check. The tick is the Hub's install
+  state, not a setting of the workbench: ticking opens the usual install dialog (check, confirmation) with that device selected; unticking stops the app
   on that device only (`hub.deploy.stop` with `nodes`; the others keep it).
-- **Try on:** the app's **trial devices**: simulated copies, made for this app only, of any device (a physical one too: a simulated twin of the same model) or of any model
-  of the library, with a button to remove each. A copy takes the model and the last sensor values the Hub knows (and nothing that identifies or controls the source, which is
-  not called). The draft of the app, the folder as it is now, runs on its trial devices and runs again when a file is saved; a new app starts on copies of your
-  registered devices. Trial devices are not on the home page and are removed with the app (at most four per app).
 
-A row says whether the app fits (`hub.deployplan.verdict`, the one rule; a draft reads real services and acts on nothing real) and shows the shortest missing part when
-it does not. Under the lists are the cards of what is shown: the live picture, buttons and sensor values of the trial devices, the picture read back from the installed ones.
-`tools/migrate_sim_fleet.py` moves the old per-app choice (`target`, or `sims` of an intermediate version) to trial devices once.
+A row says whether the app fits (`hub.deployplan.verdict`, the one rule) and shows the shortest missing part when
+it does not. Under the lists are the cards of what is shown: the picture read back from the devices.
 
 ### Model library
 
@@ -168,4 +162,4 @@ Three tabs:
 - It must work at phone width.
 - No framework, no bundler, no outside network: the server is the Python standard library, the page is plain JavaScript, live updates use
   server-sent events and the icons are inlined.
-- A simulated and a physical device are the same kind of thing in the interface; only simulated ones have injection controls.
+- A device can only be watched here, not pressed: what a button does is done at the device. (A plugin can add parts to these pages: [write-a-plugin.md](write-a-plugin.md#a-part-of-the-workbench).)

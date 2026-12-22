@@ -88,34 +88,27 @@ class GuardTests(unittest.TestCase):
         ok = [
             "bin/weave vibe check",
             "bin/weave vibe check --json",
-            "./bin/weave pool",
-            "bin/weave doctor",
-            "bin/weave press c6 boot",
-            "bin/weave set epaper temp 24.5",
-            "bin/weave shot c6 -o out/vibe/foo/c6.png",
-            "bin/weave mock waveshare-esp32-s3-epaper-1.54g foo/design/a.json -o out/vibe/foo/design-a.png",
+            "./bin/weave doctor",
             "bin/weave vibe title \"倒數計時器（簡單版）\"",
             "bin/weave vibe needs \"聲音輸出\" --why \"目前沒有 audio 能力\"",
             "bin/weave vibe designs --option \"大字\" \"只有數字\" out/vibe/foo/a1.png,out/vibe/foo/a2.png --option 小字 說明 out/vibe/foo/b1.png",
             "bin/weave vibe choice 要不要顯示日期 --option 要 --option 不要",
-            str(self.root / "bin/weave") + " pool",
+            str(self.root / "bin/weave") + " doctor",
         ]
         for cmd in ok:
             self.g.check_bash(cmd)
         bad = [
             "ls", "cat /etc/passwd", "python3 -c 1", "git status", "rm -rf /", "curl http://x",
             "bin/weave sim epaper", "bin/weave hub", "bin/weave ui", "bin/weave demo", "bin/weave app run foo",
-            "bin/weave app new x", "bin/weave pool --demo", "bin/weave", "bin/weave vibe", "bin/weave vibe rm",
-            "bin/weave pool; ls", "bin/weave pool && ls", "bin/weave pool | cat", "bin/weave pool > /tmp/x", "bin/weave pool < /etc/passwd",
-            "bin/weave pool `ls`", "bin/weave pool $(ls)", "bin/weave pool $HOME", "bin/weave pool \"$HOME\"", "bin/weave pool \"`ls`\"",
-            "bin/weave pool\nls", "bin/weave pool &", "bin/weave pool *", "bin/weave pool 'unclosed",
-            "bin/weave --hub-file /tmp/h.json pool", "bin/weave pool --hub-file=/tmp/h.json",
-            "bin/weave shot c6", "bin/weave shot c6 -o /tmp/x.png", "bin/weave shot c6 -o ../x.png", "bin/weave shot c6 -o bar/x.png",
-            "bin/weave shot c6 -o foo/.vibe/x.png",
-            "bin/weave mock b s.json -o /tmp/x.png", "bin/weave mock b s.json", "bin/weave mock b /etc/passwd -o out/vibe/foo/x.png",
+            "bin/weave app new x", "bin/weave pool", "bin/weave shot c6 -o out/vibe/foo/c6.png", "bin/weave mock b foo/a.json -o out/vibe/foo/a.png",   # those are the trial devices' (vibe/trials.py)
+            "bin/weave", "bin/weave vibe", "bin/weave vibe rm",
+            "bin/weave doctor; ls", "bin/weave doctor && ls", "bin/weave doctor | cat", "bin/weave doctor > /tmp/x", "bin/weave doctor < /etc/passwd",
+            "bin/weave doctor `ls`", "bin/weave doctor $(ls)", "bin/weave doctor $HOME", "bin/weave doctor \"$HOME\"", "bin/weave doctor \"`ls`\"",
+            "bin/weave doctor\nls", "bin/weave doctor &", "bin/weave doctor *", "bin/weave doctor 'unclosed",
+            "bin/weave --hub-file /tmp/h.json pool", "bin/weave doctor --hub-file=/tmp/h.json",
             "bin/weave vibe designs --option a b /tmp/x.png",
-            "/usr/bin/env bin/weave pool", "bash bin/weave pool", "bin/weave2 pool", "sh -c 'bin/weave pool'",
-            "weave pool", "PATH=/x bin/weave pool",
+            "/usr/bin/env bin/weave doctor", "bash bin/weave doctor", "bin/weave2 pool", "sh -c 'bin/weave doctor'",
+            "weave pool", "PATH=/x bin/weave doctor",
         ]
         for cmd in bad:
             with self.assertRaises(Deny, msg="%r 應該被擋" % cmd):
@@ -257,9 +250,7 @@ class EventTests(unittest.TestCase):
         a = "/x/foo/"
         self.assertEqual(tr.feed(self.tool("Write", {"file_path": a + "main.lua"}))[0]["text"], "正在寫畫面的程式（main.lua）")
         self.assertIn("app.toml", tr.feed(self.tool("Edit", {"file_path": a + "app.toml"}))[0]["text"])
-        self.assertEqual(tr.feed(self.tool("Bash", {"command": "bin/weave mock waveshare-esp32-c6-touch-lcd-1.83 a.json -o out/vibe/foo/a.png"}))[0]["text"],
-                         "畫設計圖（C6 彩色螢幕）")
-        self.assertEqual(tr.feed(self.tool("Bash", {"command": "bin/weave vibe check"}))[0]["text"], "在模擬場跑一次，並從每個螢幕讀回畫面")
+        self.assertEqual(tr.feed(self.tool("Bash", {"command": "bin/weave vibe check"}))[0]["text"], "檢查這個小專案")
         self.assertEqual(tr.feed(self.tool("Bash", {"command": "bin/weave vibe designs --option a b c.png"}))[0]["kind"], "ask")
         self.assertFalse(tr.feed(self.tool("Read", {"file_path": "/x/AGENTS.md"}))[0]["main"])
         self.assertTrue(tr.feed(self.tool("Read", {"file_path": "/x/out/vibe/foo/c6.png"}))[0]["main"])

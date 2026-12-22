@@ -107,14 +107,6 @@ class AppTests(Base):
             self.assertEqual(bytes(shot["pixels"]), bytes(want))                                           # pixel for pixel what the full renderer draws
         self.env(go)
 
-    def test_the_simulation_check_draws_it_too(self):
-        async def go(env):
-            env.repo.commit("a", "text", toml=TOML % "a", lua=LUA)
-            r = await env.deploy("a", ["toy"])
-            self.assertTrue(r["ok"], r)
-            self.assertEqual((r["check"]["sim_check"]["state"], r["check"]["sim_check"]["ok"]), ("ran", True), r["check"]["sim_check"])
-        self.env(go, sim_check=True)
-
     def test_a_picture_the_device_can_show_goes_out_untouched(self):
         async def go(env):
             env.repo.commit("a", "images", toml=TOML % "a", lua=IMAGES)

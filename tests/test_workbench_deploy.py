@@ -311,23 +311,6 @@ class WorkbenchDeployTests(Base):
                 self.assertTrue(r["ok"], r)
         run(go())
 
-    def test_failed_simulation_is_reported_and_blocks(self):
-        async def go():
-            async with WbProd(sim_check=True) as t:
-                env = t.env
-                from tests.support_deploy import REJECT_LUA
-                env.repo.commit("bad", "off screen", toml=SHOW_TOML % "bad", lua=REJECT_LUA)
-                await env.add_node("e1")
-                st, c = await t.http.post("/api/deploy/check", {"app": "bad", "nodes": ["e1"]})
-                self.assertEqual(st, 200)
-                self.assertFalse(c["ok"])
-                self.assertFalse(c["sim_check"]["ok"], c["sim_check"])
-                self.assertTrue(any("simulation" in r for r in c["reasons"]), c["reasons"])
-                st, r = await t.http.post("/api/deploy/deploy", {"app": "bad", "nodes": ["e1"], "wait": 0})
-                self.assertEqual((r["ok"], r["code"]), (False, "sim_failed"))
-                self.assertNotIn("bad", [d["app"] for d in (await t.state())["deploy"]["deployments"]])
-        run(go())
-
     def test_a_faulted_app_is_visible_with_a_reason_and_retry_is_offered_by_the_hub(self):
         async def go():
             async with WbProd(fault_threshold=1) as t:
@@ -574,9 +557,9 @@ class NotAProductionHubTests(Base):
                     self.assertNotIn("why", s["deploy"])                      # the page words it (deploy.not_live); the server only says it is off
                     st, r = await http.post("/api/deploy/check", {"app": "x", "nodes": ["e1"]})
                     self.assertEqual(st, 409)
-                    self.assertIn("simulated Hub", r["error"])
+                    self.assertIn("not the Live one", r["error"])
                     st, r_zh = await http.post("/api/deploy/check?lang=zh-TW", {"app": "x", "nodes": ["e1"]})
-                    self.assertIn("模擬的 Hub", r_zh["error"])
+                    self.assertIn("試用的 Hub", r_zh["error"])
                     self.assertNotIn("正式場", r["error"] + r_zh["error"])
                     self.assertEqual((await http.post("/api/deploy/deploy", {"app": "x"}))[0], 409)
                     self.assertEqual((await http.get("/api/deploy/evidence/x/e1.png"))[0], 409)

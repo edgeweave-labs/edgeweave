@@ -1,71 +1,40 @@
-"""技能檔（.agents/skills/weave-app/SKILL.md 的 vibe 模式）裡給 agent 抄的程式要真的能跑：日期配方在模擬場讀回的畫面上要是對的天數。"""
+"""The skill the app-writing agent reads (.agents/skills/weave-app/SKILL.md): its Lua compiles, and it names only commands that this platform has."""
 import asyncio
-import datetime
 import re
-import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
+from cli import main
 from tests.support import ROOT, build
-from tests.support_vibe import DraftHub, make_workspace
+from tests.test_cli_reference import verbs
 from vibe import check
+from vibe.guard import Guard
 
 SKILL = (ROOT / ".agents" / "skills" / "weave-app" / "SKILL.md").read_text(encoding="utf-8")
 
-APP = '''id = "foo"
-summary = "倒數"
-[settings]
-target_date = "2099-01-01"
-[needs.screen]
-kind  = "display.scene"
-count = "all"
-[needs.clock]
-kind  = "host.status"
-count = "one"
-'''
-HARNESS = '''
-local y, m, d = weave.settings.target_date:match("^(%d+)-(%d+)-(%d+)$")
-local t = today()
-for _, s in ipairs(screens) do
-  local scene = weave.layout.big_number(s.spec, { title = "DAYS", value = tostring(days_from_civil(tonumber(y), tonumber(m), tonumber(d)) - t),
-                                                   unit = "d", footer = weave.settings.target_date })
-  local res = s:show(scene)
-  if not res.ok then weave.log(res.error) end
-end
-'''
 
-
-class SkillRecipeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        build("build/libweave_scene.so")
+class SkillTests(unittest.TestCase):
+    def test_the_lua_of_the_skill_compiles(self):
         build("build/weave-rt")
-
-    def test_date_recipe_in_the_skill_gives_the_right_number_of_days(self):
         blocks = re.findall(r"```lua\n(.*?)```", SKILL, re.S)
-        recipe = next(b for b in blocks if "days_from_civil" in b and "local function today" in b)
-        lua = 'local weave = require "weave"\nlocal screens = weave.need("screen")\n' + recipe + HARNESS
-        want = (datetime.date(2099, 1, 1) - datetime.date.today()).days
-
-        async def go():
-            root = make_workspace()
-            self.addCleanup(shutil.rmtree, root, True)
-            d = root / "foo"
-            d.mkdir()
-            (d / "app.toml").write_text(APP)
-            (d / "main.lua").write_text(lua)
-            async with DraftHub(root, "foo") as f:
-                return await check.run_check(f.info, "foo", root / "out/vibe/foo/shots", timeout=8.0, app_dir=d)
-        res = asyncio.run(go())
-        self.assertTrue(res["ok"], res["problems"])
-        for s in res["screens"]:
-            self.assertIn(str(want), s["texts"], "%s：%s" % (s["node"], s["texts"]))
-            self.assertIn("2099-01-01", s["texts"])
-        # 日期差的驗證用的是今天（本地時區），所以要在今天和 2099-01-01 之間
+        self.assertTrue(any("days_from_civil" in b for b in blocks))
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            for i, b in enumerate(blocks):
+                (Path(d) / ("%d.lua" % i)).write_text(b, encoding="utf-8")
+            self.assertEqual(asyncio.run(check.syntax(Path(d))), [])
 
     def test_skill_documents_the_vibe_contract(self):
-        for must in ("bin/weave vibe check", "bin/weave vibe designs", "bin/weave vibe needs", "bin/weave vibe choice",
-                     "`id` must equal the folder name", "do not use git", "every PNG with Read", "host.status"):
+        for must in ("bin/weave vibe check", "bin/weave vibe needs", "bin/weave vibe choice", "`id` must equal the folder name", "do not use git", "host.status"):
             self.assertIn(must, SKILL)
+
+    def test_it_names_only_commands_that_there_are(self):
+        have = set(verbs(main.parser()))
+        used = set(re.findall(r"(?:bin/)?weave ([a-z][a-z-]*)", SKILL))
+        self.assertEqual(sorted(used - have), [])
+        vibe = SKILL[SKILL.index("## Vibe mode"):SKILL.index("## Writing the app")]
+        for cmd in set(re.findall(r"`bin/weave (vibe [a-z]+)", vibe)):
+            Guard(ROOT, "foo").check_bash("bin/weave %s x" % cmd)
 
 
 if __name__ == "__main__":

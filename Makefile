@@ -1,4 +1,4 @@
-# The platform: Hub, CLI, workbench, simulator, vibe, board AI, plugin mechanism, example apps.
+# The platform: Hub, CLI, workbench, vibe, board AI, plugin mechanism, example apps.
 #
 # The platform depends on the SDK (the submodule deps/edgeweave-sdk) and nothing else. `make` builds the SDK's artifacts into ./build, and the test nodes (the Linux
 # node of the SDK compiled for the board profiles in tests/fixtures/) with the SDK's rules (mk/fw.mk). Board packs and device products build their own artifacts.

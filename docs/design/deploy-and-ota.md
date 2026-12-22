@@ -15,25 +15,23 @@ so the platform keeps two separate paths.
 | What changes | The device firmware: connection, drivers, capability providers, scene renderer | An app folder: `app.toml` and `main.lua` (by default it runs on the Hub) |
 | Who writes | Only the preserve-and-rescue mechanism ([Molt](../../deps/edgeweave-sdk/deps/molt/README.md) and the factory partition), always through `weave device`. Never `esptool` or `idf.py flash` by hand, never guessed flash addresses | The Live Hub installs and starts the new version. Takes effect in seconds, no reboot, no write to the board's flash |
 | A bad write | Can leave a device that does not boot, so a rescue path exists first. A failure must end on the old firmware or on the factory/rescue image, never half-written | An app is not firmware: it cannot break the board. The app is stopped or rolled back; other apps and devices continue |
-| Evidence | Live device id, **new boot id**, capability announcement and expected behaviour (for example the picture read back from the device). "Upload succeeded" or "reconnected" is not evidence | A read-back from the target device (or simulated device): picture, events, trace, plus the version and its commit. "Sent" or "the agent says it is done" is not evidence |
+| Evidence | Live device id, **new boot id**, capability announcement and expected behaviour (for example the picture read back from the device). "Upload succeeded" or "reconnected" is not evidence | A read-back from the target device: picture, events, trace, plus the version and its commit. "Sent" or "the agent says it is done" is not evidence |
 | Frequency | Rare: the first time on a board and when the platform is upgraded | Whenever the app changes |
 | Per board? | One build per model, independent of any app | One app can be installed on many devices |
 
 Consequences:
 
-- Changing an app never needs a firmware build, so the fast loop (edit, simulate, install) stays fast, and a firmware mistake cannot be caused by an app.
+- Changing an app never needs a firmware build, so the fast loop (edit, test, install) stays fast, and a firmware mistake cannot be caused by an app.
 - An app can never write the preserved firmware or the factory partition, and installing an app never asks for a change of the partition table.
 - Firmware and the capability contract have versions of their own, independent of the apps' versions.
 
 ## Apps
 
-### One Hub: installed versions on the fleet, drafts on trial devices
+### One Hub: installed versions only
 
-There is one Hub, the live Hub (a long-running process with a state folder that survives restarts). Physical devices and **simulated devices** both belong to it: a
-simulated device is a device without hardware, kept in the Hub's state and started again with it. The fleet (physical devices and the simulated ones made on the home
-page) runs **only installed versions**. An app that is being written is tried on its own **trial devices** (see [one-sim-fleet.md](one-sim-fleet.md)): simulated copies that belong
-to that app and run only its draft, from the working folder. Because the two never share a device, nothing tried in a draft can reach a physical device or take the screen
-of an installed app. The Hub never runs an app from a development folder on the fleet.
+There is one Hub, the live Hub (a long-running process with a state folder that survives restarts). It runs **only installed versions**, never an app from a development folder. A plugin that
+brings devices to try apps on ([write-a-plugin.md](../guides/write-a-plugin.md#devices-to-try-apps-on)) keeps the two apart: a draft runs on devices of its own, so nothing tried in a draft
+can reach a physical device or take the screen of an installed app.
 
 ### A version is a commit
 
@@ -65,9 +63,8 @@ The checks are a gate: if one fails nothing is installed, and the reason is stat
    requires an explicit replace. Read-only capabilities are shared. The one exception is a screen **schedule**, which lets one screen change apps by time
    of day and turn pages with two keys: the pages of a schedule do not conflict with each other, and any other app has to replace the whole schedule.
 4. **Permissions** (below).
-5. **Simulated check**: the exact version is run on a simulated device of the same model and screen spec, with a virtual clock (a sleeping model wakes
-   once). An app error, an abnormal exit or a rejected picture blocks the install. The result is reused for the same version, screen and settings.
-   It is evidence about the simulation, never about a physical device, and is labelled that way.
+5. **Trying it first**, when a plugin brings devices for that: an app error, an abnormal exit or a rejected picture there blocks the install. The result is reused for the same version, screen and
+   settings. It is never evidence about a physical device, and is labelled that way. Without such a plugin the step is skipped and the result says so.
 
 ### Permissions follow from needs
 
@@ -98,7 +95,7 @@ them; "deny" stops everybody. Who is asking follows from how a connection came t
 
 A result is only reported as achieved with a **live read-back**: for an install, the picture read from the device with its device id, boot id and pixel
 hash, matched against the identity in the capability pool and saved as an image. A sleeping device is asked to stay awake a few seconds at its first wake so
-it can be read; when that is impossible the state says "no read-back" with the reason instead of claiming success. Results from simulated devices and
+it can be read; when that is impossible the state says "no read-back" with the reason instead of claiming success. Results from stand-in devices and
 from the Linux build of the device program are marked as not physical.
 
 ### A device whose declaration does not fit

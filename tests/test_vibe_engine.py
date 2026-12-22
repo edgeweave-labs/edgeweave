@@ -1,4 +1,4 @@
-"""vibe 引擎：一句話 → 設計稿 → 寫 → 模擬場讀回驗證 → 自動修正 → 版本／回到上一版。全程用假 agent（tests/fake_vibe_agent.py），不呼叫模型。"""
+"""vibe 引擎：一句話 → 寫 → 工作台檢查 → 自動修正 → 版本／回到上一版。全程用假 agent（tests/fake_vibe_agent.py），不呼叫模型；沒有試跑裝置（vibe/trials.py）。"""
 import asyncio
 import json
 import os
@@ -6,11 +6,9 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from tests.support_vibe import VibeEnv, app_toml, lua_ok, make_workspace
 
-from tests.support_vibe import (LUA_BAD, LUA_CRASH, VibeEnv, app_toml, copy_name, lua_ok, make_workspace)
-
-CE, CC = copy_name("countdown", "phys-epaper"), copy_name("countdown", "phys-c6")      # the trial devices of the app countdown
+LUA_BAD = "local x = = 1\n"          # does not compile
 from tests.support_async import asynctest as _unused  # noqa: F401
 from vibe import store
 from vibe.engine import EngineError
@@ -34,10 +32,6 @@ def steps(p, sk):
     return [e for e in p.store.chat if e["kind"] == "step" and e.get("sk") == sk]
 
 
-def px(path):
-    return Image.open(path).convert("RGB").tobytes()
-
-
 async def make(env, sentence="做一個倒數計時器", name="countdown"):
     env.engine._unique_name = lambda t: asyncio.sleep(0, name)
     await env.engine.create(sentence)
@@ -51,76 +45,8 @@ def good(name, value=12, summary="倒數計時器"):
 
 class EngineFlowTests(unittest.TestCase):
     @run
-    async def test_designs_then_choice_then_version_with_readback_thumbnails(self, env):
-        """驗收 1：先交設計稿、停下來等；選一個之後才寫；兩塊螢幕都有畫面、版本有縮圖、commit 訊息是那句話。"""
-        mock = {"background": "white", "elements": [{"kind": "text", "x": 4, "y": 4, "text": "12 DAYS", "tier": "large", "color": "black"}]}
-        env.script(
-            [{"write": "design/a.json", "content": json.dumps(mock)},
-             {"weave": ["mock", "waveshare-esp32-s3-epaper-1.54g", "countdown/design/a.json", "-o", "out/vibe/countdown/a-epaper.png"]},
-             {"weave": ["mock", "waveshare-esp32-c6-touch-lcd-1.83", "countdown/design/a.json", "-o", "out/vibe/countdown/a-c6.png"]},
-             {"weave": ["vibe", "title", "倒數計時器"]},
-             {"weave": ["vibe", "designs", "--option", "大數字", "只有數字", "out/vibe/countdown/a-epaper.png,out/vibe/countdown/a-c6.png",
-                        "--option", "小數字", "加一行日期", "out/vibe/countdown/a-epaper.png"]},
-             {"result": "我畫了兩個設計，選一個吧"}],
-            good("countdown"))
-        p = await make(env)
-        self.assertEqual(await env.wait_idle("countdown"), "waiting")
-        d = kinds(p, "designs")[0]
-        self.assertEqual([o["title"] for o in d["options"]], ["大數字", "小數字"])
-        self.assertEqual(len(d["options"][0]["files"]), 2)
-        for f in d["options"][0]["files"]:
-            self.assertTrue((p.store.dir / f).is_file())
-        self.assertEqual(p.store.meta["title"], "倒數計時器")
-        self.assertEqual(p.store.versions, [], "設計稿這一輪不該做出版本，也不該動 git")
-        self.assertEqual(env.git("log", "--oneline").count("\n"), 1)
-        # 選第一個
-        await env.engine.say("countdown", "選第 1 個設計：大數字", {"kind": "design", "entry": d["id"], "index": 0})
-        self.assertEqual(await env.wait_idle("countdown"), "idle")
-        self.assertEqual(p.store.patch(d["id"], chosen=0)["chosen"], 0)
-        self.assertEqual(len(p.store.versions), 1)
-        v = p.store.versions[0]
-        self.assertTrue(v["ok"])
-        self.assertEqual(sorted(t["node"] for t in v["thumbs"]), sorted([CC, CE]))
-        for t in v["thumbs"]:
-            self.assertTrue((p.store.dir / t["file"]).is_file())
-        self.assertEqual(env.git("log", "-1", "--format=%s"), "選第 1 個設計：大數字\n")
-        self.assertEqual(set(env.git("show", "--name-only", "--format=", "HEAD").split()), {"app.toml", "main.lua", "design/a.json"})
-        self.assertEqual(env.git("status", "--porcelain"), "", "小專案的 repo 要是乾淨的（.vibe 不進 git）")
-        res = kinds(p, "result")[-1]
-        self.assertEqual((res["status"], res["calls"], res["turns"] > 0, res["cost_usd"]), ("ok", 1, True, 0.0123))
-        self.assertEqual(res["tokens"]["out"], 20)
-
-    @run
-    async def test_each_screen_really_shows_it_and_other_projects_are_isolated(self, env):
-        """驗收：每個小專案有自己的草稿和自己的模擬裝置（同型號再建一台，一個螢幕同時只屬於一個 App），彼此的畫面不會蓋掉。"""
-        env.script(good("countdown", 12))
-        a = await make(env)
-        await env.wait_idle("countdown")
-        env.script(good("second", 99), app="second")
-        b = await make(env, "做另一個", "second")
-        await env.wait_idle("second")
-        da, db = await env.engine.draft_of("countdown"), await env.engine.draft_of("second")
-        self.assertEqual(sorted(da["targets"]), sorted([CC, CE]), "copies of the two registered devices")
-        self.assertEqual(sorted(db["targets"]), sorted([copy_name("second", "phys-c6"), copy_name("second", "phys-epaper")]))
-        self.assertTrue(set(da["targets"]).isdisjoint(db["targets"]), "each app has devices of its own")
-        sims = env.stack.deployer.data["sims"]
-        self.assertEqual({sims[n]["owner"] for n in da["targets"]}, {"countdown"})
-        self.assertEqual(sorted(sims), sorted(da["targets"] + db["targets"]), "the Hub keeps every copy; there is no fleet device")
-        shots_a = {t["node"]: px(a.store.dir / t["file"]) for t in a.store.versions[-1]["thumbs"]}
-        shots_b = {t["node"]: px(b.store.dir / t["file"]) for t in b.store.versions[-1]["thumbs"]}
-        self.assertEqual(set(shots_a), {CC, CE})
-        self.assertEqual(set(shots_b), set(db["targets"]))
-        for na, nb in zip(sorted(shots_a), sorted(shots_b)):
-            self.assertNotEqual(shots_a[na], shots_b[nb], "兩個小專案畫的數字不同，畫面一定不同")
-        # 即時讀回（不是縮圖）：A 的複製品現在還是 12
-        n = env.stack.deployer.fleet.nodes[CE]
-        snap = await env.client.rpc(n.client.node_id, "screen", "snapshot", {})
-        self.assertEqual(len(set(snap["pixels"])) > 1, True)
-        self.assertEqual(len(env.git("log", "--oneline").splitlines()), 2)
-
-    @run
-    async def test_one_sentence_change_makes_a_new_version_and_undo_restores_old_pixels(self, env):
-        """驗收 2、3：一句話改 → 畫面改變多一個版本；回到上一版 → 畫面變回去（新增一個版本，歷史不改寫）。"""
+    async def test_one_sentence_change_makes_a_new_version_and_undo_restores_it(self, env):
+        """驗收 2、3：一句話改 → 多一個版本；回到上一版 → 內容變回去（新增一個版本，歷史不改寫）。"""
         env.script(good("countdown", 12), [{"write": "main.lua", "content": lua_ok(34)}, {"weave": ["vibe", "check"]}, {"result": "改成 34 了"}])
         p = await make(env)
         await env.wait_idle("countdown")
@@ -128,8 +54,6 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual(await env.wait_idle("countdown"), "idle")
         v1, v2 = p.store.versions
         self.assertEqual((v1["n"], v2["n"]), (1, 2))
-        for t1, t2 in zip(sorted(v1["thumbs"], key=lambda t: t["node"]), sorted(v2["thumbs"], key=lambda t: t["node"])):
-            self.assertNotEqual(px(p.store.dir / t1["file"]), px(p.store.dir / t2["file"]))
         self.assertIn("34", (p.store.app_dir / "main.lua").read_text())
         before_log = env.git("log", "--format=%H").split()
         await env.engine.say("countdown", "回到上一版")
@@ -137,8 +61,6 @@ class EngineFlowTests(unittest.TestCase):
         v3 = p.store.versions[-1]
         self.assertEqual((v3["n"], v3["reverted_from"], v3["ok"]), (3, 1, True))
         self.assertIn("12", (p.store.app_dir / "main.lua").read_text())
-        for t1, t3 in zip(sorted(v1["thumbs"], key=lambda t: t["node"]), sorted(v3["thumbs"], key=lambda t: t["node"])):
-            self.assertEqual(px(p.store.dir / t1["file"]), px(p.store.dir / t3["file"]), "回到上一版之後讀回的畫面要和第 1 版一樣")
         self.assertEqual(env.git("log", "--format=%H").split()[1:], before_log, "歷史沒有被改寫，只多一個 commit")
         # 沒有叫 agent（只有 2 次呼叫）
         self.assertEqual(int((env.root / "out/vibe/countdown/fake-count").read_text()), 2)
@@ -147,11 +69,11 @@ class EngineFlowTests(unittest.TestCase):
             await env.engine.say("countdown", "回到上一版")
 
     @run
-    async def test_rejected_screen_is_fixed_automatically_once(self, env):
-        """驗收 5：第一次產生的畫面被拒絕 → 工作台自己讀回發現 → 把原因交回 agent → 修一次後成功。"""
+    async def test_a_mistake_is_fixed_automatically_once(self, env):
+        """驗收 5：第一次寫的程式不能編譯 → 工作台自己檢查發現 → 把原因交回 agent → 修一次後成功。"""
         env.script(
             [{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": LUA_BAD},
-             {"result": "做好了（agent 自己說成功，但其實畫面超出邊界）"}],        # 沒有自己跑 check：工作台不採信
+             {"result": "做好了（agent 自己說成功，但其實不能編譯）"}],        # 沒有自己跑 check：工作台不採信
             [{"write": "main.lua", "content": lua_ok(7)}, {"weave": ["vibe", "check"]}, {"result": "修好了"}])
         p = await make(env)
         self.assertEqual(await env.wait_idle("countdown"), "idle")
@@ -159,16 +81,15 @@ class EngineFlowTests(unittest.TestCase):
         self.assertEqual((res["status"], res["attempts"], res["calls"]), ("ok", 1, 2))
         self.assertEqual(res["cost_usd"], 0.0246, "兩次呼叫各 0.0123；agent 輸出的是 session 累計值，要減掉上一次的")
         bad = [e for e in steps(p, "sim") if e["lvl"] == "error"]
-        self.assertTrue(any("超出螢幕邊界" in e["text"] for e in bad), [e["text"] for e in bad])
+        self.assertTrue(any("main.lua:1:" in e["text"] for e in bad), [e["text"] for e in bad])
         self.assertTrue(any("自動修正" in e["text"] for e in steps(p, "fix")))
         prompt2 = (env.root / "out/vibe/countdown/fake-prompt-1.txt").read_text()
         self.assertIn("沒通過", prompt2)
-        self.assertIn("超出螢幕邊界", prompt2)
+        self.assertIn("main.lua:1:", prompt2)
         self.assertIn("--resume", prompt2, "修正要接續同一個 session")
         self.assertNotIn("--resume", (env.root / "out/vibe/countdown/fake-prompt-0.txt").read_text())
         self.assertEqual(len(p.store.versions), 1)
         self.assertTrue(p.store.versions[0]["ok"])
-        self.assertTrue(any(f.name.startswith("rejected-") for f in (env.root / "out/vibe/countdown/shots").iterdir()), "要留下被拒絕畫面的輪廓圖給 agent 看")
 
     @run
     async def test_gives_up_after_the_limit_and_says_where_it_is_stuck(self, env):
@@ -180,18 +101,9 @@ class EngineFlowTests(unittest.TestCase):
         res = kinds(p, "result")[-1]
         self.assertEqual((res["status"], res["calls"], res["attempts"]), ("failed", 3, 3))
         self.assertIn("自動修正了 2 次還是不行", res["text"])
-        self.assertIn("超出螢幕邊界", res["text"])
+        self.assertIn("main.lua:1:", res["text"])
         self.assertEqual([v["ok"] for v in p.store.versions], [False])
         self.assertTrue(p.store.versions[0]["problems"])
-
-    @run
-    async def test_app_that_crashes_on_load_is_a_failed_round(self, env):
-        env.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": LUA_CRASH}, {"result": "好了"}],
-                   [{"write": "main.lua", "content": lua_ok(5)}, {"result": "改好了"}])
-        p = await make(env)
-        self.assertEqual(await env.wait_idle("countdown"), "idle")
-        errs = [e["text"] for e in steps(p, "sim") if e["lvl"] == "error"]
-        self.assertTrue(any("boom on purpose" in t or "沒有跑起來" in t for t in errs), errs)
 
     @run
     async def test_writes_outside_the_app_are_reverted_and_fail_the_round(self, env):
@@ -247,26 +159,24 @@ class EngineFlowTests(unittest.TestCase):
         self.assertIn("被擋下", b[0]["text"])
 
 
-class EngineDraftTests(unittest.TestCase):
+class EngineRoundTests(unittest.TestCase):
     @run
-    async def test_opening_the_page_while_a_round_starts_shares_one_draft(self, env):
-        """一輪開始和使用者打開頁面同時要草稿：只能有一個、一組模擬裝置（不會建出多的）。"""
-        env.script(good("countdown"))
+    async def test_the_agent_is_told_the_truth_and_gets_no_way_into_the_hub(self, env):
+        """Without a device to try on: the prompt names the registered devices and says the picture was not seen, no connection to the Hub is left for the agent,
+        the page has no draft, and the result says so too."""
+        env.script([{"write": "app.toml", "content": app_toml("countdown")}, {"write": "main.lua", "content": lua_ok(3)}, {"weave": ["vibe", "check"]},
+                    {"weave": ["pool"]}, {"result": "好了"}])
         p = await make(env)
-        drafts = await asyncio.gather(*[env.engine.ensure_draft("countdown", restart=False) for _ in range(4)])
-        self.assertEqual(len({tuple(d["targets"]) for d in drafts}), 1)
-        await env.wait_idle("countdown")
-        self.assertEqual([d["app"] for d in env.stack.deployer.drafts.views()], ["countdown"])
-        self.assertEqual(sorted(env.stack.deployer.data["sims"]), sorted([CC, CE]), "two copies, made once")
-
-    @run
-    async def test_the_agent_gets_a_scoped_hub_file_for_the_round_and_it_is_gone_after(self, env):
-        env.script(good("countdown"))
-        p = await make(env)
-        await env.wait_idle("countdown")
-        self.assertFalse((env.root / "out" / "vibe" / "countdown" / "hub.json").exists(), "the credential is removed when the round ends")
-        self.assertEqual(env.stack.hub.scopes, {}, "and taken back in the Hub")
-        self.assertEqual(env.stack.hub.trace.find("scope_denied"), [], "the agent and the judge needed nothing outside the credential")
+        self.assertEqual(await env.wait_idle("countdown"), "idle")
+        prompt = (env.root / "out/vibe/countdown/fake-prompt-0.txt").read_text()
+        self.assertIn("phys-epaper", prompt)
+        self.assertIn("沒有可以試跑的裝置", prompt)
+        self.assertIsNone(await env.engine.trials.draft("countdown"))
+        self.assertFalse((env.root / "out/vibe/countdown/hub.json").exists())
+        said = [e for e in p.store.chat if e["kind"] == "step" and "pool" in str(e.get("detail"))]
+        self.assertTrue(said)
+        self.assertIn("還沒有在裝置上看過", kinds(p, "result")[-1]["text"])
+        self.assertTrue(any(e["text"] == "檢查通過" for e in steps(p, "sim")))
 
     @run
     async def test_design_files_alone_do_not_make_a_version(self, env):
@@ -358,14 +268,11 @@ class ExistingAppTests(unittest.TestCase):
         self.assertEqual(await env.wait_idle("old"), "idle")
         p = env.engine.proj("old")
         self.assertEqual([(v["n"], v["ok"], v["sentence"]) for v in p.store.versions], [(0, True, "原本的版本"), (1, True, "數字改成 77")])
-        self.assertEqual(len(p.store.versions[0]["thumbs"]), 2)
+        self.assertEqual(p.store.versions[0]["thumbs"], [])
         self.assertEqual(env.git("log", "-1", "--format=%s", app="old"), "數字改成 77\n")
         await env.engine.revert("old", 0)
         self.assertIn("lua_ok" if False else "5", (d / "main.lua").read_text())
         self.assertEqual(p.store.versions[-1]["reverted_from"], 0)
-        a = px(p.store.dir / p.store.versions[0]["thumbs"][0]["file"])
-        c = px(p.store.dir / p.store.versions[-1]["thumbs"][0]["file"])
-        self.assertEqual(a, c)
 
     @run
     async def test_an_app_folder_that_is_not_a_repo_gets_one_and_never_touches_an_outer_repo(self, env):

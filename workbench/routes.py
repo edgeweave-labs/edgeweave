@@ -11,6 +11,8 @@ _VIBE = r"/api/vibe/p/" + _APP
 
 KIND = {
     ("GET", r"/i18n/([A-Za-z-]+)\.json"): PLAIN,
+    ("GET", "/parts.json"): PLAIN,                         # what the plugins add to the page (part.py)
+    ("GET", r"/part/([a-z0-9_]+)/([\w.-]+)"): PLAIN,
     ("GET", "/api/state"): PLAIN,
     ("GET", "/api/boards"): PLAIN,
     ("GET", "/api/timeline"): PLAIN,
@@ -22,10 +24,6 @@ KIND = {
     ("GET", r"/api/rejected/(\d+)"): PLAIN,
     ("GET", r"/api/rejected/(\d+)\.png"): PLAIN,
     ("GET", "/api/events"): PLAIN,
-    ("POST", "/api/inject"): PLAIN,
-    ("POST", "/api/touch"): PLAIN,
-    ("POST", "/api/sim/add"): PLAIN,                       # answers from made-up data, never from this computer (SimNode sandbox)
-    ("POST", "/api/sim/remove"): PLAIN,
     ("POST", "/api/app"): PLAIN,
     ("POST", "/api/watch"): PLAIN,
     # apps on devices (deployview.py)
@@ -63,7 +61,6 @@ KIND = {
     ("POST", r"/api/models/generate/([0-9a-f]+)/stop"): "agent",
     # add a device (addview.py)
     ("GET", "/api/add/options"): PLAIN,
-    ("POST", "/api/add/sim"): PLAIN,
     ("POST", "/api/add/pair"): PLAIN,
     ("POST", "/api/add/unpair"): PLAIN,
     ("POST", "/api/add/usb"): "machine",
@@ -83,12 +80,10 @@ KIND = {
     ("POST", _VIBE + "/stop"): "agent",
     ("POST", _VIBE + "/revert"): "agent",
     ("POST", _VIBE + "/open"): "agent",
-    ("GET", _VIBE + "/trial"): "agent",
-    ("POST", _VIBE + "/trial"): "agent",
-    ("POST", _VIBE + "/trial/remove"): "agent",
 }
 
 
 def kind(method, pattern):
-    """The kind of a route, or None when it is not in the table."""
-    return KIND.get((method, pattern))
+    """The kind of a route: from the table above or from the part of a plugin that brought it (part.py). None when nobody has said."""
+    from workbench import part
+    return KIND.get((method, pattern)) or part.kind(method, pattern)

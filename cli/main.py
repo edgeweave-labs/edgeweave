@@ -12,24 +12,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import contract  # noqa: E402
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
-from cli import describe, doctor, hubfile, imaging, scaffold, shot  # noqa: E402
+from cli import command, describe, doctor, hubfile, scaffold, shot  # noqa: E402
 from i18n import cli_lang  # noqa: E402
 from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
+from cli.tool import ensure_built, find, run_node, with_tool  # noqa: E402
 
 
-def ensure_built(*targets):
-    missing = [t for t in targets if not (ROOT / t).exists()]
-    if missing or not (ROOT / "build" / "gen" / "contract_defs.py").exists():
-        r = subprocess.run(["make", "-s"] + (missing or ["gen"]), cwd=ROOT, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise SystemExit(T("cli.build_failed") + r.stdout + r.stderr)
-
-
-def parser():
+def parser(argv=()):
     ap = argparse.ArgumentParser(prog="weave", description=T("cli.help.weave"))
     ap.add_argument("--json", action="store_true", help=T("cli.help.json"))
     ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help=T("cli.help.hub_file_default"))
@@ -41,15 +33,7 @@ def parser():
     _orig = sub.add_parser
     sub.add_parser = lambda *a, **k: _orig(*a, parents=[common], **k)
 
-    p = sub.add_parser("demo", help=T("cli.help.demo"))
-    p.add_argument("--out", default="out", help=T("cli.help.demo.out"))
-    p.add_argument("--board", action="append", default=[], metavar=T("cli.meta.id_or_path"), help=T("cli.help.demo.board"))
-    p.add_argument("--no-host", action="store_true", help=T("cli.help.demo.no_host"))
-    p.add_argument("--app", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.demo.app"))
-    p.add_argument("--photos", default=None, metavar=T("cli.meta.folder"), help=T("cli.help.demo.photos"))
-
-    p = sub.add_parser("pool", help=T("cli.help.pool"))
-    p.add_argument("--demo", action="store_true")
+    sub.add_parser("pool", help=T("cli.help.pool"))
 
     p = sub.add_parser("hub", help=T("cli.help.hub"))
     p.add_argument("--app", action="append", default=[], metavar=T("cli.meta.dir"))
@@ -62,12 +46,6 @@ def parser():
     p.add_argument("--workspace", default=None, metavar=T("cli.meta.dir"), help=T("cli.help.hub.workspace"))
 
     p = sub.add_parser("service", help=T("cli.help.service"))
-    p.add_argument("board", help=T("cli.help.sim.board"))
-    p.add_argument("--name", help=T("cli.help.sim.name"))
-    p.add_argument("--sandbox", action="store_true", help=T("cli.help.sim.sandbox"))
-    p.add_argument("--fixture", action="append", default=[], metavar=T("cli.meta.kind_file"), help=T("cli.help.sim.fixture"))
-
-    p = sub.add_parser("sim", help=T("cli.help.sim"))
     p.add_argument("board", help=T("cli.help.sim.board"))
     p.add_argument("--name", help=T("cli.help.sim.name"))
     p.add_argument("--sandbox", action="store_true", help=T("cli.help.sim.sandbox"))
@@ -110,25 +88,10 @@ def parser():
     c = csub.add_parser("unset", help=T("cli.help.config.unset"))
     c.add_argument("key")
 
-    p = sub.add_parser("press", help=T("cli.help.press"))
-    p.add_argument("node", metavar="device")
-    p.add_argument("button", help=T("cli.help.press.button"))
-
-    p = sub.add_parser("set", help=T("cli.help.set"))
-    p.add_argument("node", metavar="device")
-    p.add_argument("cap", help=T("cli.help.set.cap"))
-    p.add_argument("value", help=T("cli.help.set.value"))
-
     p = sub.add_parser("shot", help=T("cli.help.shot"))
     p.add_argument("node", metavar="device")
     p.add_argument("-o", "--output", default=None)
     p.add_argument("--cap", default=None, help=T("cli.help.shot.cap"))
-
-    p = sub.add_parser("mock", help=T("cli.help.mock"))
-    p.add_argument("board")
-    p.add_argument("scene", help=T("cli.help.mock.scene"))
-    p.add_argument("-o", "--output", required=True)
-    p.add_argument("--cap", default=None)
 
     p = sub.add_parser("ui", help=T("cli.help.ui"))
     p.add_argument("--host", default="127.0.0.1", help=T("cli.help.ui.host"))
@@ -165,6 +128,8 @@ def parser():
     _image.add_parser(sub)                   # weave image：照片轉成螢幕的 image 元素（縮放、裁切、實拍色抖動）
     from cli import show as _show
     _show.add_parser(sub)                    # weave show：場景檔送上裝置螢幕；只收 image 的螢幕由主機算圖（hub/hostrender.py）
+    a_plugin_commands.clear()
+    a_plugin_commands.update(command.add_parsers(sub, argv))      # what the plugins add (cli/command.py)
     return ap
 
 
@@ -288,44 +253,6 @@ def cmd_app_new(a):
     return rep.finish()
 
 
-def cmd_mock(a):
-    ensure_built("build/libweave_scene.so")
-    from scene.binding import lib
-    from plugins.library import load_board
-    rep = Report("mock", a.json)
-    try:
-        board = load_board(a.board)
-    except (FileNotFoundError, ValueError) as e:
-        return die(str(e), a.json)
-    caps = [c for c in board["capability"] if c["kind"] == "display.scene" and (a.cap in (None, c["id"]))]
-    if not caps:
-        return die(T("cli.mock.no_screen", id=board["id"], cap=T("cli.mock.no_screen_cap", cap=a.cap) if a.cap else ""), a.json)
-    cdef = contract.load()["capabilities"]["display.scene"]
-    spec = contract.checker().fields(cdef["spec"], caps[0]["spec"], "spec")
-    from cli import scenefile
-    try:
-        raw = scenefile.load(a.scene, spec["width"])
-    except scenefile.SceneFileError as e:
-        return die(T("cli.mock." + e.code, **e.params), a.json)
-    try:
-        scene = contract.checker().check("Scene", raw)
-    except ValueError as e:
-        rep.fail(T("cli.mock.contract_fail", err=e))
-        rep.data["error"] = str(e)
-        return rep.finish()
-    r, fb = lib().render(spec, scene)
-    rep.data.update(board=board["id"], cap=caps[0]["id"], width=spec["width"], height=spec["height"])
-    if not r.ok:
-        rep.fail(T("cli.mock.rejected", msg=r.message))
-        rep.data.update(rejected={"element": r.element, "rule": r.code, "message": r.message})
-        return rep.finish()
-    imaging.save_png(a.output, spec["width"], spec["height"], spec["palette"], fb)
-    rep.say(T("cli.mock.drawn", out=a.output, w=spec["width"], h=spec["height"], board=board["id"], colors=T("cli.list_sep").join(imaging.colors_used(spec["palette"], fb))))
-    rep.say(T("cli.mock.note"))
-    rep.data.update(png=a.output, sha256=imaging.sha256(fb), evidence="mock (not read back from a device)")
-    return rep.finish()
-
-
 async def _hub_main(apps, trace_path, port, as_json):
     from hub.apphost import AppError, AppHost
     from hub.hub import Hub
@@ -380,6 +307,7 @@ async def _hub_main(apps, trace_path, port, as_json):
 
 
 a_hubfile = [hubfile.DEFAULT]
+a_plugin_commands = {}
 a_lan = {"listen": None, "secrets": None}
 
 
@@ -410,85 +338,16 @@ def cmd_service(a):
         return die(str(e), a.json, 2)
     if board.get("chip") != "host":
         return die(T("cli.service.not_a_service", id=board["id"]), a.json, 2)
-    return _run_node(a, HostNode)
-
-
-def cmd_sim(a):
-    ensure_built("build/libweave_scene.so")
-    from sim.node import SimNode
-    return _run_node(a, SimNode)
-
-
-def _run_node(a, cls_of_node):
-    try:
-        info = hubfile.read(a.hub_file)
-    except hubfile.NoHub as e:
-        return die(str(e), a.json, 1)
-
-    async def go():
-        from plugins import registry
-        registry.load_providers()
-        sources = {}
-        for item in a.fixture:
-            kind, _, path = item.partition("=")
-            cls = registry.get(kind)
-            if cls is None or not hasattr(cls, "source_from_fixture"):
-                raise SystemExit(T("cli.sim.bad_fixture", item=item))
-            sources[kind] = cls.source_from_fixture(path)
-        n = cls_of_node(a.board, a.name, info["token"], sources=sources, sandbox=a.sandbox)
-        await n.connect(info["host"], info["port"])
-        print(T("cli.sim.connected", name=n.name, nid=n.client.node_id, boot=n.client.boot_id, caps=T("cli.list_sep").join(c["id"] + "(" + c["kind"] + ")" for c in n.caps)), flush=True)
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
-        closed = asyncio.ensure_future(n.wait_closed())
-        waiter = asyncio.ensure_future(stop.wait())
-        await asyncio.wait([closed, waiter], return_when=asyncio.FIRST_COMPLETED)
-        if closed.done():
-            print(T("cli.sim.hub_closed"), flush=True)
-        await n.close()
-        return 0
-    try:
-        return asyncio.run(go())
-    except (ConnectionError, OSError, ValueError, FileNotFoundError) as e:
-        return die(T("cli.sim.cannot", err=e), a.json, 1)
-
-
-async def _with_tool(a, fn):
-    info = hubfile.read(a.hub_file)
-    c = await hubfile.tool_client(info)
-    try:
-        return await fn(c)
-    finally:
-        await c.close()
-
-
-def _find(c, ref):
-    n = c.find_node(ref)
-    if n is None:
-        names = T("cli.list_sep").join(x["name"] for x in c.directory["nodes"]) or T("cli.find.none")
-        raise LookupError(T("cli.find.missing", ref=ref, names=names))
-    return n
+    return run_node(a, HostNode)
 
 
 def cmd_pool(a):
     rep = Report("pool", a.json)
-    if a.demo:
-        from cli import demo
-        res = asyncio.run(demo.run(ROOT / "out", report=None))
-        # demo 結束時 Hub 已關閉；這裡印的是劇本結束前、Hub 內的能力池
-        rep.say(T("cli.pool.demo"))
-        for l in describe.pool_lines(res["directory"]):
-            rep.say(l)
-        rep.data["directory"] = res["directory"]
-        rep.ok = res["ok"]
-        return rep.finish()
 
     async def fn(c):
         return c.directory
     try:
-        d = asyncio.run(_with_tool(a, fn))
+        d = asyncio.run(with_tool(a, fn))
     except hubfile.NoHub as e:
         return die(str(e), a.json, 1)
     lines = describe.pool_lines(d)
@@ -501,62 +360,11 @@ def cmd_pool(a):
     return rep.finish()
 
 
-def cmd_press(a):
-    rep = Report("press", a.json)
-
-    async def fn(c):
-        n = _find(c, a.node)
-        btn = [x for x in n["caps"] if x["kind"] == "input.button" and
-               (x["id"] == a.button or x["spec"]["label"].lower() == a.button.lower())]
-        if not btn:
-            have = T("cli.list_sep").join("%s (%s)" % (x["id"], x["spec"]["label"]) for x in n["caps"] if x["kind"] == "input.button") or T("cli.press.no_buttons")
-            raise LookupError(T("cli.press.missing", name=n["name"], button=a.button, have=have))
-        r = await c.rpc(n["node_id"], "sim", "inject", {"cap": btn[0]["id"], "value": "click"})
-        return n, btn[0], r
-    try:
-        n, b, r = asyncio.run(_with_tool(a, fn))
-    except (hubfile.NoHub, LookupError) as e:
-        return die(str(e), a.json, 1)
-    except Exception as e:  # noqa: BLE001
-        return die("%s: %s" % (type(e).__name__, e), a.json, 1)
-    if r.get("ok"):
-        rep.say(T("cli.press.done", name=n["name"], label=b["spec"]["label"]))
-    else:
-        rep.fail(T("cli.press.fail", err=r.get("error")))
-    rep.data.update(node=n["name"], cap=b["id"], result=r)
-    return rep.finish()
-
-
-def cmd_set(a):
-    rep = Report("set", a.json)
-    try:
-        value = json.loads(a.value)
-    except ValueError:
-        value = a.value
-
-    async def fn(c):
-        n = _find(c, a.node)
-        r = await c.rpc(n["node_id"], "sim", "inject", {"cap": a.cap, "value": value})
-        return n, r
-    try:
-        n, r = asyncio.run(_with_tool(a, fn))
-    except (hubfile.NoHub, LookupError) as e:
-        return die(str(e), a.json, 1)
-    except Exception as e:  # noqa: BLE001
-        return die("%s: %s" % (type(e).__name__, e), a.json, 1)
-    if r.get("ok"):
-        rep.say(T("cli.set.done", name=n["name"], cap=a.cap, value=a.value))
-    else:
-        rep.fail(T("cli.set.fail", err=r.get("error")))
-    rep.data.update(node=n["name"], cap=a.cap, value=value, result=r)
-    return rep.finish()
-
-
 def cmd_shot(a):
     rep = Report("shot", a.json)
 
     async def fn(c):
-        n = _find(c, a.node)
+        n = find(c, a.node)
         scr = shot.screens(n, a.cap)
         if not scr:
             raise LookupError(T("cli.shot.no_screen", name=n["name"], cap=T("cli.shot.id_cap", cap=a.cap) if a.cap else ""))
@@ -564,7 +372,7 @@ def cmd_shot(a):
             raise LookupError(T("cli.shot.several", name=n["name"], ids=T("cli.list_sep").join(x["id"] for x in scr)))
         return n, await shot.read_back(c, n, scr[0]["id"])
     try:
-        n, s = asyncio.run(_with_tool(a, fn))
+        n, s = asyncio.run(with_tool(a, fn))
     except (hubfile.NoHub, LookupError) as e:
         return die(str(e), a.json, 1)
     except Exception as e:  # noqa: BLE001
@@ -578,27 +386,6 @@ def cmd_shot(a):
     rep.say(T("cli.shot.saved", out=out, w=s["width"], h=s["height"]))
     rep.say(T("cli.shot.evidence", name=n["name"], nid=ident["node_id"], boot=s["boot_id"], sha=s["sha256"][:16]))
     rep.data.update(ident)
-    return rep.finish()
-
-
-def cmd_demo(a):
-    ensure_built("build/libweave_scene.so", "build/weave-rt")
-    from cli import demo
-    rep = Report("demo", a.json)
-    out_dir = Path(a.out)
-    res = asyncio.run(asyncio.wait_for(demo.run(out_dir, extra_boards=a.board, with_host=not a.no_host,
-                                                                  app_dir=a.app, photos_dir=a.photos), demo.DEMO_TIMEOUT + 10))
-    rep.say(T("cli.demo.done" if res["ok"] else "cli.demo.failed") + T("cli.demo.head", sec=res["seconds"], nodes=T("cli.list_sep").join(res["nodes"]), app=res.get("app", "comfort")))
-    for name, s in res["screens"].items():
-        rej = T("cli.demo.rejected") + s["rejected"][0] if s["rejected"] else ""
-        rep.say(T("cli.demo.screen", name=name, png=s["png"], w=s["width"], h=s["height"], colors="/".join(s["colors"]), sha=s["sha256"][:12],
-                  changed=T("cli.yes" if s["page_changed"] else "cli.no"), rej=rej))
-    rep.say(T("cli.demo.trace", path=res["trace"], n=res["trace_events"]))
-    for p in res["problems"]:
-        rep.fail(T("cli.demo.problem") + p)
-    for s in res["steps"]:
-        rep.detail(T("cli.demo.step") + s)
-    rep.data.update(res)
     return rep.finish()
 
 
@@ -645,7 +432,8 @@ def main(argv=None):
 
 
 def _main(argv):
-    ap = parser()
+    argv = sys.argv[1:] if argv is None else argv
+    ap = parser(argv)
     a = ap.parse_args(argv)
     if a.show_version:
         return cmd_version(a)
@@ -683,8 +471,9 @@ def _main(argv):
         if a.cmd == "app":
             return {"run": cmd_app_run, "new": cmd_app_new, "test": cmd_app_test, "pack": cmd_app_pack,
                     "install": cmd_app_device, "remove": cmd_app_device, "rollback": cmd_app_device, "on": cmd_app_device}[a.app_cmd](a)
-        return {"demo": cmd_demo, "pool": cmd_pool, "hub": cmd_hub, "service": cmd_service, "sim": cmd_sim, "press": cmd_press, "set": cmd_set,
-                "shot": cmd_shot, "mock": cmd_mock, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
+        if a.cmd in a_plugin_commands:
+            return a_plugin_commands[a.cmd].run(a)
+        return {"pool": cmd_pool, "hub": cmd_hub, "service": cmd_service, "shot": cmd_shot, "doctor": cmd_doctor, "ui": cmd_ui, "vibe": cmd_vibe,
                 "ble-bridge": cmd_ble_bridge, "plugins": cmd_plugins, "config": cmd_config}[a.cmd](a)
     except KeyboardInterrupt:
         return 130

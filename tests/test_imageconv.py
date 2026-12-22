@@ -10,6 +10,8 @@ from PIL import Image
 import contract
 from cli import imageconv
 from cli import main as cli_main
+from cli import scenefile
+from plugins.library import load_board
 from scene.binding import lib
 from tests.support_photos import blocks, gradient, landscape
 
@@ -229,16 +231,16 @@ class CliImageTests(unittest.TestCase):
         scene = json.loads(out.read_text(encoding="utf-8"))
         el = scene["elements"][0]
         self.assertEqual((el["kind"], el["w"], el["h"], el["bpp"]), ("image", 800, 480, 4))
-        bits = base64.b64decode(el.pop("bits_b64"))
+        bits = base64.b64decode(el["bits_b64"])
         self.assertEqual(len(bits), 192000)
         im = Image.open(self.d / "s.preview.png")
         self.assertEqual(im.size, (800, 480))
         panel = set(contract_panel_colors())
         self.assertTrue({c for _, c in im.getcolors(1 << 20)} <= panel)      # 預覽只有面板的六個實拍色
-        # 輸出的場景 JSON 能直接給 weave mock，而且被螢幕接受
-        rc2 = cli_main.main(["mock", "sim-spectra6-800x480", str(out), "-o", str(self.d / "mock.png")])
-        self.assertEqual(rc2, 0)
-        self.assertEqual(Image.open(self.d / "mock.png").size, (800, 480))
+        # the scene JSON is one that the screen accepts
+        spec = next(c["spec"] for c in load_board("sim-spectra6-800x480")["capability"] if c["kind"] == "display.scene")
+        r, _ = lib().render(contract.checker().fields(contract.load()["capabilities"]["display.scene"]["spec"], spec, "spec"), contract.checker().check("Scene", scenefile.load(out, spec["width"])))
+        self.assertTrue(r.ok, r.message)
 
     def test_board_without_image_support_is_rejected_with_reason(self):
         rc, res = self.run_cli("--board", "waveshare-esp32-s3-epaper-1.54g", "-o", str(self.d / "s.json"))

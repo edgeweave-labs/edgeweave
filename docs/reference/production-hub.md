@@ -1,23 +1,22 @@
 # The live Hub (`weave hub --production`)
 
-The live Hub is the Hub that real devices use. It is separate from the simulated Hub that `weave ui` starts for development:
+The live Hub is the Hub that real devices use. It is separate from a Hub for trying things out (`weave hub` without `--production`):
 
 - it runs **only apps that were installed on devices**, as one git commit each, never the files you are editing;
 - it keeps its state **outside the repository**, in a state folder, and picks everything up again after a restart;
 - there is no "restart on save".
 
-The words follow the [glossary](glossary.md): a *live* Hub, *simulated* devices, apps *installed on devices*. The RPC and capability names
+The words follow the [glossary](glossary.md): a *live* Hub, apps *installed on devices*. The RPC and capability names
 (`hub.deploy`, `weave deploy`) keep the older word.
 
-Before a real device is involved, a **simulated device** (`weave sim`) or the **Linux build of the device firmware**
-(`build/fw/edgeweave-node-host`) can stand in for it. Neither is a physical device: wherever the platform shows a result, it says which kind of
-device it came from, and a result from a simulated or host-built device never counts as a result from hardware.
+Before a real device is involved, the **Linux build of the device firmware**
+(`build/fw/edgeweave-node-host`) can stand in for it. It is not a physical device: wherever the platform shows a result, it says which kind of
+device it came from, and a result from a host-built device never counts as a result from hardware.
 
 ## Start it
 
 ```
 weave hub --production [--state-dir DIR] [--workspace DIR] [--port N] [--listen-lan ADDRESS:PORT] [--secrets FILE]
-weave sim <model> --name <device> --hub-file <state folder>/hub.json     # a simulated device connects (local, token)
 weave deploy <app> --to <device>                                         # install an app (see below)
 ```
 
@@ -31,7 +30,7 @@ weave deploy <app> --to <device>                                         # insta
 
 `weave deploy`, `weave device ...` and the other commands find the live Hub through `<state folder>/hub.json`; pass `--state-dir` (or set
 `EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave --hub-file <state folder>/hub.json ui`. Attached to a
-simulated Hub instead, the workbench disables "install on device" and says why.
+Hub for trying things out instead, the workbench disables "install on device" and says why.
 
 ### Where apps come from
 
@@ -64,7 +63,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
                               (shots, design, fixtures, tests and .vibe are left out)
 <state>/evidence/<app>/       pictures read back from devices (<short sha>-<device>.png)
-<state>/checks/<key>.json     results of the simulated check (same version, same screen, same settings: not run again)
+<state>/checks/<key>.json     results of trying a version before its install (same version, same screen, same settings: not run again)
 <state>/logs/trace-*.jsonl    trace of each run (kept for 7 days)
 <state>/nodes/<device>/       per-device records (abnormal reboots: resets.jsonl, read by `weave device health`; one record per boot, keyed by the boot number plus the epoch of the device's log buffer, because the boot number restarts at 1 after a power loss;
                               logs of trial boots that never became valid: trials.jsonl and trials/<key>.log, referenced from resets.jsonl and from the firmware's `rejected` record)
@@ -82,8 +81,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 - `deployments.<app>`: `version` (full sha), `targets` (device names), `state` (`active`, `stopped`, `faulted`), `fault`, `settings`
   (overrides), `approved_permissions`, `permissions` (the classes this version uses), `history` (the last installs, roll-backs and replacements, newest
   first), `evidence` (the last read-back per device), `last_update`, `sim_check`.
-- `sims.<name>`: a simulated device of the Hub: `board`, `created_at`, `values` (the last value of each sensor, set again at the next start), `owner` (an app: a trial device
-  that only runs that app's draft; none: a device of the fleet) and `source` (what it was copied from). The Hub starts them all at start.
+- `sims`: devices of a plugin that brings devices to try apps on; empty without one.
 - `nodes.<device>`: `kind` (`fw-host` or `device`, once registered), `board`, `caps` (the last announcement, which lets the Hub judge a sleeping device),
   `contract_version` (what the device declared), `boot_id`, `last_seen`, `next_wake_at`, `hint_at`, `hint_seconds` (when a sleeping device is expected next).
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
@@ -116,7 +114,7 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
   latest commit; for an example only commits touching `examples/<app>/` count). `--version` picks any commit.
 - The Hub extracts it with `git archive`; your working tree and index are not touched. Uncommitted changes in the working tree are reported as
   "they will not be installed".
-- The last 5 installed versions of each app are kept. Going back to the previous version does not run the simulated check again.
+- The last 5 installed versions of each app are kept. Going back to the previous version does not try it again.
 - If a version folder in the state folder disappears, the Hub extracts it from git again at start. If the commit is gone too, the app is marked faulted with
   the reason.
 
@@ -135,11 +133,8 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
 5. **Permission classes** (`read`, `control`, `capture`, `network`, ...). The first install lists and records the classes used; a later version that uses one more
    gets `needs_confirm` and needs `--confirm <class>`. A class whose mode is `ask` (the `permissions` setting, see [configuration](configuration.md#permission-classes)) is in `needs_confirm` on the first install too,
    until it is in the app's `approved_permissions`.
-6. **Simulated check.** On a Hub that exists for a few seconds, simulated devices with the same model and screen spec (a sleeping target gets a sleeping
-   simulated device, woken once) run this version on a virtual clock. Borrowed capabilities (usage, Chinese text layout) come from stand-in providers
-   (usage uses built-in sample data). An `app_error`, an abnormal exit or a rejected picture blocks the install; no picture at all is only a warning, because
-   an app may be waiting for data. Without a previous run the check runs by itself; the same version, spec and settings reuse the old result
-   (`--recheck` forces a new run). **This is a simulated result, not a hardware result.**
+6. **Trying it first.** With a plugin that brings devices to try apps on, the version runs there before the install; an `app_error`, an abnormal exit or a rejected picture blocks
+   it, and the same version, spec and settings reuse the old result (`--recheck` forces a new run). Without one, `sim_check.state` is `skipped` with the reason.
 
 ## After an install
 
@@ -176,8 +171,7 @@ The Hub's `hub.deploy` capability (in [`contract/capabilities.toml`](../../deps/
 | `check` | the checks above, installs nothing |
 | `deploy`, `rollback`, `stop`, `retry`, `set_settings` | install, go back, stop (`nodes`: only on those devices), restart, override settings |
 | `remove` | take an app off some or all of its devices; with none left the install record, the kept versions and the read-back pictures are deleted, the app's stored data only with `delete_data = true`. A stopped app still counts as installed: its device can be removed from "my devices" only after this |
-| `drafts`, `draft_start`, `draft_token` | drafts: the folder of an app run on its trial devices (state, run again, a narrow credential for the vibe agent) |
-| `register_node` | mark a device as `fw-host`, `device` or `unknown` (simulated devices are recognised automatically); a label only, so screens and evidence tell simulated from physical |
+| `register_node` | mark a device as `fw-host`, `device` or `unknown` ; a label only, so screens and evidence tell a physical device from a stand-in |
 | `status`, `evidence` | live state; the last read-back picture of an app on a device (PNG, base64) |
 | `schedule_get`, `schedule_set`, `schedule_clear` | screen schedules: time slots, each with one or more app pages and keys to change page |
 
@@ -324,11 +318,10 @@ Notes:
 - on the home page: for every device the app and version it runs and the next wake time;
 - a shortcut on every version card in vibe.
 
-A simulated check that failed was refused by the Hub; the workbench can only "check again", not override it. The UI tests are in
+A check that failed was refused by the Hub; the workbench can only "check again", not override it. The UI tests are in
 `tests/test_workbench_deploy.py` (acceptance pictures: `tests/accept_deploy_ui.py`).
 
 ## Not covered yet
 
-- Results from simulated devices and from the Linux build of the firmware are not hardware results: the Linux build does not really deep sleep, and the Python
-  simulated device only returns the numbers. For what only hardware can show, see [sleep cycle](sleep-cycle.md).
+- Results from the Linux build of the firmware are not hardware results: it does not really deep sleep. For what only hardware can show, see [sleep cycle](sleep-cycle.md).
 - Upgrading the platform itself (switching to a pinned copy and falling back when it does not start) is left to whatever runs the service.

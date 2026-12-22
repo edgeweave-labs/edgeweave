@@ -8,7 +8,10 @@ kind：start／write／design／sim／shot／press／ask／needs／read／blocke
 """
 import re
 
-def _ev(kind, text, lvl="info", main=True, detail=None):
+from vibe.trials import Trials
+
+
+def event(kind, text, lvl="info", main=True, detail=None):
     return {"kind": kind, "text": text, "lvl": lvl, "main": main, "detail": detail}
 
 
@@ -29,8 +32,10 @@ def _bash_args(cmd):
 
 
 class Translator:
-    def __init__(self, app, board_name=None):
-        """board_name: model id -> the name people know it by (the engine passes the model library's); default: the id itself."""
+    def __init__(self, app, board_name=None, trials=None):
+        """board_name: model id -> the name people know it by (the engine passes the model library's); default: the id itself.
+        trials: vibe.trials.Trials; it puts the `bin/weave` subcommands it brings into words (`event`, `results`)."""
+        self.trials = trials
         self.app = app
         self.board_name = board_name or str
         self.tools = {}            # tool_use id -> (name, input)
@@ -47,7 +52,7 @@ class Translator:
                     if e:
                         out.append(e)
                 elif blk.get("type") == "text" and (blk.get("text") or "").strip():
-                    out.append(_ev("say", blk["text"].strip()[:400], main=False, detail=blk["text"]))
+                    out.append(event("say", blk["text"].strip()[:400], main=False, detail=blk["text"]))
             return out
         if t == "user":
             out = []
@@ -66,50 +71,43 @@ class Translator:
         if name in ("Write", "Edit", "MultiEdit"):
             f = _short(inp.get("file_path"), app)
             if f == "main.lua":
-                return _ev("write", "正在寫畫面的程式（main.lua）", detail=f)
+                return event("write", "正在寫畫面的程式（main.lua）", detail=f)
             if f == "app.toml":
-                return _ev("write", "設定這個小專案要用哪些能力、說明與更新頻率（app.toml）", detail=f)
+                return event("write", "設定這個小專案要用哪些能力、說明與更新頻率（app.toml）", detail=f)
             if f.startswith("design/"):
-                return _ev("design", "寫設計稿（%s）" % f, detail=f)
-            return _ev("write", "寫 %s" % f, main=f in ("SPEC.md",), detail=f)
+                return event("design", "寫設計稿（%s）" % f, detail=f)
+            return event("write", "寫 %s" % f, main=f in ("SPEC.md",), detail=f)
         if name == "Read":
             f = str(inp.get("file_path") or "")
             if f.endswith(".png"):
-                return _ev("read", "看畫面圖（%s）" % f.rsplit("/", 1)[-1], detail=f)
-            return _ev("read", "讀 %s" % f.rsplit("/", 1)[-1], main=False, detail=f)
+                return event("read", "看畫面圖（%s）" % f.rsplit("/", 1)[-1], detail=f)
+            return event("read", "讀 %s" % f.rsplit("/", 1)[-1], main=False, detail=f)
         if name in ("Glob", "Grep"):
-            return _ev("read", "找檔案", main=False, detail=str(inp))
+            return event("read", "找檔案", main=False, detail=str(inp))
         if name == "Bash":
             return self._bash(inp.get("command"))
-        return _ev("info", "用了 %s" % name, main=False, detail=str(inp)[:300])
+        return event("info", "用了 %s" % name, main=False, detail=str(inp)[:300])
 
     def _bash(self, cmd):
         a = _bash_args(cmd)
         sub = [x for x in a[1:] if x != "--json"]
         s0 = sub[0] if sub else ""
-        if s0 == "mock":
-            board = sub[1] if len(sub) > 1 else ""
-            return _ev("design", "畫設計圖（%s）" % self.board_name(board), detail=cmd)
-        if s0 == "shot":
-            return _ev("shot", "從 %s 讀回畫面" % (sub[1] if len(sub) > 1 else "節點"), detail=cmd)
-        if s0 == "press":
-            return _ev("press", "在模擬板子上按 %s" % (" ".join(sub[1:3])), detail=cmd)
-        if s0 == "set":
-            return _ev("press", "對模擬節點注入數值（%s）" % " ".join(sub[1:4]), detail=cmd)
-        if s0 in ("pool", "doctor"):
-            return _ev("info", "看有哪些能力可以用" if s0 == "pool" else "檢查環境", main=False, detail=cmd)
+        if self.trials is not None and s0 in self.trials.commands:
+            return self.trials.event(sub, cmd, self.board_name)
+        if s0 == "doctor":
+            return event("info", "檢查環境", main=False, detail=cmd)
         if s0 == "vibe":
             v = sub[1] if len(sub) > 1 else ""
             if v == "check":
-                return _ev("sim", "在模擬場跑一次，並從每個螢幕讀回畫面", detail=cmd)
+                return event("sim", self.trials.checking if self.trials else Trials.checking, detail=cmd)
             if v == "designs":
-                return _ev("ask", "交出設計稿，等你選", detail=cmd)
+                return event("ask", "交出設計稿，等你選", detail=cmd)
             if v == "choice":
-                return _ev("ask", "問你一個問題：" + (sub[2] if len(sub) > 2 else ""), detail=cmd)
+                return event("ask", "問你一個問題：" + (sub[2] if len(sub) > 2 else ""), detail=cmd)
             if v == "needs":
-                return _ev("needs", "這需要平台先支援：" + (sub[2] if len(sub) > 2 else ""), lvl="warn", detail=cmd)
-            return _ev("info", "設定顯示名稱", main=False, detail=cmd)
-        return _ev("info", "執行指令", main=False, detail=cmd)
+                return event("needs", "這需要平台先支援：" + (sub[2] if len(sub) > 2 else ""), lvl="warn", detail=cmd)
+            return event("info", "設定顯示名稱", main=False, detail=cmd)
+        return event("info", "執行指令", main=False, detail=cmd)
 
     # ------------------------------------------------------------------ 工具結果
 
@@ -125,9 +123,9 @@ class Translator:
             if "vibe 權限" in text or "permission" in low or "denied" in low or "not allowed" in low or "權限" in text:
                 first = text.strip().splitlines()[0][:200] if text.strip() else "被擋下"
                 first = re.sub(r"^(PreToolUse:\w+ hook error: )?(vibe 權限：)?", "", first)      # 去掉 Claude Code 和 hook 加的前綴，留人話
-                out.append(_ev("blocked", "被擋下（權限只開給這個小專案）：" + first, lvl="warn", detail=text[:800]))
+                out.append(event("blocked", "被擋下（權限只開給這個小專案）：" + first, lvl="warn", detail=text[:800]))
             else:
-                out.append(_ev("fail", "指令失敗：" + (text.strip().splitlines()[0][:140] if text.strip() else ""), lvl="warn",
+                out.append(event("fail", "指令失敗：" + (text.strip().splitlines()[0][:140] if text.strip() else ""), lvl="warn",
                                main=False, detail=text[:800]))
             return out
         if name == "Bash":
@@ -137,21 +135,19 @@ class Translator:
                 for line in text.splitlines():
                     s = line.strip()
                     if s.startswith("問題 "):
-                        out.append(_ev("sim", s[3:].strip(), lvl="error", detail=text[:1500]))
+                        out.append(event("sim", s[3:].strip(), lvl="error", detail=text[:1500]))
                 if "結論：通過" in text:
-                    out.append(_ev("sim", "模擬場讀回的畫面沒有問題", lvl="ok", detail=text[:1500]))
+                    out.append(event("sim", "檢查通過", lvl="ok", detail=text[:1500]))
                 elif "結論：沒通過" in text and not out:
-                    out.append(_ev("sim", "模擬場驗證沒通過", lvl="error", detail=text[:1500]))
-            elif a[:1] == ["mock"] and "場景被拒絕" in text:
-                out.append(_ev("design", re.sub(r"^.*場景被拒絕：", "設計稿被規格擋下：", text.strip().splitlines()[0]), lvl="warn", detail=text[:800]))
-            elif a[:1] == ["mock"]:
-                out.append(_ev("design", "設計圖畫好了", lvl="ok", main=False, detail=text[:400]))
+                    out.append(event("sim", "檢查沒通過", lvl="error", detail=text[:1500]))
+            elif self.trials is not None and a and a[0] in self.trials.commands:
+                out += self.trials.results(a, text)
         return out
 
 
 def finish_event(res):
     """一次 agent 呼叫結束的事件（成本、耗時）。"""
     if res.ok:
-        return _ev("done", "agent 做完了（%.0f 秒）" % res.seconds, lvl="ok", main=False,
+        return event("done", "agent 做完了（%.0f 秒）" % res.seconds, lvl="ok", main=False,
                    detail="%d 個回合，費用 %s" % (res.turns, ("US$%.4f" % res.cost_usd) if res.cost_usd is not None else "沒有回報"))
-    return _ev("fail", "agent 沒有做完：%s" % (res.error or "原因不明"), lvl="error", detail=res.raw_error)
+    return event("fail", "agent 沒有做完：%s" % (res.error or "原因不明"), lvl="error", detail=res.raw_error)

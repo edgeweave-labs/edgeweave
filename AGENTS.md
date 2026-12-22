@@ -16,7 +16,7 @@ app, working on device firmware, bringing up a board). Humans should read [CONTR
     (the `edgeweave-labs` organisation), independently cross-checked data. Never mix revisions, never infer from a third-party fork, never guess. A driver that reports success does not prove
     that the hardware works; first make a control run with the official firmware on a board that is known to be powered.
 - **A scene that fails validation is rejected as a whole.** No trimming, no clamping. When you add an element kind, add its validation rule and its rendering together.
-- **The renderer and the validator are pure functions** with no global state; a device and the simulator compile the same C.
+- **The renderer and the validator are pure functions** with no global state; a device and the computer compile the same C.
 - An app never touches a particular board. It uses only the capabilities it gets from `weave.need()`.
 - Fixes are generic: no hard-coded device id or app-specific case.
 - **The platform holds only what is generic.** Whatever only one person or one home needs (a capability, a provider, a board) is a plugin in another repository
@@ -44,9 +44,9 @@ app's own repository, never `.git/`, never this repository) and may run only `bi
 
 ## Order of work (three feedback loops)
 
-1. **Confirm the design.** When it is not settled what the screen looks like, render pictures of the target size with `weave mock` and let a person confirm before writing the app. A plain request such as a different color or spacing can go straight to work.
-2. **Verify in simulation.** Run the real app on a simulated device, look at the picture and the trace, and fix layout, text wrapping, page changes and timers.
-3. **Verify on hardware.** Only what simulation cannot cover (real input, how the display looks, power use, the connection) goes to a real device first, and you write down what was not verified.
+1. **Confirm the design.** When it is not settled what the screen looks like, describe the layout for the target size (or put a scene on a device with `weave show`) and let a person confirm before writing the app. A plain request such as a different color or spacing can go straight to work.
+2. **Verify in tests.** Run the real app in the test environment (`tests/support_env.py`: a Hub, stand-in devices, a virtual clock) and check what it draws, page changes and timers.
+3. **Verify on hardware.** What tests cannot cover (real input, how the display looks, power use, the connection) goes to a real device, and you write down what was not verified.
 
 - Everything goes through `bin/weave`. On hardware do not use `esptool` or `idf.py flash` directly and do not guess flash addresses.
 - Acceptance needs live evidence: a node id, a boot id, a picture read back from the device. A cached state, "sent successfully" or "reconnected" is not acceptance.
@@ -63,5 +63,5 @@ app's own repository, never `.git/`, never this repository) and may run only `bi
 ## Definition of done
 
 - `make test` passes, and a new test fails without your change.
-- A change that touches a picture comes with the PNG that `bin/weave demo` (or `weave shot`) produced, and you have looked at it.
-- Say what you did not do or are not sure about. Do not pass off a simulation result as a hardware result.
+- A change that touches a picture comes with the PNG that `weave shot` read back, and you have looked at it.
+- Say what you did not do or are not sure about. Do not pass off a test result as a hardware result.

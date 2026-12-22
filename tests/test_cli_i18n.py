@@ -62,7 +62,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn("唯一的操作入口", zh["weave"])
         self.assertIn("Install apps on devices of the live Hub", en["weave"])
         self.assertIn("把 App 安裝到線上 Hub 的裝置", zh["weave"])
-        self.assertNotRegex(en["weave sim"], r"[一-鿿]")
+        self.assertNotRegex(en["weave service"], r"[一-鿿]")
 
     def test_help_exits_zero_in_both_languages_through_the_real_command(self):
         for lang in ("en", "zh-TW"):

@@ -42,7 +42,7 @@ class Generate(BoardAiCase):
         self.assertIn("Saved acme-epaper-2-9 as a draft: ", out)
         self.assertIn("2 document(s) read.", out)
         self.assertIn("Revision V1.1. 11 of 11 fields have a source. 0 to confirm.", out)
-        self.assertIn("The test screen draws on the simulated board (296 x 128).", out)
+        self.assertIn("The test picture fits this screen (296 x 128).", out)
         self.assertIn("Reading " + WIKI, err)
         self.assertIn("Searching: ACME ePaper 2.9 datasheet", err)
         self.assertIn("Done: acme-epaper-2-9", err)

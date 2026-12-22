@@ -1,12 +1,11 @@
-"""vibe 迴圈的引擎：一句話 →（設計確認）→ agent 寫 → 模擬場讀回畫面驗證 →（自動修正）→ 版本。
+"""vibe 迴圈的引擎：一句話 →（設計確認）→ agent 寫 → 工作台自己檢查 →（自動修正）→ 版本。
 
 一個小專案同一時間只跑一輪，後來的話排隊；全站同時進行的輪數有上限。每一輪：
-  1. 確認這個小專案的草稿在模擬裝置上跑（Hub 的 draft，模擬裝置是 Hub 的）；2. 叫 agent（外部指令，config/vibe.toml）；3. 檢查有沒有越界的變動（越界的還原、這一輪失敗）；
-  4. 工作台自己從模擬節點讀回畫面判斷成不成功（不採信 agent）；沒成功就把問題交回 agent 再修（次數有上限）；
+  1. 準備試跑的地方（vibe/trials.py；平台本身沒有，外掛可以帶來）；2. 叫 agent（外部指令，config/vibe.toml）；3. 檢查有沒有越界的變動（越界的還原、這一輪失敗）；
+  4. 工作台自己檢查成不成功（不採信 agent；怎麼檢查見 vibe/trials.py）；沒成功就把問題交回 agent 再修（次數有上限）；
   5. 做成一個版本（git commit，在這個小專案自己的 repo 裡）。
 """
 import asyncio
-import contextlib
 import json
 import os
 import re
@@ -19,8 +18,9 @@ from cli import hubfile, scaffold
 from hub.client import RpcError
 from hub.apphost import AppError, load_app
 from vibe import agent as agent_mod
+from plugins import tryout
 from vibe import check as check_mod
-from vibe import events, sims, store
+from vibe import events, fitting, store
 from vibe.config import ROOT as CODE_ROOT
 from vibe.config import load as load_config
 
@@ -79,16 +79,15 @@ class HubLink:
 
 class Engine:
     def __init__(self, root, cfg=None, code_root=None, broadcast=None, check_timeout=None, hub=None):
-        """hub: a HubLink (anything with `async rpc(cap, method, **args)` and `address()`); without one the engine cannot run drafts."""
+        """hub: a HubLink (anything with `async rpc(cap, method, **args)` and `address()`); without one nothing of the Hub can be asked."""
         self.root = Path(root).resolve()
         self.code_root = Path(code_root).resolve() if code_root else CODE_ROOT
         self.cfg = cfg or load_config()
         self.broadcast = broadcast or (lambda ev: None)
         self.check_timeout = check_timeout or self.cfg["limits"]["check_timeout_seconds"]
-        self.physical_devices = lambda: []    # [{name, board}] of the registered physical devices (the workbench sets it; a new app is first tried on copies of these)
-        self.max_trial = 4                    # the Hub's limit of trial devices per app (hub/simfleet.py)
+        self.physical_devices = lambda: []    # [{name, board}] of the registered physical devices (the workbench sets it): what an app is written for
         self.hub = hub
-        self._draft_locks = {}
+        self.trials = tryout.trials(self)      # where an app is tried out (vibe/trials.py)
         self.projects = {}
         self._sem = None
         self._closed = False
@@ -144,7 +143,7 @@ class Engine:
         p = self.proj(name)
         chat = [self._public_entry(name, e) for e in p.store.chat]
         return {"summary": self.summary(name, lang), "chat": chat, "versions": [self._public_version(name, v) for v in p.store.versions],
-                "sims_text": await self.sims_text(name), "limits": self.cfg["limits"]}
+                "targets_text": await self.targets_text(name), "limits": self.cfg["limits"]}
 
     def _public_version(self, name, v):
         v = dict(v)
@@ -162,7 +161,7 @@ class Engine:
                             "height": t.get("height"), "refresh": t.get("refresh")} for t in e.get("thumbs", [])]
         return e
 
-    # ------------------------------------------------------------------ 草稿和模擬裝置：都在 Hub 裡（hub/drafts.py、hub/simfleet.py）；這裡只是跟它要
+    # ------------------------------------------------------------------ what the engine and its trials ask the Hub
 
     def spec_of(self, name):
         """The app's `app.toml` as the planner reads it (the working copy), or None when it cannot be read right now (an agent may be mid-edit)."""
@@ -171,119 +170,17 @@ class Engine:
         except (AppError, OSError):
             return None
 
-    async def _rpc(self, cap, method, **args):
+    async def rpc(self, cap, method, **args):
         if self.hub is None:
             raise EngineError("這個工作台沒有接上 live Hub，不能試跑", 409)
         return await self.hub.rpc(cap, method, **args)
 
-    async def draft_of(self, name):
-        """The Hub's view of this app's draft ({targets, state, ...}) or None."""
-        r = await self._rpc("deploy", "drafts", app=name)
-        return r["drafts"][0] if r["drafts"] else None
-
-    async def devices(self):
-        return (await self._rpc("devices", "list"))["devices"]
-
-    async def _default_copies(self, name):
-        """What a new app is tried on: a copy of every registered physical device the app fits (its model and its sensor values); with no such device, a copy of
-        the first model that fits and has a screen. Returns the names of the trial devices that were made."""
-        spec = self.spec_of(name)
-        if spec is None:
-            raise EngineError("讀不了這個小專案的 app.toml", 409)
-        models, host = sims.models(), sims.host_caps()
-        by_id = {m["id"]: m for m in models}
-        made = []
-        for dev in self.physical_devices():
-            if dev["board"] in by_id and sims.fit(spec, by_id[dev["board"]], host)[0]:
-                made.append(await self._copy(name, clone_of=dev["name"]))
-        if not made:
-            board = (sims.defaults(spec, models, [], host) or [None])[0]
-            if board is None:
-                raise EngineError("沒有一個型號放得下這個小專案", 409)
-            made.append(await self._copy(name, board=board))
-        return made
-
-    async def _copy(self, name, clone_of=None, board=None):
-        args = {"owner": name}
-        args.update({"clone_of": clone_of} if clone_of else {"board": board})
-        r = await self._rpc("devices", "sim_add", **args)
-        if not r.get("ok"):
-            raise EngineError("複製不起來：%s" % ("；".join(r.get("reasons") or []) or r.get("message")), 409)
-        return r["device"]["name"]
-
-    async def ensure_draft(self, name, restart=True):
-        """Make sure the app has trial devices (a new app gets copies of the registered devices) and its draft runs."""
-        self.proj(name)
-        async with self._draft_locks.setdefault(name, asyncio.Lock()):          # the page and a round may ask at the same moment: one set of copies
-            d = await self.draft_of(name)
-            if d is None:
-                await self._default_copies(name)
-                d = await self.draft_of(name)
-            if restart or d is None:
-                r = await self._rpc("deploy", "draft_start", app=name)
-                if not r.get("ok"):
-                    raise EngineError("草稿跑不起來：%s" % "；".join(r.get("reasons") or [r.get("message")]), 409)
-                d = r["draft"]
-            return d
-
-    async def trial_rows(self, name, lang=None):
-        """The rows of "try on": this app's trial devices and what it can copy."""
-        self.proj(name)
-        spec = self.spec_of(name)
-        if spec is None:
-            raise EngineError("讀不了這個小專案的 app.toml", 409)
-        devs = await self.devices()
-        full = len([d for d in devs if d.get("owner") == name]) >= self.max_trial
-        return sims.rows(spec, sims.models(), sims.host_caps(), devs, name, full, lang)
-
-    async def add_trial(self, name, clone_of=None, board=None):
-        """Copy a device (or a model) for this app and run its draft on it."""
-        self.proj(name)
-        if bool(clone_of) == bool(board):
-            raise EngineError("要說從哪一台裝置（clone_of）或哪個型號（board）複製", 400)
-        async with self._draft_locks.setdefault(name, asyncio.Lock()):
-            return await self._copy(name, clone_of=clone_of, board=board)
-
-    async def remove_trial(self, name, node):
-        self.proj(name)
-        devs = {d["name"]: d for d in await self.devices()}
-        if node not in devs or devs[node].get("owner") != name:
-            raise EngineError("%s 不是 %s 的試跑裝置" % (node, name), 404)
-        r = await self._rpc("devices", "sim_remove", node=node)
-        if not r.get("ok"):
-            raise EngineError(r.get("message") or "移除不了", 409)
-
-    async def _target_boards(self, name):
-        d = await self.draft_of(name)
-        devs = {x["name"]: x["board"] for x in await self.devices()}
-        return [devs[t] for t in (d or {}).get("targets", []) if t in devs]
-
-    async def sims_text(self, name):
-        """What the agent is told about the devices of the draft: model, node name, size, colors."""
+    async def targets_text(self, name):
+        """What the agent and the page are told about the devices the app is for: model, node name, size, colors."""
         try:
-            d = await self.draft_of(name)
-            devs = {x["name"]: x for x in await self.devices()}
+            return "；".join(fitting.describe(m, node) for m, node in await self.trials.targets(name))
         except EngineError:
             return ""
-        by_id = {m["id"]: m for m in sims.models()}
-        return "；".join(sims.describe(by_id[devs[t]["board"]], t) for t in (d or {}).get("targets", []) if t in devs and devs[t]["board"] in by_id)
-
-    @contextlib.asynccontextmanager
-    async def scoped(self, name):
-        """A narrow credential for the agent and the judge of one round (hub/scope.py): minted here, taken back at the end. Yields the connection info."""
-        if self.hub is None:
-            raise EngineError("這個工作台沒有接上 live Hub，不能試跑", 409)
-        r = await self._rpc("deploy", "draft_token", app=name)
-        if not r.get("ok"):
-            raise EngineError("拿不到這個草稿的憑證：%s" % r.get("message"), 409)
-        host, port = self.hub.address()
-        try:
-            yield {"host": host, "port": port, "token": r["token"], "pid": os.getpid()}
-        finally:
-            try:
-                await self._rpc("deploy", "draft_token", app=name, revoke=True)
-            except EngineError:
-                pass
 
     # ------------------------------------------------------------------ 對外：做
 
@@ -428,8 +325,6 @@ class Engine:
         m = SLUG_RE.search(out.decode("utf-8", "replace").strip().lower())
         return m.group(0)[:30] if m and p.returncode == 0 else None
 
-    # ------------------------------------------------------------------ 內部：模擬場
-
     # ------------------------------------------------------------------ 內部：一輪
 
     async def _work(self, p):
@@ -463,25 +358,27 @@ class Engine:
         m = p.store.meta
         new = bool(m.get("created_by_vibe")) and not any(v.get("ok") for v in p.store.versions)
         lines = ["小專案：%s/（%s）" % (p.name, "全新的，已經有範本的 app.toml 和 main.lua" if new else "已經存在，在它上面改"),
-                 "目標裝置：" + getattr(p, "targets_text", ""),
-                 "草稿在 Hub 的模擬裝置上跑（節點名見上面）；Hub 裡還有主機服務（有 raster.text；真實的資料只能讀、不能操作）"]
+                 "目標裝置：" + (getattr(p, "targets_text", "") or "還沒有放得下它的裝置"),
+                 self.trials.prompt]
         if fix:
-            lines += ["", "工作台自己驗證了這個小專案（從模擬節點讀回畫面，不是採信你的說法），沒通過：", *["- " + x for x in fix],
+            lines += ["", self.trials.fix, *["- " + x for x in fix],
                       "請修好；修完用 bin/weave vibe check 自己再確認一次，再用一兩句話告訴使用者結果。"]
         else:
             lines += ["", "使用者說：「%s」" % text]
         return "\n".join(lines)
 
     async def _scope_open(self, p):
-        """The agent's credential for this round: minted from the Hub, written where the agent's `bin/weave` looks (WEAVE_HUB_FILE)."""
+        """The agent's connection for this round, written where its `bin/weave` looks (WEAVE_HUB_FILE). Without one that file does not exist: the agent's
+        `bin/weave` then finds no Hub, and never the user's own."""
         await self._scope_close(p)
-        cm = self.scoped(p.name)
+        cm = self.trials.scoped(p.name)
         info = await cm.__aenter__()
         p.scope_cm, p.scope_info = cm, info
         out_dir = self.root / "out" / "vibe" / p.name
         out_dir.mkdir(parents=True, exist_ok=True)
         p.hub_file = out_dir / "hub.json"
-        hubfile.write(info, p.hub_file)
+        if info is not None:
+            hubfile.write(info, p.hub_file)
         return info
 
     async def _scope_close(self, p):
@@ -504,13 +401,13 @@ class Engine:
         sentence = item["text"]
         lim = self.cfg["limits"]
         p.round_t0 = time.monotonic()
-        tr = events.Translator(name, self._board_name)
+        tr = events.Translator(name, self._board_name, self.trials)
         agg = {"cost": 0.0, "have_cost": False, "agent_s": 0.0, "turns": 0, "calls": 0, "usage": {}}
         self._step(p, rnd, {"kind": "start", "text": "開始處理：" + sentence[:60], "lvl": "info", "main": True, "detail": None})
         try:
-            await self.ensure_draft(name)
+            await self.trials.ensure(name)
             info = await self._scope_open(p)
-            p.targets_text, p.boards = await self.sims_text(name), await self._target_boards(name)
+            p.targets_text, p.boards = await self.targets_text(name), [m["id"] for m, _ in await self.trials.targets(name)]
         except EngineError as e:
             self._finish(p, rnd, "failed", str(e), agg)
             return
@@ -542,7 +439,8 @@ class Engine:
                                                   session=session, resume=resume, prompt=self.build_prompt(p, sentence, fix),
                                                   max_budget=lim["max_budget_usd"])
             env = agent_mod.build_env(self.cfg, WEAVE_HUB_FILE=p.hub_file, WEAVE_VIBE_APP=name, WEAVE_VIBE_OUT=out_dir,
-                                      WEAVE_VIBE_REPLY=reply_path, EW_VIBE_ROOT=self.root, EW_VIBE_CODE_ROOT=self.code_root, EW_VIBE_APP=name)
+                                      WEAVE_VIBE_REPLY=reply_path, EW_VIBE_ROOT=self.root, EW_VIBE_CODE_ROOT=self.code_root, EW_VIBE_APP=name,
+                                      EW_VIBE_COMMANDS=json.dumps(self.trials.commands), EW_VIBE_READ=json.dumps([str(d) for d in self.trials.readable]))
             denied = [0]
 
             def on_msg(msg, rnd=rnd):
@@ -609,12 +507,12 @@ class Engine:
             verdict = await self._judge(p, info, out_dir)
             if verdict["ok"]:
                 await self._version(p, rnd, sentence, verdict, ok=True)
-                final = ("ok", "完成。")
+                final = ("ok", self.trials.done)
                 break
             attempt += 1
             probs = [x for x in verdict["problems"] if x["sev"] == "error"]
-            self._step(p, rnd, {"kind": "sim", "text": "工作台讀回畫面驗證沒通過：" + "；".join(x["text"].split("（原話")[0] for x in probs[:3]),
-                                "lvl": "error", "main": True, "detail": "\n".join(check_mod.lines(verdict))})
+            self._step(p, rnd, {"kind": "sim", "text": self.trials.refused + "：" + "；".join(x["text"].split("（原話")[0] for x in probs[:3]),
+                                "lvl": "error", "main": True, "detail": "\n".join(self.trials.lines(verdict))})
             if attempt > lim["max_fix_attempts"]:
                 await self._version(p, rnd, sentence, verdict, ok=False)
                 final = ("failed", "自動修正了 %d 次還是不行，卡在：%s" % (lim["max_fix_attempts"], "；".join(x["text"].split("（原話")[0] for x in probs[:3])))
@@ -658,7 +556,7 @@ class Engine:
 
     @staticmethod
     def _board_name(model_id):
-        return next((m["name"] for m in sims.models() if m["id"] == model_id), str(model_id))
+        return next((m["name"] for m in fitting.models() if m["id"] == model_id), str(model_id))
 
     def _shape(self, path, name):
         """設計圖是哪種螢幕：用圖的尺寸對照這個小專案選的型號（沒有符合的再找整個型號庫）；慢速刷新的當電子紙，其他當 LCD。"""
@@ -669,7 +567,7 @@ class Engine:
         except Exception:  # noqa: BLE001
             return {"width": None, "height": None, "refresh": "fast"}
         mine = set(getattr(self.proj(name), "boards", ()))
-        for m in sorted(sims.models(), key=lambda m: m["id"] not in mine):
+        for m in sorted(fitting.models(), key=lambda m: m["id"] not in mine):
             scr = m["screen"]
             if scr and (scr["width"], scr["height"]) == (w, h):
                 return {"width": w, "height": h, "refresh": scr["refresh"], "node": m["id"]}
@@ -699,14 +597,13 @@ class Engine:
     # ------------------------------------------------------------------ 內部：判斷與版本
 
     async def _judge(self, p, info, out_dir):
-        self._step(p, p.store.meta.get("rounds", 0), {"kind": "sim", "text": "工作台把草稿在模擬裝置上重跑，從每個螢幕讀回畫面", "lvl": "info",
+        self._step(p, p.store.meta.get("rounds", 0), {"kind": "sim", "text": self.trials.judging, "lvl": "info",
                                                       "main": True, "detail": None})
         try:
-            return await check_mod.run_check(info, p.name, out_dir / "shots", restart=True, timeout=self.check_timeout, name="vibe-judge",
-                                             app_dir=self.root / p.name)
+            return await self.trials.judge(p.name, out_dir, info)
         except check_mod.CheckError as e:
             return {"ok": False, "app": p.name, "state": "failed", "screens": [], "logs": [], "seconds": 0,
-                    "problems": [{"sev": "error", "kind": "check", "text": str(e), "node": None}]}
+                    "problems": [check_mod.problem("check", str(e))]}
 
     async def _version(self, p, rnd, sentence, verdict, ok, reverted_from=None, baseline=False, message=None, commit=None):
         st = p.store
@@ -739,7 +636,7 @@ class Engine:
         self._set_status(p, "running")
         p.round_t0 = time.monotonic()
         try:
-            await self.ensure_draft(name, restart=False)
+            await self.trials.ensure(name, restart=False)
             info = await self._scope_open(p)
             await store.restore_app(st.app_dir, v["commit"])
             verdict = await self._judge(p, info, self.root / "out" / "vibe" / name)
@@ -747,7 +644,7 @@ class Engine:
             await self._version(p, rnd, sentence, verdict, ok=verdict["ok"], reverted_from=n,
                                 message="回到第 %d 版：%s" % (n, v["sentence"]))
             e = st.add("result", round=rnd, status="ok" if verdict["ok"] else "failed",
-                       text="已經回到第 %d 版的內容（新增一個版本，歷史沒有被改寫）。" % n if verdict["ok"] else "回到第 %d 版了，但模擬場讀回的畫面有問題：%s" % (n, "；".join(x["text"] for x in verdict["problems"][:2])),
+                       text="已經回到第 %d 版的內容（新增一個版本，歷史沒有被改寫）。" % n if verdict["ok"] else "回到第 %d 版了，但%s：%s" % (n, self.trials.bad_revert, "；".join(x["text"] for x in verdict["problems"][:2])),
                        seconds=round(time.monotonic() - p.round_t0, 1), cost_usd=0, turns=0, calls=0, attempts=0, tokens=None)
             self._emit_entry(p, e)
             self._set_status(p, "idle" if verdict["ok"] else "failed")

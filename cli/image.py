@@ -2,7 +2,7 @@
 
 The screen's specification has three sources (pick one): --node (connect to a running Hub and read that device's display.scene spec from the pool),
 --board (a model id or a .toml file, no Hub needed), --palette (give the color names directly; --panel-rgb gives the real panel colors and --size the size).
-Output: a scene JSON (background plus this one image element, bits as bits_b64, which `weave mock` takes as it is or which can be pasted into an app's design)
+Output: a scene JSON (background plus this one image element, bits as bits_b64, which `weave show` takes as it is or which can be pasted into an app's design)
 and a preview PNG (drawn in the panel's real colors, so it looks like the panel). The conversion rules are all in cli/imageconv.py.
 """
 import base64

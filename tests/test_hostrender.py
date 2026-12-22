@@ -137,7 +137,8 @@ class ShowCliTests(unittest.TestCase):
                 end = time.time() + 10
                 while not hf.exists() and time.time() < end:
                     time.sleep(0.05)
-                spawn("sim", str(board), "--name", "toy")
+                procs.append(subprocess.Popen([WEAVE[0], "-m", "tests.device_process", str(hf), str(board), "toy"], stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL, cwd=ROOT, start_new_session=True))
                 end = time.time() + 15
                 while time.time() < end:
                     p = self.sh("pool", "--json", "--hub-file", str(hf))

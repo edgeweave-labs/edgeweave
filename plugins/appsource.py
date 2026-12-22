@@ -1,6 +1,6 @@
 """App sources: the interface behind "where do apps come from".
 
-Everything that lists, loads or deploys an app (Hub, workbench, simcheck, deploy, vibe) asks an **app source**. The platform has two
+Everything that lists, loads or deploys an app (Hub, workbench, deploy, vibe) asks an **app source**. The platform has two
 built-in sources (plugins/gitsource.py: the platform's `examples/`, and the workspace, where every app is its own git repository) and a
 plugin may add more (the `app_source` extension point of plugins/extensions.py, declared in plugin.toml; see docs/guides/write-a-plugin.md). A source gives:
 

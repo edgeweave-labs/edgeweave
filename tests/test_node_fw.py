@@ -16,7 +16,7 @@ from hub import ids
 from hub.apphost import AppHost
 from hub.client import Client
 from hub.hub import Hub
-from cli import demo
+from hub.quiet import settle
 from sim.node import SimNode
 from tests.support import ROOT, build
 from tests.support_env import EPAPER, TICKER, TOKEN, Env
@@ -109,11 +109,11 @@ class PixelParity(unittest.TestCase):
             app = AppHost(hub, ROOT / "examples" / "comfort")
             try:
                 await app.start()
-                await demo.settle(hub, quiet=0.4)
+                await settle(hub, quiet=0.4)
                 nid = ids.node_id_for("scr")
                 first = await tool.rpc(nid, "screen", "snapshot", {})
                 await press(node)
-                await demo.settle(hub, quiet=0.4)
+                await settle(hub, quiet=0.4)
                 second = await tool.rpc(nid, "screen", "snapshot", {})
                 return first["sha256"], second["sha256"], hub.trace.find("app_error")
             finally:
@@ -268,7 +268,7 @@ class WakeCycle(unittest.TestCase):
             try:
                 await n.start()
                 await n.wait_in_pool(hub)
-                await demo.settle(hub, quiet=0.4)
+                await settle(hub, quiet=0.4)
                 vals = [(e.get("data"), e["value"]) for e in hub.trace.events
                         if e["ev"] == "publish" and e.get("name") == "batt" and e.get("status") == "ACCEPTED"]
                 self.assertIn(("value", 86.0), vals)       # 百分比照舊

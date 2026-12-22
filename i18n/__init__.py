@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 DEFAULT = "en"
 LANGS = {"en": "English", "zh-TW": "繁體中文"}
 _cache = {}
+_extras = []                    # folders of the plugins that bring words (plugins/loader.py), each like this one
 
 
 def normalize(tag):
@@ -74,8 +75,18 @@ def catalog(lang):
         out = {}
         for p in sorted((HERE / lang).glob("*.json")):
             out.update(json.loads(p.read_text(encoding="utf-8")))
+        for folder in _extras:
+            for p in sorted((folder / lang).glob("*.json")):
+                for key, words in json.loads(p.read_text(encoding="utf-8")).items():
+                    out.setdefault(key, words)           # a plugin adds words, it does not change those of the platform
         _cache[lang] = out
     return _cache[lang]
+
+
+def set_extras(folders):
+    if folders != _extras:
+        _extras[:] = folders
+        _cache.clear()
 
 
 def reload():

@@ -45,7 +45,7 @@ bin/weave config unset permissions                             # every class is 
 
 - `weave config set permissions` replaces the whole list. The value may also be written by hand as a `[permissions]` table; `weave config` then shows it but leaves changing it to you.
 - The setting is read when the Live Hub starts (`weave hub --production`): restart it after a change. An unknown class or mode stops the start with the reason; it never counts as `auto`.
-- The simulated Hub (`weave ui`, `weave hub`) does not use it: apps are tried there from the working folder, without an install that could hold a yes.
+- A Hub for trying things out (`weave hub` without `--production`) does not use it: apps are tried there from the working folder, without an install that could hold a yes.
 - An app that was installed while the class was `auto` had its classes listed and recorded at install, so it counts as approved when you change the class to `ask`. `deny` stops it.
 - Who counts as you, as an app and as a device: [the permission checkpoint](production-hub.md#the-permission-checkpoint).
 
@@ -87,7 +87,7 @@ is rejected, an entry that matches nothing is a problem, and deny-list words and
 
 `boards_dir` is where your own board profiles live, one model per `.toml` file. The folder does not have to exist: `weave board import` (or the
 workbench's model library) creates it on the first import, and the file is saved as a **draft**. Every place that looks for a board
-(simulated devices, the pre-install simulation check, the workbench) reads the platform's `boards/` first, then the board packs of the `boards` setting, then the plugins' folders, then
+(host services, the workbench) reads the platform's `boards/` first, then the board packs of the `boards` setting, then the plugins' folders, then
 this one; when the same model id exists in more than one, the first wins and `weave board list` shows the other one as hidden.
 
 ```

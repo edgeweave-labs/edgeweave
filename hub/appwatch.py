@@ -1,6 +1,6 @@
 """Watching the folder of an app: "save and it runs again". The signature of the files that change how an app runs, and how long a change must have been quiet.
 
-The developer Hub (`HubControl`, `weave hub --app`) and the drafts of the live Hub (`hub/drafts.py`) use the same rule, so a file counts as part of an app
+The developer Hub (`HubControl`, `weave hub --app`) and whoever runs an app from its folder use the same rule, so a file counts as part of an app
 in one place only."""
 import os
 

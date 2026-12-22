@@ -1,12 +1,12 @@
 """bin/weave vibe …：vibe agent 在工作台的對話裡用的幾個指令。
 
-  check    重跑這個小專案、從每個螢幕讀回畫面存成 PNG、列出被拒絕的畫面和錯誤（工作台每一輪結束也用同一份程式獨立驗一次）
+  check    檢查這個小專案：有試跑裝置（plugins/tryout.py）就重跑並讀回畫面，沒有就檢查 app.toml 和 Lua 的寫法（工作台每一輪結束也用同一份程式獨立驗一次）
   designs  交出 2–3 個設計稿（設計確認），這一輪就停下來等使用者選
   choice   需求有歧義時，給使用者幾個可以直接點的選項
   needs    平台還不支援這個需求：寫成待辦，停下來說明
   title    給這個小專案一個顯示名稱（中文白話）
 
-工作台啟動 agent 時用環境變數指定：WEAVE_HUB_FILE（這個小專案自己的模擬場）、WEAVE_VIBE_APP（小專案名）、
+工作台啟動 agent 時用環境變數指定：WEAVE_HUB_FILE（這一輪的窄權限連線；沒有試跑裝置時那個檔案不存在）、WEAVE_VIBE_APP（小專案名）、
 WEAVE_VIBE_OUT（它的 out 資料夾）、WEAVE_VIBE_REPLY（這一輪要交給工作台的回覆檔）。
 """
 import argparse
@@ -100,7 +100,7 @@ def run(a):
             imgs = [i for i in images.split(",") if i]
             for i in imgs:
                 if not (WORK / i).is_file() and not Path(i).is_file():
-                    return die("設計圖 %s 不存在：先用 bin/weave mock … -o out/vibe/<名稱>/xxx.png 畫出來" % i, a.json, 2)
+                    return die("設計圖 %s 不存在" % i, a.json, 2)
             opts.append({"title": title, "desc": desc, "images": imgs})
         if not 1 <= len(opts) <= 4:
             return die("設計稿一次交 2–3 個（最多 4 個）", a.json, 2)
@@ -119,21 +119,17 @@ def run(a):
 
 
 def cmd_check(a, app, out):
-    from vibe import check
+    from plugins import tryout
+    from vibe.check import CheckError
     if not app:
         return die("要指定小專案：--app 名稱（在工作台裡會自動帶）", a.json, 2)
     out_dir = Path(out) if out else WORK / "out" / "vibe" / app
-    try:
-        info = hubfile.read(a.hub_file)
-    except hubfile.NoHub as e:
-        return die(str(e), a.json, 1)
     rep = Report("vibe-check", a.json)
     try:
-        res = asyncio.run(check.run_check(info, app, out_dir / "shots", restart=not a.no_restart, timeout=a.timeout,
-                                          app_dir=WORK / app))
-    except check.CheckError as e:
+        res, lines = asyncio.run(tryout.check_app(app, WORK / app, out_dir / "shots", a.hub_file, not a.no_restart, a.timeout))
+    except (CheckError, hubfile.NoHub) as e:
         return die(str(e), a.json, 1)
-    for line in check.lines(res):
+    for line in lines:
         rep.say(line)
     rep.ok = res["ok"]
     rep.data.update(res)

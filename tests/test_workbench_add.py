@@ -118,43 +118,6 @@ class Options(Base):
         run(go())
 
 
-class SimulatedDevice(Base):
-    def test_a_simulated_device_goes_through_the_three_steps_and_ends_in_my_devices(self):
-        async def go():
-            async with Wb() as t:
-                st, r = await t.http.post("/api/add/sim", {"model": EPAPER, "name": "desk-sim"})
-                self.assertEqual((st, r), (200, {"ok": True, "node": "desk-sim"}))
-                st, j = await t.http.post("/api/add/check", {"node": "desk-sim", "model": EPAPER})
-                self.assertEqual((st, j["ok"]), (200, True))
-                await t.wait_event(j["job"], "press")
-                button = next(c["id"] for c in t.wb.nodes["desk-sim"]["caps"] if c["kind"] == "input.button")
-                st, r = await t.http.post("/api/inject", {"node": "desk-sim", "cap": button, "value": "click"})
-                self.assertEqual((st, r["ok"]), (200, True))
-                v = await t.job(j["job"], "zh-TW")
-                self.assertEqual((v["status"], v["result"]["ok"], v["result"]["has_png"]), ("done", True, True))
-                self.assertEqual([e["step"] for e in v["events"]], ["online", "online_ok", "show", "show_ok", "press", "press_ok", "done"])
-                self.assertEqual([e["text"] for e in v["events"]][:2], ["等裝置連上來…", "desk-sim 已連上。"])
-                st, png = await t.http.get("/api/add/job/%s/screen.png" % j["job"])
-                self.assertEqual((st, png[:4]), (200, b"\x89PNG"))
-                st, f = await t.http.post("/api/add/finish", {"node": "desk-sim", "label": "Desk simulator"})
-                self.assertEqual((st, f["ok"], f["device"]["label"], f["device"]["kind"]), (200, True, "Desk simulator", "sim"))
-                self.assertEqual(f["message"], "desk-sim is in my devices now.".replace("desk-sim", "Desk simulator"))
-                await t.until(lambda: any(d["name"] == "desk-sim" and d["label"] == "Desk simulator" for d in t.wb.devices.devices))
-        run(go())
-
-    def test_a_model_that_does_not_exist_and_a_name_in_use(self):
-        async def go():
-            async with Wb() as t:
-                st, r = await t.http.post("/api/add/sim", {"model": "nope"})
-                self.assertEqual((st, r["code"]), (409, "no_such_model"))
-                st, r = await t.http.post("/api/add/sim", {})
-                self.assertEqual((st, r["code"]), (400, "bad_request"))
-                await t.http.post("/api/add/sim", {"model": MONO, "name": "same"})
-                st, r = await t.http.post("/api/add/sim", {"model": MONO, "name": "same"})
-                self.assertEqual(st, 409)
-        run(go())
-
-
 class ExistingDevice(Base):
     def test_a_device_the_hub_sees_is_checked_then_registered(self):
         async def go():
@@ -260,8 +223,6 @@ class Pairing(Base):
                     self.assertEqual((st, r["code"]), (409, "not_live"))
                     st, o = await http.gj("/api/add/options")
                     self.assertEqual(o["live"], False)
-                    st, r = await http.post("/api/add/sim", {"model": MONO})                       # simulated devices are the live Hub's: a Hub without one cannot make them
-                    self.assertEqual(st, 409)
                 finally:
                     await srv.stop()
                     await wb.stop()

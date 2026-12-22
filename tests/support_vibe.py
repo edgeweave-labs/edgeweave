@@ -17,7 +17,7 @@ from plugins import sources as plugin_sources
 from vibe.engine import Engine
 
 PY = "/usr/bin/python3"
-EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards the tests simulate on (fixtures: tests/fixtures/boards, boards/)
+EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards of the tests (fixtures: tests/fixtures/boards, boards/)
 C6_ID = "waveshare-esp32-c6-touch-lcd-1.83"
 PHYS = {"phys-epaper": EPAPER_ID, "phys-c6": C6_ID}                        # the registered "physical devices" of the tests (device records, never connected)
 
@@ -29,9 +29,6 @@ def add_hardware(stack, name, board):
     stack.deployer.data["nodes"][name] = {"kind": "device", "board": board, "caps": caps}
 
 
-def copy_name(app, source):
-    """The name the Hub gives a copy of `source` made for `app` (hub/simfleet.py)."""
-    return "%s.%s" % (app[:14], source[-16:].lstrip("-."))
 FAKE = str(ROOT / "tests" / "fake_vibe_agent.py")
 
 LUA_OK = '''local weave = require "weave"
@@ -123,48 +120,8 @@ async def connect_host(stack):
     return n
 
 
-class DraftHub:
-    """A live Hub over a workspace with simulated devices of the given models and a draft of one app on them (what a vibe round has).
-    `info` is the narrow connection the agent and the judge use (a scoped token); `hub_file` holds it for `bin/weave`."""
-
-    def __init__(self, root, app, models=None):
-        self.root, self.app = Path(root), app
-        self.models = list(models if models is not None else [EPAPER_ID, C6_ID])
-        self.state_dir = Path(tempfile.mkdtemp(prefix="ew-draft-state-", dir="/var/tmp"))
-        self.hub_file = self.state_dir / "agent-hub.json"
-        self.stack = self.client = self.info = None
-        self.sim_names = []
-
-    async def __aenter__(self):
-        from cli import hubfile
-        self.stack = await Stack(self.state_dir, sources=[plugin_sources.workspace_source(self.root)]).start()
-        self.client = Client("draft-hub-test", "cli", [], self.stack.token)
-        await self.client.connect("127.0.0.1", self.stack.hub.port)
-        await self.client.watch_directory()
-        self.host = await connect_host(self.stack)
-        for m in self.models:
-            r = await self.rpc("devices", "sim_add", owner=self.app, board=m)
-            assert r["ok"], r
-            self.sim_names.append(r["device"]["name"])
-        r = await self.rpc("deploy", "draft_start", app=self.app)
-        assert r["ok"], r
-        tok = await self.rpc("deploy", "draft_token", app=self.app)
-        self.info = {"host": "127.0.0.1", "port": self.stack.hub.port, "token": tok["token"], "pid": os.getpid()}
-        hubfile.write(self.info, self.hub_file)
-        return self
-
-    async def rpc(self, cap, method, **args):
-        return await self.client.rpc(self.client.hub_id, cap, method, args, timeout=60)
-
-    async def __aexit__(self, *a):
-        await self.client.close()
-        await self.host.close()
-        await self.stack.stop()
-        shutil.rmtree(self.state_dir, ignore_errors=True)
-
-
 class VibeEnv:
-    """async with VibeEnv(case) as env：env.engine、env.root、env.stack（live Hub：模擬裝置和草稿都在裡面）、env.script([...每次呼叫的步驟...])。"""
+    """async with VibeEnv(case) as env：env.engine、env.root、env.stack（live Hub）、env.script([...每次呼叫的步驟...])。"""
 
     def __init__(self, case, **limits):
         build("build/libweave_scene.so")
@@ -198,7 +155,7 @@ class VibeEnv:
                              check_timeout=8.0, hub=TestLink(self.stack, self.client))
         for name, board in PHYS.items():
             add_hardware(self.stack, name, board)
-        self.engine.physical_devices = lambda: [{"name": n, "board": b} for n, b in PHYS.items()]      # as if these two devices were registered: a new app starts on copies of them
+        self.engine.physical_devices = lambda: [{"name": n, "board": b} for n, b in PHYS.items()]      # as if these two devices were registered
         return self
 
     async def __aexit__(self, *a):

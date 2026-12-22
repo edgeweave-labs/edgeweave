@@ -9,7 +9,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from cli import demo, imaging
+from cli import imaging
+from hub.quiet import settle
 from hub.apphost import AppHost
 from hub.client import Client
 from hub.hub import Hub
@@ -133,7 +134,7 @@ class Env:
         await self.hub.stop()
 
     async def settle(self):
-        await demo.settle(self.hub, quiet=0.2)
+        await settle(self.hub, quiet=0.2)
 
     async def cycle(self, name="screen0", reason="timer", wait=3.0):
         """讓一個會睡覺的模擬節點醒來一次（斷線重連、發「醒了」、等 app 回 show／hint），回傳 SimNode.cycle 的結果。"""

@@ -10,7 +10,7 @@ workbench and the CLI.
 | English | 繁體中文 | Meaning |
 |---|---|---|
 | **Live** | **線上** | The Hub that real devices use (`weave hub --production`). Apps installed there keep running without the computer's workbench. Shown as the label of the home page. |
-| **Simulated** | **模擬** | Runs only inside the computer: a Hub started by `weave ui`, with simulated devices. Nothing here touches a physical device. |
+| **Simulated** | **模擬** | Runs only inside the computer. The platform has no simulated devices of its own; a plugin can bring them, and everything they show is marked with this word. |
 | **Hub** | **Hub** | The program every device and app connects to. Kept in English. "Hub connected" / 「Hub 已連線」 is the status at the bottom of the sidebar. |
 | **Host services** | **主機服務** | Services that run on the computer itself and have no screen (text rendering, photo folder, usage readers…). They are devices in the protocol, but are listed apart from screens. |
 
@@ -18,10 +18,10 @@ workbench and the CLI.
 
 | English | 繁體中文 | Meaning |
 |---|---|---|
-| **Device** | **裝置** | Anything that connects to the Hub and offers capabilities: a physical board, a simulated board or a host service. |
+| **Device** | **裝置** | Anything that connects to the Hub and offers capabilities: a physical board or a host service (or a device that a plugin brings). |
 | **My devices** | **我的裝置** | The devices that were added to this Hub. |
 | **Physical device** | **實體裝置** | A real board. Opposite: *simulated device* / 模擬裝置. |
-| **Simulated device** | **模擬裝置** | A board that exists only as a program. |
+| **Simulated device** | **模擬裝置** | A board that exists only as a program (a plugin's). |
 | **Engine** | **引擎** | What draws the picture of a simulated device: *Appearance* or *Real firmware*. |
 | **Appearance** | **外觀** | The platform draws the pictures of apps from the model's description; the board's firmware does not run. |
 | **Real firmware** | **真韌體** | The board's own firmware runs in an emulator on the computer. Not a check of radio, power use or the panel. |
@@ -74,10 +74,10 @@ workbench and the CLI.
 | English | 繁體中文 | Meaning |
 |---|---|---|
 | **Model library** | **型號庫** | All models: built-in ones, the ones of board packs and *my models*. |
-| **Built-in** | **內建** | Ships with the platform (`boards/`: the simulated and host boards). |
+| **Built-in** | **內建** | Ships with the platform (`boards/`: the host services and the boards of the tests). |
 | **Board pack** | **板子包** | A real board's model and firmware layer, kept in a repository of its own and found through the `boards` setting. The model library shows its models as "Board pack: <folder name>", never as built-in. |
 | **My models** | **我的型號** | Your own folder (`boards_dir` in `edgeweave.toml`). |
-| **Draft** | **草稿** | Imported or generated, not yet tried on a physical device. Usable on simulated devices. |
+| **Draft** | **草稿** | Imported or generated, not yet tried on a physical device. Usable all the same. |
 | **Verified** | **已驗證** | Tried on a physical device, nothing left to confirm. |
 | **To confirm** | **待確認** | A field nobody has checked against the official document. |
 | **Import** | **匯入** | Add a model file to *my models*. |
@@ -91,7 +91,7 @@ Each name stands for one thing (see [architecture.md](../architecture.md)).
 | English | 繁體中文 | Meaning |
 |---|---|---|
 | **EdgeWeave** | **EdgeWeave** | The brand and the whole project. |
-| **EdgeWeave platform** | **EdgeWeave 平台** | The `edgeweave` repository: Hub, workbench, simulator, deployment, vibe mode. Its command line is `weave`. |
+| **EdgeWeave platform** | **EdgeWeave 平台** | The `edgeweave` repository: Hub, workbench, deployment, vibe mode. Its command line is `weave`. |
 | **EdgeWeave SDK** | **EdgeWeave SDK** | The capability contract and the device-side runtime. Never "conversion layer" or "compatibility layer" (轉換層、相容層). |
 | **BorrowLink** | **BorrowLink** | The transport protocol between devices and the Hub. |
 | **Molt** | **Molt** | The OTA update and rescue library for devices. |

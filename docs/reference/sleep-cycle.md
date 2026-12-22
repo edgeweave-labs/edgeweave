@@ -7,15 +7,15 @@ in one wake-up, what an app has to do about it, and how to look at the screen of
 | --- | --- |
 | Capability | `node.sleep` in [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml): data point `woke`, methods `hint`, `status`, `hold`; the optional `next_wake_seconds` argument of `display.scene.show` |
 | Device side | `firmware/node_core/node_core.c` (`node_run_cycle`) |
-| Simulated side | `sim/node.py` (`SimNode.cycle`): the same rules, in Python |
-| Tests | `tests/test_wake.py` (simulated device), `tests/test_node_fw.py` (the C core, same scenarios) |
+| Stand-in for tests | `sim/node.py` (`SimNode.cycle`): the same rules, in Python |
+| Tests | `tests/test_wake.py` (the stand-in), `tests/test_node_fw.py` (the C core, same scenarios) |
 
 Related: [auth](auth.md) (the device authenticates on every wake-up), [battery](battery.md), [production Hub](production-hub.md),
 [glossary](glossary.md).
 
 ## The device drives the cycle
 
-A simulated device is always online, so an app can poll whatever it needs and redraw when it likes. A device that sleeps between
+A device with a wire is always online, so an app can poll whatever it needs and redraw when it likes. A device that sleeps between
 updates is offline most of the time, so the sequence is reversed: **the device wakes up, announces itself, and the apps answer.**
 
 1. The device wakes (timer, button, touch or first boot), joins Wi-Fi, connects to the Hub, authenticates (on a LAN: see [auth](auth.md)),
@@ -52,7 +52,7 @@ app so (`missed`).
 
 ## The numbers
 
-The C core and the simulated device use the same values.
+The C core and the stand-in use the same values.
 
 | | value | name in code |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ The C core and the simulated device use the same values.
 | wired check-in interval, at most (C core) | 300 s (0 = off) | `standby_checkin_s` |
 
 The C core subtracts the time it was awake: it sleeps `next_wake_seconds` minus the seconds spent awake, but never less than
-`min(next_wake_seconds, min_sleep_s)`. The simulated device is never really awake, so it reports the plain value.
+`min(next_wake_seconds, min_sleep_s)`. The stand-in is never really awake, so it reports the plain value.
 `standby_checkin_s` is set in `node_config_defaults`; a board that needs another value sets it in its own `app_main`.
 
 ## What survives sleep
@@ -131,7 +131,7 @@ Boards with a lit display set `node_config.battery_mode = 1` and give the core a
 - If the connection drops while the screen is still on, the device stays in **screen standby** (no deep sleep): touch, BOOT or a new BLE link
   runs another round, the scheduled check-in runs too (failures back off), and when the screen goes dark it sleeps.
 - **"Never turn off the screen" (idle 0) is capped at 300 s on battery only** (`NODE_BATTERY_IDLE_CAP_S`, the pure function
-  `node_idle_effective_s`; firmware, host build and simulated device share it). On USB, "never" stays "never".
+  `node_idle_effective_s`; firmware, host build and stand-in share it). On USB, "never" stays "never".
 - A timer wake-up does not light the screen (nobody is looking). BOOT lights it (`why = button`, wake reason `button`). Touch lights it
   (`why = touch`, wake reason `other`, because touch is not a key and no BOOT event is invented), opens a round at once, and swallows the
   touching that woke it ("the first touch after the screen was off only wakes it"; an app that sees `why = touch` can go back to its home page).
@@ -164,7 +164,7 @@ for must not turn into a loop.**
 ## E-paper: skip when unchanged, partial refresh
 
 At the end of a round (when someone answered `show`) the core does not simply refresh the panel. `node_refresh_decide`
-(`firmware/node_core/node_refresh.c`; the simulated device calls the same code through `build/libnode_refresh.so`) first compares the new
+(`firmware/node_core/node_refresh.c`; the stand-in calls the same code through `build/libnode_refresh.so`) first compares the new
 picture with the stored previous one pixel by pixel and computes the bounding box of the difference. The first rule that applies wins:
 
 | # | condition | result |
@@ -226,7 +226,7 @@ makes the ROM enter download mode and the application never runs.)
 
 ## What only hardware can show
 
-The host build and the simulated device cannot prove these; do not replace them with host results.
+The host build and the stand-in cannot prove these; do not replace them with host results.
 
 - Deep sleep really starts and really wakes: GPIO hold order for the power latches, `ext1` button wake-up, mapping of the wake-up cause, a quiet serial
   port while asleep.

@@ -63,11 +63,11 @@ def run(a, die, Report):
     except LookupError as e:
         return die(str(e), a.json, 1)
     except scenefile.SceneFileError as e:
-        return die(T("cli.mock." + e.code, **e.params), a.json, 1)
+        return die(T("cli.scene." + e.code, **e.params), a.json, 1)
     except hostrender.HostRenderError as e:
         return die(T("cli.show.err." + e.code, **e.params), a.json, 1)
     except ValueError as e:
-        return die(T("cli.mock.contract_fail", err=e), a.json, 1)
+        return die(T("cli.scene.contract_fail", err=e), a.json, 1)
     except Exception as e:  # noqa: BLE001        (RpcError: the device answered with an error, or the Hub refused)
         return die("%s: %s" % (type(e).__name__, e), a.json, 1)
     els = scene["elements"]

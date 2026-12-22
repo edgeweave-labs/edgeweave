@@ -8,8 +8,8 @@ line. Words follow [glossary](../reference/glossary.md).
 
 The model tells the platform what the device has: screen, buttons, sensors. Pick it from the model library (built-in models and
 your own). Your board is not in the list? Generate it with AI from the maker's documentation (`weave board generate <link>`,
-see [../reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md)) or import a model file (`weave board import`). A **draft** model works at once on
-simulated devices; it is marked yellow while fields are still to confirm. A device that the Hub already sees has declared its board, so its model is fixed.
+see [../reference/board-profile.md](../../deps/edgeweave-sdk/docs/reference/board-profile.md)) or import a model file (`weave board import`). A **draft** model can be used at once;
+it is marked yellow while fields are still to confirm. A device that the Hub already sees has declared its board, so its model is fixed.
 
 ## 2. Connect
 
@@ -18,7 +18,6 @@ simulated devices; it is marked yellow while fields are still to confirm. A devi
 | **Already connected** | The Hub sees the device but nobody added it ("not added yet"). Nothing is written to it. | `weave device add --model <id> --existing <device>` |
 | **Network pairing** | For a device that already runs the platform's firmware. The Hub makes the device's key (`hub.devices.pair`), you put the id, key and Hub address into the device's settings, the device connects. | `weave device add --model <id> --pair --id <id>` |
 | **USB cable** | Writes the platform's firmware with a key made for this device. Only for models that have firmware in the platform. | `weave device add --model <id> --usb --id <id> --wifi-ssid <name> --wifi-password-env <VAR> [--execute]` |
-| **Simulated device** | A device that exists only inside the workbench. Nothing is written anywhere. | workbench only (`weave sim` for the command line) |
 
 The USB way never writes before it is safe:
 

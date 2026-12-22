@@ -31,15 +31,12 @@ import plugins
 from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
-from plugins import sources as plugin_sources
-from hub import apptext, ids, msg, perms, settingsdecl, simcheck
+from plugins import sources as plugin_sources, tryout
+from hub import apptext, ids, msg, perms, settingsdecl
 from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
-from hub.drafts import Drafts
-from hub.scope import Scope
-from hub.simfleet import SimFleet
 from hub.hub import Endpoint
 from link import message as M
 
@@ -156,8 +153,7 @@ class Deployer:
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
         self._service_boards = {}               # model id -> whether it is a service node
-        self.fleet = SimFleet(self)             # the simulated devices of this Hub (hub/simfleet.py): started here, kept in the state file
-        self.drafts = Drafts(self)              # apps from their working folders on simulated devices (hub/drafts.py)
+        self.tryout = tryout.attach(self)       # devices a plugin adds to try apps on (plugins/tryout.py); the platform has none
 
     # ================================================================ 啟動／結束
 
@@ -170,7 +166,7 @@ class Deployer:
         self._started = True
         self.sched.start()
         self._on_directory()
-        await self.fleet.start()                # before the apps: an installed app may have a simulated device as its target
+        await self.tryout.start_devices()                # before the apps: an installed app may have a simulated device as its target
         for app, rec in sorted(self.data["deployments"].items()):
             if rec["state"] == "active":
                 self.hub.trace.emit("deploy_resume", app=app, version=rec["short"])
@@ -182,7 +178,7 @@ class Deployer:
                 if rec is not None and rec["state"] == "active" and (run is None or run.host is None) and not rec.get("not_running"):
                     self._note_not_running(app, msg.T("fault.resume_not_started", app=app),
                                            sorted(set(rec["targets"]) & set(self._online())) or sorted(rec["targets"]))
-        await self.drafts.start()
+        await self.tryout.start_apps()
 
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
@@ -196,8 +192,8 @@ class Deployer:
             t.cancel()
         for run in list(self.runs.values()):
             await self._halt(run)
-        await self.drafts.shutdown()
-        await self.fleet.stop()
+        await self.tryout.stop_apps()
+        await self.tryout.stop_devices()
         if self.caller.online:
             self.hub.unregister_app(self.caller)
 
@@ -678,8 +674,8 @@ class Deployer:
         mine = [c for c in caps if c.node_name == name]
         now = self.clock()
         v = {"name": name, "node_id": "0x%016x" % ids.node_id_for(name), "board": info.get("board") or (mine[0].board if mine else ""),
-             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS, "fleet": self.fleet.has(name),
-             "owner": self.fleet.owner_of(name), "source": (self.fleet.entries.get(name) or {}).get("source"),
+             "kind": kind, "kind_label": P.kind_label(kind), "real_device": kind in P.REAL_KINDS, "fleet": self.tryout.has(name),
+             "owner": self.tryout.owner_of(name), "source": self.tryout.source_of(name),
              "online": online, "sleepy": sleepy, "asleep": sleepy and not online, "boot_id": info.get("boot_id"),
              "last_seen_at": info.get("last_seen"), "next_wake_at": info.get("next_wake_at"),
              "wake_in_seconds": max(0, int(info["next_wake_at"] - now)) if info.get("next_wake_at") else None,
@@ -756,8 +752,8 @@ class Deployer:
         claims = self._claims_map(exclude=app)
         for name in names:
             fit = P.node_fit(spec, name, caps)
-            if self.fleet.owner_of(name):                   # a trial device belongs to its app's draft: nothing is installed on it
-                fit = (False, [msg.M("check.trial_device", app=self.fleet.owner_of(name))])
+            if self.tryout.owner_of(name):                   # a trial device belongs to its app's draft: nothing is installed on it
+                fit = (False, [msg.M("check.trial_device", app=self.tryout.owner_of(name))])
             out["nodes"].append(self._node_view(name, caps, fit, claims))
         view = {n["name"]: n for n in out["nodes"]}
         targets = []
@@ -803,8 +799,8 @@ class Deployer:
         elif not self.sim_check:
             out["sim_check"] = {"state": "skipped", "why": msg.M("sim.disabled")}
         else:
-            out["sim_check"] = simcheck.view(await self._sim(app, sha, vdir, targets, caps, pl, out["settings"]["effective"], recheck))
-            sc = out["sim_check"]
+            sc = await self.tryout.check(app, sha, vdir, targets, caps, pl, out["settings"]["effective"], recheck)
+            out["sim_check"] = sc = sc or {"state": "skipped", "ok": True, "why": msg.M("sim.not_here")}
             if not sc.get("ok"):
                 out["code"] = "sim_failed"
                 for r in (sc.get("reasons") or []) + [msg.M("sim.error", err=e) for e in sc.get("errors", [])] + \
@@ -835,31 +831,6 @@ class Deployer:
             labels = c["permissions"]["labels"]
             return msg.M("check.needs_confirm", list=[labels[p] for p in c["needs_confirm"]])
         return msg.M("check.cannot")
-
-    async def _sim(self, app, sha, vdir, targets, caps, pl, settings, recheck):
-        profiles = []
-        for t in targets:
-            mine = [c for c in caps if c.node_name == t]
-            profiles.append(simcheck.profile_of(mine[0].board, self._sleepy(t, caps),
-                                                [c.device_spec for c in mine if c.kind == "display.scene"]))
-        uniq = [dict(p) for p in {json.dumps(p, sort_keys=True): p for p in profiles}.values()]
-        borrowed = sorted({c.kind for item in pl for c in item["borrowed"]})
-        key = simcheck.cache_key(app, sha, uniq, settings)
-        f = self.state.check_file(key)
-        if not recheck and f.exists():
-            try:
-                res = json.loads(f.read_text(encoding="utf-8"))
-                res.update(state="cached", cached=True, key=key)
-                return res
-            except (OSError, ValueError):
-                pass
-        res = await simcheck.run(vdir, app, settings, uniq, borrowed, rt_path=self.rt_path, timeout=self.sim_timeout, clock=self.clock)
-        res.update(state="ran", cached=False, key=key)
-        try:
-            f.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
-        return res
 
     # ================================================================ 上線／回到上一版
 
@@ -1095,24 +1066,6 @@ class Deployer:
             self.hub.trace.emit("deploy_removed", app=app, nodes=nodes, data=bool(a.get("delete_data")))
             return {"ok": True, "message": msg.M("remove.done", app=app, nodes=nodes), "reasons": [], "conflicts": [], "needs_confirm": [],
                     "deployment": self._describe(app) if left else None}
-    async def m_draft_start(self, a):
-        async with self._mut:
-            return await self.drafts.start_draft(a["app"])
-
-    async def m_drafts(self, a):
-        return {"drafts": self.drafts.views(a.get("app"))}
-
-    async def m_draft_token(self, a):
-        """A narrow token for the agent of one app (hub/scope.py). Only a full-access connection gets here: the Hub refuses this method to a scoped one."""
-        app = a["app"]
-        if a.get("revoke"):
-            n = self.hub.revoke_scopes(app)
-            return {"ok": True, "message": msg.M("draft.revoked", app=app, n=n), "reasons": []}
-        if not self.drafts.targets_of(app):
-            return self._fail("not_a_draft", msg.M("draft.none", app=app))
-        token = self.hub.mint_scope(Scope(app, lambda app=app: self.drafts.targets_of(app)))
-        return {"ok": True, "message": msg.M("draft.token", app=app), "reasons": [], "token": token}
-
     async def m_retry(self, a):
         async with self._mut:
             app = a["app"]
@@ -1350,13 +1303,17 @@ class Deployer:
         rec = self.data["deployments"].get(app) if self.data is not None and isinstance(app, str) else None
         return list(rec["targets"]) if rec else []
 
+    def _method(self, name):
+        """What answers a method of this capability: this object, or the try-out devices a plugin added (plugins/tryout.py). None: nobody here."""
+        return self.tryout.methods.get(("deploy", name)) or getattr(self, "m_" + name, None)
+
     def handle_rpc(self, ep, req):
         h = self.hub
         mdef = self.c["capabilities"]["hub.deploy"]["methods"].get(req["method"])
         err, args = None, {}
         if self.data is None:
             err = "unavailable: " + msg.say(msg.T("rpc.unavailable"), "en")
-        elif mdef is None:
+        elif mdef is None or self._method(req["method"]) is None:
             err = "no_such_method: hub.deploy has no method %s" % req["method"]
         else:
             try:
@@ -1376,7 +1333,7 @@ class Deployer:
     async def _run(self, ep, req, args):
         h = self.hub
         try:
-            result = _clean(await getattr(self, "m_" + req["method"])(args))
+            result = _clean(await self._method(req["method"])(args))
             h._send_reply(ep.node_id, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise

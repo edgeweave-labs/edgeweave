@@ -1,6 +1,6 @@
 """vibe 的 HTTP 介面，掛在工作台同一個伺服器上（/api/vibe/…）。
 
-小專案的草稿和模擬裝置都在 Hub 裡（hub/drafts.py、hub/simfleet.py）；這裡只是跟 Hub 要，前端用主工作台同一套畫面元件顯示裝置。
+小專案在哪裡試跑見 vibe/trials.py。
 """
 import mimetypes
 
@@ -82,32 +82,13 @@ def mount(srv, engine: Engine):
         await engine.revert(name, n)
         return json_response({"ok": True})
 
-    @get(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial")
-    async def trial(req, name):
-        """The "try on" rows: this app's trial devices, and what it can make a copy of (devices of the fleet, models), with the fit of each."""
-        return json_response({"rows": await engine.trial_rows(name, req.lang)})
-
-    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial")
-    async def add_trial(req, name):
-        a = req.json()
-        clone_of, board = a.get("clone_of"), a.get("board")
-        if not all(x is None or isinstance(x, str) for x in (clone_of, board)):
-            raise HttpError(400, "clone_of 和 board 要是文字")
-        node = await engine.add_trial(name, clone_of, board)
-        return json_response({"ok": True, "name": node})
-
-    @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/trial/remove")
-    async def remove_trial(req, name):
-        node = req.json().get("node")
-        if not isinstance(node, str):
-            raise HttpError(400, "要有 node")
-        await engine.remove_trial(name, node)
-        return json_response({"ok": True})
-
     @post(r"/api/vibe/p/([a-z][a-z0-9_-]{0,31})/open")
     async def open_(req, name):
-        """The page opened: the draft of the app, if it has trial devices (nothing is made until a round or a click asks for it)."""
+        """The page opened: what runs of the app now (nothing is made until a round or a click asks for it)."""
         engine.proj(name)
-        return json_response({"ok": True, "draft": await engine.draft_of(name)})
+        return json_response({"ok": True, "draft": await engine.trials.draft(name)})
 
+    from workbench import part
+    for one in part.parts():
+        one.mount_vibe(engine, get, post)
     return streams

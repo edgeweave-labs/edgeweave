@@ -1,7 +1,8 @@
 """The extension-point registry: one way for a plugin to attach to the platform.
 
-An **extension point** is a place where the platform asks "who else provides this?": today the app sources (plugins/appsource.py); model
-sources, AI engines, workbench pages and CLI commands are meant to use the same mechanism. A point is defined here with `define(...)`.
+An **extension point** is a place where the platform asks "who else provides this?": the app sources (plugins/appsource.py), what the workbench's
+…
+(workbench/part.py). A point is defined here with `define(...)`.
 
 A plugin declares what it offers in plugin.toml, one table per object, named `<plugin id>.<name>`:
 
@@ -18,6 +19,7 @@ import importlib
 import re
 import sys
 
+COMMAND_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -166,3 +168,48 @@ def _define_app_source():
 
 
 _define_app_source()
+
+
+def _define_plain(name, base):
+    """A point whose objects only get their name, label and origin from plugin.toml."""
+    def attach(obj, ext_id, decl, plugin_id):
+        obj.kind, obj.label, obj.origin = ext_id, decl["label"], "plugin:" + plugin_id
+
+    define(Point(name, base, attach=attach))
+
+
+def _define_try_out():
+    from plugins.tryout import TryOut
+    _define_plain("try_out", TryOut)
+
+
+_define_try_out()
+
+
+
+
+
+
+def _define_cli_command():
+    from cli.command import Command
+
+    def check(decl):
+        if not isinstance(decl.get("command"), str) or not COMMAND_RE.match(decl["command"]):
+            raise ValueError("`command` must be the word after `weave` (lowercase letters, digits and -)")
+        return decl
+
+    def attach(obj, ext_id, decl, plugin_id):
+        obj.kind, obj.label, obj.origin, obj.command = ext_id, decl["label"], "plugin:" + plugin_id, decl["command"]
+
+    define(Point("cli_command", Command, keys=("command",), check=check, attach=attach))
+
+
+_define_cli_command()
+
+
+def _define_workbench_part():
+    from workbench.part import Part
+    _define_plain("workbench_part", Part)
+
+
+_define_workbench_part()

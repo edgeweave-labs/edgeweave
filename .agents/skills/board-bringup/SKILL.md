@@ -27,7 +27,7 @@ Two more inferences were proven invalid: reading panel registers back and gettin
 2. **Sources have an order, and revisions are never mixed:**
    1. The official data of that revision: the examples and shipped firmware of the matching revision in the vendor's repository (for example `11_FactoryProgram/main/user_config.h` and `main.cpp` of a `...-V2` repo), and schematics and wiki pages that name the revision.
    2. A repository that has been run on a physical unit of this board (a maintainer's bench repo), used to cross-check; its retractions must be honoured.
-   3. A board database already cross-checked against hardware (for example a bench simulator's board list).
+   3. A board database already cross-checked against hardware (for example the board list of a bench tool).
    4. Third-party forks, blog posts and AI summaries: leads only, never a source.
    Data without a revision label has no source.
 3. **Write the source down to file and revision.** Each comment block in `boards/<id>.toml` says `[V2] repo@commit file: symbol`. Do not delete a retracted claim: strike it through and say why, so nobody derives it again.
@@ -62,7 +62,7 @@ Two more inferences were proven invalid: reading panel registers back and gettin
 1. The boot log matches the expected order.
 2. The test image appears (a human looks).
 3. The real screen appears (a human looks).
-4. Device id, boot id and the screen read back by `weave shot` match the simulation.
+4. Device id, boot id and the screen read back by `weave shot` match what is expected.
 5. Idle screen-off, wake-up, deep sleep and battery behaviour.
 
 Report the layers you did not verify as such; do not jump upward.

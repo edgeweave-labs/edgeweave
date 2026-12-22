@@ -1,4 +1,4 @@
-"""A scene file (JSON) as `weave mock` and `weave show` read it.
+"""A scene file (JSON) as `weave show` reads it.
 
 Besides the contract's Scene, an element may carry shortcuts that are turned into contract fields here: `bits_hex` or `bits_b64` (the bytes of a mask or
 an image), or `raster_text` (with `px`, optional `max_width` and `right`) to have text rendered into a mask. The result still has to pass the contract's
