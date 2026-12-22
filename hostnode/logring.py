@@ -30,6 +30,8 @@ class LogRing:
             self._byte(c)
 
     def _byte(self, c):
+        if c == 0x0a:
+            self._esc = 0                    # no sequence goes on over the end of a line: this one was cut off
         if self._esc == 1:
             self._esc = 2 if c == 0x5b else 0
             return

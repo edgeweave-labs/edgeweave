@@ -150,6 +150,11 @@ class RingBasics(unittest.TestCase):
         r.write("a\x07b\x00c\td\n")
         self.assertEqual([t for _, t in r.read()["lines"]], ["I (123) edgeweave: hello", "abc\td"])
 
+    def test_a_control_sequence_that_was_cut_off_does_not_eat_the_end_of_its_line(self):
+        for r in (CLog(), LogRing()):
+            r.write("one\x1b\ntwo\x1b[0;3\nmore\n")
+            self.assertEqual(r.read(0, 40, 4096)["lines"], [(1, "one"), (2, "two"), (3, "more")])
+
     def test_non_ascii_becomes_question_mark_so_text_is_valid(self):
         r = CLog()
         r.write("中a\n")
