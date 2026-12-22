@@ -37,14 +37,23 @@ function stateText(r) {
 }
 /* Hub 沒有接受的宣告（hub/refusals.py）：沒接受什麼、哪一邊要更新；和 cli/mydevices.py refused_text 同一組句子 */
 function refusedText(x) {
-  const what = x.what === 'caps' ? T('dev.refused.caps', { list: x.caps.map(c => c.id).join(T('sep')) }) : T('dev.refused.whole');
-  return what + ' ' + T('dev.refused.' + (x.declared == null ? 'unreadable' : x.update), { declared: x.declared, hub: x.hub });
+  const which = (update, kinds = []) => T('dev.refused.' + (x.declared == null ? 'unreadable' : update), { declared: x.declared, hub: x.hub, kinds: kinds.join(T('sep')) });
+  if (x.what !== 'caps') return T('dev.refused.whole') + ' ' + which(x.update);
+  return [...new Set(x.caps.map(c => c.update))].map(up => {      // 依「哪一邊要改」分組：不認得的種類不是韌體的錯誤，旁邊有真的錯誤時也一樣
+    const cs = x.caps.filter(c => c.update === up);
+    return T('dev.refused.caps', { list: cs.map(c => c.id).join(T('sep')) }) + ' ' + which(up, [...new Set(cs.map(c => c.kind))]);
+  }).join('\n');
 }
 const refusedWhy = x => (x.what === 'caps' ? x.caps.map(c => c.id + ': ' + c.reason) : [x.reason]).map(reason => T('dev.refused.reason', { reason }));
 function refusedNote(x) {
   const { h, icon } = E();
   return h('div', { class: 'dv-refused' }, h('span', { class: 'pill bad' }, icon('warn'), T('dev.refused.badge')), h('span', {}, refusedText(x)),
-    h('span', { class: 'why' }, refusedWhy(x).join(' ')));
+    refusedWhy(x).map(t => h('span', { class: 'why' }, t)));
+}
+/* 單一裝置頁：Hub 從來沒有接受過的裝置沒有畫面和能力可以看，只有名字、時間和原因 */
+function refusedCard(dev) {
+  const { h, agoEl } = E();
+  return h('div', { class: 'card panel', style: { marginTop: '16px' } }, h('h2', {}, dev.label || dev.name), h('div', { class: 'muted' }, agoEl(dev.refused.at)), refusedNote(dev.refused));
 }
 const dotClass = r => r.online ? 'on' : (r.sleepy && (r.link === 'sleeping') ? 'warn' : r.link === 'overdue' || r.link === 'lost' ? 'bad' : '');
 
@@ -156,7 +165,7 @@ function factsCard(n, dev) {
   if (r.refused) card.append(refusedNote(r.refused));
   if (dev && !dev.removable) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.cannot_remove', { why: whyText(dev) })));
   if (!dev) card.append(h('div', { class: 'hint', style: { marginTop: '10px' } }, icon('info'), T('devices.sim_hub_note')));
-  return h('div', {}, card, debugPanel(n, dev));
+  return h('div', { style: { marginBottom: '16px' } }, card, debugPanel(n, dev));
 }
 
 /* 除錯模式面板（規格 kb 規格/EdgeWeave-裝置除錯模式 階段 2）：狀態與開關走 /api/device/debug，
@@ -174,7 +183,7 @@ function debugPanel(n, dev) {
   const offBtn = h('button', { class: 'btn small' }, T('devices.debug_off'));
   const img = screenCap ? h('img', { style: { maxWidth: '100%', border: '1px solid var(--line)' }, alt: T('devices.debug_screen') }) : null;
   if (img) { img.src = '/api/screen/' + encodeURIComponent(name) + '/' + encodeURIComponent(screenCap.id) + '.png'; img.onerror = () => img.remove(); }
-  const logPre = h('pre', { class: 'usb-log', style: { maxHeight: '260px' } }, T('devices.debug_log_none'));
+  const logPre = h('pre', { class: 'usb-log debug-log' }, T('devices.debug_log_none'));
   const dl = h('a', { class: 'btn small', href: '#', style: { display: 'none' } }, T('devices.debug_download'));
   const paint = s => {
     if (!s) { st.textContent = T('devices.debug_unsupported'); onBtn.disabled = true; offBtn.disabled = true; return; }
@@ -422,5 +431,5 @@ const Page = {
 };
 setInterval(() => { const p = Page; if (p.body && p.body.isConnected) p.draw(); }, 30000);       // 「離線多久」每半分鐘更新一次
 
-window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, refusedText, debugPanel };
+window.Devs = { Page, find, rows: allRows, rowOf, confirmRemove, renameDialog, headerActions, factsCard, stateText, refusedText, refusedCard, debugPanel };
 })();

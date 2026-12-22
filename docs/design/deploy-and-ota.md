@@ -104,7 +104,8 @@ from the Linux build of the device program are marked as not physical.
 The check of what a device declares is strict (the [evolution rule](../../deps/edgeweave-sdk/docs/capability-contract.md#evolution-rule)) and stays so: the Hub never speaks a format it does not know.
 But the device is **named**, not silently dropped: the device list, `weave device list|show` and the Devices page say which device was refused, both contract versions, the reason and which side has to
 change. Declared lower than the Hub's: the device needs a firmware update. Higher: this Hub needs an update. Equal: a mistake in the firmware. The same holds for a single refused capability of a device
-that is otherwise connected. Only an authenticated peer can leave such a note. Fields and limits: [production-hub.md](../reference/production-hub.md).
+that is otherwise connected, with one more case: when the versions are equal and this Hub does not know the **kind** of the capability, that is not called a mistake, because a new kind does not raise the
+contract version. The note names the kind and says what helps: a newer Hub, or loading the plugin that defines the kind. Only an authenticated peer can leave such a note. Fields and limits: [production-hub.md](../reference/production-hub.md).
 
 ### Device ownership
 
