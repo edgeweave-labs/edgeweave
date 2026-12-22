@@ -16,6 +16,7 @@ from collections import OrderedDict, deque
 
 import contract
 import i18n
+import plugins.offers as offers
 from cli import imaging
 from hub import platformid
 from hub.client import Client, RpcError
@@ -135,6 +136,8 @@ class Workbench:
 
     async def _attach(self, info):
         """Connect to the Hub and fetch everything the workbench shows. Used for the first connection and every reconnection."""
+        if self.mode == "attached":
+            offers.check_hub(info)
         client = Client("workbench", "workbench", [], info["token"])
         await client.connect(info["host"], info["port"])
         try:

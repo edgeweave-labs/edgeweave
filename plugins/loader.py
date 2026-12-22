@@ -10,7 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from plugins import extensions
+from plugins import extensions, offers
 
 ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -26,6 +26,8 @@ class PluginError(Exception):
 
 
 def config_path():
+    if offers.folder():
+        return offers.folder() / "edgeweave.toml"
     env = os.environ.get(CONFIG_ENV)
     return Path(env).expanduser() if env else Path.home() / ".config" / "edgeweave" / "edgeweave.toml"
 
@@ -104,7 +106,7 @@ def _raw(key):
     meta = SETTINGS[key]
     if key in _override:
         return _override[key], "set by the program"
-    env = os.environ.get(meta["env"]) if meta["env"] else None
+    env = os.environ.get(meta["env"]) if meta["env"] and not offers.folder() else None
     if env is not None and (key in ("plugins", "boards") or env != ""):
         return ([p for p in env.split(os.pathsep) if p.strip()] if meta["kind"] == "list" else env), "environment variable %s" % meta["env"]
     val = read_config().get(key)
@@ -132,6 +134,11 @@ def board_pack_paths():
     return paths
 
 
+def _default_folder(default, name):
+    """A default folder of the person who runs this, or the one that stands in for it (plugins/offers.py)."""
+    return offers.folder() / name if offers.folder() else Path(default).expanduser()
+
+
 def _path_setting(key, fallback):
     raw = _raw(key)[0]
     if raw is not None and (not isinstance(raw, str) or not raw.strip()):
@@ -141,7 +148,7 @@ def _path_setting(key, fallback):
 
 def secrets_dir():
     """Folder of secret env files. edgeweave.toml `secrets_dir`, default ~/.config/edgeweave."""
-    return _path_setting("secrets_dir", lambda: Path(DEFAULT_SECRETS_DIR).expanduser())
+    return _path_setting("secrets_dir", lambda: _default_folder(DEFAULT_SECRETS_DIR, "secrets"))
 
 
 def secrets_file(key, default_name):
@@ -153,13 +160,13 @@ def secrets_file(key, default_name):
 def workspace_dir():
     """The workspace: a plain folder (not a git repository) that holds your own apps. Every sub-folder with an `app.toml` is
     an app and its own git repository. The only default is the platform's own: ~/.local/share/edgeweave/apps."""
-    return _path_setting("workspace", lambda: Path(DEFAULT_WORKSPACE).expanduser())
+    return _path_setting("workspace", lambda: _default_folder(DEFAULT_WORKSPACE, "apps"))
 
 
 def boards_dir():
     """My models: a plain folder of board profiles (one .toml per model). It is not created until the first import.
     The only default is ~/.local/share/edgeweave/boards."""
-    return _path_setting("boards_dir", lambda: Path(DEFAULT_BOARDS).expanduser())
+    return _path_setting("boards_dir", lambda: _default_folder(DEFAULT_BOARDS, "boards"))
 
 
 def addr2line_setting():
@@ -343,6 +350,11 @@ class Discovery:
 
     def get(self, plugin_id):
         return next((p for p in self.loaded if p.id == plugin_id), None)
+
+
+def loaded_ids():
+    """The ids of the plugins this process runs with; a Hub writes them into its hub.json (plugins/offers.py, check_hub)."""
+    return [p.id for p in discover().loaded]
 
 
 def _file_stamp(path):

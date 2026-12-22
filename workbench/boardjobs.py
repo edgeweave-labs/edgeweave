@@ -15,6 +15,7 @@ import i18n
 from boardai import research
 from cli import boards as board_cli
 from i18n import boardtext
+from plugins import offers
 from vibe import config as vconfig
 
 KEEP_SECONDS = 3600
@@ -38,7 +39,7 @@ class BoardJobs:
         return self.cfg or vconfig.load()
 
     def available(self):
-        return research.Research(self._cfg()).available()
+        return offers.offered("agent") and research.Research(self._cfg()).available()
 
     def running(self):
         return next((j for j in self.jobs.values() if j.status == "running"), None)
@@ -50,6 +51,7 @@ class BoardJobs:
 
     def start(self, name, urls, uploads, want_id=None):
         """Check the input, then run in the background. Returns the job id."""
+        offers.need("agent")
         self._gc()
         cfg = self._cfg()
         if self.running() is not None:

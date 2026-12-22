@@ -27,6 +27,7 @@ import contract
 import i18n
 import plugins
 from cli import testscreen
+from plugins import offers
 from scene.binding import lib
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,7 +94,7 @@ def model_data(model_id):
 def usb_support(model_id):
     """{supported, key}: the model has firmware in this platform (an entry of cli/device.py's BOARDS)."""
     from cli import device
-    for key, info in device.BOARDS.items():
+    for key, info in device.BOARDS.items() if offers.offered("machine") else ():
         if info["board"] == model_id:
             return {"supported": True, "key": key}
     return {"supported": False, "key": None}
@@ -178,6 +179,7 @@ class CliFlasher:
 def run_usb(flasher, key, env_path, port, emit):
     """build -> backup -> flash. The device is written only after the backup of its factory firmware was saved and verified;
     a failing step stops everything after it. Returns {backup}."""
+    offers.need("machine")
     emit({"step": "build"})
     flasher.build(key, env_path)
     emit({"step": "backup"})

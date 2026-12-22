@@ -39,6 +39,23 @@ A program that embeds the workbench can put one object in front of it: `workbenc
 request of the port (pages, API, event streams) after the checks of the `Host` and `Origin` headers, and returns the answer; `await answer(req)` is the
 workbench's own. `weave ui` uses none.
 
+When the people who open the pages are not the person who runs the program, the program also calls `plugins.offers.only(kinds, folder)` before anything
+else. Only what it names is then offered:
+
+| Kind | What it is |
+|---|---|
+| `agent` | starts an AI agent on this computer: "say one sentence", and "Generate with AI" in the model library |
+| `machine` | builds firmware on this computer or writes to a device on its USB port |
+| `lan` | calls an address inside this network that somebody types in (devices with a launcher) |
+
+- A route whose kind is not offered is an address that does not exist, and so is a route that nobody has put into the table in `workbench/routes.py`.
+- An agent, a build or a flasher also refuses where it starts, whichever way it was asked for.
+- `folder` stands in for the folders and settings of the person who runs the program (`edgeweave.toml`, plugins, apps, models, state folder).
+- A Hub that is already running is attached to only when it runs without plugins of its own (`plugins` in its `hub.json`). One from before that entry
+  existed is refused too.
+
+Without that call, on your own computer, nothing is held back and none of this applies.
+
 ## The pages
 
 The sidebar (a tab bar at the bottom on a phone) has six entries. At the bottom of the sidebar a dot shows whether the workbench is connected to

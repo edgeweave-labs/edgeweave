@@ -316,9 +316,8 @@ class Engine:
                   "只回名稱，不要任何其他字。\n\n句子：" + text[:200])
         env = agent_mod.build_env(self.cfg)
         try:
-            p = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                     stderr=asyncio.subprocess.DEVNULL, env=env, cwd=str(self.root),
-                                                     start_new_session=True)
+            p = await agent_mod.start(argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                      stderr=asyncio.subprocess.DEVNULL, env=env, cwd=str(self.root))
             out, _ = await asyncio.wait_for(p.communicate(prompt.encode()), n["timeout_seconds"])
         except (OSError, asyncio.TimeoutError):
             return None
