@@ -41,3 +41,7 @@
 .usb-panel .usb-decode-bar:empty { display: none; }
 .usb-panel .usb-decode, .usb-panel .usb-decoded { margin-top: 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
 .usb-panel .usb-decode:empty { display: none; }
+/* what the Hub refused of a device: badge, sentence, reason */
+.dv-refused { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 6px; font-size: 13px; }
+.dv-refused .pill { flex: none; }
+.dv-refused .why { flex-basis: 100%; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }

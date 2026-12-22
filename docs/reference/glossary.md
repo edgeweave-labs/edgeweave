@@ -32,6 +32,7 @@ workbench and the CLI.
 | **Online** | **線上** | The device is connected right now. (Also the word for *Live*; the context tells which: a device is online, a Hub is live.) |
 | **Asleep** | **睡眠中** | A device that sleeps between wake-ups; shown with its **next wake** / 下次醒來. |
 | **Offline** | **離線** | Not connected; shown with how long ago it was last seen. |
+| **Refused** | **未接受** | The device reached the Hub, but what it declares (or one of its capabilities) does not fit the contract; shown with the reason and which side needs an update. |
 | **Battery** | **電量** | Last reported charge. |
 | **Interaction latency** | **互動延遲** | How long a device takes to answer one input (**tap** / 輕點, **key** / 按鍵, **swipe** / 滑動, **unlock** / 解鎖), from the input to the end of the panel refresh, split into three phases: input to drawn, drawn to the panel starting, the panel refresh. Reported with the power record; see [sleep cycle](sleep-cycle.md#power-record-and-interaction-latency). |
 | **Firmware** | **韌體** | The program on the device itself (not an app). |

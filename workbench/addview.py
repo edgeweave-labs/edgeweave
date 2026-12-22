@@ -110,7 +110,7 @@ def mount(wb, get, post):
     async def options(req):
         model_id = req.arg("model", "")
         info = {"live": wb.devices.enabled, "usb": ad.usb_support(model_id) if model_id else {"supported": False, "key": None},
-                "pending": [{"name": d["name"], "board": d["board"], "label": d["label"]} for d in (wb.devices.devices if wb.devices.enabled else []) if not d["added"]]}
+                "pending": [{"name": d["name"], "board": d["board"], "label": d["label"]} for d in (wb.devices.devices if wb.devices.enabled else []) if not d["added"] and "refused" not in d["why_not"]]}
         if model_id:
             try:
                 e = library.find_model(model_id)[0]

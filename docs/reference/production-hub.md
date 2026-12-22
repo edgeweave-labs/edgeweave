@@ -215,6 +215,11 @@ records of `state.json`.
   firmware version (asked from `sys.firmware.status` while online, then remembered), apps installed on it (`app_version` is the `version` of
   `app.toml`, or null; `deployed_at` is when it was installed), whether it can be removed and why not; plus the recently removed devices that can still be
   restored.
+  `refused` is null, or what the Hub refused of the device's declaration (`hub/refusals.py`): `what` (`device`: the whole declaration; `caps`: single capabilities, listed in `caps` with `id`, `kind` and
+  `reason`), `declared` (its contract version, 0 when it declared none, null when it cannot be read), `sdk_version`, `hub` (the Hub's contract version), `reason`, `at`, and `update`, the side that has
+  to be updated: `device` (declared < Hub's: a firmware update), `hub` (declared > Hub's: update this Hub), `mistake` (equal: a mistake in the firmware). The Hub accepts nothing more because of it. A
+  device that was never accepted has a row too (`added = false`, not removable, `why_not = ["refused"]`). Only a peer that has authenticated leaves a record (the name its key proves, or a declaration
+  with the Hub's token); it is kept in memory for at most 64 devices and goes when the device next connects properly or is removed. `weave device list|show` and the Devices page show it.
 - `rename`: changes only the name people see (1 to 40 characters, not equal to another device's name or id; empty = restore). The device's own
   id never changes, because bindings, schedules and install records use it.
 - `remove`: moves the device's records (announcement, last seen, sleep hint, stability records in `<state>/nodes/<id>/`) to `removed_nodes` in

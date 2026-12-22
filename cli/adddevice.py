@@ -76,7 +76,7 @@ class HubCalls:
 
 def find_device(listing, ref):
     want = (ref or "").casefold()
-    return next((d for d in listing["devices"] if d["name"].casefold() == want), None)
+    return next((d for d in listing["devices"] if d["name"].casefold() == want and "refused" not in d["why_not"]), None)      # a device the Hub never accepted cannot be added yet
 
 
 # ---------------------------------------------------------------- model and board

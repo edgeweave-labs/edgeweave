@@ -95,6 +95,13 @@ hash, matched against the identity in the capability pool and saved as an image.
 it can be read; when that is impossible the state says "no read-back" with the reason instead of claiming success. Results from simulated devices and
 from the Linux build of the device program are marked as not physical.
 
+### A device whose declaration does not fit
+
+The check of what a device declares is strict (the [evolution rule](../../deps/edgeweave-sdk/docs/capability-contract.md#evolution-rule)) and stays so: the Hub never speaks a format it does not know.
+But the device is **named**, not silently dropped: the device list, `weave device list|show` and the Devices page say which device was refused, both contract versions, the reason and which side has to
+change. Declared lower than the Hub's: the device needs a firmware update. Higher: this Hub needs an update. Equal: a mistake in the firmware. The same holds for a single refused capability of a device
+that is otherwise connected. Only an authenticated peer can leave such a note. Fields and limits: [production-hub.md](../reference/production-hub.md).
+
 ### Device ownership
 
 - A device's exclusive capability belongs to one app (or one schedule) at a time, as above. The workbench says who is using it before it asks about
@@ -161,8 +168,6 @@ from the Linux build of the device program are marked as not physical.
 
 - **Distributing apps to other people.** An app folder is already a self-contained unit, but there is no signing and no source trust model, so the
   platform does not offer a public catalogue. That needs a decision on trust and signatures first.
-- **Refusing a device with an incompatible contract version.** The intent is that the Hub names "this device needs a firmware update" instead of speaking a
-  wrong format; there is no such check yet.
 - **Per-class "ask me" at install time.** The modes exist in the permission checkpoint; the install step asks for confirmation only when a new class
   appears.
 - **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md): the package (`app.cbor` and the app's files),

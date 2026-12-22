@@ -19,6 +19,7 @@ from hub.blob import BlobError
 from hub.broker import Broker
 from hub.directory import Directory
 from hub.perms import Policy
+from hub.refusals import Refusals
 from hub.trace import Trace
 from link import message as M
 from link import session, wire
@@ -143,6 +144,7 @@ class Hub:
         self.broker = Broker()
         self.directory = Directory()
         self.registry = {}                 # node_id -> Rec
+        self.refusals = Refusals(contract.version())      # devices whose declaration was refused, and why (hub/refusals.py)
         self.pending = {}                  # hub rpc id -> Pending
         self._rpc_seq = 0
         self._mid = 0
@@ -269,11 +271,12 @@ class Hub:
         try:
             manifest, declared = self._check_manifest_payload(cmd["payload"])
         except (cbor.CborError, ValueError) as e:
+            self._note_refused(cmd["payload"], e, authed)
             return await deny(wire.RESET_REJECTED, "宣告不合契約：%s" % e)
         if mode == "hmac":
             if manifest["name"] != authed:
                 return await deny(wire.RESET_SECURITY_ERROR, "宣告的名稱和認證通過的節點不同")
-        elif not hmac.compare_digest(manifest["auth"].encode(), self.token.encode()):
+        elif not self._is_token(manifest["auth"]):
             return await deny(wire.RESET_SECURITY_ERROR, "token 不符")
         if manifest["node_id"] != sess.peer_node_id:
             return await deny(wire.RESET_SECURITY_ERROR, "宣告的 node_id 和 HELLO 不同")
@@ -356,6 +359,22 @@ class Hub:
         peer = raw.get("name") if isinstance(raw, dict) and isinstance(raw.get("name"), str) else None
         return self.ck.for_peer(peer, declared).check("Manifest", raw), declared
 
+    def _is_token(self, auth):
+        return isinstance(auth, str) and hmac.compare_digest(auth.encode("utf-8", "replace"), self.token.encode())
+
+    def _note_refused(self, payload, why, name=None):
+        """Remember a refused declaration under the device's name, only for a peer that has authenticated: `name` is the one its key (or its accepted connection) proves;
+        without it the declaration itself must carry the Hub's token, else nothing is written."""
+        try:
+            raw = cbor.loads(payload)
+        except (cbor.CborError, ValueError):
+            raw = None
+        if name is None:
+            if not isinstance(raw, dict) or not self._is_token(raw.get("auth")):
+                return
+            name = raw.get("name")
+        self.refusals.device(name, raw, why)
+
     def _peer_ck(self, ep):
         """The checker for what this node sends (its declared contract_version decides whether unknown fields are tolerated)."""
         return self.ck.for_peer(ep.name, getattr(ep, "contract_version", None))
@@ -409,6 +428,10 @@ class Hub:
         good, bad = self.check_manifest(manifest)
         for cid, why in bad:
             self.trace.emit("cap_rejected", node_id=ep.node_id, name=ep.name, cap=cid, reason=why)
+        self.refusals.clear(ep.name)                 # this declaration passed; what is left to say is about single capabilities
+        if bad:
+            kinds = {d["id"]: d["kind"] for d in manifest["caps"]}
+            self.refusals.caps(ep.name, manifest, [{"id": cid, "kind": kinds[cid], "reason": why} for cid, why in bad])
         rec = self.registry.get(ep.node_id) or Rec(ep.node_id, ep.name, manifest["board"])
         rec.name, rec.board, rec.boot_id, rec.caps, rec.ep = ep.name, manifest["board"], manifest["boot_id"], good, ep
         self.registry[ep.node_id] = rec
@@ -585,6 +608,7 @@ class Hub:
         try:
             manifest, ep.contract_version = self._check_manifest_payload(payload)
         except (cbor.CborError, ValueError) as e:
+            self._note_refused(payload, e, ep.name)
             self.trace.emit("manifest_rejected", node_id=ep.node_id, name=ep.name, reason=str(e))
             return M.ACK_REJECTED
         if manifest["node_id"] != ep.node_id or manifest["name"] != ep.name:
