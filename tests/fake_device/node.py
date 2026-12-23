@@ -367,6 +367,7 @@ class NodeSleep(Provider):
         if isinstance(s, bool) or not isinstance(s, int) or not 1 <= s <= MAX_HOLD:
             return {"ok": False, "error": "bad_hold: seconds 要是 1 到 %d 的整數（收到 %r）" % (MAX_HOLD, s)}
         self.node.hold_until = self.node.clock() + s
+        self.node.hold_ends = time.monotonic() + s
         return {"ok": True}
 
     def m_settled(self, args):
@@ -704,6 +705,7 @@ class FakeDevice(HostNode):
         self.on_inject = None                   # callback(cap id, value) after a value was injected through sim.control (the fleet keeps it)
         self.hub_settled = False                # node.sleep.settled 收到了（每次連上 Hub 時歸零）
         self.hold_until = None                  # node.sleep.hold 設定的「醒著到什麼時候」（節點時鐘）
+        self.hold_ends = 0.0                    # the same moment in real time: cycle() waits in real time
         self._answered = None                   # cycle() 在等的事件：app 回了 show 或 hint
         self.boot_info = {}                     # 想讓 woke 帶 reset／boot（契約 Wake 的選用欄位）就填 {"reset": "deep_sleep", "boot": 7}；空＝不帶（舊韌體）
         self.persist = {"failures": 0, "missed": 0, "last_interval": DEFAULT_INTERVAL, "offline": False}
@@ -814,7 +816,7 @@ class FakeDevice(HostNode):
 
         - 連不上：連續失敗次數 +1，睡 min(60·2^(失敗-1), 3600) 秒；連續失敗 ≥ 3 次才標記離線。
         - 等到 show 或 hint：missed 歸零、失敗歸零，睡「它給的 next_wake_seconds」（show 沒帶就睡預設 900 秒）。
-        - 逾時沒人理：missed +1，睡上次的間隔。
+        - 逾時沒人理：missed +1，睡上次的間隔。A hold that is still running keeps the round open past `wait` (node_core: holding()).
         - linger：答覆之後連線再開著的秒數（韌體的 node_config.linger_ms；預設 0＝答覆後立刻收線），讓 Hub 在睡回去之前還能對它呼叫（例如讀回畫面）。
         回傳 {connected, answered, sleep_seconds, missed, failures, offline, boot_id}。
         """
@@ -824,6 +826,7 @@ class FakeDevice(HostNode):
             await self.client.close()
             self.client = None
         self.hint_reset()
+        self.hold_ends = 0.0
         started = time.monotonic()
         try:
             await self.connect(host, port)
@@ -847,12 +850,13 @@ class FakeDevice(HostNode):
                 for ev in ("down", "up", "click"):
                     await self.publish_data(btn, "event", ev)
         p["failures"] = 0
-        answered = False
-        try:
-            await asyncio.wait_for(self._answered.wait(), wait)
-            answered = True
-        except asyncio.TimeoutError:
-            pass
+        window = time.monotonic() + wait
+        while not self._answered.is_set() and (left := max(window, self.hold_ends) - time.monotonic()) > 0:
+            try:
+                await asyncio.wait_for(self._answered.wait(), left)
+            except asyncio.TimeoutError:
+                pass                            # a hold that came meanwhile moved the end
+        answered = self._answered.is_set()
         sl = self.sleep_provider()
         if answered:
             disp = self.display_provider()

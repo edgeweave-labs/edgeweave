@@ -59,6 +59,8 @@ class AppHost:
         self.sub_map = {}          # (source node_id, topic) -> [(handle, data name)]
         self.replay_skip = {}      # (source node_id, topic) -> 訂閱當下 broker 記著的最後一筆（輸入事件的補送，第一筆相同的送達要丟掉）
         self.lost = set()
+        self.spoke = False         # the process has sent its first message (other than "I cannot load main.lua"): main.lua runs
+        self.on_first_word = None  # called once, at that moment
         self.proc = None
         self.stderr_tail = deque(maxlen=40)      # lines of at most STDERR_LINE bytes
         self._tasks = []
@@ -267,6 +269,10 @@ class AppHost:
     def _handle(self, msg):
         op = _s(msg.get("op"))
         t = self.hub.trace
+        if not self.spoke and not (op == "error" and _s(msg.get("where")) == "load"):
+            self.spoke = True
+            if self.on_first_word is not None:
+                self.on_first_word()
         if op == "log":
             t.emit("app_log", node_id=self.ep.node_id, app=self.spec["id"], msg=_s(msg.get("msg")))
         elif op == "error":

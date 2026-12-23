@@ -50,6 +50,24 @@ The Hub keeps no command mailbox. A `show` or `hint` sent while the device sleep
 Apps send only after they see `woke`. When an app is slow, the device simply goes back to sleep with its old interval and tells the
 app so (`missed`).
 
+### When the app is still starting
+
+After the Hub was restarted, during an update, or when the device is the first thing its app needs, the process of the app starts while the device is awake. The Hub has two ways to send a
+device to sleep: on a screen with a schedule it answers with a `hint` when the current page's app says nothing (after 4 s), and it says `settled` ("nothing more is coming") to a device that
+declares it. It uses neither while an app is **starting**; it uses them for an app that is **not there**. `hub/starting.py` is the one place that knows the difference:
+
+| the app | what the Hub does with the device that just woke |
+| --- | --- |
+| runs | nothing new: the app answers; a slow one gets the holds of the schedule |
+| is starting (the Hub comes up, an install or update is under way, its process has not said a word yet) | on a scheduled screen: `hold` for 5 s, again every 4 s; `settled` is not sent |
+| failed, crashed, was stopped or removed, or needs another device that is not there | at once: the next page of the slot, its last picture, or a `hint` |
+
+So the wait ends with what became of the start, not with a clock. Only a start that neither succeeds nor fails (a disk that hangs, an app that never subscribes, calls or logs anything) needs
+one: after `START_LIMIT` (60 s, counted from the start and not from the wake) the app counts as one that does not answer. The device is held for such an app once, not at every wake.
+
+Only the page whose turn it is is waited for. A firmware without `hold` waits its own 20 s, as before. Without a schedule the Hub does not answer for an app, so the device waits its own 20 s
+there too, however long the start takes.
+
 ## The numbers
 
 The C core and the stand-in use the same values.

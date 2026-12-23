@@ -7,6 +7,8 @@ Hub 重啟後頁碼還在、單頁單時段跟舊行為一樣。
 """
 import asyncio
 import json
+import os
+import signal
 import unittest
 from pathlib import Path
 
@@ -308,6 +310,25 @@ class TwoPagesTests(Base):
                 self.assertEqual(keys_seen([t for c, t, _ in shows(env) if c == "app:pa"][-1]), pa_seen)   # pa 換頁之後沒再收到
         run(go())
 
+    def test_the_test_waits_for_an_app_that_has_not_got_the_processor_yet(self):
+        """What ProdEnv.settle promises the tests here: it is over when the apps have done what they were given, not when nothing was seen for a moment. (The app is frozen, as on a computer
+        that is too busy to let it run.)"""
+        async def go():
+            async with env_of() as env:
+                await self.day(env)
+                pid = env.deployer.runs["pa"].host.proc.pid
+                os.kill(pid, signal.SIGSTOP)
+                try:
+                    await env.nodes["e1"].inject("key0", "click")
+                    settling = asyncio.ensure_future(env.settle())
+                    await asyncio.wait({settling}, timeout=1.0)
+                    self.assertFalse(settling.done())
+                finally:
+                    os.kill(pid, signal.SIGCONT)
+                await settling
+                self.assertIn("key=GREEN:click", shows(env)[-1][1])
+        run(go())
+
     def test_a_single_page_slot_borrows_no_keys(self):
         async def go():
             async with env_of() as env:
@@ -575,9 +596,12 @@ class FreezeSlotTests(Base):
                 self.assertEqual(w["sleep_seconds"], 5 * 3600)                     # 睡到 07:00，不是 app 想要的 1800
                 self.assertTrue(env.events("schedule_held"))
                 self.assertEqual(env.events("app_error"), [])
-                for app in ("pa", "pn"):                                           # 被擋下不算故障
+                # 被擋下不算故障，算「畫過了」。The first app that speaks sends the device to sleep (that is the point of the slot), so whether the other one still gets a word in
+                # during this wake is up to the two processes: one that did not is waiting for the next wake.
+                held = {e["app"] for e in env.events("schedule_held")}
+                for app in ("pa", "pn"):
                     st = await env.status(app)
-                    self.assertEqual(st["state"], "running", (app, st["headline"]))
+                    self.assertEqual(st["state"], "running" if app in held else "waiting_wake", (app, st["headline"]))
         run(go())
 
     def test_the_wake_before_the_freeze_starts_is_clamped_to_it_and_one_just_before_it_counts_as_frozen(self):

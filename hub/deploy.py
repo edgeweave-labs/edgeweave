@@ -41,6 +41,7 @@ from hub.deploystate import StateDir
 from hub.hub import Endpoint
 from hub.scope import TryOutScope
 from hub.storage import remove_folder, write_file
+from hub.starting import Starts
 from link import message as M
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,6 +131,7 @@ class Run:
     def __init__(self, app, sha, targets):
         self.app, self.sha, self.targets = app, sha, list(targets)
         self.host = None
+        self.newest = None             # the process this Run is starting or has started last (it is made before it becomes `host`)
         self.lock = asyncio.Lock()
         self.stopping = False          # 這個 Run 已經結束（停止、故障、被取代）：之後的事件都不理
         self.settled = asyncio.Event()     # set when what ended this Run has written the record as well (it stands a moment after `stopping`: the process takes time to end)
@@ -162,6 +164,7 @@ class Deployer:
         self.ck = contract.checker()
         self.data = None
         self.runs = {}
+        self.starts = Starts()                 # which apps are starting right now (hub/starting.py)
         self.caller = _Caller(hub)
         self._mut = asyncio.Lock()
         self._specs = {}
@@ -186,6 +189,9 @@ class Deployer:
         self.hub.trace.listeners.append(self._on_trace)
         self.hub.listeners.append(self._on_directory)
         self._started = True
+        for app, rec in self.data["deployments"].items():      # one after the other below: until its turn comes an app is starting, not missing
+            if rec["state"] == "active":
+                self.starts.begin(app)
         self.sched.start()
         self._on_directory()
         await self.tryout.start_devices()                # before the apps: an installed app may have a simulated device as its target
@@ -254,6 +260,10 @@ class Deployer:
             for decl in info["caps"]:
                 out.append(P.Known(ids.node_id_for(name), name, info.get("board", ""), decl, False))
         return out
+
+    def starting_on(self, name):
+        """Is an app of this device still starting? Then more is coming for it. A page of a screen schedule whose turn it is not draws nothing, so nobody waits for it."""
+        return any(app in self.starts and name in rec["targets"] and not self.sched.not_its_turn(app, name) for app, rec in self.data["deployments"].items())
 
     def _known_names(self, caps=None):
         return sorted({c.node_name for c in (caps or self._known())})
@@ -541,12 +551,14 @@ class Deployer:
                        select=lambda name, need, found: P.select_caps(need, found, targets))
         host.spec["settings"] = self._effective_settings(rec, spec)
         host.ep.approved = frozenset(rec["approved_permissions"])       # what the owner said yes to goes with this installed copy, not with the app's id
+        host.on_first_word = lambda: self._is_up(run, host)
         return host
 
     async def _launch(self, app):
         rec = self.data["deployments"][app]
         run = Run(app, rec["version"], rec["targets"])
         self.runs[app] = run
+        self.starts.begin(app)
         try:       # 版本是 git commit，內容不會變：狀態目錄裡的資料夾不見了就從 git 再取一次
             await asyncio.to_thread(SRC.extract, self._repo(app), rec["version"], self.state.version_dir(app, rec["version"]))
         except SRC.SourceError as e:
@@ -556,9 +568,20 @@ class Deployer:
         await self._reconcile(run)
         return run
 
+    def _due(self, run):
+        """The devices for which this Run has to start its process (again): it has none and a device is there, or one is there that the process does not know. None: nothing to start."""
+        present = set(self._online()) & set(run.targets)
+        return present if present and (run.host is None or present - run.seen) else None
+
+    def _is_up(self, run, host):
+        if run.newest is host and not run.stopping:        # not the last words of a process that is being replaced
+            self.starts.over(run.app, True)
+
     def _kick(self, run):
         if run.stopping:
             return
+        if self._due(run):
+            self.starts.go_on(run.app)
         if run.timer is not None:
             run.timer.cancel()
         run.timer = asyncio.get_running_loop().call_later(self.debounce, lambda: self._spawn(self._reconcile(run)))
@@ -569,12 +592,15 @@ class Deployer:
             rec = self.data["deployments"].get(run.app)
             if run.stopping or rec is None or rec["state"] != "active" or self.runs.get(run.app) is not run:
                 return
-            present = set(self._online()) & set(run.targets)
+            present = self._due(run)
+            if present is None:                      # the devices are asleep, or the process knows them all
+                if run.host is None or run.host.spoke:
+                    self.starts.over(run.app, run.host is not None)
+                return
+            self.starts.begin(run.app)
             if run.host is None:
-                if not present:
-                    return
                 try:
-                    host = self._make_host(rec, run)
+                    host = run.newest = self._make_host(rec, run)
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.start_failed", err=e))
                     return
@@ -586,6 +612,7 @@ class Deployer:
                     # 名單要列「不在線上、害它起不來的」裝置（targets 減在線的），不是在線的那幾台。
                     missing = sorted(set(run.targets) - present)
                     self._note_not_running(run.app, msg.T("fault.needs_unmet", app=run.app, list=", ".join(missing)), missing)
+                    self.starts.over(run.app, False)
                     return
                 try:
                     await host.start()
@@ -598,12 +625,12 @@ class Deployer:
                 run.host, run.seen = host, present
                 self._clear_not_running(rec)
                 self.hub.trace.emit("deploy_up", app=run.app, version=rec["short"], targets=run.targets)
-            elif present - run.seen:
+            else:
                 run.quiet = True
                 try:
-                    old, run.host = run.host, None
+                    old, run.host, run.newest = run.host, None, None
                     await old.stop()
-                    host = self._make_host(rec, run)
+                    host = run.newest = self._make_host(rec, run)
                     await host.start()
                 except AppError as e:
                     await self._fault_locked(run, msg.T("fault.rebind_failed", err=e))
@@ -636,17 +663,25 @@ class Deployer:
             self.save()
 
     @contextlib.asynccontextmanager
-    async def _ending(self, app):
+    async def _ending(self, app, again=False):
         """The one way to end the Run of an app from outside (stop, remove, replace, try again, close the Hub): its process is ended, then the body writes the record, and only then
-        those who wait for this Run's pictures go on. Gives the Run, or None when there is none."""
+        those who wait for this Run's pictures go on. Gives the Run, or None when there is none.
+        `again`: the caller launches the app again right after this, so from here on it is starting; without it nobody has to wait for the app any more."""
         run = self.runs.pop(app, None)
+        if again:
+            self.starts.begin(app)
         try:
             if run is not None:
                 await self._halt(run)
             yield run
+        except BaseException:
+            again = False
+            raise
         finally:
             if run is not None:
                 run.settled.set()
+            if not again:
+                self.starts.over(app, False)
 
     async def _end(self, app):
         async with self._ending(app):
@@ -693,6 +728,7 @@ class Deployer:
             self.save()
         finally:
             run.settled.set()
+            self.starts.over(run.app, False)
         self.hub.trace.emit("deploy_fault", app=run.app, version=rec["short"], reason=rec["fault"]["reason"], consecutive=run.streak)
 
     # ================================================================ 規劃：檢查
@@ -938,7 +974,7 @@ class Deployer:
                 await self.sched.drop(conflict_app[len(SCHEDULE_PREFIX):], by=app)
                 continue
             await self._displace(conflict_app, {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app}, app)
-        async with self._ending(app):
+        async with self._ending(app, again=True):
             now = self.clock()
             if rec is None:
                 rec = {"app": app, "targets": [], "approved_permissions": [], "settings": {}, "history": []}
@@ -974,7 +1010,8 @@ class Deployer:
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
         rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": subject, "at": self.clock(), "action": action, "targets": list(rec["targets"])})
         del rec["history"][HISTORY_MAX:]
-        async with self._ending(app) as old:
+        again = bool(rec["targets"]) and relaunch and rec["state"] == "active"
+        async with self._ending(app, again=again) as old:
             if rec["targets"]:
                 rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
                 rec["last_update"] = {k: v for k, v in rec["last_update"].items() if k in rec["targets"]}
@@ -983,7 +1020,7 @@ class Deployer:
             else:
                 del self.data["deployments"][app]
             self.save()
-        if rec["targets"] and relaunch and rec["state"] == "active":
+        if again:
             run = await self._launch(app)
             if keep_shown and old is not None:
                 run.last_show.update({n: t for n, t in old.last_show.items() if n in rec["targets"]})
@@ -1131,7 +1168,7 @@ class Deployer:
             if conflicts:
                 return self._fail("conflict", msg.M("retry.conflict", list=[x["text"] for x in conflicts]), [x["text"] for x in conflicts],
                                   conflicts=conflicts)
-            async with self._ending(app):
+            async with self._ending(app, again=True):
                 rec["state"], rec["fault"], rec["evidence"], rec["last_update"] = "active", None, {}, {}
                 self.save()
             self.hub.trace.emit("deploy_retry", app=app, version=rec["short"])
@@ -1158,7 +1195,7 @@ class Deployer:
             rec["evidence"], rec["last_update"] = {}, {}          # 設定一改畫面可能就不同：舊證據不能冒充新的
             self.save()
             if rec["state"] == "active":
-                async with self._ending(app):
+                async with self._ending(app, again=True):
                     pass                                          # the record has the new settings already
                 await self._launch(app)
             self.hub.trace.emit("deploy_settings", app=app, settings=settingsdecl.masked(rec["settings"]))

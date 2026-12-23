@@ -70,7 +70,7 @@ class Stack:
             fwmgr = FirmwareManager(self.hub, self.state.path / "firmware", state_dir=self.state.path)   # firmware announcements in <state>/firmware/latest.json
             self.control.extensions["firmware"] = fwmgr            # the update screen of a device: is there a new one, update now, cancel (hub.firmware, hub/firmware.py)
             from hub.settle import HubSettle
-            HubSettle(self.hub, fwmgr)                            # after a node wakes and the queue is sent, tell it "no more" (node.sleep.settled)
+            HubSettle(self.hub, fwmgr, starting=self.deployer.starting_on)      # after a node wakes and the queue is sent, tell it "no more" (node.sleep.settled)
             from hub.nodehealth import NodeHealth
             NodeHealth(self.hub, self.state.path)                      # evidence of abnormal reboots in <state>/nodes/<name>/resets.jsonl (weave device health reads it)
             from hub.opslog import OpsLog

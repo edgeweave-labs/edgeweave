@@ -21,11 +21,14 @@ the part that hangs on the Live Hub:
   (``wake_replay_delay``) the platform answers the node itself with an explicit ``node.sleep.hint`` instead of letting it wait out its timeout and
   silently add one to ``missed``. Every held answer records a queryable ``held_reason`` and the schedule keeps wake-health counters (answered /
   missed / consecutive missed / last successful show); consecutive missed at or over ``MISSED_WARN_N`` raises a warning naming the current page's app.
+  An app that is still **starting** is not a missing one (hub/starting.py knows which are): while the current page's app is on its way up the platform answers nothing and keeps the
+  node awake (``hold``), and what ends that is what became of the start. Up: the app is given time like any app that runs. Not up (it failed, crashed, was stopped): the platform decides at
+  once, for the page that is current then.
   The grace is the platform's patience, not the node's answer window (20 s in the contract): if the grace expires while the current app's process is
   still alive, its answer may simply be slow, so the platform first asks the node to ``hold`` and checks again instead of answering for it.
   Further holds are granted only while the app still has work in flight (an rpc it sent is still awaiting its reply — e.g. a photo
   decode on the Hub side), and only until the node's own answer window is used up; an app that is alive but idle is substituted for
-  at once, and a missing process never gets a hold. A replay of the last picture is a platform answer too: it never counts as the app answering, so a
+  at once, and an app that is neither there nor starting never gets a hold. A replay of the last picture is a platform answer too: it never counts as the app answering, so a
   stale picture cannot reset the consecutive-missed streak and hide an app that has stopped answering.
 - **Page-change sound**: when a key changes the page (really to another page), a short tone goes to the same device's audio.tone first (lower for
   previous, higher for next) and then the new page's show, so even a 20-second refresh gives an immediate "I felt that". The schedule's
@@ -114,7 +117,7 @@ class Scheduler:
         self._timer = None
         self._replay_timers = {}
         self._started = False
-        self._wake = {}              # 排程 key -> {"boot": 這次醒來的 boot_id, "answered": 本次醒來送達過回答的 app, "replayed": 平台重畫過最後一張的 app, "extensions": 已 hold 續延的次數, "substituted": 已代送過 hint, "pending_seconds": 被擋下那次的 next_wake_seconds}
+        self._wake = {}              # 排程 key -> {"boot": 這次醒來的 boot_id, "answered": 本次醒來送達過回答的 app, "replayed": 平台重畫過最後一張的 app, "extensions": 已 hold 續延的次數, "substituted": 已代送過 hint, "awaiting": the grace ran out while this app was starting, "pending_seconds": 被擋下那次的 next_wake_seconds}
 
     # ================================================================ 資料
 
@@ -127,6 +130,7 @@ class Scheduler:
         self.hub.rpc_gates.append(self.gate)
         self.hub.deliver_filters.append(self.drop_for_app)
         self.d.caller.on_data = self.on_data
+        self.d.starts.listeners.append(self.on_start_over)
         self.on_directory()
         self._arm()
 
@@ -138,7 +142,9 @@ class Scheduler:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
-        for t in self._replay_timers.values():
+        if self.on_start_over in self.d.starts.listeners:
+            self.d.starts.listeners.remove(self.on_start_over)
+        for _, t in self._replay_timers.values():
             t.cancel()
         self._replay_timers.clear()
 
@@ -165,6 +171,11 @@ class Scheduler:
 
     def keys_for_app(self, app):
         return [k for k in self.table if app in self.pages_of(k)]
+
+    def not_its_turn(self, app, node):
+        """The app is on this node only as a page of screen schedules, and another page is on now."""
+        keys = [k for k in self.keys_for_app(app) if self.table[k]["node"] == node]
+        return bool(keys) and all(self.current(k)[2] != app for k in keys)
 
     def keys_for_node(self, node):
         return [k for k, r in self.table.items() if r["node"] == node]
@@ -193,7 +204,7 @@ class Scheduler:
         w = self._wake.get(key)
         if w is None or w.get("boot") != boot:
             w = self._wake[key] = {"boot": boot, "answered": set(), "replayed": None, "extensions": 0,
-                                   "substituted": False, "pending_seconds": None}
+                                   "substituted": False, "awaiting": None, "pending_seconds": None}
         return w
 
     def _answered_this_wake(self, key, app, boot):
@@ -276,13 +287,34 @@ class Scheduler:
                                 last_show_at=h.get("last_show_at"), last_show_app=h.get("last_show_app"),
                                 last_show_text=h.get("last_show_text"), held_reason=reason)
 
-    def _arm_replay(self, key):
-        if self._started and key in self.table and key not in self._replay_timers:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
+    def _arm_replay(self, key, now=False):
+        """In wake_replay_delay the platform looks whether somebody has answered this wake (`now`: at once). The delay runs from the first reason to look in this wake; one that is
+        left from an earlier wake of the node (it dropped out meanwhile) does not count."""
+        if not self._started or key not in self.table:
+            return
+        boot = self._boot_of(self.table[key]["node"])
+        armed = self._replay_timers.get(key)
+        if armed is not None:
+            if armed[0] == boot and not now:
                 return
-            self._replay_timers[key] = loop.call_later(self.wake_replay_delay, lambda k=key: self._replay_due(k))
+            armed[1].cancel()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._replay_timers[key] = (boot, loop.call_later(0 if now else self.wake_replay_delay, lambda k=key: self._replay_due(k)))
+
+    def on_start_over(self, app, up):
+        """A start that a node is being kept awake for is over (hub/starting.py). Up: the app is about to answer; the next look comes before the last hold ends, and then a slow app gets its
+        extensions from the beginning (it is a fresh process). A hold right now would only keep the node awake after the answer. Not up: nobody is to be waited for, so look at once."""
+        for key in self.keys_for_app(app):
+            w = self._wake.get(key)
+            if w is not None and w["awaiting"] == app:
+                w["awaiting"] = None
+                if up:
+                    w["extensions"] = 0
+                else:
+                    self._arm_replay(key, now=True)
 
     # ================================================================ 現在是誰
 
@@ -598,7 +630,7 @@ class Scheduler:
         if not self._started or key not in self.table:
             return
         cur = self.current(key)[2]
-        if self.owner.get(key) != cur or (cur is not None and not self._settled_this_wake(key, cur, self._boot_of(self.table[key]["node"]))):
+        if cur is None or self.owner.get(key) != cur or not self._settled_this_wake(key, cur, self._boot_of(self.table[key]["node"])):
             self.d._spawn(self._switch(key, "device online"))
 
     def tick(self):
@@ -648,6 +680,9 @@ class Scheduler:
             return
         boot = self._boot_of(node)
         if why == "device online" and self._sleepy(node) and not self._settled_this_wake(key, app, boot):
+            if app in self.d.starts:                           # it is on its way up: not there is something else (hub/starting.py)
+                await self._await_start(key, node, nid, app)
+                return
             if await self._extend_wake(key, node, nid, app):   # app 還活著又沒答：先 hold 留住它慢慢答完，別先代答把這次更新睡死
                 return
         if mem is None or (self.owner.get(key) == app and not why.startswith("key")):
@@ -712,17 +747,29 @@ class Scheduler:
         if n * self.wake_replay_delay >= self.wake_answer_window:
             return False          # 回答窗用完：封頂，照舊重畫／代答
         wake["extensions"] = n + 1
+        seconds = await self._hold_a_grace(node, nid)
+        self.hub.trace.emit("schedule_wake_extended", schedule=key, app=app, node=node, seconds=seconds,
+                            extensions=n + 1)
+        self._arm_replay(key)
+        return True
+
+    async def _await_start(self, key, node, nid, app):
+        """The grace ran out and the app of the current page is still starting: the node stays awake for one more grace, then the platform looks again. When the start is over it looks at once (on_start_over)."""
+        self._wake_of(key, self._boot_of(node))["awaiting"] = app
+        self._arm_replay(key)                        # before the hold: its answer may take its time, and the start may be over meanwhile
+        self.hub.trace.emit("schedule_wake_waiting", schedule=key, app=app, node=node, reason="app_starting")
+        await self._hold_a_grace(node, nid)
+
+    async def _hold_a_grace(self, node, nid):
+        """Ask the node to stay awake until the platform has looked again. Returns for how many seconds."""
         seconds = max(1, int(self.wake_replay_delay) + 1)
         cap = self.d._cap_id(node, "node.sleep")
         if cap is not None:
             try:
                 await self.d.caller.call(nid, cap, "hold", {"seconds": seconds})
             except RuntimeError:
-                pass            # 節點已經走了：下面的重查會在 nid is None 時收手，不假裝延成了
-        self.hub.trace.emit("schedule_wake_extended", schedule=key, app=app, node=node, seconds=seconds,
-                            extensions=n + 1)
-        self._arm_replay(key)
-        return True
+                pass            # 節點已經走了（下次重查時 nid is None 就收手），或舊韌體沒有 hold（它照自己的回答窗等）
+        return seconds
 
     async def _substitute_hint(self, key, node, nid, app):
         """平台代答：節點這次醒來等不到當頁 app 的回答（也沒有最後一張可重畫），替它送一個明確的 node.sleep.hint，

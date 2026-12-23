@@ -230,16 +230,32 @@ class ProdEnv:
         await self.settle()
         return r
 
+    def _apps_wait_for_input(self):
+        """No process of an app has anything left to do: each sleeps until something comes in. (An app is a process of its own. On a busy computer it has its input and not the processor, and
+        the Hub sees nothing of that: a moment without events does not mean that it is done.)"""
+        for run in self.deployer.runs.values():
+            proc = getattr(run.host, "proc", None)
+            if proc is None or proc.returncode is not None:
+                continue
+            try:
+                state = Path("/proc/%d/stat" % proc.pid).read_text().rpartition(")")[2].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                continue                                   # it has just ended
+            if state != "S":
+                return False
+        return True
+
     async def settle(self, quiet=0.25, timeout=8.0):
         t0 = asyncio.get_running_loop().time()
-        last, since = len(self.hub.trace.events), t0
+        last, since, idle = len(self.hub.trace.events), t0, 0
         while True:
             await asyncio.sleep(0.04)
             now = asyncio.get_running_loop().time()
             n = len(self.hub.trace.events)
+            idle = idle + 1 if n == last and self._apps_wait_for_input() else 0
             if n != last:
                 last, since = n, now
-            elif now - since >= quiet and photo_pending(self.hub) <= 0:      # 還有照片在轉（執行緒裡幾百毫秒、Hub 上沒事件）就繼續等
+            elif now - since >= quiet and idle >= 3 and photo_pending(self.hub) <= 0:      # 還有照片在轉（執行緒裡幾百毫秒、Hub 上沒事件）就繼續等；idle：the Hub has read the last words as well
                 return
             if now - t0 > timeout:
                 raise AssertionError("等了 %.0f 秒 trace 還沒靜下來" % timeout)

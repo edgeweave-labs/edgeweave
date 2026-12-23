@@ -7,7 +7,9 @@
 判斷「沒有更多」（只看 Hub 自己知道的事，不猜 app 在想什麼）：
   1. 這個節點沒有 OTA 在推（FirmwareManager.busy）。OTA 推送期間不送、也不設上限：推完（或失敗）再算。
   2. Hub 沒有對它轉送中的呼叫（Hub.pending 裡 target 是它）。
-  3. 最近一次對它轉送呼叫、或它回覆完成，距今至少 quiet_s 秒（app 收到 woke 之後通常幾百毫秒內就會送 show；這段安靜期讓它來得及）。
+  3. 裝在它上面的 app 沒有一個還在啟動（starting(節點名)，見 hub/starting.py）：啟動中的 app 還沒有任何呼叫，看起來和「沒有東西要送」一樣，其實它的畫面正要來。
+     和 OTA 一樣不計上限：啟動一定會有結果（起來了、失敗、停掉），有了結果再從那一刻起算安靜期。
+  4. 最近一次對它轉送呼叫、或它回覆完成，距今至少 quiet_s 秒（app 收到 woke 之後通常幾百毫秒內就會送 show；這段安靜期讓它來得及）。
 超過 cap_s 秒還沒安靜下來（而且沒有 OTA）就放棄、不送標記：節點會用它自己的時間上限收尾，不會被一個「其實還有東西」的標記騙去睡。
 只對宣告了 node.sleep.settled 的節點送（舊韌體的宣告裡沒有它）。送失敗（節點剛睡、逾時）只記 trace，不重試。
 """
@@ -20,10 +22,11 @@ RPC_TIMEOUT = 5.0
 
 
 class HubSettle:
-    def __init__(self, hub, firmware=None, quiet_s=QUIET_S, cap_s=CAP_S, poll_s=POLL_S):
+    def __init__(self, hub, firmware=None, quiet_s=QUIET_S, cap_s=CAP_S, poll_s=POLL_S, starting=None):
         from hub.firmware import _Caller
         self.hub = hub
         self.firmware = firmware                  # FirmwareManager（看 busy）；沒有 OTA 的 Hub 給 None
+        self.starting = starting or (lambda name: False)      # Deployer.starting_on; a Hub without installed apps has none
         self.quiet_s, self.cap_s, self.poll_s = quiet_s, cap_s, poll_s
         self._caller = _Caller(hub, "hub-settle")
         hub.register_app(self._caller)
@@ -67,6 +70,9 @@ class HubSettle:
             ota = self.firmware is not None and nid in self.firmware.busy
             if ota:
                 deadline = loop.time() + self.cap_s   # OTA 推送期間不計上限
+                continue
+            if self.starting(ep.name):
+                t0, deadline = hub.clock(), loop.time() + self.cap_s
                 continue
             if any(p.target_id == nid for p in hub.pending.values()):
                 quiet = False
