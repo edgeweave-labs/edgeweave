@@ -504,7 +504,7 @@
  "cli.doc.contract": "契約產生檔",
  "cli.doc.font": "中文字型",
  "cli.doc.font_err": "檢查失敗：{err}",
- "cli.doc.font_fix": "安裝 google-noto-sans-cjk-fonts",
+ "cli.doc.font_fix": "安裝 Noto Sans CJK：Fedora 是 google-noto-sans-cjk-fonts，Debian 和 Ubuntu 是 fonts-noto-cjk",
  "cli.doc.font_missing": "找不到 Noto Sans CJK TC：raster.text 不會宣告，App 會退回英文標題",
  "cli.doc.font_ok": "Noto Sans CJK TC（{path}）",
  "cli.doc.gen_fresh": "build/gen/ 是最新的",

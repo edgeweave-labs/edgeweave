@@ -14,6 +14,7 @@ bin/weave doctor      # check the environment
 
 You need `git`, `gcc`, `make`, Python 3.13 or newer with Pillow, and (for pictures with Chinese text) a CJK font. Python 3 is expected at `/usr/bin/python3`; run `make PY=python3` when yours is elsewhere.
 Building the device firmware additionally needs the ESP-IDF toolchain ([docs/reference/cli.md](docs/reference/cli.md) lists `weave device doctor`); the platform's own tests do not.
+The tests need two more things: Node.js (`node` on `PATH`), which runs the scripts of the web pages, and the CJK font.
 
 ## Test
 

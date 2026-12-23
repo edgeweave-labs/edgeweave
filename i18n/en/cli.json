@@ -504,7 +504,7 @@
  "cli.doc.contract": "Contract output",
  "cli.doc.font": "Chinese font",
  "cli.doc.font_err": "check failed: {err}",
- "cli.doc.font_fix": "Install google-noto-sans-cjk-fonts",
+ "cli.doc.font_fix": "Install Noto Sans CJK: google-noto-sans-cjk-fonts on Fedora, fonts-noto-cjk on Debian and Ubuntu",
  "cli.doc.font_missing": "Noto Sans CJK TC not found: raster.text is not announced and apps fall back to English titles",
  "cli.doc.font_ok": "Noto Sans CJK TC ({path})",
  "cli.doc.gen_fresh": "build/gen/ is up to date",

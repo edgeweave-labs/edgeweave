@@ -4,11 +4,13 @@ import socket
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hub.client import Client, RpcError
 from link import message as M
 from tests.fake_device.node import FakeDevice, load_board
 from tests.fake_device.touchstream import NAMES, TouchStream
+from hostnode import raster
 from hostnode.raster import RasterText
 from tests.support_async import TOKEN, asynctest
 
@@ -177,6 +179,22 @@ class SimTests(unittest.TestCase):
 
 
 class RasterTests(unittest.TestCase):
+    def test_the_font_is_found_whatever_the_distribution_calls_its_folder(self):
+        class Face:
+            def __init__(self, index):
+                self.name = "Noto Sans CJK " + ("JP", "KR", "SC", "TC", "HK")[index]
+
+            def getname(self):
+                return self.name, "Bold"
+
+        for folder in ("google-noto-sans-cjk-fonts", "noto-cjk", "opentype/noto"):            # Fedora, Arch, Debian and Ubuntu
+            with self.subTest(folder), tempfile.TemporaryDirectory() as d:
+                font = Path(d) / folder / "NotoSansCJK-Bold.ttc"
+                font.parent.mkdir(parents=True)
+                font.touch()
+                with mock.patch.object(raster, "FONT_DIRS", [d + "/not-there", d]), mock.patch.object(raster.ImageFont, "truetype", lambda path, size, index: Face(index)):
+                    self.assertEqual(raster.find_font(), (str(font), 3))
+
     def test_chinese_mask(self):
         r = RasterText()
         if not r.available():

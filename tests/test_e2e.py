@@ -16,7 +16,7 @@ from PIL import Image
 
 import contract
 from cli import hubfile, scaffold
-from tests.support import ROOT, build
+from tests.support import ROOT, build, with_vibe_agent
 from tests.paths import TEST_BOARDS  # noqa: E402
 
 WEAVE = [sys.executable if False else "/usr/bin/python3", str(ROOT / "bin" / "weave")]
@@ -79,7 +79,8 @@ class CliTests(unittest.TestCase):
         return subprocess.run(WEAVE + list(args), capture_output=True, text=True, timeout=timeout, cwd=ROOT, env=env, **kw)
 
     def test_doctor_json(self):
-        r = self.sh("doctor", "--json")
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            r = self.sh("doctor", "--json", env=with_vibe_agent(d))
         data = json.loads(r.stdout)
         self.assertTrue(data["ok"], data)
         names = {c["name"] for c in data["checks"]}

@@ -1,4 +1,5 @@
 """測試共用：需要的 C 產物不存在就呼叫 make 建。"""
+import os
 import subprocess
 from pathlib import Path
 from tests.paths import TEST_BOARDS  # noqa: E402
@@ -12,6 +13,16 @@ def build(target):
     if r.returncode != 0:
         raise RuntimeError("make %s 失敗：\n%s%s" % (target, r.stdout, r.stderr))
     return p
+
+
+def with_vibe_agent(tmp, env=None):
+    """An environment in which the command of the vibe mode is there: `weave ui` and `weave doctor` look for it on PATH, and a contributor's computer need not have it."""
+    env = dict(os.environ if env is None else env)
+    d = Path(tmp) / "agent-bin"
+    d.mkdir(exist_ok=True)
+    (d / "claude").write_text("#!/bin/sh\nexit 1\n")
+    (d / "claude").chmod(0o755)
+    return {**env, "PATH": "%s:%s" % (d, env.get("PATH", ""))}
 
 
 _GHOST_BOARD = {}

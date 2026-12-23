@@ -19,7 +19,7 @@ from cli import hubfile
 from hub.control import HubControl
 from scene import binding
 from tests.fake_device.node import FakeDevice
-from tests.support import ROOT, build
+from tests.support import ROOT, build, with_vibe_agent
 from tests.support_async import TOKEN, HubEnv, asynctest
 from workbench import boardlist, labels, narrate, outline, server
 from workbench.core import Workbench
@@ -569,7 +569,7 @@ class WeaveUiProcessTests(unittest.TestCase):
         p = await asyncio.create_subprocess_exec(
             str(ROOT / "bin" / "weave"), "--hub-file", self.hubfile, "ui", "--port", "0", *extra,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=ROOT,
-            env={**os.environ, "EDGEWEAVE_LANG": "en", "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
+            env={**with_vibe_agent(self.tmp), "EDGEWEAVE_LANG": "en", "EDGEWEAVE_WORKSPACE": os.path.join(self.tmp, "ws", "apps")})      # the workspace (where vibe works) is a temporary one
         out = []
         url = None
         while url is None:

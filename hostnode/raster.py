@@ -4,12 +4,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_CANDIDATES = [
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-]
+FONT_DIRS = ["/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts"]       # every distribution names the folder below these differently
+FONT_FILES = ["NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc"]
 MAX_CHARS, MIN_PX, MAX_PX, MAX_WIDTH = 256, 8, 128, 2048
 
 
@@ -43,9 +39,7 @@ def wrap_lines(text, advance, max_width):
 
 def find_font():
     """回傳 (路徑, ttc 內 Noto Sans CJK TC 的索引)；找不到回傳 None。"""
-    for path in FONT_CANDIDATES:
-        if not Path(path).exists():
-            continue
+    for path in (str(p) for name in FONT_FILES for d in FONT_DIRS for p in sorted(Path(d).expanduser().rglob(name))):
         for index in range(8):
             try:
                 f = ImageFont.truetype(path, 16, index=index)

@@ -39,7 +39,7 @@ Your board needs a firmware built from its [board profile](deps/edgeweave-sdk/do
 
 `--recurse-submodules` brings in the EdgeWeave SDK (`deps/edgeweave-sdk`), and with it BorrowLink and Molt.
 
-`bin/weave doctor` checks the environment, `make test` runs the whole test suite. Everything you do goes through the one command `weave`; see the
+`bin/weave doctor` checks the environment, `make test` runs the whole test suite (it also needs Node.js, for the scripts of the web pages). Everything you do goes through the one command `weave`; see the
 [CLI reference](docs/reference/cli.md).
 
 ## How it fits together
