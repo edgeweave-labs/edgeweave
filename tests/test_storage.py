@@ -104,14 +104,15 @@ class StorageTests(unittest.TestCase):
         async def run():
             with Disk() as disk:
                 disk.gate.set()
-                end, seen, n = time.monotonic() + 0.5, set(), 0
-                while time.monotonic() < end:
+                end, seen, n = time.monotonic() + 10, [], 0
+                while set(seen) != {"a", "b"} and time.monotonic() < end:                     # how long one write takes is up to the machine; whose turn it is, is not
                     n += 1
                     for name in ("a", "b"):
                         self.st.put(self.path(name), str(n))
-                    seen |= {name for name, _ in disk.landed}
+                    seen = [name for name, _ in disk.landed]
                     await asyncio.sleep(0)
-                self.assertEqual(seen, {"a", "b"})
+                self.assertEqual(set(seen), {"a", "b"})
+                self.assertLessEqual(max(seen.index("a"), seen.index("b")), 2, seen)           # the thread had taken one of them alone, then both: never later than that
                 await self.st.settled()
                 self.assertEqual([self.path(x).read_text() for x in "ab"], [str(n)] * 2)
         go(run())

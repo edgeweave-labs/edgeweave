@@ -341,6 +341,7 @@ class StoreTests(unittest.TestCase):
             await wait_for(lambda: env.trace.find("app_log"))
             self.assertEqual(env.trace.find("app_log")[0]["msg"], "set 5 nil")
             await host.stop()
+            await env.hub.storage.settled()                                    # the storage thread writes the file in its own time
             f = store / "t.json"
             self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"a": 5, "flag": True, "t": {"n": [1, 2], "x": "中"}})
             self.assertEqual(list(store.glob("*.tmp-*")), [])            # 暫存檔已 rename 掉
@@ -368,6 +369,7 @@ class StoreTests(unittest.TestCase):
             self.assertIn("讀不了", env.trace.find("app_log")[0]["msg"])               # 留一筆說明
             self.assertEqual(env.trace.find("app_log")[1]["msg"], "v nil")          # 壞檔：預設值
             await host.stop()
+            await env.hub.storage.settled()
             self.assertEqual(json.loads((store / "t.json").read_text(encoding="utf-8")), {"a": 1})
             (store / "t.json").write_text("[1, 2]", encoding="utf-8")                # 最外層不是物件：同樣當預設
             env.trace.events.clear()
@@ -377,6 +379,7 @@ class StoreTests(unittest.TestCase):
             await wait_for(lambda: len(env.trace.find("app_log")) >= 2)
             self.assertEqual(env.trace.find("app_log")[1]["msg"], "v nil")
             await host.stop()
+            await env.hub.storage.settled()
             (store / "t.json").unlink()                                                # 沒檔
             host = AppHost(env.hub, make_app(d, TOML_SCREEN, lua, name="t4"), store_dir=store)
             host.spec["id"] = "t"
