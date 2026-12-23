@@ -47,6 +47,7 @@
  "cli.config.file": "Settings file: {path}{note}",
  "cli.config.file_missing": " (not there yet; weave config set creates it)",
  "cli.config.not_there": "{setting} was not in {path}",
+ "cli.config.problem": "Mistake in {path}: {problem}",
  "cli.config.removed": "Removed {setting} from {path} (the default applies again)",
  "cli.config.source": "[source: {source}]",
  "cli.config.written": "Wrote {setting} to {path}",

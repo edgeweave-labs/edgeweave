@@ -36,12 +36,19 @@ def app_permission_error(contract, mode, app_id, category):
     return "ask: %s has to be allowed first (\"%s\"); the device asks its owner" % (app_id, label)
 
 
-def lend_decision(hub, subject, category, kind, action, mode, app_id):
+def lend_decision(hub, subject, category, kind, action, mode, app_id, at=None, key=None, owner_decision=False, replaces=None):
     """The ONE filter point of what the Hub lends to an app of a device: every use of a lent capability (an RPC of a bound app, a borrowed-network request) is decided here, so the rule of the lender
     (the next stage: which capability is lent, to whom, to how many at once) is added in one place for all of them. Today: the Hub's own policy for the category (hub/perms.py; in its mode
-    `ask` the answer on the device is the owner's yes, and a class the device never asks about is not lent), then the answer of the borrowing device's owner for the app (`mode`, see app_permission_error). Returns None, or the reason as the error of a reply. Leaves one `perm` trace event."""
-    allowed, _ = hub.policy.decide(category, perms.device_app(subject, category))
-    err = app_permission_error(hub.c, mode, app_id, category) if allowed else "denied: the Hub does not lend \"%s\"" % hub.c["permissions"][category]
+    `ask` the answer on the device is the owner's yes, and a class the device never asks about is not lent), then the answer of the borrowing device's owner for the app (`mode`, see app_permission_error).
+    A method that is the owner's decision needs the owner's list first (`at`, `key`, `owner_decision`: hub/perms.py): the answer on the device cannot stand in for it; `replaces` (hub/perms.py `Policy.replaces`) is refused the same way. Returns None, or the reason as the error of a reply. Leaves one `perm` trace event."""
+    who = perms.device_app(subject, category, at, key)
+    allowed, why = hub.policy.decide(category, who, owner_decision, replaces)
+    if allowed:
+        err = app_permission_error(hub.c, mode, app_id, category)
+    elif why in perms.REASONS:
+        err, mode = perms.why_refused(hub.c["permissions"][category], category, why, who, replaces), why
+    else:
+        err = "denied: the Hub does not lend \"%s\"" % hub.c["permissions"][category]
     hub.trace.emit("perm", subject=subject, category=category, cap=kind, action=action, target="hub", mode=mode, decision="allow" if err is None else "deny")
     return err
 
@@ -99,7 +106,7 @@ class DeviceBinder:
 
     # ------------------------------------------------------------------ the check
 
-    def check(self, ep, app, category, kind, method):
+    def check(self, ep, app, category, kind, method, owner_decision=False, replaces=None):
         """None when the bound app of this node may do it; else the reason, written as the error of the reply (`denied:`, `ask:`, `not_bound:`)."""
         b = self.bound.get(ep.node_id)
         if b is None or (app is not None and app["id"] != b.id):
@@ -107,7 +114,7 @@ class DeviceBinder:
             return "not_bound: %s has not bound this app (hub.bind first)" % ep.name
         cls = perms.DEVICE_CLASS.get(category)
         mode = b.perms.get(cls, "ask") if cls else "auto"
-        return lend_decision(self.hub, b.subject(), category, kind, method, mode, b.id)
+        return lend_decision(self.hub, b.subject(), category, kind, method, mode, b.id, at=(ep.name, b.id), key=ep.key_id, owner_decision=owner_decision, replaces=replaces)
 
     # ------------------------------------------------------------------ node lifecycle
 

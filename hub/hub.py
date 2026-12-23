@@ -53,6 +53,7 @@ MAX_PAYLOAD = session.DEFAULT_MAX_MESSAGE - M.DELIVER_HEADER
 class Endpoint:
     """Hub 眼中的一個通訊對象。"""
     kind = "node"
+    key_id = None                       # which key the connection proved for the device it names (the listener for devices, hub/auth.py `key_id`); None: none
     role = perms.DEVICE                 # who this is for the permission checkpoint (hub/perms.py). Set by the Hub from how the endpoint came to be, never from what the peer says; the least by default
     approved = frozenset()              # the permission classes the owner approved for an installed app (role APP; hub/deploy.py sets it)
 
@@ -187,6 +188,7 @@ class Hub:
         self.rpc_done = {}                 # node id of a caller (an app, a device, a tool) -> when it last got the answer of a call to a device (self.clock); hub/deployschedule.py asks whether an app is still at work
         self.rpc_last = {}                 # 節點 id → 最近一次對它轉送請求、或它回覆完成的時間（self.clock）；hub/settle.py 用它判斷「沒有更多東西要送」
         self.storage = Storage(on_error=self._storage_error)      # every file the Hub writes while it runs (hub/storage.py): the event loop never waits for the disk
+        self.policy.devices.storage = self.storage
         self.night_wash = night_wash
         if night_wash is not None:
             night_wash.storage = self.storage
@@ -310,9 +312,12 @@ class Hub:
         區網監聽（mode＝hmac）則先做 HMAC 挑戰—回應認證（docs/auth.md），通過才收宣告。"""
         authed = None
         if mode == "hmac":
-            authed = await hub_auth.hub_handshake(self, sess, self.first_message_timeout)
-            if authed is None:
+            proved = await hub_auth.hub_handshake(self, sess, self.first_message_timeout)
+            if proved is None:
                 return None
+            authed, key = proved
+            key_id = hub_auth.key_id(key)
+            owners = await self.policy.devices.proved(authed, key_id)      # may wait for the disk, so it comes before anything is decided about this connection
         async def deny(reason, why):
             self.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=why)
             await sess.reset(reason)
@@ -360,6 +365,10 @@ class Hub:
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.scope = scope if mode != "hmac" else None
         ep.contract_version = declared
+        if mode == "hmac":
+            ep.key_id = key_id
+            if not owners:
+                self.trace.emit("owner_device_other", name=ep.name, problem=self.policy.devices.problem)
         ep.owner_tool = mode == "token"                  # proved the Hub's token on the local listener; node_up takes it back when it declares a capability
         ep.tool = manifest["board"] if mode == "token" and manifest["board"] in TOOL_BOARDS and not manifest["caps"] else None      # the owner's own tool (hub/opslog.py)
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
@@ -612,15 +621,15 @@ class Hub:
                     return d, dn
         return None
 
-    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None):
+    def permission_error(self, ep, category, cap, action, target="hub", app=None, quiet=False, subject=None, owner_decision=False, replaces=None):
         """The permission checkpoint of everything an endpoint asks for: None when allowed, else the error of the reply. The decision is hub/perms.py `Policy.decide`; this says who is asking.
-        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll)."""
+        `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll). `owner_decision`: the contract says the method is the owner's to call. `replaces`: the app the owner named that the call would replace (`Policy.replaces`)."""
         if subject is None:
             subject = perms.device_app("app:%s@%s" % (app["id"], ep.name), category) if app is not None else perms.Subject(ep.role, ep.name, ep.approved)
-        ok, mode = self.policy.decide(category, subject)
+        ok, mode = self.policy.decide(category, subject, owner_decision, replaces, owners_tool=(cap, action) in perms.OWNERS_CALLS)
         if not quiet:
             self.trace.emit("perm", subject=subject.name, category=category, cap=cap, action=action, target=target, mode=mode, decision="allow" if ok else "deny")
-        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject)
+        return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject, replaces)
 
     def subscribe(self, ep, source_id, topic, lease, policy):
         src = self._name_of(source_id)
@@ -809,11 +818,7 @@ class Hub:
             args = self.ck.fields(mdef["args"], req["args"], "args")
         except ValueError as e:
             return fail("bad_args: %s" % e)
-        cat = self.c["capabilities"][decl["kind"]]["permission"]
-        if req.get("app") is not None and self.devbind is not None:     # an app on a device: the class's mode, then the owner's answer for this app (both in hub/devbind.py)
-            bad = self.devbind.check(ep, req["app"], cat, decl["kind"], req["method"])
-        else:
-            bad = self.permission_error(ep, cat, decl["kind"], req["method"], rec.name)
+        bad = self._call_error(ep, req, decl["kind"], req["method"], args, rec.name)
         if bad is not None:
             return fail(bad)
         gated = self._gate_rpc(ep, rec, decl, req["method"], args)
@@ -831,6 +836,9 @@ class Hub:
                     args = self.ck.fields(self.c["capabilities"][decl["kind"]]["methods"][method]["args"], args, "args")
                 except ValueError as e:
                     return fail("bad_args: %s" % e)
+                if (self._owner_decision(decl["kind"], method) or self.policy.replaces(rec.name, decl["kind"], method, args)) and (
+                        bad := self._call_error(ep, req, decl["kind"], method, args, rec.name)) is not None:
+                    return fail(bad)                                # a gate cannot turn an ordinary call into a decision of the owner
                 req = {**req, "cap": cap_id, "method": method}
                 base = {**base, "cap": cap_id, "method": method}
         sent, drawn = args, {}
@@ -860,6 +868,17 @@ class Hub:
         self.trace.emit("rpc_request", status="forwarded", args=args, hub_rpc=hid, **base, **drawn, **({"night_wash": True} if wash else {}))
         rec.ep.send_deliver(rec.ep.alloc_id(), ep.node_id, self.T["rpc_request"], fwd)
         return M.ACK_ACCEPTED
+
+    def _owner_decision(self, kind, method):
+        return self.c["capabilities"][kind]["methods"][method].get("owner_decision") is True
+
+    def _call_error(self, ep, req, kind, method, args, target):
+        """May this caller call this method of a node? None, or the error of the reply."""
+        cat, owner = self.c["capabilities"][kind]["permission"], self._owner_decision(kind, method)
+        replaces = self.policy.replaces(target, kind, method, args)
+        if req.get("app") is not None and self.devbind is not None:     # an app on a device: the class's mode, then the owner's answer for this app (both in hub/devbind.py)
+            return self.devbind.check(ep, req["app"], cat, kind, method, owner_decision=owner, replaces=replaces)
+        return self.permission_error(ep, cat, kind, method, target, owner_decision=owner, replaces=replaces, quiet=owner and req["to"] == ep.node_id)      # quiet: a provider asks whether this Hub holds its method back
 
     @staticmethod
     def _draws_for(ep, req):

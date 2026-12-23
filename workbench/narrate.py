@@ -14,6 +14,7 @@ import re
 
 from i18n import Tr
 from i18n import text as _text
+from hub.perms import NAMED_APP, OTHER_KEY, OWNER_ONLY, OWNERS_TOOL
 from workbench import labels
 
 WB_NAME = "workbench"
@@ -135,6 +136,8 @@ def narrate(ev, ctx):
         return put(Tr("tl.directory", rev=ev.get("rev")), main=False)
     if e in ("app_up", "app_down"):
         return put(Tr("tl.app_up" if e == "app_up" else "tl.app_down", name=who(name)[0]), main=False, app=who(name)[1])
+    if e == "owner_device_other":
+        return put(Tr("tl.owner_device_other", node=name) if ev.get("problem") is None else Tr("tl.owner_device_problem", node=name, problem=ev["problem"]), "warn", nodes=[name])
     if e == "device_paired":
         return put(Tr("tl.device_paired", node=ev.get("node")), nodes=[ev.get("node")])
     if e in ("device_renamed", "device_removed", "device_restored"):
@@ -193,6 +196,9 @@ def narrate(ev, ctx):
         return put(Tr("tl.rpc_late", target=who(ev.get("target"))[0], caller=who(ev.get("caller"))[0], method=ev.get("method")), main=False, nodes=[ev.get("target")])
     if e == "perm":
         allow = ev.get("decision") == "allow"
+        why = {OWNER_ONLY: "tl.perm_owner", NAMED_APP: "tl.perm_named", OTHER_KEY: "tl.perm_other_key", OWNERS_TOOL: "tl.perm_owners_tool"}.get(ev.get("mode"))
+        if why is not None:
+            return put(Tr(why, who=who(ev.get("subject"))[0], cap=ev.get("cap"), action=ev.get("action")), "error")
         return put(Tr("tl.perm_allow", who=who(ev.get("subject"))[0], category=ev.get("category")) if allow else
                    Tr("tl.perm_deny", who=who(ev.get("subject"))[0], category=ev.get("category"), mode=ev.get("mode")),
                    "info" if allow else "error", main=not allow)

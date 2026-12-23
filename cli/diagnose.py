@@ -25,7 +25,7 @@ import contract
 from cli import health, hubfile, ops, redact, shot, timeline
 from cli.lang import T
 from hub import debuglog, nodehealth, opslog, platformid, triallog
-from hub.perms import DEVICE_CLASS
+from hub.perms import DEVICE_CLASS, REASONS
 
 SINCE = "24h"
 ONLINE_S = 45.0                # everything that waits for the Hub or the device, together
@@ -216,7 +216,7 @@ def permissions(st, node, events):
         elif e.get("ev") == "perm" and e.get("decision") == "deny":
             m = re.fullmatch(r"app:(.+)@%s" % re.escape(node), str(e.get("subject")))
             if m:
-                cls = DEVICE_CLASS.get(e.get("category"), e.get("category"))
+                cls = e["mode"] if e.get("mode") in REASONS else DEVICE_CLASS.get(e.get("category"), e.get("category"))      # not a matter of the answers given for the class
                 d = row(m.group(1))["denied"]
                 d[cls] = d.get(cls, 0) + 1
     return out

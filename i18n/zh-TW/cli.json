@@ -47,6 +47,7 @@
  "cli.config.file": "設定檔：{path}{note}",
  "cli.config.file_missing": "（還沒有；weave config set 會建立）",
  "cli.config.not_there": "{setting} 本來就不在 {path} 裡",
+ "cli.config.problem": "{path} 寫錯了：{problem}",
  "cli.config.removed": "已從 {path} 拿掉 {setting}（回到預設）",
  "cli.config.source": "[來源：{source}]",
  "cli.config.written": "已寫入 {path}：{setting}",

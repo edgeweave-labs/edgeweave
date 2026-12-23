@@ -109,7 +109,8 @@ the all-zero placeholder of the template. `--test-values` builds with fake value
 [Add a device](../guides/add-a-device.md)) asks the live Hub to make a key for a device id (`hub.devices.pair`). The key is shown **once**,
 is kept in `pairing.json` inside the Hub's state folder (mode `0600`), and the running Hub accepts it immediately and after a restart.
 A device id is 1 to 32 letters, digits, dot, dash or underscore, starting with a letter or digit. `hub.devices.unpair` withdraws a key
-only while the device has never connected. The live Hub merges the pairing keys with the keys from the secrets file when it starts with
+only while the device has never connected. Only the owner's own tools can make or withdraw a key, or remove and restore a device; no device
+and no app can. The live Hub merges the pairing keys with the keys from the secrets file when it starts with
 `--listen-lan`; a Hub without `--production` (`weave hub`) reads the secrets file only.
 
 **The `node_id`.** A device has no provisioning step: `node_id` is the first 8 bytes of `SHA-256("edgeweave:node:" + name)` read as a

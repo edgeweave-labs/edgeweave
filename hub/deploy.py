@@ -20,6 +20,7 @@ optional `lang`; the texts of the reply (message, reasons, headline) are in that
 """
 import asyncio
 import base64
+import contextlib
 import json
 import shutil
 import time
@@ -124,6 +125,7 @@ class Run:
         self.host = None
         self.lock = asyncio.Lock()
         self.stopping = False          # 這個 Run 已經結束（停止、故障、被取代）：之後的事件都不理
+        self.settled = asyncio.Event()     # set when what ended this Run has written the record as well (it stands a moment after `stopping`: the process takes time to end)
         self.quiet = False             # 我們自己正在重啟 host：舊行程的結束不算故障
         self.streak = 0
         self.errors = deque(maxlen=5)
@@ -197,8 +199,9 @@ class Deployer:
             self.hub.listeners.remove(self._on_directory)
         for t in list(self._tasks):
             t.cancel()
-        for run in list(self.runs.values()):
-            await self._halt(run)
+        for app in list(self.runs):
+            async with self._ending(app):
+                pass
         await self.tryout.stop_apps()
         await self.tryout.stop_devices()
         if self.caller.online:
@@ -497,7 +500,8 @@ class Deployer:
 
     async def _wait_pictures(self, run, timeout):
         """等在線的（不深睡的）裝置各畫出第一張並讀回；睡覺中的不等。
-        Only the one who asked waits: call this without `_mut`. The app may be stopped, replaced or removed meanwhile, and that ends the wait."""
+        Only the one who asked waits: call this without `_mut`. The app may be stopped, replaced or removed meanwhile, and that ends the wait, once it is done: before that the record
+        still tells the state from before."""
         if not timeout > 0:                     # also when it is no number
             return
         end = time.monotonic() + min(timeout, MAX_WAIT)
@@ -510,6 +514,8 @@ class Deployer:
             if not want or (all(t in rec["evidence"] for t in want) and run.host is not None):
                 return
             await asyncio.sleep(0.05)
+        if run.stopping:
+            await run.settled.wait()
 
     # ================================================================ 啟動、重啟、停止、故障
 
@@ -628,6 +634,19 @@ class Deployer:
         if rec.pop("not_running", None) is not None:
             self.save()
 
+    @contextlib.asynccontextmanager
+    async def _ending(self, app):
+        """The one way to end the Run of an app from outside (stop, remove, replace, try again, close the Hub): its process is ended, then the body writes the record, and only then
+        those who wait for this Run's pictures go on. Gives the Run, or None when there is none."""
+        run = self.runs.pop(app, None)
+        try:
+            if run is not None:
+                await self._halt(run)
+            yield run
+        finally:
+            if run is not None:
+                run.settled.set()
+
     async def _halt(self, run):
         """結束一個 Run（停止、被取代、Hub 關閉）：停掉行程，不動裝置上的畫面。"""
         run.stopping = True
@@ -652,20 +671,23 @@ class Deployer:
         if run.stopping or rec is None or self.runs.get(run.app) is not run:
             return
         run.stopping = True
-        if run.timer is not None:
-            run.timer.cancel()
-        host, run.host = run.host, None
-        if host is not None:
-            run.quiet = True
-            try:
-                await host.stop()
-            except Exception:  # noqa: BLE001
-                pass
-        rec["state"] = "faulted"
-        rec.pop("not_running", None)               # 故障已是更強的狀態，未運行說明不再重複
-        # the state keeps the reason as a message code (put into words when somebody asks), plus its English text for people who read the file
-        rec["fault"] = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "consecutive": run.streak, "errors": list(run.errors)}
-        self.save()
+        try:
+            if run.timer is not None:
+                run.timer.cancel()
+            host, run.host = run.host, None
+            if host is not None:
+                run.quiet = True
+                try:
+                    await host.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            rec["state"] = "faulted"
+            rec.pop("not_running", None)               # 故障已是更強的狀態，未運行說明不再重複
+            # the state keeps the reason as a message code (put into words when somebody asks), plus its English text for people who read the file
+            rec["fault"] = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "consecutive": run.streak, "errors": list(run.errors)}
+            self.save()
+        finally:
+            run.settled.set()
         self.hub.trace.emit("deploy_fault", app=run.app, version=rec["short"], reason=rec["fault"]["reason"], consecutive=run.streak)
 
     # ================================================================ 規劃：檢查
@@ -908,21 +930,19 @@ class Deployer:
                 await self.sched.drop(conflict_app[len(SCHEDULE_PREFIX):], by=app)
                 continue
             await self._displace(conflict_app, {x["node"] for x in c["conflicts"] if x["used_by"] == conflict_app}, app)
-        old = self.runs.pop(app, None)
-        if old is not None:
-            await self._halt(old)
-        now = self.clock()
-        if rec is None:
-            rec = {"app": app, "targets": [], "approved_permissions": [], "settings": {}, "history": []}
-            self.data["deployments"][app] = rec
-        overrides = c["settings"]["overrides"]
-        rec.update(version=sha, short=sha[:8], subject=c["subject"], targets=nodes, state="active", fault=None,
-                   deployed_at=now, permissions=c["permissions"]["uses"], settings=overrides, evidence={}, last_update={},
-                   summary=spec["summary"], sim_check={k: c["sim_check"].get(k) for k in ("state", "ok", "at", "key", "boards", "pictures", "seconds")})
-        rec["approved_permissions"] = [p for p in self.c["permissions"] if p in set(rec["approved_permissions"]) | set(c["permissions"]["uses"])]
-        rec["history"].insert(0, {"version": sha, "short": sha[:8], "subject": c["subject"], "at": now, "action": action, "targets": nodes})
-        del rec["history"][HISTORY_MAX:]
-        self.save()
+        async with self._ending(app):
+            now = self.clock()
+            if rec is None:
+                rec = {"app": app, "targets": [], "approved_permissions": [], "settings": {}, "history": []}
+                self.data["deployments"][app] = rec
+            overrides = c["settings"]["overrides"]
+            rec.update(version=sha, short=sha[:8], subject=c["subject"], targets=nodes, state="active", fault=None,
+                       deployed_at=now, permissions=c["permissions"]["uses"], settings=overrides, evidence={}, last_update={},
+                       summary=spec["summary"], sim_check={k: c["sim_check"].get(k) for k in ("state", "ok", "at", "key", "boards", "pictures", "seconds")})
+            rec["approved_permissions"] = [p for p in self.c["permissions"] if p in set(rec["approved_permissions"]) | set(c["permissions"]["uses"])]
+            rec["history"].insert(0, {"version": sha, "short": sha[:8], "subject": c["subject"], "at": now, "action": action, "targets": nodes})
+            del rec["history"][HISTORY_MAX:]
+            self.save()
         await self._prune(app, rec)
         self.hub.trace.emit("deploy_" + action, app=app, version=sha[:8], targets=nodes)
         await self._launch(app)
@@ -946,24 +966,20 @@ class Deployer:
         rec["targets"] = [t for t in rec["targets"] if t not in nodes]
         rec["history"].insert(0, {"version": rec["version"], "short": rec["short"], "subject": subject, "at": self.clock(), "action": action, "targets": list(rec["targets"])})
         del rec["history"][HISTORY_MAX:]
-        old = self.runs.pop(app, None)
-        if old is not None:
-            await self._halt(old)
-        if rec["targets"]:
-            rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
-            rec["last_update"] = {k: v for k, v in rec["last_update"].items() if k in rec["targets"]}
+        async with self._ending(app) as old:
+            if rec["targets"]:
+                rec["evidence"] = {k: v for k, v in rec["evidence"].items() if k in rec["targets"]}
+                rec["last_update"] = {k: v for k, v in rec["last_update"].items() if k in rec["targets"]}
+            elif keep_empty:
+                rec["state"], rec["fault"] = "stopped", None
+            else:
+                del self.data["deployments"][app]
             self.save()
-            if relaunch and rec["state"] == "active":
-                run = await self._launch(app)
-                if keep_shown and old is not None:
-                    run.last_show.update({n: t for n, t in old.last_show.items() if n in rec["targets"]})
-                    run.evidence_pending -= {n for n in rec["targets"] if n in rec["evidence"]}
-        elif keep_empty:
-            rec["state"], rec["fault"] = "stopped", None
-            self.save()
-        else:
-            del self.data["deployments"][app]
-            self.save()
+        if rec["targets"] and relaunch and rec["state"] == "active":
+            run = await self._launch(app)
+            if keep_shown and old is not None:
+                run.last_show.update({n: t for n, t in old.last_show.items() if n in rec["targets"]})
+                run.evidence_pending -= {n for n in rec["targets"] if n in rec["evidence"]}
 
     async def _prune(self, app, rec):
         """只留最近 keep_versions 個上線過的版本；其他的版本資料夾刪掉（剛取出、還沒用的也一起；prune_min_age 秒內才取出的不動）。"""
@@ -1058,11 +1074,9 @@ class Deployer:
                 self.hub.trace.emit("deploy_stop_nodes", app=app, nodes=sorted(nodes))
                 return {"ok": True, "message": msg.M("stop.done_on", app=app, nodes=sorted(nodes)), "reasons": [],
                         "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
-            run = self.runs.pop(app, None)
-            if run is not None:
-                await self._halt(run)
-            rec["state"], rec["fault"] = "stopped", None
-            self.save()
+            async with self._ending(app):
+                rec["state"], rec["fault"] = "stopped", None
+                self.save()
             self.hub.trace.emit("deploy_stop", app=app, version=rec["short"])
             return {"ok": True, "message": msg.M("stop.done", app=app), "reasons": [],
                     "conflicts": [], "needs_confirm": [], "deployment": self._describe(app)}
@@ -1109,11 +1123,9 @@ class Deployer:
             if conflicts:
                 return self._fail("conflict", msg.M("retry.conflict", list=[x["text"] for x in conflicts]), [x["text"] for x in conflicts],
                                   conflicts=conflicts)
-            old = self.runs.pop(app, None)
-            if old is not None:
-                await self._halt(old)
-            rec["state"], rec["fault"], rec["evidence"], rec["last_update"] = "active", None, {}, {}
-            self.save()
+            async with self._ending(app):
+                rec["state"], rec["fault"], rec["evidence"], rec["last_update"] = "active", None, {}, {}
+                self.save()
             self.hub.trace.emit("deploy_retry", app=app, version=rec["short"])
             run = await self._launch(app)
             r = {"ok": True, "message": msg.M("retry.done", app=app, short=rec["short"]), "reasons": [], "conflicts": [],
@@ -1138,9 +1150,8 @@ class Deployer:
             rec["evidence"], rec["last_update"] = {}, {}          # 設定一改畫面可能就不同：舊證據不能冒充新的
             self.save()
             if rec["state"] == "active":
-                old = self.runs.pop(app, None)
-                if old is not None:
-                    await self._halt(old)
+                async with self._ending(app):
+                    pass                                          # the record has the new settings already
                 await self._launch(app)
             self.hub.trace.emit("deploy_settings", app=app, settings=settingsdecl.masked(rec["settings"]))
             return {"ok": True, "message": msg.M("settings.done", app=app), "reasons": [], "conflicts": [],

@@ -3,6 +3,7 @@
 A plugin is accepted only if every check passes. Nothing is half-loaded: a rejected plugin contributes no
 capability kinds, no boards, no apps and no providers, and `Discovery.rejected` says why.
 """
+import difflib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
 ALLOWED_PLUGIN_KEYS = {"id", "name", "version", "summary", "requires_contract", "python_path", "providers", "extensions", "i18n"}
 ALLOWED_CONTRACT_KEYS = {"types", "enums", "capability"}
+ALLOWED_METHOD_KEYS = {"summary", "args", "result", "owner_decision"}
 RESERVED_IDS = {"core", "plugin", "plugins", "sim", "hub", "weave"}
 CONFIG_ENV, PLUGINS_ENV, WORKSPACE_ENV = "EDGEWEAVE_CONFIG", "EDGEWEAVE_PLUGINS", "EDGEWEAVE_WORKSPACE"
 BOARDS_ENV = "EDGEWEAVE_BOARDS_DIR"
@@ -75,6 +77,8 @@ SETTINGS = {
                    "doc": "the Xtensa `xtensa-esp32s3-elf-addr2line` the Hub uses to turn the addresses of a device crash into function, file and line (hub/crashdecode.py); not set: PATH, then the ESP-IDF tools folder"},
     "permissions": {"kind": "modes", "env": None, "default": {},
                     "doc": "how the Live Hub treats each permission class: auto (default), ask (an app needs your yes when it is installed) or deny; `weave config set permissions control=ask network=deny`"},
+    "owner_apps": {"kind": "apps", "env": None, "default": [],
+                   "doc": "the apps that may decide in your name (methods marked owner_decision), each as <device>/<app id>; the device has to connect with its key; `weave config set owner_apps desk-1/notes`"},
     "clean_deny": {"kind": "list", "env": "EDGEWEAVE_CLEAN_DENY", "default": [],
                    "doc": "deny lists for `make check-clean` (TOML files outside the repository: words that must never appear in it); the environment variable holds files separated by `:`"},
 }
@@ -177,12 +181,15 @@ def addr2line_setting():
 
 
 def _check_modes(raw):
-    """The `permissions` table with every class and mode checked. A mistake is an error, never silently `auto`."""
+    """The `permissions` table with every class and mode checked. A mistake is an error, never silently `auto`. An `owner_apps` line below `[permissions]` belongs to that table by the rules of
+    TOML; it is no class, and it opens nothing: `setting_problems` tells where it has to stand."""
     import contract
     classes = list(contract.base()["permissions"])
     if not isinstance(raw, dict):
         raise PluginError("%s: `permissions` must be a table such as { control = \"ask\" }" % config_path())
     for cls, mode in raw.items():
+        if cls == "owner_apps":
+            continue
         if cls not in classes:
             raise PluginError("permissions: there is no class %r (classes: %s)" % (cls, ", ".join(classes)))
         if mode not in PERMISSION_MODES:
@@ -196,6 +203,38 @@ def permission_modes():
     return {**{c: "auto" for c in contract.base()["permissions"]}, **_check_modes(_raw("permissions")[0] or {})}
 
 
+OWNER_APP_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,31})/([A-Za-z0-9][A-Za-z0-9_-]{0,63})")
+
+
+def _read_owner_apps(raw):
+    """(the entries of an `owner_apps` value that name an app, [what is wrong with the rest])."""
+    if not isinstance(raw, list):
+        return [], ["owner_apps: must be a list such as [\"desk-1/notes\"]; nobody is named"]
+    good = [x for x in raw if isinstance(x, str) and OWNER_APP_RE.fullmatch(x)]
+    return list(dict.fromkeys(good)), ["owner_apps: %r is not <device>/<app id>; this entry names nobody" % (x,) for x in raw if x not in good]
+
+
+def owner_apps():
+    """{(device, app id)}: the apps that may decide in the owner's name (hub/perms.py). Empty unless the `owner_apps` setting names some. A mistake in it names nobody, so it only ever closes:
+    it does not stop the Hub, on which everything else runs. `setting_problems` has the sentence for it, which the Hub's start and `weave config` print."""
+    raw = _raw("owner_apps")[0]
+    return frozenset(tuple(x.split("/")) for x in _read_owner_apps([] if raw is None else raw)[0])
+
+
+def setting_problems():
+    """[sentence]: what stands in edgeweave.toml and has no effect: an `owner_apps` entry that names nobody, a key that is no setting, a setting below a `[table]` line (it belongs to that table)."""
+    raw, conf = _raw("owner_apps")[0], read_config()
+    out = [] if raw is None else _read_owner_apps(raw)[1]
+    for key, value in conf.items():
+        inside = [k for k in value if k in SETTINGS] if isinstance(value, dict) and key != "owner_apps" else []
+        out += ["%s: it stands below the line [%s] and has no effect there; settings come before the first [table] line" % (k, key) for k in inside]
+        if key not in SETTINGS and not inside:
+            near = difflib.get_close_matches(key, SETTINGS, 1)
+            if near or not isinstance(value, dict):
+                out.append("%s: there is no such setting, it has no effect%s" % (key, "; did you mean %s?" % near[0] if near else ""))
+    return out
+
+
 def effective_settings():
     """[{key, value, source, env, default, doc}] for `weave config`: the value in effect and where it came from."""
     out = []
@@ -205,6 +244,8 @@ def effective_settings():
             value = [str(Path(p).expanduser()) for p in (raw or [])]
         elif meta["kind"] == "modes":
             value = ["%s=%s" % x for x in _check_modes(raw or {}).items()]
+        elif meta["kind"] == "apps":
+            value = _read_owner_apps([] if raw is None else raw)[0]
         else:
             value = str({"workspace": workspace_dir, "boards_dir": boards_dir, "secrets_dir": secrets_dir,
                          "secrets": lambda: secrets_file("secrets", "secrets.env"),
@@ -215,7 +256,11 @@ def effective_settings():
 
 
 def _toml_value(kind, values):
-    if kind == "list":
+    if kind == "apps":
+        values, wrong = _read_owner_apps(values)
+        if wrong:
+            raise PluginError(wrong[0])
+    if kind in ("list", "apps"):
         return "[" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + "]"
     if kind == "modes":
         pairs = [v.partition("=") for v in values]
@@ -507,10 +552,20 @@ def _load_fragment(path, pid, base):
             raise PluginError("capability %r must declare `permission` (one of the four core classes)" % kind)
         if cap["permission"] not in base["permissions"]:
             raise PluginError("capability %r: permission %r is not one of the four core classes (%s)" % (kind, cap["permission"], ", ".join(base["permissions"])))
+        for name, m in cap.get("methods", {}).items():
+            extra = set(m) - ALLOWED_METHOD_KEYS
+            if extra:                                       # a misspelled owner_decision must not become a method that everybody may call
+                raise PluginError("capability %r: method %s has unknown keys: %s" % (kind, name, ", ".join(sorted(extra))))
+            if not isinstance(m.get("owner_decision", False), bool):
+                raise PluginError("capability %r: method %s: owner_decision is true or false" % (kind, name))
     try:
         frag["capabilities"] = gen.parse_capabilities(raw.get("capability", {}))
     except (KeyError, TypeError) as e:
         raise PluginError("contract.toml: malformed capability definition (%s)" % e) from None
+    for kind, cap in raw.get("capability", {}).items():     # the SDK's parser keeps what a device needs to know; who may call is the Hub's business
+        for name, m in cap.get("methods", {}).items():
+            if m.get("owner_decision"):
+                frag["capabilities"][kind]["methods"][name]["owner_decision"] = True
     merged = {k: dict(v) if isinstance(v, dict) else v for k, v in base.items()}
     merged["types"] = {**base["types"], **frag["types"]}
     merged["enums"] = {**base["enums"], **frag["enums"]}
