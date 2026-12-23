@@ -732,13 +732,17 @@ class PortSymlink(unittest.TestCase):
         self.assertEqual(calls["n"], 1)                                                        # 試過沒連上就等下次醒來，不是每輪重試
 
     def test_wake_accepts_a_by_id_symlink(self):
-        with mock.patch.object(device, "list_ports", return_value=self.ports), \
+        hub = Path(self.tmp) / "hub.json"                                                      # the Live Hub of this test: no Hub has to run on the machine
+        hub.write_text("{}")
+        verify = mock.Mock(return_value=None)
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": self.tmp}), \
+                mock.patch.object(device, "list_ports", return_value=self.ports), \
                 mock.patch.object(device, "send_wake") as sw, \
-                mock.patch.object(device, "_wake_verify", new=mock.Mock(return_value=None)), \
+                mock.patch.object(device, "_wake_verify", new=verify), \
                 mock.patch("asyncio.run", return_value={"ok": True}):
             device.wake("metalio", self.link, 0, 1, None, lambda m: None)
         sw.assert_called_once_with(self.link)
-
+        self.assertEqual(verify.call_args.args[0], hub)                                        # EDGEWEAVE_STATE_DIR says which Hub, as for every other verb
 
 if __name__ == "__main__":
     unittest.main()

@@ -756,7 +756,7 @@ def send_wake(port):
 
 def hub_file_for(explicit=None):
     from cli import hubfile
-    cands = [explicit, str(Path.home() / ".local" / "state" / "edgeweave" / "hub.json"), str(hubfile.DEFAULT)]
+    cands = [explicit, str(state_dir_for() / "hub.json"), str(hubfile.DEFAULT)]
     for c in cands:
         if c and Path(c).exists():
             return Path(c)
