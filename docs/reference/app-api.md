@@ -4,7 +4,7 @@ Everything an app can use on a device: the `weave` module, every app-facing capa
 [../guides/write-an-app.md](../guides/write-an-app.md). The single definition of capabilities is [`contract/capabilities.toml`](../../deps/edgeweave-sdk/contract/capabilities.toml);
 `build/gen/api.md` is the same thing generated. This page adds what the contract cannot say: the rules, the events in order and the limits.
 
-Screen texts of the Metalio PDA are in Traditional Chinese and are shown in `code`.
+Screen texts in examples are in Traditional Chinese and are shown in `code`.
 
 ## Conventions
 
@@ -100,8 +100,7 @@ The status bar and the title row belong to the system: a touch that starts there
 Keys 2 (middle) and 3 (right) are the previous and next page keys; with the default setting the volume keys 5 and 6 are the same two. `[needs.next]` with `where.label = "NEXT"` and `[needs.prev]`
 with `where.label = "PREV"` give them. `key:on("event", fn)` receives a bare string: `down`, `up`, `click` or `long`. With the volume keys set to `調音量` the capabilities `VOL+` and `VOL-` exist too.
 
-Keys 1, 4 and 7 always belong to the system: 1 is home (a long press opens the `通知` panel), 4 is the personal assistant, 7 is power. An app never sees them. The table of keys is in
-[../design/metalio-ui.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-ui.md#keys).
+Keys 1, 4 and 7 always belong to the system: 1 is home (a long press opens the `通知` panel), 4 is the personal assistant, 7 is power. An app never sees them.
 
 ### `sys.softkeys`
 
@@ -253,7 +252,7 @@ app ran since boot, `lua_peak_kb` (the highest Lua memory it reached; reset by a
 | `drain_x10?` | Percent points lost per hour times 10 (`15` is 1.5 %/h): the mean of the drops between two neighbouring hours that were both on battery. Left out with fewer than two such pairs. |
 | `remain_h?` | `battery / drain` in whole hours. Left out on external power and when `drain_x10` is missing or zero. |
 | `asleep_pct?` | Share of the recorded time spent asleep, 0 to 100. |
-| `awake_s` | Four integers, seconds awake in the 24 hours by tier: T0 lock-screen clock, T1 sync, T2 in use, T3 update and maintenance ([the tiers](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md)). |
+| `awake_s` | Four integers, seconds awake in the 24 hours by tier: T0 lock-screen clock, T1 sync, T2 in use, T3 update and maintenance. |
 | `asleep_s`, `wakes`, `refreshes`, `wifi_s` | In the 24 hours: seconds asleep, wake-ups from sleep (timer, power key, touch), panel refreshes (partial and full), seconds with the Wi-Fi radio on. |
 
 Each hour is the difference of two readings of the power record (so `awake_s`, `wakes` and `wifi_s` are what the Hub also sees in `woke.power`), taken at most every 5 minutes while the clock is set; without a trusted clock
@@ -274,11 +273,11 @@ moves the clock one hour.
 `net:on("synced", fn)`: `{ at, requests, failed }` when a sync window ends; a good moment to read data again.
 
 **There is no method that turns the radio on or off.** Apps do not control the radio. They ask for data with `net.http`; the system opens the radio, sends everything that is queued in one sync window,
-and closes it, as described in [../design/metalio-power.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-power.md) (tier T1). A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
+and closes it. A window opens as soon as the foreground app has a queued request: an app only runs while the device is in use, and then the radio is up. The sync frequency setting (`即時`, `每 15 分鐘`, `每小時`, in Settings) is the schedule of the *locked* device: when it connects to the host and how often (the one rule is `ew_power_sync_due` in `firmware/ew_system/power_policy.c`). It never changes the API: `net.status` tells the app how old its data is.
 
 ### `net.wifi`
 
-Choosing a Wi-Fi network on the device (Metalio Settings › Network). **System apps only:** any other app gets `denied` for every method, and a platform without Wi-Fi does not declare it (`weave.need` of an optional `net.wifi` is `nil`).
+Choosing a Wi-Fi network on the device (the device's Settings › Network). **System apps only:** any other app gets `denied` for every method, and a platform without Wi-Fi does not declare it (`weave.need` of an optional `net.wifi` is `nil`).
 
 | Method | What it does |
 |---|---|
@@ -313,7 +312,7 @@ The home key cancels a request in progress. The call waits until the request is 
 
 Needs the `net` permission. With `先問我` the first request answers `ask:` and the system opens a question page; see [Permissions](#permissions).
 
-**Which network is the system's business.** With Wi-Fi the request goes out on it. Without Wi-Fi, a device that can borrow its host's network (Metalio, over BLE) asks the host to make the request; the app does not change
+**Which network is the system's business.** With Wi-Fi the request goes out on it. Without Wi-Fi, a device that can borrow its host's network over BLE asks the host to make the request; the app does not change
 and cannot tell which road its request took (`net:get().link` is `borrow` meanwhile). The host applies the same ceilings as the table above, its own owner's policy and this app's `net` permission, and the errors are the same
 codes: `offline`, `timeout`, `too_large`, `busy`, `cancelled` and `denied` (the host did not allow it). Requests to the host's own machine (loopback and link-local addresses) are refused; a network address of the home is allowed,
 as it is over Wi-Fi. See [borrow-http.md](borrow-http.md) for what the host does.
@@ -334,7 +333,7 @@ must be declared in `app.toml` as `[widget] sizes = ["small", "wide"]`. The scen
 
 ### `haptic.pulse`
 
-`haptic:play(ms)` buzzes for `ms` (default 35, 1 to 200). The capability exists only on boards with a motor (the Metalio E-Ink 4 has one); on others `weave.need` gives `nil` for an optional need.
+`haptic:play(ms)` buzzes for `ms` (default 35, 1 to 200). The capability exists only on boards with a motor; on others `weave.need` gives `nil` for an optional need.
 
 ### `sys.apps`
 
@@ -352,7 +351,7 @@ without the Hub, and the answer only says the request was queued: `apps:on("chan
 ## Capabilities from the Hub
 
 An app on the device may need capabilities the device does not have: another node's sensor, a screen on the desk, and the Hub's own `hub.apps` (the catalogue and the installer; the store app uses it).
-The app declares them like any other need (`kind = "sense.temperature"`, `kind = "hub.apps"`) and uses them the same way. The Hub does the binding ([the design](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)): the
+The app declares them like any other need (`kind = "sense.temperature"`, `kind = "hub.apps"`) and uses them the same way. The Hub does the binding: the
 device's own providers come first, `count = "all"` means every match in the pool, the same words as for an app that runs on the Hub.
 
 ```lua
@@ -373,7 +372,7 @@ if r.ok then weave.log(#r.apps .. " apps") else weave.log(r.error) end
 `cap:on_link(fn)` calls `fn(online)` each time the capability goes offline (`false`) or comes back (`true`); it is available on every capability. A call can also answer `denied: ...` (the owner said
 no), `ask: ...` (the owner is being asked; the app is restarted after the answer), `not_bound: ...`, `timeout: ...`, `too_large: ...` and `busy: ...`.
 
-The arguments of one call are at most 3600 bytes (CBOR); an answer is limited by the receive buffer of the node (128 KiB on the Metalio).
+The arguments of one call are at most 3600 bytes (CBOR); an answer is limited by the receive buffer of the node (128 KiB).
 
 ## Settings
 
@@ -430,7 +429,7 @@ The owner can change any answer in `設定` > `App` > the app. `denied: ...` is 
 
 | Key | Meaning |
 |---|---|
-| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `summary` is one sentence that says what the app does. Without a `name` the id is shown; without a `mark` the first character of the name. `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins; see [../design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). |
+| `id`, `name`, `mark`, `summary`, `tags`, `version` | Identity. `name` is shown, `mark` is one character, `id` equals the folder name (on the device at most 27 characters). `summary` is one sentence that says what the app does. Without a `name` the id is shown; without a `mark` the first character of the name. `version` ("1.3") is compared as dotted numbers to decide which copy of an app wins. |
 | `[i18n.<language>]` | `name`, `mark` and `summary` in another language (`zh-TW`, `en`), for the workbench; what is missing there falls back to the main one. The package for a device carries the main `name` and `mark`. |
 | `icon`, `icon_color` | `icon = "icon.png"`: 48 x 48, black and white, for devices; `icon_color = "icon-color.png"`: in colour, for the workbench. See [App icons](#app-icons). |
 | `[ui] chrome` | `full` (default), `bare` or `fullscreen`. |

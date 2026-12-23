@@ -269,7 +269,7 @@ For example (one key press whose picture took 3.6 s to draw, then a normal tap):
 
 The device keeps one accumulator for this in the system layer (`firmware/ew_system/ew_latency.c`) and takes it when it builds the record. It clears it only after the `woke` has been sent: when the
 send fails, the next record carries the old samples together with the new ones, so nothing is lost and nothing is counted twice. It does not compute percentiles, because a histogram can be added
-across records and a percentile cannot; the Hub does that (`hub/nodehealth.py`). The device still writes one `lat` line per interaction to its log for USB debugging (`docs/design/metalio-ui.md`).
+across records and a percentile cannot; the Hub does that (`hub/nodehealth.py`). The device still writes one `lat` line per interaction to its log for USB debugging.
 
 Compatibility: `lat` is an optional field of an existing type, so records without it stay valid on a new Hub. The contract check is strict about unknown fields, as it was when `power` itself was added:
 **update the Hub before the firmware that sends `lat`**, because an older Hub refuses a `woke` that carries a field it does not know.

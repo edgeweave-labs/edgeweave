@@ -137,16 +137,10 @@ def battery_text(d):
 
 # ------------------------------------------------------------------ talking to the Hub
 
-def _state_dir(a):
-    from cli import deploy
-    return deploy.state_dir_of(a)
-
-
 async def call(a, method, args=None, timeout=60.0):
     from cli import hubfile
     from hub.client import RpcError
-    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(_state_dir(a) / "hub.json")
-    c = await hubfile.tool_client(hubfile.read(path))
+    c = await hubfile.tool_client(hubfile.read_for(a))
     try:
         try:
             return await c.rpc(c.hub_id, "devices", method, args or {}, timeout=timeout)
@@ -188,8 +182,7 @@ def run(a, die, Report):
 
 async def connect(a):
     from cli import hubfile
-    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(_state_dir(a) / "hub.json")
-    return await hubfile.tool_client(hubfile.read(path))
+    return await hubfile.tool_client(hubfile.read_for(a))
 
 
 async def _run(a, die, Report, as_json):

@@ -20,7 +20,7 @@ from hub.firmware import FirmwareManager
 from hub.hub import Hub
 from tests.fake_device.node import FakeDevice, SysFirmware
 from hub.client import RpcError
-from tests.support import ROOT, build
+from tests.support import ROOT, build, sandbox_env
 from tests.support_fw import EPD_BOARD, FwNode, fake_app_image, host_binary
 from tests.test_firmware_update_ui import Fake, NODE, run, setup, status
 
@@ -440,7 +440,7 @@ class PlainWords(unittest.TestCase):
         (self.fw / ("ota-status-%s.json" % NODE)).write_text(json.dumps(st or self.status))
 
     def weave(self, *args):
-        env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_LANG": "zh-TW", "HOME": str(self.td)}
+        env = sandbox_env(self.td)
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "weave"), *args], capture_output=True, text=True, env=env, cwd=ROOT, timeout=60)
         return r.returncode, r.stdout, r.stderr
 

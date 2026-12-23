@@ -74,14 +74,16 @@ def run(a, die, Report):
     try:
         if a.node:
             import asyncio
-            from cli import main as m
+            from cli import tool
 
             async def fn(c):
-                n = m._find(c, a.node)
+                n = tool.find(c, a.node)
                 return n["name"], n["caps"]
             try:
-                name, caps = asyncio.run(m._with_tool(a, fn))
+                name, caps = asyncio.run(tool.with_tool(a, fn))
             except hubfile.NoHub as e:
+                return die(str(e), a.json, 1)
+            except LookupError as e:
                 return die(str(e), a.json, 1)
             spec = _screen_spec(caps, a.cap, T("cli.image.where.node", name=name))
         elif a.board:

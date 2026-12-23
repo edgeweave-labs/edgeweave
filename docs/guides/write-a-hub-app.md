@@ -1,6 +1,6 @@
 # Write an app for the Hub
 
-This guide is for apps that run on the Hub and use any device of the pool (screens, sensors, buttons). An app that runs on the Metalio PDA itself, with the system status bar, soft keys, network, store and widgets, is in [write-an-app.md](write-an-app.md).
+This guide is for apps that run on the Hub and use any device of the pool (screens, sensors, buttons). An app that runs on a device itself, with the system status bar, soft keys, network, store and widgets, is in [write-an-app.md](write-an-app.md).
 
 An EdgeWeave app is a small Lua program that shows things on screens and reacts to sensors and buttons. It never talks to a particular
 board: it asks for **capabilities** ("a screen", "a thermometer") and the platform connects it to whichever devices offer them. The same app
@@ -177,7 +177,7 @@ weave shot <device> -o out/room-temp.png      # the screen's framebuffer as a PN
 ```
 
 `weave shot` prints the evidence with the picture: the device's name and node id, the boot id of this boot and the pixel hash (`--json` gives
-them to a script). Open the PNG and look: nothing clipped, nothing overlapping, colors only from that screen's palette. `weave device errors` and the workbench's
+them to a script). Open the PNG and look: nothing clipped, nothing overlapping, colors only from that screen's palette. `weave device log <device>` and the workbench's
 **Debug** page say what went wrong when it does.
 
 To run the same app on a second kind of screen, name both devices (`--to <one> --to <other>`): the app binds to both and needs no change. `weave board list` lists the models.

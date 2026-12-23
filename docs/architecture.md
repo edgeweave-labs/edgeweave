@@ -16,7 +16,7 @@ Each name stands for one thing.
 | **EdgeWeave platform** | This repository (`edgeweave`): the Hub, the workbench, deployment and vibe mode. Its command line is `weave`. |
 | **EdgeWeave SDK** | The part that devices and third parties build against: the [capability contract](../deps/edgeweave-sdk/docs/capability-contract.md) (`contract/`) and the device-side runtime (`runtime/`, `firmware/node_core`). It lives in its own repository, `edgeweave-sdk`, which this one pins as the submodule `deps/edgeweave-sdk`. |
 | **Board pack** | One board, one repository (`edgeweave-board-<id>`): its profile `board.toml` and its ESP-IDF board layer `idf/`. It depends on a pinned SDK; the platform finds it through the `boards` setting and never imports it. `weave device build` runs the build **on the pack's pinned SDK** and writes the image into the pack's own `build/`; the facts `weave device` needs about the board (short name, MAC prefix, secrets file, reset mode) are the `[device]` table of `board.toml`, not a table in the platform. |
-| **Device product** | A device with its own system layer, system apps and design (`edgeweave-metalio`), downstream of the SDK like a board pack. Day-to-day device work happens there, not in the platform. |
+| **Device product** | A device with its own system layer, system apps and design, downstream of the SDK like a board pack. |
 | **BorrowLink** | The transport protocol between a device and the Hub (`deps/edgeweave-sdk/deps/borrowlink`, a submodule of the SDK). |
 | **Molt** | The OTA update and rescue library for devices (`deps/edgeweave-sdk/deps/molt`, a submodule of the SDK). |
 | **Plugin** | Extra capability kinds, providers, boards and app sources that live in their own repository and are loaded from a list ([guide](guides/write-a-plugin.md)). |
@@ -110,7 +110,7 @@ The Hub forwards RPC requests and fills in the verified source of each message, 
 - **Directory.** The Hub merges the capability declarations of every connected device and answers queries by kind and specification.
 - **Binding.** An app declares what it needs (`needs` in `app.toml`); on install the Hub binds those needs to real capabilities. A single match binds
   automatically; several matches ask once. When a device goes offline the Hub rebinds in the declared order. The rule lives in one place (`hub/binding.py`) and also binds the apps that run on a
-  device: the node's own providers come first ([design](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md)).
+  device: the node's own providers come first.
 - **Derived capabilities.** An app can provide a capability itself (for example, "comfort" computed from several devices' temperature and humidity) and publish it back
   to the pool, so higher-level features stack up.
 - **Permissions.** Classes, each automatic, ask or deny ([setting](reference/configuration.md#permission-classes)): read data, control outputs (lights, screens), borrow the network, microphone, camera and so on.
@@ -165,7 +165,7 @@ Firmware and apps are updated by different mechanisms with different failure mod
 
 Details are in [design/deploy-and-ota.md](design/deploy-and-ota.md) and [guides/deploy-an-app.md](guides/deploy-an-app.md).
 
-A device that runs apps itself (the Metalio PDA) keeps them on its SD card or internal storage; the Hub packs and pushes them, and keeps the one record of what is where, from what the device reports: [design/metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md). That is neither of the two paths above: not a firmware write, and not an app that runs on the Hub.
+A device that runs apps itself keeps them on its SD card or internal storage; the Hub packs and pushes them, and keeps the one record of what is where, from what the device reports. That is neither of the two paths above: not a firmware write, and not an app that runs on the Hub.
 
 ### Firmware layering and external libraries
 

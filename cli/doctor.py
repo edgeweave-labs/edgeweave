@@ -84,7 +84,9 @@ def checks():
     try:
         from vibe import agent as vibe_agent, config as vibe_config
         for cmd, found in vibe_agent.preflight(vibe_config.load()):
-            out.append((cmd, "ok" if found else "missing", found or T("cli.doc.not_found", tool=cmd),
+            # A vibe agent is only needed for "say one sentence to build an app": the workbench opens without it
+            # (that part is simply not mounted), so a missing one is optional, never a gap.
+            out.append((cmd, "ok" if found else "optional", found or T("cli.doc.not_found", tool=cmd),
                         T("cli.doc.vibe_agent_fix", tool=cmd)))
     except Exception as e:  # noqa: BLE001
         out.append(("vibe", "warn", T("cli.doc.vibe_cfg_bad", err=e), T("cli.doc.vibe_cfg_fix")))

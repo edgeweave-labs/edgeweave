@@ -65,9 +65,9 @@ device's HELLO shows a different `node_id` than before, the bridge stops and say
 The Hub's device list is the one place that says which devices the bridge serves. A device is in it when it has a Bluetooth address:
 
 ```
-bin/weave device ble metalio-1 AA:BB:CC:DD:EE:FF      # record the address (the device has to be paired first, above)
-bin/weave device ble metalio-1                        # no address: the bridge stops serving it
-bin/weave device show metalio-1                       # shows it
+bin/weave device ble epaper-1 AA:BB:CC:DD:EE:FF      # record the address (the device has to be paired first, above)
+bin/weave device ble epaper-1                        # no address: the bridge stops serving it
+bin/weave device show epaper-1                       # shows it
 ```
 
 `weave ble-bridge` without an address reads the list from the Hub (`hub.devices.list`, over the Hub connection file) and serves every device that has an address; it reads the list again

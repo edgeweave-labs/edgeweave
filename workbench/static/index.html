@@ -7,7 +7,6 @@
 <title>EdgeWeave</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b9e24e'/%3E%3Cpath d='M8 11h16M8 16h16M8 21h10' stroke='%2311140a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/vibe.css">
 <link rel="stylesheet" href="/deploy.css">
 <link rel="stylesheet" href="/devices.css">
 <link rel="stylesheet" href="/boards.css">
@@ -19,6 +18,21 @@
 <body>
 <div id="root"></div>
 <script src="/i18n.js"></script>
-<script>I18N.boot(['/parts.js', '/icons.js', '/ia.js', '/appicon.js', '/boards.js', '/vibe.js', '/deploy.js', '/runtargets.js', '/home.js', '/apps.js', '/serial.js', '/devices.js', '/add.js', '/launcher.js'], '/app.js');</script>
+<script>
+/* The home page asks the backend which optional scripts to load (/vibe.json): "say one sentence" is only
+   mounted when a vibe agent is present, and the page stays the same file either way. */
+(async () => {
+  let extra = { scripts: [], styles: [] };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);   // a stuck switch must never hang the home page
+  try {
+    const r = await fetch('/vibe.json', { signal: abort.signal });
+    if (r.ok) { const j = await r.json(); if (j && typeof j === 'object') extra = j; }   // null is not a switch
+  } catch (e) { /* without the switch the page still works, only without vibe */ }
+  finally { clearTimeout(timer); }
+  for (const href of extra.styles || []) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  I18N.boot(['/parts.js', '/icons.js', '/ia.js', '/appicon.js', '/boards.js', ...(extra.scripts || []), '/deploy.js', '/runtargets.js', '/home.js', '/apps.js', '/serial.js', '/devices.js', '/add.js', '/launcher.js'], '/app.js');
+})();
+</script>
 </body>
 </html>

@@ -2,6 +2,7 @@
 (examples/, versioned with the platform) and the workspace (a plain folder; every app in it is its own git repository with app.toml at its
 root) are the two built-in ones (plugins/gitsource.py), and a plugin can add more (plugin.toml `[extensions.app_source."<plugin>.<name>"]`, the extension points of plugins/extensions.py).
 Everything that lists, loads or deploys an app (Hub, workbench, deploy, vibe) asks here instead of looking at one hard-coded folder."""
+import os
 from pathlib import Path
 
 import plugins
@@ -38,6 +39,19 @@ def find_app(name):
         if loc and loc.dir:
             return s, loc.dir
     return None, None
+
+
+def resolve_app(name):
+    """The app folder for a name or an explicit folder path, or None when there is none.
+
+    The one way every command finds an app (run, test, pack on the command line; the Hub's deploy and control ask the same
+    sources in the same order): an explicit path (with a separator, or starting with ".", with an app.toml in it) is used
+    as it is; otherwise the first source with an app called `name` (workspace before examples)."""
+    p = Path(name).expanduser()
+    if (os.sep in name or name.startswith(".")) and (p / "app.toml").is_file():
+        return p.resolve()
+    _, d = find_app(name)
+    return d
 
 
 BUILTIN, MINE = boardlib.BUILTIN, boardlib.MINE

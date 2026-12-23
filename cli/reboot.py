@@ -191,14 +191,13 @@ def add_arguments(q):
 def run(a):
     import sys
     from cli import hubfile
-    from cli.device import hub_file_of
     from cli.report import Report, die
     as_json = getattr(a, "json", False)
     if a.wait < 0:
         return die(T("cli.reboot.bad_wait"), as_json, 2)
 
     async def go():
-        c = await hubfile.tool_client(hubfile.read(hub_file_of(a)))
+        c = await hubfile.tool_client(hubfile.read_for(a))
         try:
             return await reboot(c, a.node, a.wait, lambda t: print("# " + t, file=sys.stderr, flush=True))
         finally:

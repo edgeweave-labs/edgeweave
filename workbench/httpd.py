@@ -159,10 +159,18 @@ STATUS = {200: "OK", 204: "No Content", 303: "See Other", 400: "Bad Request", 40
 
 
 class Server:
-    def __init__(self, host="127.0.0.1", port=0, allow_hosts=(), static_dir=None, front=None):
+    # Without vibe there is no "say one sentence" box: the home page asks /vibe.json first and only loads
+    # vibe.js (and its stylesheet) when the backend says they are on, so the frontend never renders a button
+    # that would answer 404. The backend never edits the page's text: the switch is data, not a search-and-replace.
+    VIBE_SCRIPTS = ("/vibe.js",)
+    VIBE_STYLES = ("/vibe.css",)
+    VIBE_FILES = VIBE_SCRIPTS + VIBE_STYLES
+
+    def __init__(self, host="127.0.0.1", port=0, allow_hosts=(), static_dir=None, front=None, vibe=True):
         self.host, self.port, self.front = host, port, front
         self.allow_hosts = {h.lower() for h in allow_hosts}
         self.static_dir = Path(static_dir) if static_dir else None
+        self.vibe = vibe
         self.routes = []             # (method, regex, fn)
         self._server = None
         self._conns = set()
@@ -283,6 +291,9 @@ class Server:
             return json_response({"ok": False, "error": i18n.t("srv.internal", req.lang, no=no)}, 500)
 
     async def _dispatch(self, req):
+        if req.method in ("GET", "HEAD") and req.path == "/vibe.json":
+            return json_response({"scripts": list(self.VIBE_SCRIPTS) if self.vibe else [],
+                                  "styles": list(self.VIBE_STYLES) if self.vibe else []})
         allowed = []
         for method, rx, fn in self.routes:
             m = rx.fullmatch(req.path)
@@ -299,6 +310,8 @@ class Server:
     def _static(self, path):
         if path in ("", "/"):
             path = "/index.html"
+        if not self.vibe and path in self.VIBE_FILES:
+            raise HttpError(404, "srv.not_found", path=path)
         rel = path.lstrip("/")
         try:
             p = (self.static_dir / rel).resolve()
@@ -310,7 +323,8 @@ class Server:
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
             ctype += "; charset=utf-8"
-        return Response(p.read_bytes(), 200, ctype)
+        data = p.read_bytes()
+        return Response(data, 200, ctype)
 
     async def _send(self, writer, res, body=True):
         data = res.body

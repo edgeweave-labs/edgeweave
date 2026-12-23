@@ -10,8 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None):
-    srv = Server(host, port, allow_hosts, STATIC, front)
+def build(wb: Workbench, host="127.0.0.1", port=0, allow_hosts=(), front=None, vibe=True):
+    """vibe=False: the home page is served without the "say one sentence" box (/vibe.json names no scripts, so
+    vibe.js is not loaded, window.Vibe stays missing and home.js renders no vibe entry; /api/vibe/* is not mounted either)."""
+    srv = Server(host, port, allow_hosts, STATIC, front, vibe=vibe)
 
     def wrap(fn):
         async def inner(req, *a):

@@ -140,7 +140,7 @@ contract version. The note names the kind and says what helps: a newer Hub, or l
 - **A failed update leaves its evidence on the Hub, already decoded.** Three pieces, each kept once:
   - **The symbols of every announced version.** `weave device ota publish` also keeps the ELF of the build (`firmware/symbols/<sha256 of the ELF>.elf`, with a small `.json` note: board, version, when). It finds the ELF next to the image (the build folder holds `<project>.bin` and `<project>.elf`)
     or takes `--elf FILE`; `--from-github` also downloads a `.elf` asset of the release when there is one. The ELF is kept only when its sha256 equals the `app_elf_sha256` recorded in the image's app descriptor: the build folder's ELF is overwritten by the next build,
-    and a file that merely looks right would decode the wrong lines. Without an ELF (or with a different one) publishing only warns and goes on. An ELF is about seven times the size of the image (Metalio: 17 MB against 2.4 MB), so only the newest five per board are kept
+    and a file that merely looks right would decode the wrong lines. Without an ELF (or with a different one) publishing only warns and goes on. An ELF is about seven times the size of the image (17 MB against 2.4 MB in one measured case), so only the newest five per board are kept
     (the images are not pruned); a crash is decoded when the Hub stores it, so an older ELF is not needed afterwards.
   - **The decoding.** The device's crash summary names the image by `app=` (the first eight hex characters of the same sha256). When the Hub stores a crash record (`nodes/<node>/resets.jsonl`, see `hub/nodehealth.py`), after the device has been told to clear its dump, it looks up the ELF by that prefix, checks the file's sha256 again,
     and runs `xtensa-esp32s3-elf-addr2line` in a background thread (the event loop is never blocked) on the crash address and the backtrace. The result is the `decoded` field of the same record: function, file and line for each address, inlined functions first. The tool is the `addr2line` setting or `EDGEWEAVE_ADDR2LINE`, else `PATH`,
@@ -149,7 +149,7 @@ contract version. The note names the kind and says what helps: a newer Hub, or l
     These are references; the record and its decoding exist only in `resets.jsonl`. Which of the two events comes first is not fixed (the device reconnects on the old version while the crash is still being read), so a record stored later is added through `hub.crash_hooks`.
     An empty `crash_keys` means there is no crash record (no connection to the Hub, a watchdog or a power loss leave none).
   - **A failure without a panic: the log of the trial boot.** A watchdog reset, a power loss, a Wi-Fi or Hub that never came up and a verification timeout leave no core dump, and the device's remote log is a 4 KB ring buffer in RTC memory that the old image's boot pushes out within a few dozen lines
-    (2026-11-26, metalio-1: 5765 lines gone). So while an image is on trial (not yet marked valid, a restart goes back to the old one), the device keeps this boot's log in its own flash (`sys.firmware.trial_log`, kept by the SDK's `ew_triallog`:
+    (2026-11-26, one device: 5765 lines gone). So while an image is on trial (not yet marked valid, a restart goes back to the old one), the device keeps this boot's log in its own flash (`sys.firmware.trial_log`, kept by the SDK's `ew_triallog`:
     the first 4 KB and the last 16 KB or more of the boot, written in whole pages with a token bucket so that the flash is not worn; marking the image valid invalidates it and stops all writing). The evidence belongs to the device: the Hub reads it
     (page by page, nothing is cleared by a read) when a node connects (only a node that declares the method is asked) and on an abnormal boot, stores it, and only then calls `ack_trial_log`. It is kept in `nodes/<node>/trials.jsonl` (one summary per trial: key, version, image, how it ended, line count, last lines)
     and `nodes/<node>/trials/<key>.log` (the whole log; the only copy). `<key>` is `trial-<id>-<image sha prefix>`, so the same evidence read twice is one record. The links are references: the abnormal-boot record in `resets.jsonl` has `trial_key`, and the `rejected` record of
@@ -172,8 +172,8 @@ contract version. The note names the kind and says what helps: a newer Hub, or l
 
 - **Distributing apps to other people.** An app folder is already a self-contained unit, but there is no signing and no source trust model, so the
   platform does not offer a public catalogue. That needs a decision on trust and signatures first.
-- **Apps that run on the device itself** are specified for the Metalio PDA in [metalio-apps.md](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md): the package (`app.cbor` and the app's files),
-  the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`). They are a third kind of install, next to
-  the Hub-run install above and the firmware OTA: the Hub keeps the one record of which version is on which device, from what the device reports. Other boards have no
-  such runtime yet.
+- **Apps that run on the device itself** are a third kind of install, next to
+  the Hub-run install above and the firmware OTA: the package (`app.cbor` and the app's files),
+  the SD card and internal storage, and how the Hub pushes, updates, rolls back and removes them (`hub.apps`, `sys.install`).
+  The Hub keeps the one record of which version is on which device, from what the device reports.
 - **Running the Live Hub as a service**, and upgrading the platform under it (switching to a pinned copy and falling back when it fails to start).

@@ -26,15 +26,6 @@ TAIL = 60
 PACKAGE = "app_tests"
 
 
-def find(name):
-    """The app folder for a name (workspace first, then examples) or an explicit folder path; None when there is none."""
-    p = Path(name).expanduser()
-    if (os.sep in name or name.startswith(".")) and (p / "app.toml").is_file():
-        return p.resolve()
-    _, d = sources.find_app(name)
-    return d
-
-
 def mirror(tests_dir, into):
     """A package `app_tests` in `into` whose entries are links to the entries of the app's tests/ (plus an __init__.py when the app has none)."""
     pkg = Path(into) / PACKAGE
@@ -65,7 +56,7 @@ def env_for(app_dir, mount, base=None):
 
 
 def run(a, die, Report):
-    d = find(a.app)
+    d = sources.resolve_app(a.app)
     if d is None:
         return die(T("cli.apptest.not_found", app=a.app), a.json, 2)
     if not (d / "tests").is_dir():

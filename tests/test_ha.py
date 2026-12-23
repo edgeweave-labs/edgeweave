@@ -582,7 +582,7 @@ class SubscribeTests(FakeHaCase):
             got = []
             src.on_change = got.append
             await src.subscribe(["light.living_room"])
-            self.assertTrue(await wait_for(lambda: self.fake.ws_clients and src.ws_state == "watching"))
+            self.assertTrue(await wait_for(lambda: self.fake.ws_clients and src._last))       # connected and read once: what is missed is told by comparing with that
             await self.fake.drop_ws()
             self.fake.set_state("light.living_room", "off")                         # 斷線期間變的
             self.assertTrue(await wait_for(lambda: got and self.fake.ws_connects >= 2, t=10))

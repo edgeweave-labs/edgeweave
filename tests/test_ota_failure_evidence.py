@@ -18,7 +18,7 @@ from hub import crashdecode, msg, nodehealth
 from hub.hub import Hub
 from hub.firmware import FirmwareManager
 from tests.fake_device.node import FakeDevice
-from tests.support import ROOT
+from tests.support import ROOT, sandbox_env
 from tests.support_fw import EPD_BOARD, fake_addr2line, fake_app_image
 from tests.test_firmware_ota import fake_board_packs
 from tests.test_firmware_update_ui import Fake, NODE, run, setup, status
@@ -425,7 +425,7 @@ class PlainWords(unittest.TestCase):
         (self.fw / ("ota-status-%s.json" % NODE)).write_text(json.dumps(st or self.status))
 
     def weave(self, *args):
-        env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_LANG": "zh-TW", "HOME": str(self.td)}
+        env = sandbox_env(self.td)
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "weave"), *args], capture_output=True, text=True, env=env, cwd=ROOT, timeout=60)
         return r.returncode, r.stdout, r.stderr
 

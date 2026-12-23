@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import i18n
-from tests.support import ROOT
+from tests.support import ROOT, sandbox_env
 from tests.test_cli_i18n import clean_env, every_parser
 from tests.test_wording import py_strings
 
@@ -118,7 +118,7 @@ class EnglishTests(unittest.TestCase):
                                (["restore", "epd154g", *port, "--backup", none], 0), (["restore", "epd154g", *port, "--backup", none, "--execute"], 1),
                                (["ota", "publish", "--image", none, "--version", "v0.0.3", *state], 1), (["log", "n1", "--session", *state], 1)):
                 r = subprocess.run([sys.executable, str(ROOT / "bin" / "weave"), "device", *args], capture_output=True, text=True, cwd=ROOT, timeout=90,
-                                   env=clean_env(LANG="en_US.UTF-8", HOME=tmp, EDGEWEAVE_STATE_DIR=str(Path(tmp) / "state")))
+                                   env=sandbox_env(tmp, clean_env(LANG="en_US.UTF-8", EDGEWEAVE_STATE_DIR=str(Path(tmp) / "state"))))
                 out = r.stdout + r.stderr
                 with self.subTest(args=args[:3]):
                     self.assertNotIn("Traceback", out)

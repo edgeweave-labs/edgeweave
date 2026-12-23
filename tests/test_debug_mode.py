@@ -18,7 +18,7 @@ from unittest import mock
 from hub import debuglog, nodehealth
 from hub.hub import Hub
 from hub.storage import Storage
-from tests.support import ROOT, build
+from tests.support import ROOT, build, sandbox_env
 from tests.support_fw import FwNode
 from tests.test_trial_log import tmpdir, wait_for
 
@@ -241,7 +241,7 @@ class CliSessionTests(unittest.TestCase):
         self.td = tmpdir(self)
 
     def weave(self, *args):
-        env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "EDGEWEAVE_LANG": "zh-TW", "HOME": str(self.td)}
+        env = sandbox_env(self.td)
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "weave"), *args], capture_output=True, text=True, env=env, cwd=ROOT, timeout=60)
         return r.returncode, r.stdout, r.stderr
 

@@ -39,8 +39,7 @@ The Hub waits for the device to connect, shows a **test screen** on it, reads th
 equal what the renderer draws for that screen), then waits for you to press a button on the device. A device that sleeps between wake-ups needs a
 press (or its next wake) first. A press from before this step is ignored. A model without a screen or a button skips that part. A screen that
 draws only images gets the test screen by **host rendering**; a screen that cannot be read back (no `snapshot`) is not read back, and the press is the
-proof that a person sees it (the saved picture is then the Hub's drawing, and says so). A device that runs apps itself (it declares `sys.install`, for example the
-Metalio) keeps its screen for the app in front: it accepts the test screen and draws it when you open it, so the check asks you to open the remote screen (`遠端畫面`) on its
+proof that a person sees it (the saved picture is then the Hub's drawing, and says so). A device that runs apps itself (it declares `sys.install`) keeps its screen for the app in front: it accepts the test screen and draws it when you open it, so the check asks you to open the remote screen (`遠端畫面`) on its
 App page and to tap the test screen there. Debug Mode may stay on: the device leaves its mark out of what it reads back for this check. Only after
 this the device is registered and appears in **my devices**; give it a friendlier name in the same step.
 

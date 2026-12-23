@@ -140,8 +140,7 @@ async def rpc(a, method, args, timeout=180.0):
     from cli import hubfile
     args = {"lang": cli_lang(), **args}          # the Hub puts its sentences into our language
     from hub.client import RpcError
-    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(state_dir_of(a) / "hub.json")
-    info = hubfile.read(path)
+    info = hubfile.read_for(a)
     c = await hubfile.tool_client(info)
     try:
         try:

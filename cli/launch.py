@@ -46,10 +46,9 @@ def add_parser(sub):
 
 
 async def _call(a, method, args, timeout=120.0):
-    from cli import hubfile, mydevices
+    from cli import hubfile
     from hub.client import RpcError
-    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(mydevices._state_dir(a) / "hub.json")
-    c = await hubfile.tool_client(hubfile.read(path))
+    c = await hubfile.tool_client(hubfile.read_for(a))
     try:
         try:
             return await c.rpc(c.hub_id, "launcher", method, args, timeout=timeout)

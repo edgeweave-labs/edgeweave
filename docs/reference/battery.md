@@ -23,7 +23,6 @@ The boards that report a percentage use a straight line between an empty and a f
 | --- | --- | --- | --- |
 | `epd154g` | 3300 mV | 4070 mV | measured full voltage, see below |
 | `e1002` | 3300 mV | 4200 mV | the line of a Li-ion cell; not calibrated on a real battery |
-| `metalio-e-ink4` | 3300 mV | 4330 mV | same kind of line, from the voltage the fuel-gauge chip reports; no filtering or step limiting |
 
 The line is deliberately crude: it drives a coarse warning threshold and a glanceable read-out, not a fuel gauge. A real discharge curve
 needs a per-cell measurement. The same goes for any low-battery threshold built on it.

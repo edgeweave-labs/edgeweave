@@ -203,16 +203,22 @@ class RebootTests(unittest.TestCase):
 class HubFileTests(unittest.TestCase):
     def test_a_named_hub_is_never_replaced_by_another_one(self):
         import types
-        from cli import device
         d = Path(tempfile.mkdtemp(prefix="edgeweave-hf-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, d, True)
-        ns = lambda **k: types.SimpleNamespace(**{"hub_file": str(hubfile.DEFAULT), "state_dir": None, **k})  # noqa: E731
-        self.assertEqual(device.hub_file_of(ns(hub_file="/x/hub.json")), Path("/x/hub.json"))
-        self.assertEqual(device.hub_file_of(ns(state_dir=str(d))), d / "hub.json")               # not there: an error later, not the other Hub
-        with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": str(d)}):
-            self.assertEqual(device.hub_file_of(ns()), d / "hub.json")
+        ns = lambda **k: types.SimpleNamespace(**{"hub_file": None, "state_dir": None, **k})  # noqa: E731
+        live = d / "live"
+        live.mkdir()
+        (live / "hub.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": str(live)}):
+            self.assertEqual(hubfile.resolve(ns(hub_file="/x/hub.json")), "/x/hub.json")
+        self.assertEqual(hubfile.resolve(ns(state_dir=str(d))), str(d / "hub.json"))          # not there: an error later, not the other Hub
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": str(live)}):
+            self.assertEqual(hubfile.resolve(ns()), str(live / "hub.json"))
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch("hub.deploystate.default_state_dir", return_value=d / "nostate"):
+            self.assertEqual(hubfile.resolve(ns()), str(hubfile.DEFAULT))
         a = main.parser().parse_args(["--hub-file", "/x/hub.json", "device", "reboot", "dev-1"])
-        self.assertEqual(device.hub_file_of(a), Path("/x/hub.json"))
+        self.assertEqual(hubfile.resolve(a), "/x/hub.json")
 
 
 if __name__ == "__main__":

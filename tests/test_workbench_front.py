@@ -1,5 +1,9 @@
 """`front` of the workbench: one object of an embedding program that every request goes through. Without one nothing is different."""
 import asyncio
+import json
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,9 +29,14 @@ def status(answer):
     return int(answer.split(b" ", 2)[1])
 
 
+def body(answer):
+    return answer.split(b"\r\n\r\n", 1)[1]
+
+
 class FrontTests(unittest.IsolatedAsyncioTestCase):
-    async def serve(self, front=None):
-        srv = Server("127.0.0.1", 0, static_dir=ROOT / "workbench" / "static", **({} if front is None else {"front": front}))
+    async def serve(self, front=None, vibe=True):
+        srv = Server("127.0.0.1", 0, static_dir=ROOT / "workbench" / "static",
+                     **{"vibe": vibe, **({} if front is None else {"front": front})})
         self.reached = []
 
         @srv.route("GET", "/api/x")
@@ -101,6 +110,92 @@ class FrontTests(unittest.IsolatedAsyncioTestCase):
                 stop.set()
                 await t
                 self.assertEqual(want, status(got))
+
+
+class VibeSwitchTests(unittest.IsolatedAsyncioTestCase):
+    """The home page is the same file with vibe on or off: it asks /vibe.json which
+    optional files to load. The backend never edits the page's text, so a renamed
+    vibe file cannot silently stop being stripped."""
+
+    async def serve(self, vibe):
+        srv = Server("127.0.0.1", 0, static_dir=ROOT / "workbench" / "static", vibe=vibe)
+        await srv.start()
+        self.addAsyncCleanup(srv.stop)
+        return srv.port
+
+    async def test_the_switch_names_everything_the_page_would_load(self):
+        for vibe in (True, False):
+            port = await self.serve(vibe)
+            home = body(await raw(port)).decode("utf-8")
+            self.assertIsNone(re.search(r"vibe\.js(?!on)", home))   # not hardcoded: only /vibe.json may name it
+            self.assertNotIn("vibe.css", home)
+            self.assertIn("/vibe.json", home)                       # the page asks the backend first
+            named = json.loads(body(await raw(port, path="/vibe.json")))
+            for kind in ("scripts", "styles"):
+                for name in named[kind]:
+                    got = await raw(port, path=name)
+                    self.assertEqual(status(got), 200 if vibe else 404, (vibe, name))
+            self.assertEqual(bool(named["scripts"]), vibe)
+            self.assertEqual(bool(named["styles"]), vibe)
+
+
+BOOT_HARNESS = """\
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[2], "utf-8");
+const mode = process.argv[3];
+const m = html.match(/<script>\\n([\\s\\S]*?)<\\/script>/);
+if (!m) { console.error("no inline boot script"); process.exit(2); }
+const boot = m[1];
+if (!boot.includes("5000")) { console.error("the switch has no hang limit"); process.exit(2); }
+let booted = null;
+globalThis.I18N = { boot: (list, app) => { booted = { list, app }; } };
+globalThis.document = { head: { append() {} }, createElement: () => ({}) };
+if (mode === "null") {
+  globalThis.fetch = async () => ({ ok: true, json: async () => null });
+} else if (mode === "hang") {
+  globalThis.fetch = (url, opts = {}) => new Promise((resolve, reject) => {
+    if (opts.signal) opts.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+  });
+} else { console.error("unknown mode"); process.exit(2); }
+eval(boot);
+const t0 = Date.now();
+const timer = setInterval(() => {
+  if (booted) {
+    clearInterval(timer);
+    if (booted.list.some((s) => /vibe/.test(s))) { console.error("vibe files loaded without a switch"); process.exit(1); }
+    console.log("booted with " + booted.list.length + " files");
+  } else if (Date.now() - t0 > 15000) {
+    clearInterval(timer);
+    console.error("the page never booted");
+    process.exit(1);
+  }
+}, 100);
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node runs the page's own boot code")
+class VibeBootTests(unittest.TestCase):
+    """The home page boots even when its /vibe.json switch hangs or answers null:
+    the test runs the page's own boot code under node, not a copy of it."""
+
+    def run_boot(self, mode):
+        d = Path(tempfile.mkdtemp(prefix="edgeweave-vibe-boot-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, d, True)
+        harness = d / "harness.js"
+        harness.write_text(BOOT_HARNESS, encoding="utf-8")
+        r = subprocess.run(["node", str(harness), str(ROOT / "workbench" / "static" / "index.html"), mode],
+                           capture_output=True, text=True, timeout=30)
+        return r
+
+    def test_boot_with_a_null_switch(self):
+        r = self.run_boot("null")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("booted with", r.stdout)
+
+    def test_boot_with_a_hanging_switch(self):
+        r = self.run_boot("hang")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("booted with", r.stdout)
 
 
 if __name__ == "__main__":

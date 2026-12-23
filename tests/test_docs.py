@@ -55,7 +55,7 @@ class StructureTests(unittest.TestCase):
     def test_the_english_documents_have_no_chinese_text(self):
         """README, CONTRIBUTING, SECURITY and everything under docs/ except the device notes that a feature branch still works on."""
         import re
-        pending = ("docs/superpowers/", "docs/metalio-")        # the Metalio work in progress; translate when that work is merged
+        pending = ("docs/superpowers/",)        # the work in progress; translate when that work is merged
         files = [ROOT / n for n in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md")]
         files += [p for p in sorted((ROOT / "docs").rglob("*.md")) if not str(p.relative_to(ROOT)).startswith(pending)]
         files += sorted((ROOT / ".agents").rglob("*.md"))
