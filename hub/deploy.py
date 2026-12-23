@@ -32,7 +32,7 @@ import plugins
 from contract import cbor
 from hub import deployplan as P
 from hub import deploysrc as SRC
-from plugins import sources as plugin_sources, tryout
+from plugins import library, sources as plugin_sources, tryout
 from hub import appicons, apptext, ids, msg, perms, settingsdecl
 from hub.apphost import RT_PATH, AppHost
 from hub.appspec import AppError, ContractTooOld, load_app
@@ -40,6 +40,7 @@ from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
 from hub.hub import Endpoint
+from hub.scope import TryOutScope
 from link import message as M
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -161,8 +162,13 @@ class Deployer:
         self._tasks = set()
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
-        self._service_boards = {}               # model id -> whether it is a service node
         self.tryout = tryout.attach(self)       # devices a plugin adds to try apps on (plugins/tryout.py); the platform has none
+        hub.scope_of_device = self._scope_of_device
+
+    def _scope_of_device(self, name):
+        """What a device may ask of the pool: a try-out device runs an app nobody has installed, so it reads and changes nothing but itself (hub/scope.py). None: like every node."""
+        owner = self.tryout.owner_of(name) if self.data is not None else None
+        return TryOutScope(name, owner, lambda: {name}) if owner else None
 
     # ================================================================ 啟動／結束
 
@@ -255,17 +261,7 @@ class Deployer:
         if k in NODE_KINDS and k != "unknown":
             return k
         board = next((c.board for c in caps if c.node_name == name), None)
-        return "service" if board and self._is_service_board(board) else "unknown"
-
-    def _is_service_board(self, board_id):
-        """Whether a model is a service node of this computer (chip = "host"), not a device."""
-        if board_id not in self._service_boards:
-            from plugins.library import load_model
-            try:
-                self._service_boards[board_id] = load_model(board_id).get("chip") == "host"
-            except (OSError, ValueError):
-                return False                    # not in the library now: asked again the next time
-        return self._service_boards[board_id]
+        return "service" if library.is_service(board) else "unknown"
 
     def _sleepy(self, name, caps=None):
         caps = self._known() if caps is None else caps
@@ -854,6 +850,9 @@ class Deployer:
                 if not hard:
                     hard.append(msg.M("sim.failed"))
             out["warnings"].extend(sc.get("warnings", []))
+        if not hard and P.system_needs(spec, targets, caps, library.service_kinds()):       # it fits and it works, but not as a process of the Hub: this kind of install would leave it waiting for ever
+            out["code"] = "on_device"
+            hard.append(msg.M("check.on_device", app=app, node=targets[0]))
         out["_hard"] = bool(hard)
         if hard and "code" not in out:
             out["code"] = "blocked"

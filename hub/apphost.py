@@ -38,10 +38,11 @@ class AppEndpoint(Endpoint):
 
 
 class AppHost:
-    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False, select=None, store_dir=None, endpoint_prefix="app"):
+    def __init__(self, hub, app_dir, rt_path=RT_PATH, budget=None, virtual_clock=False, select=None, store_dir=None, endpoint_prefix="app", scope=None):
         """store_dir：weave.store 的存放目錄（每個 app 一個 <app id>.json，原子寫入，Hub 重啟之後還在）；
         沒給＝只存在記憶體裡（沙箱、預先驗證、一般測試：不碰任何真的檔案）。
-        endpoint_prefix：Hub 眼中這個 app 的名字是 <prefix>:<app id>（安裝的版本是 app，草稿是 draft：同一個 app 的兩份可以同時跑）。"""
+        endpoint_prefix：Hub 眼中這個 app 的名字是 <prefix>:<app id>（安裝的版本是 app，草稿是 draft：同一個 app 的兩份可以同時跑）。
+        scope：這個 app 只是試跑（hub/scope.py 的 TryOutScope）：Hub 對它的每個請求都問一次。沒給＝和安裝的 app 一樣。"""
         self.hub = hub
         self.store_dir = Path(store_dir) if store_dir else None
         self.store = {}
@@ -51,6 +52,7 @@ class AppHost:
         self.rt_path = Path(rt_path)
         self.budget = budget
         self.ep = AppEndpoint(self, self.spec["id"], endpoint_prefix)
+        self.ep.scope = scope
         self.ck = contract.checker(lenient=True)
         self.T = hub.T
         self.handles = {}          # handle -> CapRef

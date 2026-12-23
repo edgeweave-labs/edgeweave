@@ -64,7 +64,7 @@ class Endpoint:
         self.online = True
         self._did = 0
         self.inflight = {}          # delivery id -> (sub key, item seq)
-        self.scope = None           # hub/scope.py: set when the endpoint came in with a scoped token (the agent of vibe mode); None = full access
+        self.scope = None           # hub/scope.py: set when the endpoint came in with a scoped token (the agent of vibe mode) or is a try-out device; None = full access
 
     def alloc_id(self):
         self._did = (self._did + 1) & 0xFFFF
@@ -158,6 +158,7 @@ class Hub:
         self.host, self.port = host, port
         self.rpc_timeout = rpc_timeout
         self.scopes = {}            # scoped token -> hub/scope.Scope (the agent of vibe mode; in memory only)
+        self.scope_of_device = lambda name: None      # the scope a device of this name has from the moment it comes in (hub/scope.py TryOutScope); the Deployer says which
         self.rpc_timeouts = dict(KIND_RPC_TIMEOUT if rpc_timeouts is None else rpc_timeouts)
         self.slow_panel_rpc_timeout = SLOW_PANEL_RPC_TIMEOUT
         self.first_message_timeout = FIRST_MESSAGE_TIMEOUT
@@ -371,6 +372,7 @@ class Hub:
                 self.trace.emit("owner_device_other", name=ep.name, problem=self.policy.devices.problem)
         ep.owner_tool = mode == "token"                  # proved the Hub's token on the local listener; node_up takes it back when it declares a capability
         ep.tool = manifest["board"] if mode == "token" and manifest["board"] in TOOL_BOARDS and not manifest["caps"] else None      # the owner's own tool (hub/opslog.py)
+        ep.scope = ep.scope or self.scope_of_device(ep.name)
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
             self.trace.emit("node_replaced", node_id=ep.node_id, name=ep.name)
             old = rec.ep
@@ -649,7 +651,7 @@ class Hub:
             else:
                 decl, dn = info
                 cat = self.c["capabilities"][decl["kind"]]["permission"]
-                if getattr(ep, "scope", None) is not None and ep.scope.check_subscribe(src) is not None:
+                if getattr(ep, "scope", None) is not None and ep.scope.check_subscribe(src, decl["kind"]) is not None:
                     err = "窄權限的連線（hub/scope.py）"
                     self.trace.emit("scope_denied", name=ep.name, target=src, cap=decl["kind"], method="subscribe:" + dn)
                 elif self.devbind is not None and ep.node_id in self.devbind.bound:      # the app the device has bound is the one asking (hub/devbind.py; the class's mode is part of that decision)
@@ -803,7 +805,7 @@ class Hub:
         if req["method"] not in decl["methods"]:
             return fail("no_such_method: %s 沒宣告方法 %s" % (decl["kind"], req["method"]))
         if scope is not None:
-            bad = scope.check_node(rec.name, decl["kind"], req["method"])
+            bad = scope.check_node(rec, decl["kind"], req["method"])
             if bad is not None:
                 self.trace.emit("scope_denied", name=ep.name, target=rec.name, cap=req["cap"], method=req["method"])
                 return fail(bad)

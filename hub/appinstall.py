@@ -59,6 +59,82 @@ def _reply(ok, code=None, message="", reasons=None, **extra):
     return out
 
 
+async def read_list(call):
+    """Everything the device says it has: ([app rows], sd present)."""
+    rows, sd, offset = [], False, 0
+    while True:
+        r = await call("list", {"offset": offset})
+        if not r.get("ok"):
+            raise msg.Failure(r.get("error", "list failed"))
+        sd = bool(r.get("sd"))
+        page = r.get("apps") or []
+        rows += page
+        offset += len(page)
+        if not page or offset >= r.get("total", 0):
+            return rows, sd
+
+
+async def wait_done(call):
+    """What the device says (`status`) when it is through with what it was asked to do."""
+    end = time.monotonic() + STATUS_TIMEOUT
+    while True:
+        st = await call("status")
+        if st.get("state") in ("done", "failed"):
+            return st
+        if time.monotonic() > end:
+            return {"state": "failed", "error": "timeout: the device did not finish in %d seconds" % STATUS_TIMEOUT}
+        await asyncio.sleep(STATUS_POLL)
+
+
+async def push(call, name, app, rev, files, target, permissions=None, run=None, chunk=CHUNK):
+    """The files of a package (hub/apppack.py) onto a device: begin, chunks, commit, wait until they are in place. The one way there is, for an install (AppInstaller) and for an app that is only
+    tried out (plugins/tryout.py). `call(method, args, timeout)` asks the device's `sys.install`; `run`: where the progress is kept and a cancel is asked for (AppInstaller._running);
+    `chunk`: bytes per piece, never more than the device takes.
+    Returns None when the device has the app, else the reply that says why not; then the app that was there before is still there."""
+    run = run if run is not None else {"cancel": False}
+    cancelled = _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
+
+    async def abort():
+        try:
+            await call("abort", {}, 5.0)
+        except (RuntimeError, asyncio.TimeoutError):
+            pass
+
+    order = list(files)
+    args = {"id": app, "rev": rev, "target": target, "files": [{"p": p, "n": len(files[p]), "h": _sha(files[p])} for p in order]}
+    if permissions:
+        args["perms"] = permissions
+    try:
+        b = await call("begin", args)
+        if not b.get("ok"):
+            return _reply(False, "device_refused", "%s refused the install: %s" % (name, b.get("error")), [str(b.get("error"))])
+        stream = b"".join(files[p] for p in order)
+        step = max(512, min(chunk, int(b.get("chunk_max") or CHUNK)))
+        for off in range(0, len(stream), step):
+            if run["cancel"]:
+                await abort()
+                return cancelled
+            r = await call("chunk", {"offset": off, "data": stream[off:off + step]})
+            if not r.get("ok"):
+                return _reply(False, "transfer_failed", "the transfer to %s failed: %s" % (name, r.get("error")), [str(r.get("error"))])
+            run["sent"] = min(off + step, len(stream))
+        if run["cancel"]:
+            await abort()
+            return cancelled
+        run["step"] = "check"                          # from here the device owns it: the commit is the point of no return
+        c = await call("commit")
+        if not c.get("ok"):
+            return _reply(False, "device_refused", "%s refused the package: %s" % (name, c.get("error")), [str(c.get("error"))])
+        run["step"] = "swap"
+        st = await wait_done(call)
+        if st.get("state") != "done":
+            return _reply(False, "install_failed", "%s could not put the app in place: %s" % (name, st.get("error")), [str(st.get("error"))])
+    except (RuntimeError, asyncio.TimeoutError) as e:
+        await abort()
+        return _reply(False, "transfer_failed", "the install on %s stopped: %s" % (name, e), [str(e)])
+    return None
+
+
 class AppInstaller:
     kind = "hub.apps"
     bindable = True                               # the Hub lends it to apps (the store app needs it): hub/devbind.py binds it like any capability
@@ -138,18 +214,7 @@ class AppInstaller:
         return await self.d.caller.call(nid, cap, method, args or {}, timeout=timeout)
 
     async def _read_list(self, nid, cap):
-        """Everything the device says it has: ([app rows], sd present)."""
-        rows, sd, offset = [], False, 0
-        while True:
-            r = await self._call(nid, cap, "list", {"offset": offset})
-            if not r.get("ok"):
-                raise msg.Failure(r.get("error", "list failed"))
-            sd = bool(r.get("sd"))
-            page = r.get("apps") or []
-            rows += page
-            offset += len(page)
-            if not page or offset >= r.get("total", 0):
-                return rows, sd
+        return await read_list(lambda method, args: self._call(nid, cap, method, args))
 
     async def _read_storage(self, nid, name):
         """The free room the device reports (`sys.status.storage`), kept in the record of that device for the rule's room check. A device that does not declare sys.status to the Hub, or does not
@@ -338,22 +403,6 @@ class AppInstaller:
             return None, None, _reply(False, "offline", "%s is not connected right now; it is not woken for an install" % name)
         return nid, cap, None
 
-    async def _wait_done(self, nid, cap):
-        end = time.monotonic() + STATUS_TIMEOUT
-        while True:
-            st = await self._call(nid, cap, "status")
-            if st.get("state") in ("done", "failed"):
-                return st
-            if time.monotonic() > end:
-                return {"state": "failed", "error": "timeout: the device did not finish in %d seconds" % STATUS_TIMEOUT}
-            await asyncio.sleep(STATUS_POLL)
-
-    async def _abort(self, nid, cap):
-        try:
-            await self._call(nid, cap, "abort", timeout=5.0)
-        except (RuntimeError, asyncio.TimeoutError):
-            pass
-
     def _confirmed(self, name, app, used, permissions, confirm):
         """The classes the app uses that nobody said anything about yet (not chosen, not confirmed now, not confirmed on an earlier install of this app on this device)."""
         earlier = set(self.record.get(name, {}).get("approved", {}).get(app, []))
@@ -427,39 +476,14 @@ class AppInstaller:
             return await self._push(name, nid, cap, app, sha, files, target, permissions, used, confirm, run)
 
     async def _push(self, name, nid, cap, app, sha, files, target, permissions, used, confirm, run):
-        order = list(files)
-        listing = [{"p": p, "n": len(files[p]), "h": _sha(files[p])} for p in order]
-        args = {"id": app, "rev": sha, "target": target, "files": listing}
-        if permissions:
-            args["perms"] = permissions
+        async def call(method, args=None, timeout=CALL_TIMEOUT):
+            return await self._call(nid, cap, method, args, timeout)
+        bad = await push(call, name, app, sha, files, target, permissions, run)
+        if bad is not None:
+            return bad
         try:
-            b = await self._call(nid, cap, "begin", args)
-            if not b.get("ok"):
-                return _reply(False, "device_refused", "%s refused the install: %s" % (name, b.get("error")), [str(b.get("error"))])
-            stream = b"".join(files[p] for p in order)
-            step = max(512, min(CHUNK, int(b.get("chunk_max") or CHUNK)))
-            for off in range(0, len(stream), step):
-                if run["cancel"]:
-                    await self._abort(nid, cap)
-                    return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
-                r = await self._call(nid, cap, "chunk", {"offset": off, "data": stream[off:off + step]})
-                if not r.get("ok"):
-                    return _reply(False, "transfer_failed", "the transfer to %s failed: %s" % (name, r.get("error")), [str(r.get("error"))])
-                run["sent"] = min(off + step, len(stream))
-            if run["cancel"]:
-                await self._abort(nid, cap)
-                return _reply(False, "cancelled", "the install of %s on %s was cancelled; nothing changed" % (app, name))
-            run["step"] = "check"                          # from here the device owns it: the commit is the point of no return
-            c = await self._call(nid, cap, "commit")
-            if not c.get("ok"):
-                return _reply(False, "device_refused", "%s refused the package: %s" % (name, c.get("error")), [str(c.get("error"))])
-            run["step"] = "swap"
-            st = await self._wait_done(nid, cap)
-            if st.get("state") != "done":
-                return _reply(False, "install_failed", "%s could not put the app in place: %s" % (name, st.get("error")), [str(st.get("error"))])
             rows, sd = await self._read_list(nid, cap)
         except (RuntimeError, asyncio.TimeoutError) as e:
-            await self._abort(nid, cap)
             return _reply(False, "transfer_failed", "the install on %s stopped: %s" % (name, e), [str(e)])
         apps = self._store(name, rows, sd, {app: sha})
         got = apps.get(app)
@@ -522,7 +546,7 @@ class AppInstaller:
                 err = str(r.get("error"))
                 code = err.split(":")[0] if ":" in err else "device_refused"
                 return _reply(False, code if code in ("no_previous", "not_installed", "system", "busy") else "device_refused", "%s: %s" % (name, err), [err])
-            st = await self._wait_done(nid, cap)
+            st = await wait_done(lambda m: self._call(nid, cap, m))
             if st.get("state") != "done":
                 return _reply(False, "%s_failed" % method, "%s could not %s %s: %s" % (name, method, app, st.get("error")), [str(st.get("error"))])
             rows, sd = await self._read_list(nid, cap)

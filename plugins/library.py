@@ -13,6 +13,26 @@ def list_models():
     return boardlib.list_models(sources.board_sources())
 
 
+def service_kinds():
+    """The capability kinds a service of the computer can lend to an app (the models with chip = "host"), whether one is running now or not."""
+    return {k for m in list_models() if m["chip"] == "host" and not m["shadowed"] for k in m["capability_kinds"]}
+
+
+_services = {}          # model id -> is_service; asked for every request of an app that is tried out
+
+
+def is_service(model_id):
+    """Whether a model is a service of this computer (chip = "host"), not a device. A model that the library does not have is none, and is asked for again the next time."""
+    if not model_id:
+        return False
+    if model_id not in _services:
+        try:
+            _services[model_id] = load_model(model_id).get("chip") == "host"
+        except (OSError, ValueError):
+            return False
+    return _services[model_id]
+
+
 def origin_of(path):
     return boardlib.origin_of(path, sources.board_sources())
 

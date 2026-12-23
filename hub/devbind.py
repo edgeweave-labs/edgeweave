@@ -156,6 +156,12 @@ class DeviceBinder:
 
     # ------------------------------------------------------------------ methods
 
+    @staticmethod
+    def _offered(ep, caps):
+        """The part of `caps` the app of this device may have: all of it, unless the device only tries an app out (hub/scope.py)."""
+        scope = getattr(ep, "scope", None)
+        return scope.offered(caps) if scope is not None else caps
+
     def _candidates(self, ep, own_kinds, need):
         """Everything this node's app may be bound to for a need: the pool except this node's declarations, the node's own providers, and what the Hub lends."""
         h = self.hub
@@ -172,7 +178,7 @@ class DeviceBinder:
                 ref = binding.own_refs(ep.node_id, ep.name, rec.board if rec else "", [{"id": cid, "kind": kind}])[0]
             found.append(ref)
         found += [p for p in self.provided() if p.kind == need["kind"] and match_where(p.spec, need["where"])]
-        return binding.order(found, prefer=ep.node_id)
+        return binding.order(self._offered(ep, found), prefer=ep.node_id)
 
     def _world(self, ep, own_kinds):
         """What the one rule (hub/deployplan.py `verdict`) is asked about at a launch: every capability the directory knows, what this device reports as its own and does not declare
@@ -182,7 +188,7 @@ class DeviceBinder:
         declared = {c.id for c in world if c.node_id == ep.node_id}
         rec = h.registry.get(ep.node_id)
         world += [P.known_of(c) for c in binding.own_refs(ep.node_id, ep.name, rec.board if rec else "", [{"id": k, "kind": v} for k, v in own_kinds.items() if k not in declared])]
-        return world + [P.known_of(p) for p in self.provided()]
+        return self._offered(ep, world + [P.known_of(p) for p in self.provided()])
 
     def m_bind(self, ep, a):
         h = self.hub

@@ -137,6 +137,8 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
    device itself, and at least one need must be something it can supply. A `count = "one"` need (usage, a thermometer) prefers this device and borrows from
    another device in the capability pool when it has none.
 3. **Required capabilities exist.** A required `count = "one"` need that nothing in the live Hub provides blocks the install.
+   A need for the system of the device itself (`ui.chrome`, `sys.app`: kinds the contract marks `local`) is met only by a target that has a system layer (it declares `sys.install` or `sys.app`). Such an app
+   runs on the device, not as a process of the Hub, so this kind of install ends with `on_device` and names the command for it: `weave app install <app> --device <device>`.
 4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
    one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
    devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.

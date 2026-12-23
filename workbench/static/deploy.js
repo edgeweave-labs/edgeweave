@@ -490,6 +490,15 @@ D.versionButton = function versionButton(app, commit, okVersion, vibe) {
     onclick: () => D.open(app, { version: commit, vibe }) }, icon('rocket'), T('install.button'));
 };
 
+// ------------------------------------------------------------------ 試跑裝置：為什麼還沒有畫面
+/* What the draft on this device is waiting for or stopped by, in words, and the command that helps (the Hub writes both): it stands next to the picture, because an empty picture says nothing. */
+D.draftNotes = name => {
+  const { h, icon, agoEl } = E(), s = D.state();
+  return ((s && s.drafts) || []).filter(d => d.note && d.targets.includes(name)).map(d => h('div', { class: 'draft-note' + (d.state === 'failed' ? ' bad' : ''), role: 'status' },
+    icon(d.state === 'failed' ? 'alert' : 'clock'), h('div', {}, h('div', {}, d.note), d.command ? h('code', {}, d.command) : null,
+      d.state === 'failed' || d.command || !d.since ? null : h('div', { class: 'muted' }, agoEl(st().hub.wall0 + d.since, 'rt.waiting_since')))));
+};
+
 // ------------------------------------------------------------------ 首頁的裝置卡片
 D.fillNode = function fillNode(el, n) {
   const { h, icon, ago } = E();
@@ -519,7 +528,7 @@ D.fillNode = function fillNode(el, n) {
   for (const dr of d.drafts || []) {                            // 草稿佔著這台模擬裝置的畫面：看得出是哪個 App 的草稿
     kids.push(h('div', { class: 'dp-line' + (dr.state === 'failed' ? ' dp-bad' : '') }, icon('info'), h('span', {}, h('a', { class: 'dp-link', href: '#/make/' + encodeURIComponent(dr.app) }, T('rt.draft_of', { app: dr.app })))));
   }
-  const w = wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });
+  const w = D.draftNotes(n.name).length ? null : wakeLine({ asleep: d.asleep, next_wake_at: d.next_wake_at, link: d.link });     // its draft says what it waits for: that is not a sleep
   if (w) kids.push(w);
   else if (d.sleepy) kids.push(h('div', { class: 'dp-line muted' }, icon('moon'), T('wake.sleepy_note')));
   const shown = n.screens.length ? n.screens[0].updated : null;

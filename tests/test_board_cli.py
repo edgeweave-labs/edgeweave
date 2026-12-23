@@ -16,7 +16,7 @@ from cli import main as cli_main
 from contract import boardlib
 from plugins import library
 from plugins import sources
-from plugins.library import board_path, load_board
+from plugins.library import board_path, is_service, load_board
 from tests.support import ROOT
 from tests.paths import TEST_BOARDS  # noqa: E402
 
@@ -86,12 +86,10 @@ class Folders(Case):
 
     def test_a_model_that_a_device_names_is_looked_up_and_not_opened_as_a_file(self):
         """A person may type a path; what a device calls itself is only ever an id."""
-        from hub.deploy import Deployer
         self.src.write_text(CLEAN.replace('chip = "none"', 'chip = "host"'), encoding="utf-8")
         self.assertEqual(load_board(str(self.src))["chip"], "host")
-        hub_side = mock.Mock(_service_boards={})
-        self.assertFalse(Deployer._is_service_board(hub_side, str(self.src)))
-        self.assertTrue(Deployer._is_service_board(hub_side, "host-services"))
+        self.assertFalse(is_service(str(self.src)))
+        self.assertTrue(is_service("host-services"))
 
     def test_the_setting_is_in_weave_config(self):
         self.assertEqual(plugins.boards_dir(), self.mine)

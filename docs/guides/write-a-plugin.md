@@ -229,6 +229,12 @@ The platform has no device to spare: an app is looked at and debugged on a physi
 | `check_app(...)` | `weave vibe check` | the result and its lines |
 
 - A device of the plugin has a name in the Hub like any other. One with an owner (an app) runs that app's working folder and nothing else; one without is installed on like a physical device.
+- What an owned device asks of the Hub is limited by the Hub (`hub/scope.py` `TryOutScope`): it reads, because the app on it has not been installed by anybody. Of
+  another device it gets what that device publishes and can call nothing, whatever the permission class says; of a service of this computer (a model with `chip = "host"`) it can also call what is
+  not of the class `control`. An app that is tried out in a process of the Hub gets the same scope from whoever starts it (`AppHost(..., scope=...)`). So a method of a service that changes
+  something belongs in a capability of the class `control`. A device says what it has, so one without a system layer does not declare `sys.install` or `sys.app`; an app that needs the system then does not fit on it.
+- `drafts` tells the page why there is no picture yet: `note` (a stored message, `hub/msg.py`) and, when something is missing on the computer, `command`. `appinstall.push` puts the files of an app
+  on a device with a system layer.
 - The first plugin that has some is used. `tests/plugin_tryout/` is a complete small example.
 
 ## Texts

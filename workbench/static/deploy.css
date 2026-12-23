@@ -24,6 +24,11 @@
 .dp-line svg { margin-top: 4px; }
 .dp-line > span:not(.pill, .app-icon) { flex: 1 1 0; min-width: 0; }
 .dp-line > .pill { flex: none; }
+.draft-note { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; padding: 11px 13px; margin-bottom: 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; background: var(--panel); }
+.draft-note.bad { border-left-color: var(--bad); }
+.draft-note svg { flex: none; margin-top: 3px; }
+.draft-note > div { min-width: 0; }
+.draft-note code { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
 .dp-link { color: var(--text); border-bottom: 1px solid var(--line-2); }
 .dp-link:hover { border-bottom-color: var(--accent); }
 .dp-perm { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
