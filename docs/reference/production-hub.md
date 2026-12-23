@@ -29,7 +29,7 @@ weave deploy <app> --to <device>                                         # insta
 | `--secrets FILE` | Secrets file for the network keys. Default `~/.config/edgeweave/secrets.env`. |
 
 `weave deploy`, `weave device ...` and the other commands find the live Hub through `<state folder>/hub.json`; pass `--state-dir` (or set
-`EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave --hub-file <state folder>/hub.json ui`. Attached to a
+`EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave ui --state-dir <state folder>`. Attached to a
 Hub for trying things out instead, the workbench disables "install on device" and says why.
 
 ### Where apps come from
@@ -358,7 +358,7 @@ It looks at the user units `weave-*` and `edgeweave-*`; name other patterns with
 
 ## The workbench "install on device"
 
-`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
+`weave ui --state-dir <state folder>` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);

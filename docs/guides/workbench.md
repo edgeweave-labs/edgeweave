@@ -16,7 +16,7 @@ It prints an address such as `http://127.0.0.1:41873/`; open it in a browser. Pr
 | --- | --- |
 | `weave ui` with no Hub running | It starts a Hub of its own. Devices can connect to it, and its state is kept in its own folder. |
 | `weave ui` while a Hub is running | It attaches to it. Attached to the **Live** Hub (`weave hub --production`) it also shows physical devices and can install apps on them. |
-| `weave --hub-file <state-dir>/hub.json ui` | Attaches to the Live Hub whose state folder is `<state-dir>` ([../reference/production-hub.md](../reference/production-hub.md)). |
+| `weave ui --state-dir <state-dir>` | Attaches to the Live Hub whose state folder is `<state-dir>` ([../reference/production-hub.md](../reference/production-hub.md)). |
 
 Options (`weave ui --help`):
 

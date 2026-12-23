@@ -116,7 +116,7 @@ contract version. The note names the kind and says what helps: a newer Hub, or l
 
 ## Firmware
 
-- **One owner.** Writing and recovery are Molt's job: the update is a push over the BorrowLink session in chunks, written through Molt's `ota::Session`
+- **One owner.** Writing and recovery are Molt's job: the update is a push over the BorrowLink session in chunks, written through Molt's `molt::ota::Session`
   (the image header is checked first and the slot is erased only after it passed; the factory partition is never written by an update), and the
   rollback guard follows Molt's procedure: the device must announce itself and display successfully before the new image is marked valid; otherwise it sleeps and
   the bootloader returns to the old image. There is no second format.

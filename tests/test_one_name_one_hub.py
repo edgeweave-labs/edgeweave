@@ -357,6 +357,24 @@ class HubFileMatrixTests(unittest.TestCase):
             self.assertIn(str(os.getpid()), msg)
             self.assertIn("ps -p", msg)
 
+    def test_pool_with_a_dead_or_empty_file_says_it_plainly(self):
+        """`weave pool` 拿著舊檔或空檔：結束碼 1、白話，不噴 Python 錯誤。"""
+        import socket as _socket
+        s = _socket.socket()
+        s.bind(("127.0.0.1", 0))
+        closed_port = s.getsockname()[1]
+        s.close()                                                     # 一定沒人在聽的埠
+        dead = self.tmp / "dead-pool.json"
+        (self.tmp / "empty-pool.json").write_text("", encoding="utf-8")
+        dead.write_text(json.dumps({"host": "127.0.0.1", "port": closed_port, "token": "t", "pid": os.getpid()}),
+                        encoding="utf-8")                            # 行程活著（就是自己），埠沒人聽
+        for path in (dead, self.tmp / "empty-pool.json"):
+            with self.subTest(path=path.name):
+                r = sh("pool", "--hub-file", str(path))
+                self.assertEqual(r.returncode, 1)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn(str(path), r.stderr)
+
     def test_two_live_hubs_says_which_one(self):
         """兩個都活著：連正式那一個，而且說清楚。"""
         from hub.hub import Hub

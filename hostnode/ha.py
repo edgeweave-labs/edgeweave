@@ -571,9 +571,9 @@ class HaSource:
             if msg.get("type") != "result" or not msg.get("success"):
                 raise wsclient.WsError("HA 不接受訂閱")
             await self._resync()
-            # watching means subscribed AND caught up: the flag is set only after
-            # the resync, so a change landing in between is picked up by the
-            # resync, not lost.
+            # watching means subscribed and resynced: the resync re-reads every
+            # subscribed entity, so nothing that changed in between is lost (it
+            # may arrive twice: once from the resync, once from the event stream).
             self.ws_state = "watching"
             ping_id = 1
             while True:
