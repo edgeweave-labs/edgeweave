@@ -20,9 +20,8 @@ import re
 import time
 from pathlib import Path
 
-from hub import private
 from hub.nodehealth import node_dir
-from hub.storage import write_file
+from hub.storage import append_line, write_file
 
 FILE = "ops.jsonl"
 MAX_BYTES = 256 * 1024         # over this the oldest half goes (about a thousand operations stay)
@@ -64,7 +63,7 @@ def read(state_dir, name):
     """The operations on a device, oldest first. A missing file is an empty record; a broken line is left out."""
     out = []
     try:
-        with open(path_of(state_dir, name), encoding="utf-8") as f:
+        with open(path_of(state_dir, name), encoding="utf-8", errors="replace") as f:       # a line that was cut in the middle of a letter is broken like any other
             for line in f:
                 try:
                     d = json.loads(line)
@@ -219,11 +218,7 @@ class OpsLog:
     def _append(self, name, entry):
         """In the thread of hub/storage.py: a device that is being removed or restored has its folder moved in the same order."""
         p = path_of(self.dir, name)
-        private.folder(p.parent)
-        with private.open_file(p, "a") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            size = f.tell()
-        if size > self.max_bytes:
+        if append_line(p, json.dumps(entry, ensure_ascii=False)) > self.max_bytes:
             keep, room = [], self.max_bytes // 2
             for line in reversed(p.read_bytes().splitlines(keepends=True)):
                 room -= len(line)

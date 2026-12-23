@@ -322,14 +322,40 @@ Notes:
 
 - Run it from a checkout that changes only when you update it on purpose, not from the working copy you develop in. Update by stopping the unit, pulling the
   new version, starting the unit again: installed apps come back from the state folder.
-- `systemctl --user stop` returns when the Hub has written what still waited for the disk: normally at once, on a busy disk after a minute or more. `TimeoutStopSec=120` is the limit;
-  after it systemd kills the Hub and changes that nobody was told "done" about are lost. Do not kill it earlier from an update script. The value follows from the longest single
-  wait for a disk that was measured, 28.9 s (two waits per file, two files). A unit that you installed earlier still says 15: change the line and run `systemctl --user daemon-reload`
-  **before** the next stop; the running Hub does not have to be restarted for it, and `systemctl --user show -p TimeoutStopUSec weave-hub.service` must answer `2min`.
+- `systemctl --user stop` returns when the Hub has written what still waited for the disk: normally in less than a second, on a busy disk after as long as that takes. There is no limit to
+  choose for it: see [How a stop ends](#how-a-stop-ends). Do not kill it earlier from an update script.
 - `Restart=on-failure` restarts the Hub after a crash. It does not restart an app that was marked `faulted`; that stays a human decision.
 - Back up the state folder (`state.json`, `pairing.json`, `versions/`, `nodes/`). Keep the secrets file out of backups that others can read.
 - The unit does not open the LAN listener unless you add `--listen-lan <address>:<port>` to `ExecStart` (see "Listening rules").
 - A second Hub on the same state folder fails at start with a message naming the process that holds the lock.
+
+### How a stop ends
+
+| What the Hub waits for | How long |
+|---|---|
+| files that are on their way to the disk | as long as the disk takes. The Hub tells systemd again and again that it is still writing, and `systemctl --user status` shows what |
+| apps that do not end by themselves | about 4 seconds, all of them together; then they are killed |
+| connections that take nothing any more (a device that fell asleep in the middle of a picture) | 2 seconds, then they are cut |
+| work for a question that nobody asks any more (git, an address that does not answer) | not at all |
+
+- `NotifyAccess=main` in the unit makes systemd listen to the Hub. Without it the Hub is killed after the usual limit of systemd (`systemctl --user show -p DefaultTimeoutStopUSec`), also while
+  it writes. No `TimeoutStopSec` is needed: that limit is for a Hub that hangs, and such a Hub says nothing.
+- `systemctl --user show -p Result weave-hub.service` answers `success` after a stop that finished. `timeout` means that the Hub hung and was killed: look into the journal before the next start.
+  On Fedora such a kill leaves a core dump (a drop-in of the distribution sets `TimeoutStopFailureMode=abort`, and it wins over a line in the unit); the dump holds the keys of your devices.
+- A Hub that is killed at any moment leaves every file as it was before a change or as it is after it, never a part. What it had reported as done is there. What was still in line, and nobody was told
+  "done" about, is lost. When the computer shuts down, systemd gives everything of a user one limit (`systemctl show -p TimeoutStopUSec user@$(id -u).service`), which the Hub cannot extend.
+- A disk that never answers again keeps the stop waiting. `systemctl --user kill -s KILL weave-hub.service` ends it then; the files are whole.
+- A Hub that systemd does not listen to says so at its start, in the journal.
+
+A unit from before this (it has a line `TimeoutStopSec=`) and a Hub from before this belong together, because only the newer Hub says that it is still writing. **Change both while the Hub is
+stopped**, in this order:
+
+1. `systemctl --user stop weave-hub.service` with the old unit in place: its long limit is what the old Hub needs for its last stop.
+2. Update the checkout. In the unit, delete the line `TimeoutStopSec=` and add `NotifyAccess=main`; then `systemctl --user daemon-reload`.
+3. `systemctl --user start weave-hub.service`, and check: `systemctl --user show -p NotifyAccess weave-hub.service` answers `main`.
+
+To go back, stop the Hub first (the new unit is still in place), then put back the old checkout **and** the old unit, run `daemon-reload`, and start. An old Hub under the new unit is the one
+combination that loses data: it is silent, and it is killed after the usual limit.
 
 ### Services that belong to the Hub
 

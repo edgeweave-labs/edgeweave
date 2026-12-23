@@ -115,6 +115,7 @@
  "cli.deploy.not_physical": "[not a physical-device result]",
  "cli.deploy.serving": "Live Hub running on 127.0.0.1:{port} (state folder {state}, trace {trace}). Ctrl-C to stop.",
  "cli.deploy.serving_apps": "The state holds {n} installed apps; they come back once their devices connect. Manage them: bin/weave deploy status",
+ "cli.deploy.unit_old": "The systemd unit of this Hub does not listen to it: a stop on a busy disk would be cut off by a time limit. Add NotifyAccess=main under [Service] (docs/reference/production-hub.md, \"How a stop ends\").",
  "cli.deploy.state.applying": "Starting (waiting for the first picture)",
  "cli.deploy.state.faulted": "Faulted (stopped)",
  "cli.deploy.state.not_running": "Not running",

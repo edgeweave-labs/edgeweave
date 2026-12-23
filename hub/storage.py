@@ -11,6 +11,7 @@ caller waits.
     await any of them                    returns when it is on the disk, raises what went wrong
     storage.read_text(path)              the newest content that was handed over, else what the file has
     await storage.settled()              everything handed over so far has been carried out
+    storage.waiting()                    what has not been carried out yet, for who is asked to end (hub/service.py)
 
 What holds:
   - Order. What was handed over first is on the disk first, across all files of one Storage.
@@ -20,6 +21,7 @@ What holds:
     never a part, and what was reported as stored is still there.
   - Nothing is lost quietly. Each failure goes to `on_error(what, exception)` on the event loop (the Hub: trace event `storage_error` and the log), and to whoever awaits it.
     `keep=True` is for a file that mirrors what the Hub has in memory: the failed content stays wanted and is tried again with the next write (reported once), unless a newer version replaces it.
+  - Folders. `remove_folder` takes the name away first, so a folder that is there is complete; a log gets whole lines (`append_line`).
   - The end. A process that ends in an orderly way first finishes what was handed over (`settled()` in Hub.stop; the interpreter waits for the thread too).
 
 Without a running event loop (the command line, a worker thread) every call does its work before it returns and raises when it fails.
@@ -28,7 +30,9 @@ import asyncio
 import concurrent.futures
 import logging
 import os
+import shutil
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -65,6 +69,43 @@ def write_file(path, data):
             pass
         raise
     sync_dir(path.parent)
+
+
+def append_line(path, line):
+    """One more line of a log, without waiting for the disk. Returns how long the file is now. A piece of a line that a kill left at the end goes away first: it would take this line with it."""
+    private.folder(Path(path).parent)
+    with private.open_file(path, "ab") as f:
+        if f.tell():
+            with open(path, "rb") as old:
+                old.seek(-1, os.SEEK_END)
+                if old.read(1) != b"\n":
+                    old.seek(0)
+                    f.truncate(old.read().rfind(b"\n") + 1)
+        f.write((line + "\n").encode("utf-8"))
+        f.flush()
+        return os.fstat(f.fileno()).st_size
+
+
+GOING = ".gone-"                 # no app and no device has a name that begins with a dot
+
+
+def remove_folder(path):
+    """A folder goes away as a whole: first its name, then what is in it. So one that is there is complete, also after a kill (`sweep` takes the rest away). No folder is no error."""
+    path = Path(path)
+    going = path.with_name(GOING + path.name)
+    shutil.rmtree(going, ignore_errors=True)
+    try:
+        os.rename(path, going)
+    except FileNotFoundError:
+        return
+    shutil.rmtree(going, ignore_errors=True)
+
+
+def sweep(folders):
+    """What `remove_folder` had not finished in these folders when the program was killed."""
+    for folder in folders:
+        for p in Path(folder).glob(GOING + "*"):
+            shutil.rmtree(p, ignore_errors=True)
 
 
 def _append(path, data):
@@ -123,6 +164,7 @@ class Storage:
         self._n = 0
         self._busy = False
         self._worker = None              # the thread that is carrying out work now
+        self._left, self._at = 0, None   # how many of what the thread took are not done yet; what it is at, since when
 
     # ---- handing over
 
@@ -191,6 +233,14 @@ class Storage:
             raise FileNotFoundError(path)
         return op.data if isinstance(op.data, str) else op.data.decode("utf-8")
 
+    def waiting(self):
+        """(how many pieces of work are not done yet, which one the thread is at, for how many seconds), or None when everything is done."""
+        with self._lock:
+            if not self._busy:
+                return None
+            what, since = self._at or (next(iter(self._queue.values())).what, time.monotonic())
+            return self._left + len(self._queue), what, time.monotonic() - since
+
     async def settled(self):
         """Everything handed over so far has been carried out, and what is kept from a failure was tried once more. Raises nothing: failures were reported."""
         await self._enqueue(_Op("settled", _nothing))
@@ -208,12 +258,15 @@ class Storage:
         while True:
             with self._lock:
                 if not self._queue:
-                    self._busy, self._worker = False, None
+                    self._busy, self._worker, self._left, self._at = False, None, 0, None
                     return
                 self._worker = threading.get_ident()
                 batch = list(self._unsaved.values()) + list(self._queue.values())
                 self._queue, self._unsaved = OrderedDict(), {}
-            for op in batch:
+                self._left, self._at = len(batch), (batch[0].what, time.monotonic())
+            for i, op in enumerate(batch):
+                with self._lock:
+                    self._left, self._at = len(batch) - i, (op.what, time.monotonic())
                 self._carry_out(op)
 
     def _carry_out(self, op):

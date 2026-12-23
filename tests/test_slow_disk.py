@@ -123,17 +123,17 @@ class SlowDiskTests(unittest.TestCase):
     def test_the_answer_of_an_install_names_a_picture_that_is_stored(self):
         """The picture is read back by another task than the one that answers: the answer waits for that too."""
         from cli import imaging
-        real = imaging.save_png
+        real = imaging.png_bytes
 
         def slow(*args):
             time.sleep(1.0)
-            real(*args)
+            return real(*args)
 
         async def run():
             async with DevEnv() as env:
                 env.repo.show_app("a", "one")
                 await env.add_node("e1")
-                with mock.patch.object(imaging, "save_png", slow):
+                with mock.patch.object(imaging, "png_bytes", slow):
                     r = await env.deploy("a", ["e1"])
                     png = env.state_path / r["deployment"]["targets"][0]["evidence"]["png"]
                     self.assertTrue(png.exists(), r)

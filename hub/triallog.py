@@ -103,12 +103,12 @@ def _store(state_dir, name, entry, text, max_entries):
     """存 log 檔與索引（整份檔原子地換掉）；超過上限的舊紀錄連它的 log 檔一起刪。在存檔執行緒裡跑（hub/storage.py），回來時已經落地，才可以 ack。"""
     write_file(log_path(state_dir, name, entry["key"]), text)
     rows = [r for r in read_trials(state_dir, name) if r.get("key") != entry["key"]] + [entry]
+    _write_index(state_dir, name, rows[-max_entries:])         # before the old logs go: what the index names is there, whenever the Hub ends
     for gone in rows[:-max_entries]:
         try:
             log_path(state_dir, name, gone["key"]).unlink()
         except OSError:
             pass
-    _write_index(state_dir, name, rows[-max_entries:])
 
 
 def _update(state_dir, name, key, **fields):

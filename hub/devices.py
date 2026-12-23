@@ -37,6 +37,7 @@ from pathlib import Path
 from hub import ids, msg, private
 from hub.deploystate import StateError
 from hub.nodehealth import node_dir
+from hub.storage import remove_folder
 from link import message as M
 from link.ble_bridge import norm_addr
 
@@ -69,7 +70,7 @@ def load_pairing(state_path):
 def _stash_records(src, dst):
     """The records of a removed device wait in `dst`. In the thread of hub/storage.py, in turn with the records that are being written."""
     private.folder(dst.parent)
-    shutil.rmtree(dst, ignore_errors=True)
+    remove_folder(dst)
     if src.is_dir():
         shutil.move(str(src), str(dst))
     else:
@@ -153,11 +154,22 @@ class Devices:
         for name, rec in list(self.removed.items()):
             if rec.get("restorable_until", 0) <= now:
                 del self.removed[name]
-                self.d.state.storage.run(shutil.rmtree, self._stash(name), True)
+                self.d.state.storage.run(remove_folder, self._stash(name))
                 gone.append(name)
         if gone:
             self.d.save()
         return gone
+
+    def settle_records(self):
+        """At the start of a Hub: the state file says which devices are removed, and the folders follow it. A Hub that was killed in the middle of a removal or a restore had moved the records and
+        not written that yet; without this they would be with neither the device nor its removal."""
+        path, here = self.d.state.path, self.d.data["nodes"]
+        for name in here:
+            if name not in self.removed and self._stash(name).is_dir():
+                self.d.state.storage.run(_bring_back_records, self._stash(name), node_dir(path, name))
+        for name, entry in self.removed.items():
+            if name not in here and entry.get("stash") and not self._stash(name).is_dir():
+                self.d.state.storage.run(_stash_records, node_dir(path, name), self._stash(name))
 
     def _label(self, name):
         return (self.d.data["nodes"].get(name) or {}).get("label")
@@ -429,7 +441,7 @@ class Devices:
             await self._save_pairing(keys)
         self.hub.keys.by_name.pop(name, None)
         self.hub.keys.by_id.pop(ids.node_id_for(name), None)
-        await self.d.state.storage.run(shutil.rmtree, node_dir(self.d.state.path, name), True)      # the record of making the key: the device never was
+        await self.d.state.storage.run(remove_folder, node_dir(self.d.state.path, name))      # the record of making the key: the device never was
         return _reply(True, None, "the key of %s was withdrawn" % name)
 
     def _one(self, name):

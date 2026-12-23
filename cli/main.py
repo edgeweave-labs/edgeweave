@@ -281,6 +281,10 @@ async def _hub_main(apps, trace_path, port, as_json):
         lan_kw = {"keys": keys, "lan_listen": (host, int(lport or 0))}
     from hub.nightwash import NightWash
     hub = Hub(token, trace=trace, port=port, night_wash=NightWash.from_env(), **lan_kw)      # 每天夜間對支援局部刷新的螢幕洗白一次（hub/nightwash.py）
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)          # before anybody can know that the Hub is there
     await hub.start()
     if hub.lan_port:
         print(T("cli.hub.lan", host=hub.lan[0], port=hub.lan_port), flush=True)
@@ -290,10 +294,6 @@ async def _hub_main(apps, trace_path, port, as_json):
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
     hubfile.write(info, a_hubfile[0])
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
     hosts = []
     try:
         print(T("cli.hub.running", port=hub.port, hubfile=a_hubfile[0], trace=trace_path), flush=True)

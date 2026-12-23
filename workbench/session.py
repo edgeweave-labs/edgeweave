@@ -8,6 +8,7 @@ hubfile 所有權（2026-12-12 開機競速事故的根因修法）：正式 Hub
 「接上活著的正式 Hub」或「自己獨立跑」，不會互相覆寫。
 """
 import asyncio
+import contextlib
 import os
 import signal
 from pathlib import Path
@@ -45,6 +46,24 @@ def is_loopback(host):
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+@contextlib.contextmanager
+def _signals(stop):
+    """SIGINT and SIGTERM set `stop`, from before anything is started until everything has ended: one that comes early is not lost, one that comes again does not cut off a Hub that is writing.
+    Where the loop cannot have them (not the main thread) they stay as they are."""
+    loop, ours = asyncio.get_running_loop(), []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+            ours.append(sig)
+        except (NotImplementedError, RuntimeError):
+            pass
+    try:
+        yield
+    finally:
+        for sig in ours:
+            loop.remove_signal_handler(sig)
+
+
 async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None,
               front=None, state_dir=None):
     """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
@@ -61,6 +80,11 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
             say(T("cli.ui.no_vibe_agent", cmds=", ".join(lost)))
             vibe = False
     stop = stop_event or asyncio.Event()
+    with _signals(stop):
+        return await _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_engine, front, state_dir)
+
+
+async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_engine, front, state_dir):
     while True:                                     # one iteration per backend generation (own, then attached after adoption)
         stack = None
         wrote_hubfile = None
@@ -68,8 +92,6 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
         wb = srv = engine = None
         watcher = None
         adopted = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        signals = []
         try:
             try:
                 info = hubfile.read(hub_file)
@@ -120,12 +142,6 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
             say(T("cli.ui.bye"))
             if ready:
                 ready(url, info)
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                try:
-                    loop.add_signal_handler(sig, stop.set)
-                    signals.append(sig)
-                except (NotImplementedError, RuntimeError):
-                    pass
             waiters = {asyncio.create_task(stop.wait())}
             if mode == "own":
                 watcher = asyncio.create_task(_watch_production(hub_file, own_info, adopted))
@@ -134,11 +150,6 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
             for w in waiters:
                 w.cancel()
         finally:
-            for sig in signals:
-                try:
-                    loop.remove_signal_handler(sig)
-                except (NotImplementedError, RuntimeError):
-                    pass
             if watcher is not None:
                 watcher.cancel()
             if engine is not None:

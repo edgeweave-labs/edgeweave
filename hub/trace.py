@@ -101,6 +101,11 @@ class Trace:
     def find(self, ev, **match):
         return [e for e in self.events if e["ev"] == ev and all(e.get(k) == v for k, v in match.items())]
 
+    def waiting(self):
+        """The events that are not in the file yet: hub/storage.py `Storage.waiting`."""
+        files = self._files
+        return files.waiting() if files else None
+
     def close(self):
         """Returns when every event is in the file."""
         if self._files:

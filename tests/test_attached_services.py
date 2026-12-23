@@ -39,10 +39,11 @@ class UnitTests(unittest.TestCase):
                 self.assertTrue((REF / (hub + ".example")).is_file(), "%s names %s" % (p.name, hub))
         self.assertGreaterEqual(found, 1)
 
-    def test_the_hub_has_time_to_write_what_waits(self):
-        """At a stop the Hub writes what is still in line, one file after the other. A file takes two waits for the disk (the file, its folder), and the longest that was measured
-        on a busy disk is 28.9 s: two files must fit."""
-        self.assertGreaterEqual(int(unit(REF / "weave-hub.service.example")[("Service", "TimeoutStopSec")][0]), 2 * 2 * 28.9)
+    def test_systemd_listens_to_the_hub_instead_of_counting_seconds(self):
+        """How long a stop takes is for the Hub to say (hub/service.py; tests/test_hub_stop.py runs this unit)."""
+        for name in ("weave-hub", "weave-ui"):                  # a workbench without a Live Hub has a Hub of its own
+            self.assertEqual(unit(REF / (name + ".service.example")).get(("Service", "NotifyAccess")), ["main"], name)
+        self.assertNotIn(("Service", "TimeoutStopSec"), unit(REF / "weave-hub.service.example"))
 
 
 class StopTests(unittest.TestCase):

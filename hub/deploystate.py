@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from hub import msg
-from hub.storage import Storage
+from hub.storage import Storage, sweep
 
 SCHEMA = 1
 TRACE_KEEP_S = 7 * 24 * 3600
@@ -114,6 +114,11 @@ class StateDir:
             except OSError:
                 pass
             self._lock_fd = None
+
+    def sweep(self):
+        """At the start of a Hub: what was half gone when the last one was killed (hub/storage.py `remove_folder`)."""
+        versions = self.path / "versions"
+        self.storage.run(sweep, [*(self.path / x for x in ("nodes", "nodes-removed", "evidence")), versions, *versions.glob("*")])
 
     # ---- 讀寫
 

@@ -32,6 +32,7 @@ from link import message as M
 from link import session, wire
 
 FIRST_MESSAGE_TIMEOUT = 5.0     # 測試會改小
+GOODBYE = 2.0            # seconds in which the last messages to a peer have to be out
 OUTQ_MAX = 4096
 RPC_TIMEOUT = 10.0
 ENDED_KEPT = 256                    # how many of them are remembered
@@ -260,14 +261,22 @@ class Hub:
             self.ops.close()
         for t in list(self._tasks):
             t.cancel()
-        if self._server:
-            self._server.close_clients()
-            await self._server.wait_closed()
-        if self._lan_server:
-            self._lan_server.close_clients()
-            await self._lan_server.wait_closed()
+        await self._end_connections([s for s in (self._server, self._lan_server) if s])
         await self.storage.settled()                 # what was handed over is on the disk before the Hub is gone
         self.trace.emit("hub_stop")
+
+    @staticmethod
+    async def _end_connections(servers):
+        """What is on its way to a peer still goes out, for GOODBYE seconds. One that takes nothing any more (a device that fell asleep in the middle of a picture) is cut then: closing alone would last
+        as long as TCP tries, a quarter of an hour."""
+        for s in servers:
+            s.close_clients()                        # before anything else has a turn: every peer sees the same end, the connection is gone
+        try:
+            await asyncio.wait_for(asyncio.gather(*(s.wait_closed() for s in servers)), GOODBYE)
+        except asyncio.TimeoutError:
+            for s in servers:
+                s.abort_clients()
+            await asyncio.gather(*(s.wait_closed() for s in servers))
 
     def _storage_error(self, what, error):
         """Something could not be stored: on the trace (the workbench shows it), and in the log because the trace may lie on the same disk."""
@@ -390,7 +399,7 @@ class Hub:
             return
         try:
             ep.outq.put_nowait(None)
-            await asyncio.wait_for(asyncio.shield(ep.writer_task), 2.0)
+            await asyncio.wait_for(asyncio.shield(ep.writer_task), GOODBYE)
         except (asyncio.QueueFull, asyncio.TimeoutError):
             await ep.session.close()
 

@@ -184,9 +184,11 @@ def read_for(a):
 def write(info, path=DEFAULT):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = path.with_name(path.name + ".tmp")          # who reads it finds the old file or the new one, never a part
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(info, f)
+    os.replace(tmp, path)
 
 
 def remove(path=DEFAULT):

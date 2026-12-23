@@ -27,6 +27,8 @@ ExecStart=/usr/bin/python3 <path to an EdgeWeave checkout>/bin/weave ui
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
+# Without a Live Hub the workbench has a Hub of its own, and that one finishes its files at a stop: this line makes systemd listen when it says that it is still writing.
+NotifyAccess=main
 
 [Install]
 WantedBy=default.target

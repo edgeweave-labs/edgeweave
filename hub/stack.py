@@ -9,6 +9,7 @@ from pathlib import Path
 
 import plugins
 from hub import auth as hub_auth
+from hub import service
 from hub.control import HubControl
 from hub.deploy import Deployer
 from hub.deploystate import StateDir
@@ -82,6 +83,7 @@ class Stack:
             self.control.extensions["serial"] = SerialDecode(self.hub, self.control, self.state.path / "firmware")   # decodes a crash text from the serial port (hub.serial, hub/serialdecode.py)
             from hub.launcher import Launcher
             self.control.extensions["launcher"] = Launcher(self.hub, self.control)   # the apps of launcher devices (hub.launcher, hub/launcher.py)
+            devices.settle_records()
             devices.expire()
             from hub.appinstall import AppInstaller
             self.control.extensions["apps"] = AppInstaller(self.deployer)   # apps on devices: catalogue, install, update, roll back, remove (hub/appinstall.py)
@@ -90,13 +92,24 @@ class Stack:
             raise
         return self
 
+    def unwritten(self):
+        """What still has to be written, in words, or None (hub/service.py)."""
+        return service.in_words([part.waiting() for part in (self.hub and self.hub.storage, self.trace) if part])
+
     async def stop(self):
-        if self.deployer is not None:
-            await self.deployer.shutdown()
-        if self.hub is not None:
-            await self.hub.stop()
-        if self.trace is not None:
-            self.trace.close()
-        if self._locked:
-            self.state.unlock()
-            self._locked = False
+        """Ends when everything that was handed over is on the disk, however long that takes; everything else has a limit. A part that fails (a plugin's devices) does not keep the next from its turn."""
+        with service.still_writing(self.unwritten):
+            try:
+                if self.deployer is not None:
+                    await self.deployer.shutdown()
+            finally:
+                try:
+                    if self.hub is not None:
+                        await self.hub.stop()
+                        self.hub.storage.drain()          # what a part that was ending handed over at the last moment
+                finally:
+                    if self.trace is not None:
+                        self.trace.close()
+                    if self._locked:
+                        self.state.unlock()
+                        self._locked = False

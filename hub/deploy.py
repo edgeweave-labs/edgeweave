@@ -22,7 +22,6 @@ import asyncio
 import base64
 import contextlib
 import json
-import shutil
 import time
 from collections import deque
 from pathlib import Path
@@ -41,6 +40,7 @@ from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
 from hub.hub import Endpoint
 from hub.scope import TryOutScope
+from hub.storage import remove_folder, write_file
 from link import message as M
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +59,12 @@ READ_ONLY = {"nodes", "versions", "check", "status", "evidence", "schedule_get",
 def _clean(v):
     """Only things JSON understands (that is, what CBOR can encode) go into a reply."""
     return json.loads(json.dumps(v, ensure_ascii=False, default=str))
+
+
+def store_picture(path, s):
+    """In the thread of hub/storage.py. s: what a device answered to `snapshot`."""
+    from cli import imaging
+    write_file(path, imaging.png_bytes(s["width"], s["height"], s["palette"], s["pixels"]))
 
 
 def _read_file(path):
@@ -175,6 +181,7 @@ class Deployer:
     async def start(self):
         """讀狀態、掛上 Hub、把狀態裡「應該在跑」的小專案接回來。"""
         self.data = self.state.load()
+        self.state.sweep()
         self.hub.register_app(self.caller)
         self.hub.trace.listeners.append(self._on_trace)
         self.hub.listeners.append(self._on_directory)
@@ -205,9 +212,7 @@ class Deployer:
             self.hub.listeners.remove(self._on_directory)
         for t in list(self._tasks):
             t.cancel()
-        for app in list(self.runs):
-            async with self._ending(app):
-                pass
+        await asyncio.gather(*(self._end(app) for app in list(self.runs)))       # together: an app that does not want to end takes AppHost.stop seconds, and the next one does not wait for it
         await self.tryout.stop_apps()
         await self.tryout.stop_devices()
         if self.caller.online:
@@ -472,7 +477,7 @@ class Deployer:
         verified = imaging.sha256(s["pixels"]) == s["sha256"]
         identity_ok = s["node_id"] == nid and s["boot_id"] == d.get("boot_id")
         png = self.state.evidence_dir(rec["app"]) / ("%s-%s.png" % (rec["short"], node))
-        self.state.storage.run(imaging.save_png, png, s["width"], s["height"], s["palette"], s["pixels"])      # before the state that names it, which is saved after this
+        self.state.storage.run(store_picture, png, s)      # before the state that names it, which is saved after this
         kind = self._kind_of(node)
         return {"node": node, "node_id": "0x%016x" % s["node_id"],
                 "boot_id": s["boot_id"], "sha256": s["sha256"], "sha256_verified": verified, "identity_matches_pool": identity_ok,
@@ -642,6 +647,10 @@ class Deployer:
         finally:
             if run is not None:
                 run.settled.set()
+
+    async def _end(self, app):
+        async with self._ending(app):
+            pass
 
     async def _halt(self, run):
         """結束一個 Run（停止、被取代、Hub 關閉）：停掉行程，不動裝置上的畫面。"""
@@ -989,7 +998,7 @@ class Deployer:
         for d in base.iterdir():
             if d.name not in keep and d.is_dir() and time.time() - d.stat().st_mtime >= self.prune_min_age:
                 self._specs.pop((app, d.name), None)
-                await self.state.storage.run(shutil.rmtree, d, True)
+                await self.state.storage.run(remove_folder, d)
 
     # ================================================================ 對外的方法（契約 hub.deploy）
 
@@ -1101,7 +1110,7 @@ class Deployer:
             if not left:
                 store = self.state.path / "appdata" / (app + ".json")
                 for d in (self.state.path / "versions" / app, self.state.evidence_dir(app)):
-                    await self.state.storage.run(shutil.rmtree, d, True)       # in its turn: after a picture that is still on its way into it
+                    await self.state.storage.run(remove_folder, d)       # in its turn: after a picture that is still on its way into it
                 for key in [k for k in self._specs if k[0] == app]:
                     del self._specs[key]
                 if a.get("delete_data"):

@@ -1,5 +1,6 @@
 """framebuffer（palette 索引）→ PNG。顏色對照在契約的 [colors]。"""
 import hashlib
+import io
 from pathlib import Path
 
 from PIL import Image
@@ -32,6 +33,12 @@ def save_png(path, width, height, palette, pixels):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     to_image(width, height, palette, pixels).save(path)
     return str(path)
+
+
+def png_bytes(width, height, palette, pixels):
+    out = io.BytesIO()
+    to_image(width, height, palette, pixels).save(out, "PNG")
+    return out.getvalue()
 
 
 def sha256(b):
