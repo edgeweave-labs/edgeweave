@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """OTA 演練用的壞映像：從一份好的建置映像做出三種壞法，給 `weave device ota publish --drill` 公告（docs/metalio-ota-drill.md 情境 2）。
 
   corrupt        中段翻位元（映像頭與專案名不動，Molt 判頭會放行），再照新的位元組重算全檔 sha256：

@@ -1,0 +1,55 @@
+# Outsider route: a stranger's first run, on every push.
+#
+# Clean Debian 13 and Ubuntu 24.04 containers follow the README word for word:
+# install, `make`, `weave doctor` (exit code 0 means ready), the documented
+# commands and links, then `make test`. No secrets, read-only permission, and
+# every external action is pinned to an exact commit (no floating tags).
+name: outsider-route
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# One run per branch: a new push on the same pull request cancels the older
+# run instead of testing it twice.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  outsider:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04"]
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/library/${{ matrix.image }}
+    steps:
+      - name: Let git trust only this checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # actions/checkout v4 (2026-09-03).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+      # The same file the README tells a newcomer to run: the installed list
+      # can never drift apart.
+      - name: Install what the README lists
+        run: tools/outsider-deps.sh
+      # The same file the README tells a newcomer to run: the virtualenv that
+      # make and bin/weave use.
+      - name: The Python that make and bin/weave use
+        run: tools/outsider-venv.sh
+      - name: make (runtime only, no test programs)
+        run: make
+      - name: weave doctor is green
+        run: bin/weave doctor
+      - name: documents teach only commands that exist and link nowhere a stranger cannot open
+        run: ./.venv/bin/python tools/check_outsider_route.py
+      - name: make test
+        run: make test

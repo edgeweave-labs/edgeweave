@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
 
 from tests.support import ROOT, build
@@ -16,7 +17,7 @@ from hub.stack import Stack
 from plugins import sources as plugin_sources
 from vibe.engine import Engine
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 EPAPER_ID = "waveshare-esp32-s3-epaper-1.54g"          # the two boards of the tests (fixtures: tests/fixtures/boards, boards/)
 C6_ID = "waveshare-esp32-c6-touch-lcd-1.83"
 PHYS = {"phys-epaper": EPAPER_ID, "phys-c6": C6_ID}                        # the registered "physical devices" of the tests (device records, never connected)

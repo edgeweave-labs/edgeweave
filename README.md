@@ -1,5 +1,7 @@
 # EdgeWeave
 
+> **No board, no picture.** The open-source release needs a physical device: flashing, the workbench and every command below talk to real hardware. Without a connected board you can still build the code and run the test suite, but you will not see any picture.
+
 EdgeWeave turns different ESP32 boards into one platform. Every device registers what it can do as a **capability**, all capabilities
 go into one pool, and an app is written against the pool instead of a board. The same app runs on different boards and on several devices
 at once. Devices talk to the Hub over [BorrowLink](https://github.com/edgeweave-labs/borrowlink).
@@ -17,29 +19,35 @@ Status: pre-release. The platform runs real devices (e-paper and touch-LCD board
 ## Quick start
 
 You need Linux, `git`, `gcc`, `make`, Python 3.13 or newer with [Pillow](https://pypi.org/project/pillow/), and a CJK font if you want Chinese text in pictures.
+A physical device with a screen is needed for anything you want to see (see the note at the top); building and testing work without one.
+
+Debian 13 and Ubuntu 24.04 (the same steps on both; the system `python3` is never touched):
 
 ```sh
+sudo apt install git
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
-make                              # builds the C parts and generates the contract files
-bin/weave doctor                  # says what is missing on this computer
+sudo tools/outsider-deps.sh   # system packages: compilers, fonts, nodejs, and Python 3.13 itself on Ubuntu
+./tools/outsider-venv.sh       # the Python that make and bin/weave use (a virtualenv in the checkout, no activation)
+make                              # builds the runtime (generated files, the renderer, the shared libraries)
+bin/weave doctor                  # says what is missing on this computer; exit code 0 means ready
 bin/weave hub --production        # starts the Hub (Ctrl-C stops it)
 ```
 
 In a second terminal, open the workbench on that Hub:
 
 ```sh
-bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui --no-vibe
+bin/weave ui
 ```
 
-Vibe mode runs the `claude` command. If you have it installed, leave out `--no-vibe`; without it, `ui` stops with an error unless the option is there.
+The "say one sentence" box of the workbench needs the `claude` command; without it the workbench opens without that box (`--no-vibe` turns it off even when `claude` is there).
 
 Then [add your device](docs/guides/add-a-device.md). A board on your network can only connect when the Hub was started with `--listen-lan <address of this computer>:<port>`.
 Your board needs a firmware built from its [board profile](deps/edgeweave-sdk/docs/reference/board-profile.md) with the SDK.
 
 `--recurse-submodules` brings in the EdgeWeave SDK (`deps/edgeweave-sdk`), and with it BorrowLink and Molt.
 
-`bin/weave doctor` checks the environment, `make test` runs the whole test suite (it also needs Node.js, for the scripts of the web pages). Everything you do goes through the one command `weave`; see the
+`bin/weave doctor` checks the environment, `make test` runs the whole test suite. Everything you do goes through the one command `weave`; see the
 [CLI reference](docs/reference/cli.md).
 
 ## How it fits together

@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """EWF1 點陣字型檔的產生工具（主機端；韌體端的讀取在 firmware/ew_font）。
 
 從可再散布的 CJK 字型（Noto Sans CJK TC Bold，SIL OFL 1.1；和 Hub 的 raster.text 同一個字型與同一種 1 bpp 無反鋸齒點陣化）

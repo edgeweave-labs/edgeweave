@@ -7,7 +7,7 @@
 再起兩個工作台：一個接在正式場上（印在 "prod"），一個接在普通的模擬場 Hub 上（印在 "plain"，用來看按鈕停用與「null」的修正）。
 全部都是假裝置或主機版節點，不是真機。
 
-  /usr/bin/python3 tests/accept_deploy_ui.py --out /var/tmp/ew-accept/info.json
+  python3 tests/accept_deploy_ui.py --out /var/tmp/ew-accept/info.json
 等到收到 SIGTERM／SIGINT 才收乾淨。額外的控制網址（只有這個場地有）：
   POST /__accept/cycle {"node": 名稱}   讓會深睡的節點醒來一次
   POST /__accept/tick  {"seconds": n}   小專案的虛擬時鐘往前 n 秒

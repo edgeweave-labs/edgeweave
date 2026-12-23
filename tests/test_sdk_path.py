@@ -10,7 +10,7 @@ from pathlib import Path
 from sdk_path import SDK_ROOT
 from tests.paths import ROOT
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 WEAVE = [PY, str(ROOT / "bin" / "weave")]
 
 

@@ -10,13 +10,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from PIL import Image
 
 from tests.support import ROOT
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 PUBLIC = "93.184.216.34"
 
 

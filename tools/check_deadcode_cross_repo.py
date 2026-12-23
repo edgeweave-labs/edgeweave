@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """Dead-code audit guard: a public helper is not dead until the dependent repos say so.
 
 Rule (added after a dead-code audit deleted a public helper of tools/ewfont.py on a

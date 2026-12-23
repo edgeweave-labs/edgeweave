@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """Manual acceptance of AI model generation: run the REAL agent on one public board link, save the draft into a temporary models folder,
 and print the result next to a reference model (default: the shipped model of the same board) field by field.
 

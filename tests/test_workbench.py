@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 import i18n
+import sys
 from cli import hubfile
 from hub.control import HubControl
 from scene import binding
@@ -608,7 +609,7 @@ class WeaveUiProcessTests(unittest.TestCase):
                 self.assertEqual((await http_.post(path, body))[0], 404, "%s belongs to a plugin (plugins/extensions.py)" % path)
             self.assertEqual((await http_.gj("/api/vibe/p/demo/trial"))[0], 404)
             self.assertEqual((await http_.gj("/parts.json"))[1], {"scripts": [], "styles": []})
-            dev = await asyncio.create_subprocess_exec("/usr/bin/python3", "-m", "tests.device_process", self.hubfile, C6, "c6",
+            dev = await asyncio.create_subprocess_exec(sys.executable, "-m", "tests.device_process", self.hubfile, C6, "c6",
                                                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, cwd=ROOT)
             end = time.monotonic() + 15
             while time.monotonic() < end:

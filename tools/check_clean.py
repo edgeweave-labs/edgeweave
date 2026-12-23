@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """check-clean: fail when the platform repository holds anything that belongs to one person's own setup.
 
 This tool carries generic rules only. Words that must never appear (a maintainer's own names, host names, product

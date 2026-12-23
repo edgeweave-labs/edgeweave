@@ -9,13 +9,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from tests.support import ROOT
 from vibe import agent, config
 from vibe.guard import Deny, Guard
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 BASE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
 FETCH = "bin/weave fetch https://1.1.1.1/claude.svg -o foo/assets/claude.svg"
 

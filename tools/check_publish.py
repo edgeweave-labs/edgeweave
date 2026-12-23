@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """check-publish: what must hold before the platform repository is pushed to its public remote.
 
   1. Every submodule pin (gitlink) of the revision to publish is held by a branch of the submodule's url

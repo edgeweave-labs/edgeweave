@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """check-doc-links: every relative link in the platform's Markdown documents must point at a file (or folder) that exists, and a `#anchor`
 into a Markdown file must match one of its headings.
 
@@ -12,9 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {"deps", "build", "out", ".git", "__pycache__", "node_modules"}
-# documents of a feature (the Metalio device) that is still being built on its own branches: development plans, bench records, the firmware notes.
+# documents of work that is still being built on its own branches: development plans, bench records, the firmware notes.
 # Remove an entry when that work is merged and the document has been moved or rewritten.
-LEGACY_PREFIXES = ("docs/superpowers/", "SPEC-METALIO.md", "docs/metalio-", "firmware/", "runtime/")
+LEGACY_PREFIXES = ("docs/superpowers/", "SPEC-METALIO.md", "firmware/", "runtime/")
 LINK = re.compile(r"(?<!\!)\[[^\]\n]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 

@@ -4,13 +4,14 @@ import os
 import shutil
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 from unittest import mock
 
 from tests.support import ROOT
 from vibe import config as vconfig
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 FAKE = str(ROOT / "tests" / "fake_board_agent.py")
 DATA = ROOT / "tests" / "data" / "boardgen"
 WIKI = "https://example.com/wiki/acme-epaper-2in9"

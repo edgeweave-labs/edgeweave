@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import signal
+import sys
 import time
 import shutil
 import uuid
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from plugins import offers
 
-PY = "/usr/bin/python3"
+PY = sys.executable   # the hook guards with the same interpreter that runs the Hub
 
 
 def settings_for(root, code_root, app, network=False):

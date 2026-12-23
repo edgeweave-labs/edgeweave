@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """Run the example apps on a throw-away stack with no plugin: a production Hub (random port, own state dir under /var/tmp), a host service node and
 simulated screens (all answering from fixtures), deploy comfort, layout-demo and photo-example, read each screen back, and stop everything started.
 

@@ -1,10 +1,23 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 import os
 import sys
 
+# The checkout's own virtualenv when tools/outsider-venv.sh made one: use it
+# without any activation step, so bin/weave and make always run the same
+# interpreter. The system python3 is never touched and never used.
+_HERE = os.path.realpath(__file__)
+_VENV = os.path.join(os.path.dirname(os.path.dirname(_HERE)), ".venv", "bin", "python")
+if os.path.exists(_VENV) and os.path.realpath(sys.executable) != os.path.realpath(_VENV):
+    os.execv(_VENV, [_VENV, _HERE] + sys.argv[1:])
+
+if sys.version_info < (3, 13):
+    sys.stderr.write("EdgeWeave needs Python 3.13 or newer (this is %s): run ./tools/outsider-venv.sh once, then run bin/weave again.\n"
+                     % ".".join(str(v) for v in sys.version_info[:3]))
+    sys.exit(2)
+
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(_HERE)))
 import sdk_path  # noqa: E402,F401  (the SDK is the submodule deps/edgeweave-sdk)
 from cli.main import main  # noqa: E402
 

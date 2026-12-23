@@ -8,6 +8,7 @@ import asyncio
 import subprocess
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from cli import imageconv
@@ -44,7 +45,7 @@ class CImageNodeTests(unittest.TestCase):
         cls.board = d / "test-image-64x40.toml"
         cls.board.write_text(text, encoding="utf-8")
         hdr = d / "board_img.h"
-        subprocess.run(["/usr/bin/python3", str(SDK_ROOT / "firmware" / "tools" / "gen_board.py"), str(cls.board), str(hdr)], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(SDK_ROOT / "firmware" / "tools" / "gen_board.py"), str(cls.board), str(hdr)], cwd=ROOT, check=True)
         srcs = sorted(str(p) for p in (SDK_ROOT / "firmware" / "node_core").glob("*.c"))
         srcs += [str(SDK_ROOT / x) for x in ("deps/molt/src/logring.c", "scene/weave_scene.c", "scene/font_data.c")] + [
                  BL + "/src/wire.c", BL + "/src/session.c", BL + "/src/binding.c", BL + "/profiles/message.c",

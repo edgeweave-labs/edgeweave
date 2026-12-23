@@ -25,6 +25,29 @@ def with_vibe_agent(tmp, env=None):
     return {**env, "PATH": "%s:%s" % (d, env.get("PATH", ""))}
 
 
+def sandbox_env(home, base=None, **extra):
+    """A minimal environment for running bin/weave with HOME sandboxed to a scratch dir.
+
+    Sandboxing HOME also hides the user site-packages, where the README installs
+    pillow on systems whose python has no system pillow (Ubuntu + deadsnakes), so
+    carry the directory that provides PIL in this process: the sandboxed command
+    sees exactly the dependency the project declares, however it was installed
+    (system package, --user, virtualenv). When PIL is not importable here, nothing
+    is added and the command fails the same way it would outside the sandbox.
+    """
+    env = dict(base) if base is not None else {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                                               "EDGEWEAVE_LANG": "zh-TW"}
+    env["HOME"] = str(home)
+    try:
+        import PIL
+        provider = os.path.dirname(os.path.dirname(os.path.abspath(PIL.__file__)))
+        env["PYTHONPATH"] = provider + os.pathsep + env["PYTHONPATH"] if "PYTHONPATH" in env else provider
+    except ImportError:
+        pass
+    env.update(extra)
+    return env
+
+
 _GHOST_BOARD = {}
 
 

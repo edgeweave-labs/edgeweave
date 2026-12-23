@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+> **沒有板子就看不到畫面。** 開源版要用實體裝置：燒錄、工作台和下面每個指令都對真的硬體說話。沒有接上板子也能編譯程式、跑測試，但看不到任何畫面。
+
 EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己會的事登記成「能力」，全部匯進同一個能力池，App 只對能力池寫、不對某一塊板子寫。
 所以同一份 App 能在不同板子、多台裝置上跑。裝置透過 [BorrowLink](https://github.com/edgeweave-labs/borrowlink) 和 Hub 連線。
 
@@ -18,22 +20,28 @@ EdgeWeave 讓不同的 ESP32 板子變成同一個平台：每個裝置把自己
 ## 快速開始
 
 需要 Linux、`git`、`gcc`、`make`、Python 3.13 以上加 [Pillow](https://pypi.org/project/pillow/)；畫面上要出現中文的話還需要 CJK 字型。
+想看到畫面要有實體裝置（見開頭的說明）；編譯和測試不用接板子也能做。
+
+Debian 13 和 Ubuntu 24.04（兩邊步驟一樣；系統的 `python3` 完全不會動到）：
 
 ```sh
+sudo apt install git
 git clone --recurse-submodules https://github.com/edgeweave-labs/edgeweave.git
 cd edgeweave
-make                              # 編譯 C 的部分，並產生契約檔
-bin/weave doctor                  # 檢查這台電腦缺什麼
+sudo tools/outsider-deps.sh   # 系統套件：編譯器、字型、nodejs；Ubuntu 的 Python 3.13 也在這裡裝
+./tools/outsider-venv.sh       # make 和 bin/weave 用的 Python（checkout 裡的虛擬環境，不用啟用）
+make                              # 建置執行要用的部分（產生的檔案、算圖器、共用函式庫）
+bin/weave doctor                  # 檢查這台電腦缺什麼；結束碼 0 表示就緒
 bin/weave hub --production        # 啟動 Hub（Ctrl-C 結束）
 ```
 
 另開一個終端機，把工作台接上這個 Hub：
 
 ```sh
-bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui --no-vibe
+bin/weave ui
 ```
 
-vibe 模式要用 `claude` 指令。電腦上有裝的話可以拿掉 `--no-vibe`；沒裝又不加這個選項，`ui` 會報錯停止。
+工作台「說一句話做出功能」那一格要用 `claude` 指令；沒裝的話工作台照開，只是沒有那一格（有裝想關掉才加 `--no-vibe`）。
 
 接著照[加入裝置](docs/guides/add-a-device.md)（英文）操作。區網上的板子要連進來，啟動 Hub 時要加 `--listen-lan <這台電腦的位址>:<連接埠>`。
 板子的韌體用 SDK 依它的[板子設定檔](deps/edgeweave-sdk/docs/reference/board-profile.md)建置。

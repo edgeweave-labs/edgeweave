@@ -161,11 +161,11 @@ class DenyListTests(TmpCase):
     def test_weave_config_set_writes_what_the_check_reads(self):
         cfg = self.tmp / "edgeweave.toml"
         env = dict(os.environ, EDGEWEAVE_CONFIG=str(cfg))
-        r = subprocess.run(["/usr/bin/python3", str(ROOT / "bin/weave"), "config", "set", "clean_deny", str(self.deny)], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, str(ROOT / "bin/weave"), "config", "set", "clean_deny", str(self.deny)], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         os.environ[C.CONFIG_ENV] = str(cfg)
         self.assertEqual(C.configured_deny_files(), ([self.deny], "edgeweave.toml"))
-        r = subprocess.run(["/usr/bin/python3", str(ROOT / "bin/weave"), "config", "--json"], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, str(ROOT / "bin/weave"), "config", "--json"], capture_output=True, text=True, env=env)
         self.assertIn('"clean_deny"', r.stdout)
 
 

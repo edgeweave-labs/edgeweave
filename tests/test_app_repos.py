@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import unittest
+import sys
 from pathlib import Path
 
 from tests.support import ROOT, build
@@ -33,7 +34,7 @@ class AppRepoLifecycleTests(unittest.TestCase):
             async with VibeEnv(self) as venv:
                 ws = venv.root
                 env = {**os.environ, "EDGEWEAVE_WORKSPACE": str(ws)}
-                r = subprocess.run(["/usr/bin/python3", str(ROOT / "bin/weave"), "app", "new", APP], capture_output=True, text=True, env=env, cwd=ROOT)
+                r = subprocess.run([sys.executable, str(ROOT / "bin/weave"), "app", "new", APP], capture_output=True, text=True, env=env, cwd=ROOT)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 d = ws / APP
                 first = git(d, "rev-parse", "HEAD")

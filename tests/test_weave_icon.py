@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from PIL import Image
@@ -16,7 +17,7 @@ from PIL import Image
 from tests.support import ROOT
 from vibe.guard import Deny, Guard
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 
 
 def svg(d, extra=""):

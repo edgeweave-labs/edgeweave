@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
 from tests.support import ROOT
@@ -80,7 +81,7 @@ class PublishCase(unittest.TestCase):
         self.gitconfig.write_text('[url "%s"]\n\tinsteadOf = %s\n[protocol "file"]\n\tallow = always\n' % (Path(target).as_uri(), SDK_URL), encoding="utf-8")
 
     def run_tool(self, *args):
-        return subprocess.run(["/usr/bin/python3", str(TOOL), "--root", str(self.repo), *args], cwd=str(self.tmp),
+        return subprocess.run([sys.executable, str(TOOL), "--root", str(self.repo), *args], cwd=str(self.tmp),
                               capture_output=True, text=True, env=self.env, timeout=120)
 
     def assertPasses(self, r):

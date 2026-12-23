@@ -1,8 +1,16 @@
 # The platform: Hub, CLI, workbench, vibe, board AI, plugin mechanism, example apps.
 #
-# The platform depends on the SDK (the submodule deps/edgeweave-sdk) and nothing else. `make` builds the SDK's artifacts into ./build, and the test nodes (the Linux
-# node of the SDK compiled for the board profiles in tests/fixtures/) with the SDK's rules (mk/fw.mk). Board packs and device products build their own artifacts.
+# The platform depends on the SDK (the submodule deps/edgeweave-sdk) and nothing else. `make` builds the SDK's runtime artifacts into ./build
+# (generated files, the renderer, the runtime, the shared libraries: no C++ compiler needed); the test nodes (the Linux
+# node of the SDK compiled for the board profiles in tests/fixtures/) stay for `make test`, with the SDK's rules (mk/fw.mk). Board packs and device products build their own artifacts.
+# The checkout's own virtualenv when tools/outsider-venv.sh made one, else the
+# system python3. Either way make and bin/weave use the same interpreter, with
+# no activation step: the venv is picked up, never the other way round.
+ifeq ($(wildcard $(CURDIR)/.venv/bin/python),)
 PY ?= /usr/bin/python3
+else
+PY ?= $(CURDIR)/.venv/bin/python
+endif
 SDKDIR = deps/edgeweave-sdk
 .DEFAULT_GOAL := all
 BUILD := $(CURDIR)/build
@@ -12,7 +20,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 include $(SDKDIR)/mk/fw.mk
 SDKMAKE = $(MAKE) -s -C $(SDKDIR) BUILD=$(BUILD)
 
-.PHONY: all sdk gen test clean firmware check-clean check-publish check-docs check-deadcode-cross-repo FORCE
+.PHONY: all sdk gen test clean firmware check-clean check-publish check-docs check-outsider-route check-deadcode-cross-repo FORCE
 
 # ---- Test nodes: the SDK's Linux node (firmware/host) for the board profiles of tests/fixtures/ (copies of real profiles; the board packs own the originals)
 FIX = $(CURDIR)/tests/fixtures
@@ -38,7 +46,7 @@ $(BUILD)/fw/node-local-test: $(SDK)/tests/c/node_local_test.c $(SDK_FW_CORE_SRC)
 
 TEST_NODES = $(BUILD)/fw/edgeweave-node-host $(BUILD)/fw/edgeweave-node-host-349 $(BUILD)/fw/edgeweave-node-host-e1002 $(BUILD)/fw/edgeweave-node-host-e1002-default-limits $(BUILD)/fw/node-local-test
 
-all: sdk $(TEST_NODES)
+all: sdk
 
 # The SDK's artifacts (contract files, scene and runtime libraries, portable C tests): built by its own Makefile into ./build
 sdk:
@@ -56,7 +64,7 @@ build/%: FORCE
 # The tests assert the zh-TW wording, so the suite pins the language (the command line otherwise follows the caller's LANG; tests that need English pin it themselves)
 test: export EDGEWEAVE_LANG := zh-TW
 # The full output goes to build/test.log; only the last lines stay on the screen (when a test fails: its name and the reason)
-test: all
+test: all $(TEST_NODES)
 	@mkdir -p build
 	@$(PY) -W ignore::ResourceWarning -m unittest discover -s tests -t . > build/test.log 2>&1; rc=$$?; \
 	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
@@ -73,6 +81,10 @@ check-publish:
 # Documentation check: every relative link in the Markdown documents resolves
 check-docs:
 	@$(PY) tools/check_doc_links.py
+
+# Outsider route: the documents teach only commands that exist and link nowhere an outsider cannot open (needs the network)
+check-outsider-route:
+	@$(PY) tools/check_outsider_route.py
 
 # Dead-code audit guard: before removing a public helper, grep the dependent repos next to this checkout
 # (tools/check_deadcode_cross_repo.py); exits 1 while a dependent repo still references SYMBOL. Added after 7a59433

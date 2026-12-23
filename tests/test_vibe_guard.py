@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ from tests.support import ROOT
 from vibe import agent, config, events
 from vibe.guard import Deny, Guard, hook_main
 
-PY = "/usr/bin/python3"
+PY = sys.executable
 
 
 class GuardTests(unittest.TestCase):
@@ -200,7 +201,7 @@ class AgentCommandTests(unittest.TestCase):
         hook = s["hooks"]["PreToolUse"][0]["hooks"][0]
         self.assertEqual(hook["type"], "command")
         self.assertEqual(s["hooks"]["PreToolUse"][0]["matcher"], "*")
-        self.assertTrue(hook["command"].startswith("/usr/bin/python3 ") and hook["command"].endswith("vibe/guard.py"))
+        self.assertTrue(hook["command"].startswith(sys.executable + " ") and hook["command"].endswith("vibe/guard.py"))
         self.assertTrue(Path(hook["command"].split(" ", 1)[1]).is_file())
 
     def test_prompt_by_arg_and_other_agent_via_config_only(self):

@@ -11,6 +11,7 @@ from unittest import mock
 
 import contract
 import plugins
+import sys
 from hostnode.node import HostNode
 from hub.client import Client, RpcError
 from hub.control import HubControl
@@ -545,7 +546,7 @@ class ConfigTests(PluginCase):
 
     def test_weave_config_cli(self):
         env = dict(os.environ, EDGEWEAVE_CONFIG=str(self.cfg))
-        py = "/usr/bin/python3"
+        py = sys.executable
         r = subprocess.run([py, str(ROOT / "bin/weave"), "config", "set", "workspace", str(self.tmp / "w")], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = subprocess.run([py, str(ROOT / "bin/weave"), "config", "--json"], capture_output=True, text=True, env=env)
