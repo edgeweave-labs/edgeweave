@@ -7,11 +7,17 @@ import contextlib
 import json
 import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
+import contract
+from contract import cbor
 from hub import appinstall, msg
 from hub import deployplan as P
-from hub.client import RpcError
+from hub.apphost import AppHost
+from hub.client import Client, RpcError
+from hub.scope import TryOutScope
 from plugins import library
 from tests.support import ROOT
 from tests.support_deploy import C6, HOST, ProdEnv
@@ -93,11 +99,112 @@ class TryOutDevice(unittest.TestCase):
         run(go())
 
 
+    def test_no_call_of_it_reaches_another_device_whatever_the_contract_calls_the_capability(self):
+        """`input.touch` is of the class `read`, and one of its calls turns the axes of the panel for good. So this goes through every method there is, not through a list of the ones that
+        change something: what the contract gets tomorrow is in it."""
+        async def go():
+            async with ProdEnv() as env:
+                env.deployer.tryout.owner_of = lambda name: "t" if name == "t.dev" else None
+                tried = await env.add_node("t.dev", C6)
+                real, told = await everything(env)
+                app = {"id": "t", "version": "1", "contract_version": 1}
+                r = await tried.client.rpc(env.hub.hub_id, "bind", "bind", {"app": app, "needs": [], "own": [], "perms": {"control": "auto", "net": "auto", "mic": "auto", "overlay": "auto"}})
+                self.assertTrue(r["ok"], r)
+                asked = [(d["id"], m) for d in env.hub.registry[real.node_id].caps for m in d["methods"]]
+                self.assertIn(("input.touch", "calibration_set"), asked)
+                got = {}
+                for cap, method in asked:
+                    for who in (None, app):
+                        try:
+                            got[cap, method, bool(who)] = await call(tried.client, real.node_id, cap, method, {}, who)
+                        except RpcError as e:
+                            got[cap, method, bool(who)] = str(e)
+                through = sorted({"%s.%s" % k[:2] for k, v in got.items() if not str(v).startswith("permission_denied")})
+                self.assertEqual(through, [], "not refused")
+                self.assertEqual(told, [], "nothing reached the device")
+                seen = []
+                await tried.client.subscribe(real.node_id, real.topics["sense.temperature", "value"], lambda *a: seen.append(a))
+                await real.publish(real.topics["sense.temperature", "value"], cbor.dumps(21.5))
+                await env.wait_for(lambda: seen)
+                await real.close()
+        run(go())
+
+    def test_a_device_is_no_service_because_it_names_a_file_that_says_so(self):
+        """What a device reports as its model is looked up in the library and never opened as a path."""
+        self.assertTrue(library.is_service("host-services"))
+        self.assertFalse(library.is_service(C6))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "mine.toml"
+            p.write_text('id = "host-services"\nchip = "host"\n[[capability]]\nid = "s"\nkind = "host.status"\n', encoding="utf-8")
+            self.assertEqual(library.load_board(str(p))["chip"], "host", "the file says so")
+            self.assertFalse(library.is_service(str(p)))
+
+    def test_the_app_is_offered_what_another_device_publishes_and_nothing_that_can_be_told_something(self):
+        async def go():
+            async with ProdEnv() as env:
+                env.deployer.tryout.owner_of = lambda name: "t" if name == "t.dev" else None
+                await env.add_node("host", HOST)
+                tried, plain = await env.add_node("t.dev", C6), await env.add_node("mine", C6)
+                real, _ = await everything(env)
+                kinds = ("sense.temperature", "input.touch", "sys.log", "sys.clock", "host.status")
+                needs = [{"name": k, "kind": k, "count": "one", "optional": True, "where": {}} for k in kinds]
+                got = {}
+                for n in (tried, plain):
+                    r = await n.client.rpc(env.hub.hub_id, "bind", "bind", {"app": {"id": "t", "version": "1", "contract_version": 1}, "needs": needs, "own": [], "perms": {}})
+                    got[n.name] = {b["name"]: [c["node"] for c in b["caps"]] for b in r["bindings"]}
+                self.assertEqual(got["mine"]["input.touch"], ["real"], "an installed app is not held back")
+                self.assertEqual(got["t.dev"], {"sense.temperature": ["real"], "input.touch": [], "sys.log": [], "sys.clock": ["host"], "host.status": ["host"]})
+                await real.close()
+        run(go())
+
+    def test_an_app_that_is_tried_out_in_a_process_of_the_hub_is_held_to_the_same(self):
+        """Asked at the Hub, with nothing in between that chooses what the app is given."""
+        async def go():
+            async with ProdEnv() as env:
+                real, told = await everything(env)
+                with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+                    (Path(d) / "app.toml").write_text('id = "t"\nsummary = "x"\n[needs.touch]\nkind = "input.touch"\ncount = "one"\n')
+                    (Path(d) / "main.lua").write_text('local w = require "weave"\nw.log("said " .. tostring(w.need("touch"):calibration_reset().error))\n')
+                    for scope, ends in ((None, "said nil"), (TryOutScope("draft:t", "t", lambda: {"t.dev"}), "permission_denied")):
+                        told.clear()
+                        host = AppHost(env.hub, d, endpoint_prefix="draft", scope=scope)
+                        await host.start()
+                        said = lambda: [e["msg"] for e in env.hub.trace.events if e["ev"] == "app_log" and e["msg"].startswith("said")]  # noqa: B023, E731
+                        await env.wait_for(lambda: said() and ends in said()[-1])        # noqa: B023
+                        await host.stop()
+                        self.assertEqual(told, [("input.touch", "calibration_reset")] if scope is None else [])
+                await real.close()
+        run(go())
+
+
+async def everything(env, name="real"):
+    """A device that is nobody's try-out and has every capability of the contract with all its methods (its id is its kind). Returns (its client, what it was told)."""
+    kinds, caps, topics, told = contract.load()["capabilities"], [], {}, []
+    blank = {"int": 1, "float": 1.0, "text": "x", "bool": False}
+    specs = {c["kind"]: c["spec"] for c in library.load_board(C6)["capability"] if c.get("spec")}           # the Hub looks at what a screen says of itself: those of a real model
+    for kind, c in kinds.items():
+        for data in c["data"]:
+            topics[kind, data] = 0x2000 + len(topics)
+        caps.append({"id": kind, "kind": kind, "spec": specs.get(kind) or {f: [] if t.startswith("list<") else blank.get(t, "slow") for f, t in c["spec"].items() if not t.endswith("?")},
+                     "data": {data: topics[kind, data] for data in c["data"]}, "methods": sorted(c["methods"])})
+    real = Client(name, "some-board", caps, env.hub.token)
+    real.topics = topics
+
+    async def answer(_source, req):
+        told.append((req["cap"], req["method"]))
+        return {"ok": True}
+    real.rpc_handler = answer
+    await real.connect("127.0.0.1", env.hub.port)
+    await env.wait_for(lambda: real.node_id in env.hub.registry)
+    missing = {c["id"] for c in caps} - {d["id"] for d in env.hub.registry[real.node_id].caps}
+    assert not missing, "not taken by the Hub: %s" % missing
+    return real, told
+
+
 async def call(client, to, cap, method, args, app):
     """A request with the identity of an app, as a device's system layer sends it (Client.rpc has none)."""
     if app is None:
         return await client.rpc(to, cap, method, args)
-    from contract import cbor
     client._ids += 1
     rid, fut = 50000 + client._ids, asyncio.get_running_loop().create_future()
     client._rpcs[rid] = fut

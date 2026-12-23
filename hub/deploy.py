@@ -153,14 +153,13 @@ class Deployer:
         self._tasks = set()
         self._started = False
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
-        self._service_boards = {}               # model id -> whether it is a service node
         self.tryout = tryout.attach(self)       # devices a plugin adds to try apps on (plugins/tryout.py); the platform has none
         hub.scope_of_device = self._scope_of_device
 
     def _scope_of_device(self, name):
-        """What a device may ask of the pool: a try-out device runs an app nobody has installed, so it reads and acts on nothing real (hub/scope.py). None: like every node."""
+        """What a device may ask of the pool: a try-out device runs an app nobody has installed, so it reads and changes nothing but itself (hub/scope.py). None: like every node."""
         owner = self.tryout.owner_of(name) if self.data is not None else None
-        return TryOutScope(name, owner) if owner else None
+        return TryOutScope(name, owner, lambda: {name}) if owner else None
 
     # ================================================================ 啟動／結束
 
@@ -251,17 +250,7 @@ class Deployer:
         if k in NODE_KINDS and k != "unknown":
             return k
         board = next((c.board for c in caps if c.node_name == name), None)
-        return "service" if board and self._is_service_board(board) else "unknown"
-
-    def _is_service_board(self, board_id):
-        """Whether a model is a service node of this computer (chip = "host"), not a device."""
-        if board_id not in self._service_boards:
-            from plugins.library import load_board
-            try:
-                self._service_boards[board_id] = load_board(board_id).get("chip") == "host"
-            except (OSError, ValueError):
-                return False                    # not in the library now: asked again the next time
-        return self._service_boards[board_id]
+        return "service" if library.is_service(board) else "unknown"
 
     def _sleepy(self, name, caps=None):
         caps = self._known() if caps is None else caps

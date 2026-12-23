@@ -755,7 +755,7 @@ class Hub:
         if req["method"] not in decl["methods"]:
             return fail("no_such_method: %s 沒宣告方法 %s" % (decl["kind"], req["method"]))
         if scope is not None:
-            bad = scope.check_node(rec.name, decl["kind"], req["method"])
+            bad = scope.check_node(rec, decl["kind"], req["method"])
             if bad is not None:
                 self.trace.emit("scope_denied", name=ep.name, target=rec.name, cap=req["cap"], method=req["method"])
                 return fail(bad)

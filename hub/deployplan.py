@@ -13,6 +13,7 @@ import contract
 import i18n
 from hub import msg
 from hub.directory import CapRef, match_where, view_only
+from plugins import library
 
 REAL_KINDS = {"device"}
 DEVICE_KINDS = ("sim", "fw-host", "device", "service", "unknown")
@@ -122,12 +123,20 @@ def system_needs(spec, targets, caps, lent):
     return [i["name"] for i in plan(spec, targets, caps) if not i["optional"] and not i["bound"] and not i["why"] and is_local(i["kind"]) and i["kind"] not in lent]
 
 
+def draft_may(kind, calls, service):
+    """The one rule for what an app that is only tried out gets of anything that is not its own device: it reads.
+    - Of another device: what it publishes. No call at all (`calls`: what would be called, or what the capability can be asked). Which calls of a device change it is written nowhere: the
+      permission class says what a capability is for, and `input.touch`, a `read`, has one that turns the axes of the panel for good. So none is let through, and none has to be listed.
+    - Of a service of this computer: what it publishes and answers, unless the class is `control` (a host action, a Home Assistant service, an answer in the owner's name)."""
+    return perm_of(kind) != "control" and (service or not calls)
+
+
 def draft_world(caps, nodes):
-    """What a draft on these simulated devices may bind: everything the pool offers except a capability of the permission class `control` that is not on one of
-    the draft's own devices. A draft reads the real services (entities, photos, usage) and acts on nothing real: no screen of a physical device, no host action,
-    no Home Assistant service call. The one rule for both the question "does it fit" (verdict) and the binding of the running draft."""
+    """What a draft on these devices may bind: their own capabilities, and of the rest what `draft_may` lets through. A capability of another device that can be asked something is not
+    in it: an app that got half of it would stop at the first call. The one rule for the question "does it fit" (verdict), the binding of the running draft and, at the Hub, each of its requests
+    (hub/scope.py `TryOutScope`)."""
     own = set(nodes if not isinstance(nodes, str) else [nodes])
-    return [c for c in caps if c.node_name in own or perm_of(c.kind) != "control"]
+    return [c for c in caps if c.node_name in own or draft_may(c.kind, c.methods, library.is_service(c.board))]
 
 
 def known_of(ref, online=True):
