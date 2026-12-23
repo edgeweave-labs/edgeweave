@@ -58,6 +58,47 @@ class WaitTests(Base):
                 self.assertTrue((await self._others(env, waiting))["ok"])
         run(go())
 
+    def test_who_waited_is_told_what_the_change_came_to(self):
+        """The app's process takes its time to end. The wait is over as soon as somebody removes, stops, replaces or tries the app again, but the answer must tell the state after that, not the one it had."""
+        async def go(change, seen):
+            async with ProdEnv() as env:
+                env.repo.commit("silent", "silent", toml=SHOW_TOML % "silent", lua=SILENT_LUA)
+                await env.add_node("e1")
+                waiting = asyncio.create_task(env.deploy("silent", ["e1"], wait=100.0))
+                await self._running(env, "silent")
+                old, ending, go_on = env.deployer.runs["silent"], asyncio.Event(), asyncio.Event()
+                end = old.host.stop
+
+                async def slow():
+                    ending.set()
+                    await go_on.wait()
+                    await end()
+                old.host.stop = slow
+                changing = asyncio.create_task(change(env, old))
+                await asyncio.wait_for(ending.wait(), 30)
+                await asyncio.sleep(0.2)                                # the waiter looks every 0.05 s
+                early = waiting.done()
+                go_on.set()
+                r = await asyncio.wait_for(waiting, 30)
+                await changing
+                self.assertTrue(r["ok"], r)
+                self.assertTrue(seen(r["deployment"]), r["deployment"])
+                self.assertFalse(early, "answered before the change was done")
+
+        async def replace(env, _):
+            env.repo.commit("silent", "again", toml=SHOW_TOML % "silent", lua=SILENT_LUA + "\n-- 2")
+            self.assertTrue((await env.deploy("silent", ["e1"], wait=0.0))["ok"])
+        changes = {
+            "remove": (lambda env, _: env.call("remove", app="silent"), lambda d: d is None),
+            "stop": (lambda env, _: env.call("stop", app="silent"), lambda d: d["state"] == "stopped"),
+            "retry": (lambda env, _: env.call("retry", app="silent", wait=0.0), lambda d: d["state"] == "applying"),
+            "replace": (replace, lambda d: d["subject"] == "again"),
+            "fault": (lambda env, old: env.deployer._fault(old, "broken"), lambda d: d["state"] == "faulted"),
+        }
+        for name, (change, seen) in changes.items():
+            with self.subTest(name):
+                run(go(change, seen))
+
     def test_nobody_waits_longer_than_the_limit(self):
         async def go():
             async with ProdEnv() as env:
