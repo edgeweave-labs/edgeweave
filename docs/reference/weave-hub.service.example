@@ -29,8 +29,9 @@ ExecStart=/usr/bin/python3 <path to an EdgeWeave checkout>/bin/weave hub --produ
 # Restart after a crash. Installed apps pick up again by themselves, because the state is in EDGEWEAVE_STATE_DIR.
 Restart=on-failure
 RestartSec=3
-# Give the Hub time to stop its processes cleanly.
-TimeoutStopSec=15
+# At a stop the Hub ends its processes and then writes the files that still wait for the disk, one after the other; when the time is up, systemd kills it and what was still in line
+# is lost. The value comes from the longest single wait for a disk (fsync) that was measured on a busy machine, 28.9 s: a file takes two of them, and two files fit in 120 s.
+TimeoutStopSec=120
 
 [Install]
 WantedBy=default.target

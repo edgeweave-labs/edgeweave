@@ -39,6 +39,11 @@ class UnitTests(unittest.TestCase):
                 self.assertTrue((REF / (hub + ".example")).is_file(), "%s names %s" % (p.name, hub))
         self.assertGreaterEqual(found, 1)
 
+    def test_the_hub_has_time_to_write_what_waits(self):
+        """At a stop the Hub writes what is still in line, one file after the other. A file takes two waits for the disk (the file, its folder), and the longest that was measured
+        on a busy disk is 28.9 s: two files must fit."""
+        self.assertGreaterEqual(int(unit(REF / "weave-hub.service.example")[("Service", "TimeoutStopSec")][0]), 2 * 2 * 28.9)
+
 
 class StopTests(unittest.TestCase):
     def test_a_bridge_that_is_told_to_stop_ends_with_0(self):

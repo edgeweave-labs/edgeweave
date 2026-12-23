@@ -312,6 +312,10 @@ Notes:
 
 - Run it from a checkout that changes only when you update it on purpose, not from the working copy you develop in. Update by stopping the unit, pulling the
   new version, starting the unit again: installed apps come back from the state folder.
+- `systemctl --user stop` returns when the Hub has written what still waited for the disk: normally at once, on a busy disk after a minute or more. `TimeoutStopSec=120` is the limit;
+  after it systemd kills the Hub and changes that nobody was told "done" about are lost. Do not kill it earlier from an update script. The value follows from the longest single
+  wait for a disk that was measured, 28.9 s (two waits per file, two files). A unit that you installed earlier still says 15: change the line and run `systemctl --user daemon-reload`
+  **before** the next stop; the running Hub does not have to be restarted for it, and `systemctl --user show -p TimeoutStopUSec weave-hub.service` must answer `2min`.
 - `Restart=on-failure` restarts the Hub after a crash. It does not restart an app that was marked `faulted`; that stays a human decision.
 - Back up the state folder (`state.json`, `pairing.json`, `versions/`, `nodes/`). Keep the secrets file out of backups that others can read.
 - The unit does not open the LAN listener unless you add `--listen-lan <address>:<port>` to `ExecStart` (see "Listening rules").
