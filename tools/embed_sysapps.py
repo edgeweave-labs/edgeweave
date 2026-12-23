@@ -5,10 +5,10 @@ Usage: embed_sysapps.py OUT.c APPS_DIR [APPS_DIR...]
   An APPS_DIR that has an app.toml itself is one app (e.g. examples/metalio-brief); otherwise it has one sub-folder per app (app.toml + main.lua + other .lua). Sub-folders whose name starts with `_` are not apps:
   the .lua files in `_lib/` go into every app unchanged (next to the app's own files, so a `require` in the app finds them; no app uses it today, the UI kit is built into the runtime (weave.ui);
   on a name clash the app's own file wins).
-  app.toml has the same fields as an app on the Hub and is checked with the same rules (hub/apphost.py load_app), plus a few optional
+  app.toml has the same fields as an app on the Hub and is checked with the same rules (hub/appspec.py load_app), plus a few optional
   fields for the system layer: name (display name), mark (one character on the icon), order (home list order, small first), heap_kb
   (Lua heap limit of this app, KB), hidden (true = not listed in sys.apps.list, e.g. the home app itself), system (default true; false =
-  an ordinary app that may only change its own settings), [widget] (sizes, pass; read like load_widget in hub/apphost.py), [ui] chrome,
+  an ordinary app that may only change its own settings), [widget] (sizes, pass; read like load_widget in hub/appspec.py), [ui] chrome,
   [refresh] min_seconds / max_seconds (recorded only) and icon (a 48 x 48 black and white PNG next to app.toml; tools/appicon.py converts it
   to 288 bytes, the format of a mask element; none = the system draws a default icon).
   Declarative settings ([settings.<key>], rules in hub/settingsdecl.py) are embedded too.

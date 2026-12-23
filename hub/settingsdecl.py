@@ -204,7 +204,7 @@ def check_values(spec, values, stored=None):
                  (isinstance(d, str) and isinstance(v, str))
             if not ok:
                 bad.append(msg.M("settings.bad_type", key=k, default="***" if looks_secret(k, d) else repr(d)))
-            elif k == "interval_minutes" and not (math.isfinite(v) and v > 0):          # the rule app.toml follows (hub/apphost.py load_app)
+            elif k == "interval_minutes" and not (math.isfinite(v) and v > 0):          # the rule app.toml follows (hub/appspec.py load_app)
                 bad.append(msg.M("settings.bad_value", key=k, why=msg.M("settings.positive")))
             elif isinstance(v, float) and not math.isfinite(v):
                 bad.append(msg.M("settings.bad_value", key=k, why=msg.M("settings.why.finite")))

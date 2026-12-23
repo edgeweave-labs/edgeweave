@@ -1,6 +1,6 @@
 """An app as a package the device can keep: the app's files plus `app.cbor`, its compiled manifest (runtime/app_manifest.py).
 
-This is the platform half of "an app on the SD card or in the internal storage". The platform reads and validates `app.toml` (hub/apphost.py `load_app`, the one
+This is the platform half of "an app on the SD card or in the internal storage". The platform reads and validates `app.toml` (hub/appspec.py `load_app`, the one
 loader), turns the icon into 288 bytes (tools/appicon.py) and writes the manifest; the device only reads the result (firmware/ew_system/appcat.c). The same
 function builds the built-in system apps (tools/embed_sysapps.py) and the packages that `weave app pack` writes and the Hub pushes (hub/appinstall.py), so a
 built-in app and an installed one cannot differ in what they are told.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from tools import appicon
 from hub import msg
-from hub.apphost import AppError, ContractTooOld, load_app
+from hub.appspec import AppError, ContractTooOld, load_app
 from runtime import app_manifest
 
 MANIFEST = "app.cbor"

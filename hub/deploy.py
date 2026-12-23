@@ -33,7 +33,8 @@ from hub import deployplan as P
 from hub import deploysrc as SRC
 from plugins import sources as plugin_sources, tryout
 from hub import appicons, apptext, ids, msg, perms, settingsdecl
-from hub.apphost import RT_PATH, AppError, AppHost, ContractTooOld, load_app
+from hub.apphost import RT_PATH, AppHost
+from hub.appspec import AppError, ContractTooOld, load_app
 from hub.deployschedule import PREFIX as SCHEDULE_PREFIX
 from hub.deployschedule import Scheduler
 from hub.deploystate import StateDir
