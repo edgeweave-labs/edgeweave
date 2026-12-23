@@ -73,7 +73,7 @@ they are needed.
 ## 8. Pinned versions and `weave doctor`
 
 The toolchain is pinned: Lua 5.4 is vendored in `deps/lua`, BorrowLink and Molt are git submodules at fixed commits, and the firmware builds against a
-fixed ESP-IDF release (the version is a constant in `cli/device.py`). `weave doctor` lists what the machine has and what is missing (Python, Pillow, a
+fixed ESP-IDF release (the version is a constant in `cli/idf.py`). `weave doctor` lists what the machine has and what is missing (Python, Pillow, a
 C compiler, a Chinese font, the built runtime, generated files); `weave device doctor` does the same for the firmware toolchain.
 
 *Why:* an environment problem and a code problem must be told apart before anyone changes code.

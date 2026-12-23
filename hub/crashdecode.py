@@ -128,6 +128,12 @@ def find_elf(firmware_dir, app_prefix):
     return hits[0] if len(hits) == 1 else None
 
 
+def tools_root(env=None):
+    """The folder Espressif's installer puts its tools into: $IDF_TOOLS_PATH, else ~/.espressif."""
+    env = os.environ if env is None else env
+    return Path(env["IDF_TOOLS_PATH"]).expanduser() if env.get("IDF_TOOLS_PATH") else Path.home() / ".espressif"
+
+
 def find_addr2line(configured=None, env=None):
     """解碼用的 addr2line：設定（edgeweave.toml 的 addr2line、EDGEWEAVE_ADDR2LINE）> PATH > ESP-IDF 的工具資料夾（$IDF_TOOLS_PATH 或 ~/.espressif）裡最新的。找不到回 None。
     設定了但檔案不能用就回 None（不默默改用別的：設定錯了要看得出來）。"""
@@ -144,8 +150,7 @@ def find_addr2line(configured=None, env=None):
     on_path = shutil.which(TOOL, path=env.get("PATH"))
     if on_path:
         return on_path
-    root = Path(env["IDF_TOOLS_PATH"]).expanduser() if env.get("IDF_TOOLS_PATH") else Path.home() / ".espressif"
-    found = sorted((root / "tools" / "xtensa-esp-elf").glob("*/xtensa-esp-elf/bin/" + TOOL))
+    found = sorted((tools_root(env) / "tools" / "xtensa-esp-elf").glob("*/xtensa-esp-elf/bin/" + TOOL))
     return str(found[-1]) if found else None
 
 

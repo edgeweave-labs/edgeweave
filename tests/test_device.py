@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -743,6 +744,98 @@ class PortSymlink(unittest.TestCase):
             device.wake("metalio", self.link, 0, 1, None, lambda m: None)
         sw.assert_called_once_with(self.link)
         self.assertEqual(verify.call_args.args[0], hub)                                        # EDGEWEAVE_STATE_DIR says which Hub, as for every other verb
+
+
+class EspIdf(Tmp):
+    """Where ESP-IDF is looked for: only places that Espressif's own installation makes, so that it works on any machine."""
+
+    def setUp(self):
+        super().setUp()
+        self.home, self.tools = self.dir / "home", self.dir / "home" / ".espressif"
+        self.tools.mkdir(parents=True)
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+        for k in ("EDGEWEAVE_IDF_DIR", "IDF_PATH", "IDF_TOOLS_PATH"):
+            os.environ.pop(k, None)
+
+    def idf(self, name, version=device.IDF_VERSION):
+        d = self.dir / name
+        d.mkdir(parents=True)
+        (d / "export.sh").write_text("")
+        (d / "version.txt").write_text(version + "\n")                                         # what a release archive carries; a clone has the tag
+        return d
+
+    def register(self, *dirs, root=None):
+        """What Espressif's install.sh writes: one record for each ESP-IDF, with a version of two numbers only."""
+        (root or self.tools).joinpath("idf-env.json").write_text(json.dumps(
+            {"idfInstalled": {"%s-v5.5" % d: {"version": "5.5", "path": str(d), "features": ["core"], "targets": ["esp32s3"]} for d in dirs}}))
+
+    def check(self):
+        with mock.patch.object(device, "list_ports", return_value=[]):
+            return next(x for x in device.doctor_checks() if x[0] == "ESP-IDF")
+
+    def test_an_installed_one_is_found_wherever_it_is(self):
+        self.register(self.dir / "gone", self.idf("other", "v5.5.1"), self.idf("anywhere/right"))
+        self.assertEqual(device.idf_dir(), self.dir / "anywhere" / "right")                     # 5.5.1 is recorded as 5.5 too
+        self.assertEqual(self.check()[1], "ok")
+
+    def test_a_clone_is_known_by_its_tag(self):
+        d = self.idf("clone")
+        (d / "version.txt").unlink()
+        self.register(d)
+        self.assertNotEqual(device.idf_dir(), d)                                               # no tag, no version: not taken
+        for a in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["tag", device.IDF_VERSION]):
+            subprocess.run(["git", "-C", str(d)] + a, check=True, capture_output=True)
+        self.assertEqual(device.idf_dir(), d)
+
+    def test_the_tools_folder_can_be_moved(self):
+        root = self.dir / "tools-elsewhere"
+        gcc = root / "tools" / "xtensa-esp-elf" / "x" / "xtensa-esp-elf" / "bin" / "xtensa-esp32s3-elf-gcc"
+        gcc.parent.mkdir(parents=True)
+        gcc.write_text("")
+        gcc.chmod(0o755)
+        self.register(self.idf("right"), root=root)
+        with mock.patch.dict(os.environ, {"IDF_TOOLS_PATH": str(root)}), mock.patch.object(device, "list_ports", return_value=[]):
+            self.assertEqual(device.idf_dir(), self.dir / "right")
+            self.assertIn(str(gcc), [x[2] for x in device.doctor_checks()])
+
+    def test_an_activated_one_is_used_when_it_is_the_right_version(self):
+        self.register(self.idf("registered"))
+        with mock.patch.dict(os.environ, {"IDF_PATH": str(self.idf("active"))}):
+            self.assertEqual(device.idf_dir(), self.dir / "active")
+        with mock.patch.dict(os.environ, {"IDF_PATH": str(self.idf("old", "v5.4"))}):
+            self.assertEqual(device.idf_dir(), self.dir / "registered")
+
+    def test_a_named_one_is_never_replaced(self):
+        self.register(self.idf("right"))
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_IDF_DIR": str(self.dir / "nowhere")}):
+            self.assertEqual(device.idf_dir(), self.dir / "nowhere")
+            name, state, text, fix = self.check()
+        self.assertEqual(state, "missing")
+        self.assertIn("EDGEWEAVE_IDF_DIR", fix)
+        self.assertNotIn("git clone", fix)                                                     # installing one more would not help: the name wins
+
+    def test_a_broken_record_counts_as_none(self):
+        for text in ("{", "[]", '{"idfInstalled": []}', '{"idfInstalled": {"a": 1, "b": {"path": 2}}}'):
+            (self.tools / "idf-env.json").write_text(text)
+            self.assertEqual(device.idf_dir(), self.home / "esp" / ("esp-idf-" + device.IDF_VERSION), text)
+
+    def test_what_to_do_without_one_works_on_a_machine_that_has_nothing_of_ours(self):
+        name, state, text, fix = self.check()
+        self.assertEqual(state, "missing")
+        where = str(self.home / "esp" / ("esp-idf-" + device.IDF_VERSION))
+        self.assertIn("git clone -b %s --depth 1 --recurse-submodules --shallow-submodules https://github.com/espressif/esp-idf.git %s" % (device.IDF_VERSION, where), fix)
+        self.assertIn("%s/install.sh esp32s3" % where, fix)
+        d = self.idf("home/esp/esp-idf-" + device.IDF_VERSION)                                  # done as told: found, even before install.sh has recorded it
+        self.assertEqual((device.idf_dir(), self.check()[1]), (d, "ok"))
+
+    def test_nothing_that_ships_names_a_folder_of_our_own_machines(self):
+        hits = [str(f.relative_to(ROOT)) for top in ("bin", "boardai", "cli", "config", "hub", "i18n", "plugins", "tools", "vibe", "workbench")
+                for f in sorted((ROOT / top).rglob("*")) if f.is_file() and f.suffix in ("", ".py", ".json", ".toml", ".js", ".sh", ".example")
+                and "~/Projects" in f.read_text(encoding="utf-8", errors="replace")]
+        self.assertEqual(hits, [])
+
 
 if __name__ == "__main__":
     unittest.main()

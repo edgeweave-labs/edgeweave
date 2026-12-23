@@ -26,10 +26,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IDF_VERSION = "v5.5.2"
 import plugins  # noqa: E402
 from plugins import sources as board_sources  # noqa: E402
 from cli import devboards  # noqa: E402
+from cli.idf import IDF_VERSION, how_to_get, idf_dir, tools_root, version_of  # noqa: E402
 from cli.lang import T  # noqa: E402
 from sdk_path import SDK_ROOT  # noqa: E402
 
@@ -89,19 +89,6 @@ def board_info(name):
         if name in (k, v["board"]):
             return k, v
     raise DeviceError(T("cli.device.err.board", name=name, boards=board_names()))
-
-
-def idf_dir():
-    """~/Projects/.tools/esp-idf-v5.5.2（和電子紙專案的 scripts/bootstrap-idf.sh 同一個位置與版本）。EDGEWEAVE_IDF_DIR 可覆蓋。"""
-    if os.environ.get("EDGEWEAVE_IDF_DIR"):
-        return Path(os.environ["EDGEWEAVE_IDF_DIR"])
-    try:
-        common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True,
-                                timeout=10).stdout.strip()
-        main_checkout = (ROOT / common).resolve().parent if common else ROOT
-    except (OSError, subprocess.SubprocessError):
-        main_checkout = ROOT
-    return main_checkout.parent / ".tools" / ("esp-idf-" + IDF_VERSION)
 
 
 def project_dir(key):
@@ -288,8 +275,9 @@ def build(board, test_values, env_path=None, log_dir=None, fw_version=None, sdk_
     fw_version = fw_version or os.environ.get("EDGEWEAVE_FW_VERSION") or default_fw_version(pack)
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", fw_version):
         raise DeviceError(T("cli.device.err.fw_version"))
-    if not idf_dir().joinpath("export.sh").exists():
-        raise DeviceError(T("cli.device.err.no_idf", version=IDF_VERSION, path=idf_dir()))
+    idf = idf_dir()
+    if not idf.joinpath("export.sh").exists():
+        raise DeviceError(T("cli.device.err.no_idf", version=IDF_VERSION, path=idf, fix=how_to_get(idf)))
     root = devboards.build_root(key, pack)
     out = build_dir(key, rescue)
     differs = bool(devboards.git_head(sdk) and devboards.git_head(SDK_ROOT) and devboards.git_head(sdk) != devboards.git_head(SDK_ROOT))
@@ -367,12 +355,13 @@ def doctor_checks():
     out = []
     d = idf_dir()
     if (d / "export.sh").exists():
-        tag = subprocess.run(["git", "-C", str(d), "describe", "--tags", "--exact-match"], capture_output=True, text=True).stdout.strip()
+        tag = version_of(d)
         out.append(("ESP-IDF", "ok" if tag == IDF_VERSION else "missing", T("cli.device.doc.idf", path=d, tag=tag or T("cli.device.doc.no_tag")),
-                    T("cli.device.doc.idf_fix")))
+                    how_to_get(d)))
     else:
-        out.append(("ESP-IDF", "missing", T("cli.device.doc.absent", path=d), T("cli.device.doc.idf_fix")))
-    tools = Path.home() / ".espressif" / "tools"
+        out.append(("ESP-IDF", "missing", T("cli.device.doc.absent", path=d), how_to_get(d)))
+    root = tools_root()
+    tools = root / "tools"
     for name, exe in ((T("cli.device.doc.toolchain"), "xtensa-esp-elf"), ("cmake", "cmake"), ("ninja", "ninja")):
         base = tools / exe
         found = None
@@ -381,9 +370,9 @@ def doctor_checks():
                 if p.is_file() and p.name in ("xtensa-esp32s3-elf-gcc", "cmake", "ninja") and os.access(p, os.X_OK):
                     found = p
                     break
-        out.append((name, "ok" if found else "missing", str(found) if found else T("cli.device.doc.no_tool", tool=exe),
-                    T("cli.device.doc.tool_fix", idf=d, tool=exe)))
-    esptool = Path.home() / ".espressif" / "python_env"
+        out.append((name, "ok" if found else "missing", str(found) if found else T("cli.device.doc.no_tool", tool=tools / exe),
+                    T("cli.device.doc.tool_fix", idf=d, tool=exe, root=root)))
+    esptool = root / "python_env"
     out.append((T("cli.device.doc.idf_python"), "ok" if esptool.is_dir() and any(esptool.iterdir()) else "missing", str(esptool),
                 "%s/install.sh esp32s3" % d))
     ports = list_ports()

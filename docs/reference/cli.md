@@ -59,7 +59,7 @@ you do not need `--hub-file`. Everything else about the Live Hub is in [producti
 | `EDGEWEAVE_WASH_WINDOW` | hub | The nightly full-refresh window for partial-refresh e-paper screens: `HH:MM-HH:MM` (default `03:00-05:00`, Hub's local time) or `off`. See [sleep cycle](sleep-cycle.md). |
 | `EDGEWEAVE_NODE_NAME`, `EDGEWEAVE_NODE_KEY`, `EDGEWEAVE_NODE_KEYS` | hub `--listen-lan` | Device names and keys for LAN devices, read from the secrets file. See [auth](auth.md). |
 | `EDGEWEAVE_DEVICE_BUILD` | `weave device build\|flash\|ota` | Folder that replaces the board pack's `build/` (the image is `<folder>/<board>/fw/idf-<board>/`). For tests and scratch builds. |
-| `EDGEWEAVE_WIFI_SSID`, `EDGEWEAVE_WIFI_PASSWORD`, `EDGEWEAVE_HUB_HOST`, `EDGEWEAVE_HUB_PORT`, `EDGEWEAVE_IDF_DIR`, `EDGEWEAVE_FW_VERSION` | `weave device build` | Values baked into a firmware build and the ESP-IDF location; see [add a device](../guides/add-a-device.md). |
+| `EDGEWEAVE_WIFI_SSID`, `EDGEWEAVE_WIFI_PASSWORD`, `EDGEWEAVE_HUB_HOST`, `EDGEWEAVE_HUB_PORT`, `EDGEWEAVE_IDF_DIR`, `EDGEWEAVE_FW_VERSION` | `weave device build` | Values baked into a firmware build and the ESP-IDF folder; see [add a device](../guides/add-a-device.md). `EDGEWEAVE_IDF_DIR` is needed only for an ESP-IDF that Espressif's `install.sh` has not recorded: without it the activated one (`IDF_PATH`) and then the recorded ones are used, when they are the release the firmware needs. |
 
 Set by the platform for what it starts, not by you: `EDGEWEAVE_ROOT` and `EDGEWEAVE_APP_DIR` (inside `weave app test`), `WEAVE_VIBE_APP`,
 `WEAVE_VIBE_OUT` and `WEAVE_VIBE_REPLY` (inside the workbench's vibe agent).
