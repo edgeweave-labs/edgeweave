@@ -196,6 +196,8 @@ by the name or anything else a peer says about itself:
 
 A method that is the owner's own decision (`owner_decision` in the contract) is a second question at the same point, whatever the mode: only the first row passes, and an app on a device when
 `owner_apps` names it and the device proved its key on this connection ([setting](configuration.md#apps-that-may-decide-for-you)). The refusal is `denied: ...`; its `perm` event has the mode `owner_only`.
+The device is known by its key, not by its name: `<state>/owner_devices.json` (`hub/ownerdevices.py`, mode 0600) holds an id of the key that the first device proved under each named name. Another key under that
+name is refused with the mode `other_key`, and `owner_device_other` is in the trace when it connects. A record that cannot be read opens nothing.
 
 An app that `owner_apps` names is known by its device and id, so what stands under that id is guarded too: a call to that device which would replace the app (`sys.install` `begin`, `remove`, `rollback`
 with its id) or the firmware under it (`sys.firmware` `begin`, `rescue`) passes only for the first two rows, whatever the mode. The refusal is `denied: ...`, the mode of its `perm` event `named_app`.
@@ -267,7 +269,8 @@ records of `state.json`.
   is shown once and kept in `pairing.json`. See [add a device](../guides/add-a-device.md).
 - Replies carry a stable `code` (`no_such_device`, `bad_name`, `name_taken`, `not_removed`, ...) and an English `message`; the workbench and the command line
   translate the `code` into plain words in the current language.
-- Permissions: `list` is read-only, the others pass the "control output" check point.
+- Permissions: `list` is read-only, the others pass the "control output" check point. `pair`, `unpair`, `remove` and `restore` say which devices there are, so they are for the owner's own tools only
+  (command line, workbench), whatever the mode: a device or an app gets `denied: ...`, and its `perm` event has the mode `owners_tool`.
 
 ## Launcher devices (`hub.launcher`)
 

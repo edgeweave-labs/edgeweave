@@ -185,15 +185,25 @@ def cmd_plugins(a):
     return rep.finish()
 
 
+def _named_anew(key):
+    """The owner wrote `owner_apps`: the Live Hub takes the devices with these names as they are now (hub/ownerdevices.py)."""
+    if key == "owner_apps":
+        from hub import ownerdevices
+        from hub.deploystate import default_state_dir
+        ownerdevices.forget(default_state_dir())
+
+
 def cmd_config(a):
     rep = Report("config", a.json)
     cmd = getattr(a, "config_cmd", None)
     try:
         if cmd == "set":
             path = plugins.set_setting(a.key, a.values)
+            _named_anew(a.key)
             rep.say(T("cli.config.written", path=path, setting=a.key))
         elif cmd == "unset":
             had = plugins.unset_setting(a.key)
+            _named_anew(a.key)
             rep.say(T("cli.config.removed", path=plugins.config_path(), setting=a.key) if had else T("cli.config.not_there", setting=a.key, path=plugins.config_path()))
         rep.say(T("cli.config.file", path=plugins.config_path(), note="" if plugins.config_path().exists() else T("cli.config.file_missing")))
         rows, problems = plugins.effective_settings(), plugins.setting_problems()

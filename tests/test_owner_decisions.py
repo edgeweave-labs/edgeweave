@@ -1,7 +1,10 @@
 """Methods that are the owner's own decision (`owner_decision = true` in a contract): the Hub refuses them to everybody but the owner's tool and the apps the owner named (`owner_apps`), whatever the
 mode of the class. A real Hub, a node that offers such a method, and every kind of caller there is."""
 import asyncio
+import contextlib
+import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,7 @@ from hub.apphost import AppEndpoint
 from hub.client import Client, RpcError
 from hub.control import HubControl
 from hub.deploy import _Caller
-from hub.perms import APP, DEVICE, DEVICE_APP, HUB, NAMED_APP, OWNER, OWNER_ONLY, Policy, Subject
+from hub.perms import APP, DEVICE, DEVICE_APP, HUB, NAMED_APP, OTHER_KEY, OWNER, OWNER_ONLY, OWNERS_TOOL, Policy, Subject
 from hub.scope import Scope
 from tests.support_async import TOKEN, HubEnv, asynctest, temp_decl
 from tests.test_one_planner import run
@@ -114,11 +117,16 @@ def rigged(**kw):
 class Table(unittest.TestCase):
     def test_only_the_owner_and_the_named_app_whatever_the_mode(self):
         named = ("desk-1", "notes")
-        yes = [Subject(OWNER, "tool"), Subject(DEVICE_APP, "app:notes@desk-1", answered=True, at=named)]
+        yes = [Subject(OWNER, "tool"), Subject(DEVICE_APP, "app:notes@desk-1", answered=True, at=named, key="k")]
         no = [Subject(HUB, "hub"), Subject(APP, "app:notes", approved=frozenset({"control"})), Subject(DEVICE, "desk-1"), Subject(DEVICE_APP, "app:notes@desk-1", answered=True),
-              Subject(DEVICE_APP, "app:notes@desk-2", answered=True, at=("desk-2", "notes")), Subject(DEVICE_APP, "app:other@desk-1", answered=True, at=("desk-1", "other")), Subject("new", "x", at=named)]
+              Subject(DEVICE_APP, "app:notes@desk-2", answered=True, at=("desk-2", "notes"), key="k"), Subject(DEVICE_APP, "app:other@desk-1", answered=True, at=("desk-1", "other"), key="k"), Subject("new", "x", at=named, key="k"),
+              Subject(DEVICE_APP, "app:notes@desk-1", answered=True, at=named)]
+        other = Subject(DEVICE_APP, "app:notes@desk-1", answered=True, at=named, key="k2")
         for mode in ("auto", "ask"):
             p = Policy(["control"], {"control": mode}, [named])
+            self.assertEqual(p.decide("control", yes[1], True), (False, OTHER_KEY))                                    # that device was not here yet
+            self.assertEqual([p.devices.proved("desk-1", k) for k in ("k", "k2", "k")], [True, False, True])            # the first one is it, and stays it
+            self.assertEqual(p.decide("control", other, True), (False, OTHER_KEY))
             for s in yes:
                 self.assertEqual(p.decide("control", s, True), (True, mode), s)
             for s in no:
@@ -361,6 +369,182 @@ class RoundAbout(unittest.TestCase):
         self.assertTrue((await self.send(r, await r.env.client("tool"), dev, "install", "remove", {"id": "notes"})).startswith("permission_denied:"))
         r.hub.policy.set("control", "ask")
         self.held(r, await self.send(r, await r.device("desk-2", "game"), dev, "install", "remove", {"id": "notes"}, "game"), dev)
+
+
+class OnlyThatDevice(unittest.TestCase):
+    """The owner named a device, not a word: a device that gets the name later is another one, and no device decides which devices there are. The live Hub, with its state folder."""
+    OTHER = bytes(range(1, 33))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="edgeweave-owner-", dir="/var/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.cfg, self.state = Path(tmp.name) / "edgeweave.toml", Path(tmp.name) / "state"
+        self.cfg.write_text('owner_apps = ["pda-9/notes"]\n', encoding="utf-8")
+        self.state.mkdir(mode=0o700)
+        self.pairing({"desk-2": self.OTHER})
+        self.secrets = Path(tmp.name) / "secrets.env"
+        self.secrets.touch(0o600)
+        p = mock.patch.dict(os.environ, {"EDGEWEAVE_CONFIG": str(self.cfg), "EDGEWEAVE_STATE_DIR": str(self.state)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pairing(self, keys):
+        (self.state / "pairing.json").write_text(json.dumps({n: k.hex() for n, k in keys.items()}), encoding="utf-8")
+
+    @contextlib.asynccontextmanager
+    async def live(self):
+        from hub.stack import Stack
+        self.clients = []
+        self.stack = await Stack(self.state, sources=[], listen_lan="127.0.0.1:0", secrets_file=self.secrets).start()
+        try:
+            self.tool = await self.client("tool", board="cli")
+            yield self.stack.hub
+        finally:
+            for c in self.clients:
+                await c.close()
+            await self.stack.stop()
+
+    async def client(self, name, key=None, caps=(), board="pda", app=None):
+        hub = self.stack.hub
+        c = Client(name, board, list(caps), "" if key else self.stack.token, key=key)
+        await c.connect("127.0.0.1", hub.lan_port if key else hub.port)
+        self.clients.append(c)
+        if app:
+            await c.rpc(c.hub_id, "bind", "bind", {"app": Rig.app(app), "needs": [], "own": [], "perms": {"control": "auto"}})
+        return c
+
+    async def devices(self, c, method, node="pda-9"):
+        try:
+            return await c.rpc(c.hub_id, "devices", method, {"node": node} if node else {})
+        except RpcError as e:
+            return str(e)
+
+    async def gone(self, c):
+        await c.close()
+        async with asyncio.timeout(10):
+            while c.name in self.stack.deployer._online() or getattr(self.stack.hub.registry.get(c.node_id), "ep", None) is not None:
+                await asyncio.sleep(0.01)
+
+    async def decides(self, key, name="pda-9", app="notes"):
+        """What the Hub says when the app on this device calls a method that is the owner's decision; None: it may."""
+        c = await self.client(name, key, [temp_decl()], app=app)
+        ep = self.stack.hub.registry[c.node_id].ep
+        got = self.stack.hub.devbind.check(ep, Rig.app(app), "control", KIND, "answer", owner_decision=True)
+        await self.gone(c)
+        return got
+
+    def test_no_device_makes_removes_or_brings_back_a_device(self):
+        async def go():
+            async with self.live() as hub:
+                self.assertTrue((await self.devices(self.tool, "pair"))["ok"])
+                await self.gone(await self.client("pda-9", bytes.fromhex(json.loads((self.state / "pairing.json").read_text())["pda-9"]), [temp_decl()]))
+                before = (self.state / "pairing.json").read_text()
+                others = [await self.client("desk-2", self.OTHER, [temp_decl()], app="game"), await self.client("lamp", caps=[temp_decl()])]
+                for mode in ("auto", "ask"):
+                    hub.policy.set("control", mode)
+                    for c in others:
+                        for method, node in (("remove", "pda-9"), ("unpair", "pda-9"), ("pair", "new-1"), ("restore", "pda-9"), ("remove", "desk-2")):
+                            with self.subTest("%s %s %s" % (mode, c.name, method)):
+                                got = await self.devices(c, method, node)
+                                self.assertIsInstance(got, str, got)
+                                self.assertIn("denied: ", got)
+                                ev = hub.trace.find("perm")[-1]
+                                self.assertEqual((ev["action"], ev["mode"], ev["decision"]), (method, OWNERS_TOOL, "deny"))
+                self.assertEqual((self.state / "pairing.json").read_text(), before)
+                self.assertIn("只有你自己的工具", narrate.render(narrate.narrate(ev, narrate.Ctx(1000.0)), "zh-TW"))
+                hub.policy.set("control", "auto")
+                self.assertIn("devices", await self.devices(others[0], "list", None))                # looking, and a name people see, stay as they were
+                self.assertTrue((await self.devices(self.tool, "remove"))["ok"])
+                self.assertIn("denied: ", await self.devices(others[0], "restore"))
+                self.assertTrue((await self.devices(self.tool, "restore"))["ok"])
+                hub.policy.set("control", "deny")
+                self.assertIn("permission_denied:", await self.devices(self.tool, "remove"))
+        run(go())
+
+    def test_another_device_that_gets_the_name_does_not_get_the_right(self):
+        """The way a reviewer took: the named device is removed, its time to be restored runs out, and the name is paired again."""
+        async def go():
+            async with self.live() as hub:
+                old = bytes.fromhex((await self.devices(self.tool, "pair"))["key"])
+                self.assertIsNone(await self.decides(old))
+                self.assertIsNone(await self.decides(old))                                            # as often as it connects
+                self.assertTrue((await self.devices(self.tool, "remove"))["ok"])
+                self.assertTrue((await self.devices(self.tool, "restore"))["ok"])
+                self.assertIsNone(await self.decides(old))                                            # the same device is back
+                self.assertTrue((await self.devices(self.tool, "remove"))["ok"])
+                self.assertTrue((await self.devices(self.tool, "unpair"))["ok"])
+                clock = self.stack.deployer.clock
+                self.stack.deployer.clock = lambda: clock() + 400 * 86400
+                await self.devices(self.tool, "list", None)
+                new = bytes.fromhex((await self.devices(self.tool, "pair"))["key"])
+                got = await self.decides(new)
+                self.assertTrue((got or "").startswith("denied: "), got)
+                self.assertIn("pda-9", got)
+                self.assertLessEqual(len(got), 100)
+                ev = hub.trace.find("perm")[-1]
+                self.assertEqual((ev["mode"], ev["decision"]), (OTHER_KEY, "deny"))
+                self.assertIn("換了", narrate.render(narrate.narrate(ev, narrate.Ctx(1000.0)), "zh-TW"))
+                self.assertEqual(diagnose.permissions({}, "pda-9", [(0, ev)])["notes"]["denied"], {OTHER_KEY: 1})
+            async with self.live():                                                                   # nor after a restart, when the new key stands in the pairing file
+                self.assertTrue((await self.decides(new) or "").startswith("denied: "))
+            self.assertEqual(stat.S_IMODE((self.state / "owner_devices.json").stat().st_mode), 0o600)
+            for key in (old, new):
+                self.assertNotIn(key.hex(), (self.state / "owner_devices.json").read_text())
+        run(go())
+
+    def test_the_owner_names_the_new_device_by_naming_it_again(self):
+        old, new = b"a" * 32, b"b" * 32
+
+        async def once(key):
+            self.pairing({"pda-9": key})
+            async with self.live():
+                return await self.decides(key)
+
+        async def go():
+            self.assertIsNone(await once(old))
+            self.assertIsNotNone(await once(new))
+            for how in (["set", "owner_apps", "pda-9/notes"], ["unset", "owner_apps"]):
+                r = await asyncio.to_thread(subprocess.run, [sys.executable, "bin/weave", "config", *how], cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertFalse((self.state / "owner_devices.json").exists())
+                if how[0] == "set":
+                    self.assertIsNone(await once(new))
+                    self.assertIsNotNone(await once(old))
+            self.assertIsNotNone(await once(new))                                                     # nobody is named
+        run(go())
+
+    def test_a_name_that_was_taken_off_the_list_is_forgotten(self):
+        async def once(key, named):
+            self.cfg.write_text("owner_apps = %s\n" % json.dumps(named), encoding="utf-8")
+            self.pairing({"pda-9": key})
+            async with self.live():
+                return await self.decides(key)
+
+        async def go():
+            self.assertIsNone(await once(b"a" * 32, ["pda-9/notes"]))
+            self.assertIsNotNone(await once(b"a" * 32, ["desk-2/notes"]))
+            self.assertIsNone(await once(b"b" * 32, ["pda-9/notes"]))
+        run(go())
+
+    def test_a_record_that_cannot_be_read_or_written_opens_nothing(self):
+        self.pairing({"pda-9": b"a" * 32})
+        record = self.state / "owner_devices.json"
+
+        async def once():
+            async with self.live():
+                return await self.decides(b"a" * 32)
+
+        async def go():
+            for text in ("", "[]", "{", '{"pda-9": 1}', "\xff"):
+                record.write_bytes(text.encode("latin-1"))
+                with self.subTest(text):
+                    self.assertTrue((await once() or "").startswith("denied: "))
+                    self.assertEqual(record.read_bytes(), text.encode("latin-1"))                    # left for the owner to see
+            record.unlink()
+            with mock.patch("hub.private.replace", side_effect=OSError(28, "No space left on device")):
+                self.assertTrue((await once() or "").startswith("denied: "))
+            self.assertIsNone(await once())
+        run(go())
 
 
 class InTheContract(unittest.TestCase):

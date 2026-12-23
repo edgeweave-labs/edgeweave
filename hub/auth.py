@@ -17,6 +17,7 @@ from link import session, wire
 
 LABEL_HUB = b"edgeweave-auth-v1:hub"
 LABEL_NODE = b"edgeweave-auth-v1:node"
+LABEL_ID = b"edgeweave-auth-v1:key-id"
 NONCE_LEN = 16
 
 
@@ -37,6 +38,11 @@ def proof(key, hub_side, node_id, hub_id, nonce_node, nonce_hub):
     text = (LABEL_HUB if hub_side else LABEL_NODE) + node_id.to_bytes(8, "big") + hub_id.to_bytes(8, "big") \
         + bytes(nonce_node) + bytes(nonce_hub)
     return hmac.new(bytes(key), text, hashlib.sha256).digest()
+
+
+def key_id(key):
+    """A name for a key that does not give it away: which device this is, whatever it is called (hub/ownerdevices.py)."""
+    return hmac.new(bytes(key), LABEL_ID, hashlib.sha256).hexdigest()
 
 
 # ---------------------------------------------------------------- secrets 檔
@@ -120,7 +126,7 @@ def _gave_up(exc, timeout_text):
 
 
 async def hub_handshake(hub, sess, timeout):
-    """session 剛建立、宣告之前呼叫。通過回傳節點名稱；不通過就 RESET: SECURITY_ERROR 並回傳 None。
+    """session 剛建立、宣告之前呼叫。通過回傳（節點名稱, 它證明的那把金鑰）；不通過就 RESET: SECURITY_ERROR 並回傳 None。
     在通過之前不處理任何其他訊息（任何不是 AuthHello 的第一則訊息都直接拒絕）。"""
     async def deny(why):
         hub.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=why)
@@ -174,7 +180,7 @@ async def hub_handshake(hub, sess, timeout):
         return await deny("金鑰不符（或回應是重放的舊資料）")
     await sess.send_message(M.encode_ack(cmd["message_id"], M.ACK_ACCEPTED))
     hub.trace.emit("auth_ok", node_id=sess.peer_node_id, name=name)
-    return name
+    return name, key
 
 
 # ---------------------------------------------------------------- 節點（Python）端

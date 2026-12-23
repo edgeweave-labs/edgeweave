@@ -22,6 +22,8 @@ on top of that record and nothing else:
               battery (the last `sense.battery` value the device published), firmware version (read from `sys.firmware.status`
               of online devices and remembered), the apps installed on it, the last thing the owner's tools did to it (hub/opslog.py).
 
+Which devices there are is the owner's to say: `pair`, `unpair`, `remove` and `restore` are for the owner's own tools (hub/perms.py OWNERS_CALLS), so no device can take away or take over another one.
+
 Wire interface: contract capability `hub.devices` (RPC to the Hub, cap `devices`). The Hub's replies carry a stable `code` and an
 English `message`; each surface (workbench, CLI) translates from the code.
 """

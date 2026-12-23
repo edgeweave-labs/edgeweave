@@ -62,6 +62,9 @@ bin/weave config unset owner_apps                              # nobody but your
 ```
 
 - `<device>` is a physical device that connects with its key ([auth.md](auth.md)). A simulated device, or anything else that comes in with the Hub's token under that name, does not count.
+- The Hub remembers which device you meant: the key of the first device that connects under the name after you named it. If another device gets that name later (you removed the first one and paired
+  a new one), or the device gets a new key, it may not decide for you until you name it again: run `config set owner_apps` with the whole list and restart the Live Hub. Every `config set` or `config unset` of this key
+  starts anew for all the names. The record is `owner_devices.json` in the default state folder of the Live Hub (it holds no key). For a Hub with another `--state-dir`, delete that file there yourself.
 - The list does not depend on `permissions`: `control = "auto"` does not open these methods. It does not replace them either: `deny` still refuses, and the device still asks for the app's permission.
 - Apps that run on the Hub, and devices that call for themselves, cannot be named.
 - Only your own tools and the Hub's installer can replace or remove an app that is named here, or change the firmware of its device: another app or device could otherwise put its own package under that name.

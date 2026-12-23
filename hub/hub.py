@@ -52,7 +52,7 @@ MAX_PAYLOAD = session.DEFAULT_MAX_MESSAGE - M.DELIVER_HEADER
 class Endpoint:
     """Hub 眼中的一個通訊對象。"""
     kind = "node"
-    keyed = False                       # the connection proved the key of the device it names (the listener for devices, hub/auth.py)
+    key_id = None                       # which key the connection proved for the device it names (the listener for devices, hub/auth.py `key_id`); None: none
     role = perms.DEVICE                 # who this is for the permission checkpoint (hub/perms.py). Set by the Hub from how the endpoint came to be, never from what the peer says; the least by default
     approved = frozenset()              # the permission classes the owner approved for an installed app (role APP; hub/deploy.py sets it)
 
@@ -301,9 +301,10 @@ class Hub:
         區網監聽（mode＝hmac）則先做 HMAC 挑戰—回應認證（docs/auth.md），通過才收宣告。"""
         authed = None
         if mode == "hmac":
-            authed = await hub_auth.hub_handshake(self, sess, self.first_message_timeout)
-            if authed is None:
+            proved = await hub_auth.hub_handshake(self, sess, self.first_message_timeout)
+            if proved is None:
                 return None
+            authed, key = proved
         async def deny(reason, why):
             self.trace.emit("link_rejected", node_id=sess.peer_node_id, reason=why)
             await sess.reset(reason)
@@ -351,7 +352,10 @@ class Hub:
         ep = ConnEndpoint(sess.peer_node_id, manifest["name"], sess)
         ep.scope = scope if mode != "hmac" else None
         ep.contract_version = declared
-        ep.keyed = mode == "hmac"
+        if mode == "hmac":
+            ep.key_id = hub_auth.key_id(key)
+            if not self.policy.devices.proved(ep.name, ep.key_id):
+                self.trace.emit("owner_device_other", name=ep.name, problem=self.policy.devices.problem)
         ep.owner_tool = mode == "token"                  # proved the Hub's token on the local listener; node_up takes it back when it declares a capability
         ep.tool = manifest["board"] if mode == "token" and manifest["board"] in TOOL_BOARDS and not manifest["caps"] else None      # the owner's own tool (hub/opslog.py)
         if rec is not None and rec.ep is not None:       # 同一節點重連：舊的連線視為已死
@@ -609,7 +613,7 @@ class Hub:
         `app`: the app identity of the request (an app on a device; its own answer was checked by hub/devbind.py `check` first). `quiet`: no trace event (read-only methods that clients poll). `owner_decision`: the contract says the method is the owner's to call. `replaces`: the app the owner named that the call would replace (`Policy.replaces`)."""
         if subject is None:
             subject = perms.device_app("app:%s@%s" % (app["id"], ep.name), category) if app is not None else perms.Subject(ep.role, ep.name, ep.approved)
-        ok, mode = self.policy.decide(category, subject, owner_decision, replaces)
+        ok, mode = self.policy.decide(category, subject, owner_decision, replaces, owners_tool=(cap, action) in perms.OWNERS_CALLS)
         if not quiet:
             self.trace.emit("perm", subject=subject.name, category=category, cap=cap, action=action, target=target, mode=mode, decision="allow" if ok else "deny")
         return None if ok else perms.why_refused(self.c["permissions"][category], category, mode, subject, replaces)
