@@ -74,7 +74,8 @@ bin/weave config unset owner_apps                              # nobody but your
 
 ## Deny lists for `make check-clean`
 
-`make check-clean` (`tools/check_clean.py`) carries generic rules only: private network addresses, common secret formats, author addresses that are
+`make check-clean` (`tools/check_clean.py`) carries generic rules only: private network addresses, common secret formats, what identifies the devices and pages of one person
+(the hardware address of a device, also one that is cut short; a smart-home entity id with a serial number in it; a link to a private page), author addresses that are
 not no-reply addresses, submodule urls that are not on the public list, and the layout rules of the repository root and `examples/`. Words that
 must never appear in the repository (a maintainer's own names, host names, product names that are not open source) are not written down in the
 repository, because a list of forbidden words inside the repository would itself be the leak. They live in **deny lists**: TOML files outside the
@@ -104,7 +105,11 @@ The public settings of the check itself are in `tools/check_clean.toml`: `allowe
 no-reply addresses), `public_submodule_urls` (the only repositories `.gitmodules` may point at), and `[[allowed_address]]`.
 Content has no allow-list; the only exception is a registered third-party protocol fixed address (the exact address, the files, and the reason).
 That entry silences only the "private network address" rule for that one address in those files. A path made only of wildcards (`*`, `**`, `**/*`)
-is rejected, an entry that matches nothing is a problem, and deny-list words and secret formats cannot be registered.
+is rejected, an entry that matches nothing is a problem, and nothing else can be registered.
+
+A test that needs a device address or an entity id invents one that shows it: `AA:BB:CC:DD:EE:01`, `02:00:5e:00:00:01`, or the maker's prefix followed by
+`00:00:01`; `light.desk`. A value that merely looks real cannot be told from a real one, so it is refused. What a rule cannot recognize by its form (an entity
+with a plain name, a room, an address written without separators) belongs in a deny list.
 
 ## My models
 

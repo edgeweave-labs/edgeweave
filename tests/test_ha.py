@@ -4,6 +4,8 @@
 """
 import asyncio
 import base64
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -11,6 +13,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 import contract
 from contract import cbor
@@ -247,6 +250,43 @@ class ConfigTests(TmpDir):
         self.assertIn("HA_TOKEN", str(cm.exception))
         with self.assertRaises(H.ConfigError):
             H.load_credentials(self.tmp / "missing.env")
+
+    def sandbox(self, text):
+        p = self.tmp / "ha-sandbox.toml"
+        p.write_text(text, encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_HA_SANDBOX": str(p)}), contextlib.redirect_stderr(err):
+            return H.sandbox_source(), err.getvalue()
+
+    def test_the_entities_of_a_trial_come_from_a_file_of_this_computer(self):
+        """The ids of one home are settings, not code: with the file a trial shows exactly its entities, without it the invented ones."""
+        src, err = self.sandbox('''
+[states."light.shelf"]
+state = "on"
+attributes = { friendly_name = "Shelf", brightness = 90 }
+[states."weather.garden"]
+state = "sunny"
+''')
+        self.assertEqual(err, "")
+        self.assertIsInstance(src, H.FixedHa)                                    # offline, whatever the file says
+        self.assertEqual(src.states, {"light.shelf": {"state": "on", "attributes": {"friendly_name": "Shelf", "brightness": 90}},
+                                      "weather.garden": {"state": "sunny", "attributes": {}}})
+        self.assertEqual(src.spec_defaults("ha.control"), {"callable": ["light.shelf"]})
+        self.assertEqual(set(H.sandbox_source().states), set(H.SANDBOX_STATES))
+        self.assertEqual(H.sandbox_source().spec_defaults("ha.control"), {"callable": ["light.desk", "light.bed", "light.hall"]})
+
+    def test_the_example_of_the_trial_file_is_the_built_in_set(self):
+        raw = H._load_toml(Path(__file__).resolve().parent.parent / "config" / "ha-sandbox.example.toml", "x")
+        self.assertEqual(H.sandbox_states(raw), H.SANDBOX_STATES)
+
+    def test_a_bad_trial_file_is_refused_as_a_whole(self):
+        for text, says in (("states = 3", "[states]"), ("", "空的"), ("[other]\na = 1", "other"), ("[states.light.desk]\nstate = 'on'", "引號"), ("[states.'light.a']\nstate = 1", "light.a"),
+                           ("[states.'light.a']\nstate = 'on'\nmore = 1", "light.a"), ("[states.'light.a']\nattributes = {}", "light.a"), ("[states", "TOML")):
+            src, err = self.sandbox(text)
+            self.assertNotIsInstance(src, H.FixedHa, text)
+            self.assertIn(says, err, text)
+            with self.assertRaises(H.HaRpc, msg=text):
+                run(src.get(["light.desk"]))
 
     def test_from_environment_without_anything_is_quiet_and_not_configured(self):
         src = H.from_environment(warn=False)

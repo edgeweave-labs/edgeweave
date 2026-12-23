@@ -32,7 +32,8 @@ Say plainly what you did not verify; never present a test result as a hardware r
 - **One thing, one owner.** Capability definitions only in `contract/capabilities.toml`; board data only in `boards/*.toml` with a source for every entry; the BorrowLink wire format only upstream;
   update and rescue logic only in Molt. See [docs/design/firmware-layers.md](deps/edgeweave-sdk/docs/design/firmware-layers.md) for what belongs to which firmware layer.
 - **The platform holds only what is generic.** Anything that only one person or home needs is a [plugin](docs/guides/write-a-plugin.md) in another repository.
-  `make check-clean` rejects private network addresses (RFC 1918 and the shared carrier-grade-NAT range), secret formats, any word on the maintainers' private deny lists
+  `make check-clean` rejects private network addresses (RFC 1918 and the shared carrier-grade-NAT range), secret formats, hardware addresses and
+  smart-home ids of real devices, links to private pages, any word on the maintainers' private deny lists
   (kept outside the repository, see [configuration](docs/reference/configuration.md#deny-lists-for-make-check-clean)), commit authors whose address is not a no-reply address
   (use your GitHub no-reply address, or ask a maintainer to list yours in `tools/check_clean.toml`), submodule urls that are not public repositories of this project, and non-example apps in
   `examples/`. Content has no allow-list; the only exception is a registered third-party protocol fixed address (the exact address, the files, and the reason). Rewrite other text in a general way.

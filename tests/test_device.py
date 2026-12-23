@@ -353,7 +353,7 @@ class E1002Board(Tmp):
         self.assertEqual(device.pick_port(ch340, info["mac_prefix"], info["usb_by_id"]), "/dev/ttyUSB0")
         with self.assertRaises(device.DeviceError):                                            # 不給名字就認不得（和其他板子的規則一樣：不猜）
             device.pick_port(ch340, info["mac_prefix"])
-        other = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:08-if00"}]
+        other = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_%s-if00" % made_up_mac("70:04:1D")}]
         with self.assertRaises(device.DeviceError):                                            # 別塊板子不會被當成它
             device.pick_port(other, info["mac_prefix"], info["usb_by_id"])
         two = ch340 + [{"path": "/dev/ttyUSB1", "by_id": "usb-1a86_USB_Serial-if00-port1"}]
@@ -602,7 +602,7 @@ class MetalioBoard(Tmp):
             self.assertIn("0x1000000", out) if cmd != "restore" else None
 
     def test_the_usb_jtag_by_id_carries_the_mac_so_the_board_is_picked_without_a_hint(self):
-        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00"}]
+        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_%s-if00" % made_up_mac("10:20:BA")}]
         self.assertEqual(device.pick_port(ports, device.BOARDS["metalio"]["mac_prefix"]), "/dev/ttyACM0")
 
     def test_metalio_reboots_with_watchdog_reset_because_hard_reset_leaves_it_in_rom_download(self):
@@ -707,7 +707,7 @@ class PortSymlink(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.real = os.path.join(self.tmp, "ttyACM0")
         Path(self.real).write_text("")
-        self.link = os.path.join(self.tmp, "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:01-if00")
+        self.link = os.path.join(self.tmp, "usb-Espressif_USB_JTAG_serial_debug_unit_%s-if00" % made_up_mac("10:20:BA"))
         os.symlink(self.real, self.link)
         self.ports = [{"path": self.real, "by_id": "x"}]
 
@@ -844,13 +844,13 @@ if __name__ == "__main__":
 class NoButtonFlow(unittest.TestCase):
     def test_pick_port_prefers_the_matching_serial(self):
         ports = [{"path": "/dev/ttyACM0",
-                  "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_02:00:5E:00:01:08-if00"},
+                  "by_id": "usb-Espressif_USB_JTAG_serial_debug_unit_%s-if00" % made_up_mac("70:04:1D")},
                  {"path": "/dev/ttyUSB0", "by_id": "usb-Silicon_Labs_CP2102_00:11:22-if00-port0"}]
         self.assertEqual(device.pick_port(ports, "70:04:1d"), "/dev/ttyACM0")
 
     def test_pick_port_needs_disambiguation_when_several_match(self):
-        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-X_02:00:5E:00:01:0A-if00"},
-                 {"path": "/dev/ttyACM1", "by_id": "usb-Y_02:00:5e:00:01:07-if00"}]
+        ports = [{"path": "/dev/ttyACM0", "by_id": "usb-X_70:04:1D:00:00:01-if00"},
+                 {"path": "/dev/ttyACM1", "by_id": "usb-Y_70:04:1d:00:00:02-if00"}]
         with self.assertRaises(device.DeviceError):
             device.pick_port(ports, "70:04:1d")
 
@@ -873,10 +873,10 @@ class NoButtonFlow(unittest.TestCase):
         def fake_ports():
             seen["n"] += 1
             return [] if seen["n"] < 3 else [{"path": "/dev/ttyACM0",
-                                              "by_id": "usb-Espressif_02:00:5E:00:01:08-if00"}]
+                                              "by_id": "usb-Espressif_%s-if00" % made_up_mac("70:04:1D")}]
 
         with mock.patch.object(device, "list_ports", side_effect=fake_ports), \
-                mock.patch.object(device, "read_mac_via_esptool", return_value="02:00:5e:00:01:03"):
+                mock.patch.object(device, "read_mac_via_esptool", return_value=made_up_mac("70:04:1d")):
             got = device.wait_and_enter_download({"chip": "esp32s3"}, None, "70:04:1d", 30, "/tmp/x.log",
                                                  lambda m: None, poll_s=0)
         self.assertEqual(got, "/dev/ttyACM0")

@@ -3,8 +3,9 @@
 
   1. Every submodule pin (gitlink) of the revision to publish is held by a branch of the submodule's url
      (.gitmodules of that revision); otherwise a clone of the published repository cannot check it out.
-  2. Every commit the publish remote does not hold yet passes the identity and deny-list rules of check_clean,
-     and no line it adds is part of a login, even when a later commit takes it out again.
+  2. Every commit the publish remote does not hold yet passes the identity and message rules of check_clean, and no
+     line it adds is part of a login, a secret, a deny-list word or something that identifies one person's devices or
+     pages, even when a later commit takes it out again.
 
 Usage: tools/check_publish.py [--root DIR] [--rev REV] [--remote NAME] [--require-private]
 Exit 1 when there is any problem, 0 otherwise.
@@ -91,7 +92,7 @@ def main(argv=None):
     problems = check_pins(root, a.rev)
     problems += check_clean.check_commits(root, deny=deny, allowed_emails=policy["allowed_emails"],
                                           rev_list=[a.rev, "--not", "--remotes=%s" % a.remote])
-    problems += check_clean.check_added_accounts(root, [a.rev, "--not", "--remotes=%s" % a.remote])
+    problems += check_clean.check_added_lines(root, [a.rev, "--not", "--remotes=%s" % a.remote], deny)
     for p in problems:
         print(p)
     if nlists == 0:

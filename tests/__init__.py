@@ -6,6 +6,7 @@ import os
 os.environ.setdefault("EDGEWEAVE_HOST_ACTIONS_CONFIG", "/nonexistent/edgeweave-test-host-actions.toml")
 # ha.entity settings and credentials: a test that wants Home Assistant passes an HaSource connected to a fake one
 os.environ.setdefault("EDGEWEAVE_HA_CONFIG", "/nonexistent/edgeweave-test-ha.toml")
+os.environ.setdefault("EDGEWEAVE_HA_SANDBOX", "/nonexistent/edgeweave-test-ha-sandbox.toml")
 os.environ.setdefault("EDGEWEAVE_HA_ENV", "/nonexistent/edgeweave-test-ha.env")
 # the user's edgeweave.toml, plugin list and workspace: none (a test that needs them uses plugins.configure(...))
 os.environ.setdefault("EDGEWEAVE_CONFIG", "/nonexistent/edgeweave-test.toml")

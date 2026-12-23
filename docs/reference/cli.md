@@ -54,6 +54,7 @@ you do not need `--hub-file`. Everything else about the Live Hub is in [producti
 | `WEAVE_HUB_FILE` | every command that connects to a Hub | Default for `--hub-file`. |
 | `EDGEWEAVE_HOST_ACTIONS_CONFIG` | host services | The host's action catalogue ([host actions](host-actions.md)). |
 | `EDGEWEAVE_HA_CONFIG` | host services | Home Assistant settings file (default `~/.config/edgeweave/ha.toml`). |
+| `EDGEWEAVE_HA_SANDBOX` | host services | The entities that a trial shows in place of Home Assistant (default `~/.config/edgeweave/ha-sandbox.toml`; without the file an invented set). Example: `config/ha-sandbox.example.toml`. |
 | `EDGEWEAVE_PHOTOS_DIR` | host services | Photo folder of `photo.library` (default `~/Pictures/edgeweave-frame/`). |
 | `EDGEWEAVE_PHOTO_WEB_PROVIDER`, `EDGEWEAVE_PHOTO_WEB_DIR` | host services | Web photo source (default `commons`) and its cache folder. |
 | `EDGEWEAVE_WASH_WINDOW` | hub | The nightly full-refresh window for partial-refresh e-paper screens: `HH:MM-HH:MM` (default `03:00-05:00`, Hub's local time) or `off`. See [sleep cycle](sleep-cycle.md). |

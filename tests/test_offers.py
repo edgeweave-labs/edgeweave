@@ -59,7 +59,8 @@ class Case(unittest.IsolatedAsyncioTestCase):
 class HostSettings(Case):
     async def test_the_host_services_read_nothing_of_the_person_who_runs_it(self):
         from hostnode import ha, hostactions, photoinbox, photos, photoweb_source
-        places = {"EDGEWEAVE_HOST_ACTIONS_CONFIG": hostactions.default_config_path, "EDGEWEAVE_HA_CONFIG": ha.default_config_path, "EDGEWEAVE_HA_ENV": ha.default_env_path,
+        places = {"EDGEWEAVE_HOST_ACTIONS_CONFIG": hostactions.default_config_path, "EDGEWEAVE_HA_CONFIG": ha.default_config_path, "EDGEWEAVE_HA_SANDBOX": ha.default_sandbox_path,
+                  "EDGEWEAVE_HA_ENV": ha.default_env_path,
                   "EDGEWEAVE_PHOTOS_DIR": photos.photos_dir, "EDGEWEAVE_PHOTO_WEB_DIR": photoweb_source.cache_dir, photoinbox.ENV: photoinbox.inbox_dir}
         with mock.patch.dict(os.environ, {k: str(self.dir / "theirs" / k) for k in places}):
             for k, f in places.items():

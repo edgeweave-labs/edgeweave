@@ -21,7 +21,7 @@ app, working on device firmware, bringing up a board). Humans should read [CONTR
 - Fixes are generic: no hard-coded device id or app-specific case.
 - **The platform holds only what is generic.** Whatever only one person or one home needs (a capability, a provider, a board) is a plugin in another repository
   ([docs/guides/write-a-plugin.md](docs/guides/write-a-plugin.md)); the platform never refers to a plugin and a plugin never ships apps.
-  `make check-clean` (also part of `make test`) rejects private network addresses, secret formats, words on the deny lists kept outside the repository (`clean_deny`, see
+  `make check-clean` (also part of `make test`) rejects private network addresses, secret formats, hardware addresses and smart-home ids of real devices, links to private pages, words on the deny lists kept outside the repository (`clean_deny`, see
   [docs/reference/configuration.md](docs/reference/configuration.md#deny-lists-for-make-check-clean)), non-no-reply commit addresses, submodule urls that are not public, and anything in `examples/`
   that is not an example. Content has no allow-list; the only exception is a registered third-party protocol fixed address (the exact address, the files, and the reason). Rewrite other text in a general way. Never write a private word anywhere in the repository, not even split into pieces.
 - **No accounts here.** The workbench of this repository has no login, and nothing of one (code, settings, words, tests) belongs in it; `make check-clean` refuses it. A program that needs one

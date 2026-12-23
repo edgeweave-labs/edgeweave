@@ -13,6 +13,8 @@
 - forecast（唯讀）：天氣預報。HA 的預報不在實體狀態裡，要呼叫 weather.get_forecasts（回傳資料的服務，不改變任何東西）。這個呼叫寫死在提供者裡：
   只對 weather.* 實體、type 只有 daily、服務名稱不從呼叫端來；讀取範圍照 [read] allow（跟 get 一樣），不看 [call] allow，也不放寬 [call] allow——
   用 ha.control 呼叫 weather.get_forecasts 照樣被白名單擋下。回傳只留每天的 datetime、condition、temperature、templow、precipitation。
+- 模擬場（sandbox_source）不連 HA，用一組憑空編的實體。要照自己家的實體試跑時，把它們的編號寫在這台電腦的 ~/.config/edgeweave/ha-sandbox.toml
+  （EDGEWEAVE_HA_SANDBOX 可覆寫；範例 config/ha-sandbox.example.toml）：編號不進程式碼，也跟真正在用的 ha.toml 分開。
 - 寫進 HA 的只有兩種（C2）：sensor.edgeweave_* 的狀態、事件 edgeweave_button；其他路徑提供者自己就拒絕。
 - 沒人訂閱就不連 WebSocket（沒人問就不空轉）；第一次 subscribe 才在背景連，斷線用退避重連，重連後補讀一次被訂閱的實體、有差異才發。
 """
@@ -84,6 +86,10 @@ def default_config_path():
     return offers.own_path("EDGEWEAVE_HA_CONFIG", "~/.config/edgeweave/ha.toml", "ha.toml")
 
 
+def default_sandbox_path():
+    return offers.own_path("EDGEWEAVE_HA_SANDBOX", "~/.config/edgeweave/ha-sandbox.toml", "ha-sandbox.toml")
+
+
 def default_env_path():
     import plugins
     return plugins.secrets_file("ha_secrets", "ha.env")        # EDGEWEAVE_HA_ENV, edgeweave.toml `ha_secrets`, <secrets_dir>/ha.env
@@ -91,14 +97,17 @@ def default_env_path():
 
 def load_config_file(path=None):
     """讀 ha.toml；不存在回 None（用預設：不能 call、不匯出）。不是合法 TOML 丟 ConfigError。"""
-    p = Path(path) if path else default_config_path()
+    return _load_toml(Path(path) if path else default_config_path(), "ha.toml")
+
+
+def _load_toml(path, name):
     try:
-        with open(p, "rb") as f:
+        with open(path, "rb") as f:
             return tomllib.load(f)
     except FileNotFoundError:
         return None
     except (OSError, tomllib.TOMLDecodeError) as e:
-        raise ConfigError("ha.toml 讀不了或不是合法的 TOML（%s）" % type(e).__name__) from None
+        raise ConfigError("%s 讀不了或不是合法的 TOML（%s）" % (name, type(e).__name__)) from None
 
 
 def slug(name):
@@ -678,6 +687,7 @@ def from_environment(log=None, warn=True):
     return HaSource(cfg, creds, log=log)
 
 
+# 都是憑空編的；要用自己家的編號試跑，寫在 ha-sandbox.toml（default_sandbox_path）
 SANDBOX_STATES = {
     # 節點匯出的實體名稱規則：sensor.edgeweave_<節點名>_<temperature|humidity|battery>（hostnode/haexport.py）；這裡假裝有個叫 e1002-1 的節點
     "sensor.edgeweave_e1002_1_temperature": ("23.5", {"unit_of_measurement": "°C", "friendly_name": "EdgeWeave e1002-1 temperature", "device_class": "temperature"}),
@@ -705,10 +715,12 @@ class FixedHa(HaSource):
     """模擬場、小專案上線前的模擬檢查、vibe、demo 用：固定的假實體，不連任何網路，call 只改記憶體裡的狀態。
     這些場合跑的是還沒驗證過的 app，絕對不能讓它碰到主機真正的 HA。"""
 
-    def __init__(self, states=None, allow=("light.desk", "light.bed", "light.hall"),
-                 forecasts=None, **kw):
+    def __init__(self, states=None, allow=None, forecasts=None, **kw):
+        states = states or SANDBOX_STATES
+        if allow is None:                           # 沒指明＝假的燈都可以控制
+            allow = [k for k in states if k.startswith("light.")]
         super().__init__(normalize_config({"call": {"allow": list(allow)}}), **kw)
-        self.states = {k: {"state": v[0], "attributes": dict(v[1])} for k, v in (states or SANDBOX_STATES).items()}
+        self.states = {k: {"state": v[0], "attributes": dict(v[1])} for k, v in states.items()}
         self.calls = []
         self.forecast_calls = 0                     # forecast 被問了幾次（測試看「開關關著就不碰 HA」）
         self.forecasts = forecasts                  # entity_id -> HA 格式的每日預報清單；沒給就用 sandbox_forecast（從「現在」起算六天）
@@ -748,5 +760,30 @@ class FixedHa(HaSource):
         raise HaError("not_configured", "模擬場不寫進 HA")
 
 
+def sandbox_states(raw):
+    """ha-sandbox.toml 的內容 → FixedHa 的 states；不合格整份拒絕。None（沒有檔案）→ 內建那組。檔案列的就是全部，不和內建的合併。"""
+    if raw is None:
+        return SANDBOX_STATES
+    extra = set(raw) - {"states"}
+    if extra:
+        raise ConfigError("ha-sandbox.toml 有不認得的欄位：%s" % "、".join(sorted(extra)))
+    table = raw.get("states")
+    if not isinstance(table, dict) or not table:
+        raise ConfigError("ha-sandbox.toml 要有 [states]，而且不能是空的")
+    out = {}
+    for eid, item in table.items():
+        if not ENTITY_RE.match(eid):
+            raise ConfigError("[states] 裡有不合格的 entity_id：%s（有句點的名字要加引號）" % eid)
+        if not isinstance(item, dict) or set(item) - {"state", "attributes"} or not isinstance(item.get("state"), str) or not isinstance(item.get("attributes", {}), dict):
+            raise ConfigError("%s 要寫成 { state = \"字串\", attributes = { … } }" % eid)
+        out[eid] = (item["state"], item.get("attributes", {}))
+    return out
+
+
 def sandbox_source():
-    return FixedHa()
+    """模擬場用的來源：ha-sandbox.toml 列的實體，沒有這個檔就用內建那組。檔案有問題時回「壞掉的」來源（帶白話原因），不拿別的東西頂替。"""
+    try:
+        return FixedHa(sandbox_states(_load_toml(default_sandbox_path(), "ha-sandbox.toml")))
+    except ConfigError as e:
+        print("ha.entity：模擬場的設定檔有問題，這個能力暫時不能用：%s" % e, file=sys.stderr, flush=True)
+        return HaSource.broken(str(e))

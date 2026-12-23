@@ -1,0 +1,29 @@
+# The entities that a trial shows in place of Home Assistant (HA): `weave service --sandbox`, and wherever an app is only tried. Nothing here reaches the real HA; a call changes memory only.
+# You need this file only to try apps with the entity ids of your own home. Copy it to ~/.config/edgeweave/ha-sandbox.toml (EDGEWEAVE_HA_SANDBOX overrides the path); without it the
+# entities below are used. Your own ids stay in that file and never go into a repository. The file lists all entities of a trial: nothing is added to them.
+# The whole file is validated; anything wrong rejects all of it, ha.entity is then unavailable in the trial and the reason is printed on stderr. The code is in hostnode/ha.py.
+# Every light of the list can be controlled in a trial, nothing else can.
+
+[states."sensor.edgeweave_e1002_1_temperature"]
+state = "23.5"
+attributes = { unit_of_measurement = "°C", friendly_name = "EdgeWeave e1002-1 temperature", device_class = "temperature" }
+
+[states."sensor.edgeweave_e1002_1_humidity"]
+state = "52"
+attributes = { unit_of_measurement = "%", friendly_name = "EdgeWeave e1002-1 humidity", device_class = "humidity" }
+
+[states."light.desk"]
+state = "on"
+attributes = { friendly_name = "Desk Light", brightness = 180 }
+
+[states."light.bed"]
+state = "off"
+attributes = { friendly_name = "Bed Light" }
+
+[states."light.hall"]
+state = "on"
+attributes = { friendly_name = "Hall Light", brightness = 90 }
+
+[states."weather.forecast_home"]
+state = "partlycloudy"
+attributes = { friendly_name = "Forecast Home", temperature = 27, humidity = 68, temperature_unit = "°C" }
