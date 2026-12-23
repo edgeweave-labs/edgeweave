@@ -1,5 +1,5 @@
 """Files and folders that are only for the person who runs this program (0600 and 0700), whatever the umask is and whatever the folder above allows. Everything the Hub writes about devices and
-apps goes through here: records, logs, traces, status files."""
+apps is opened here: records, logs, traces, status files. When a file is written, in which order and in which thread: hub/storage.py."""
 import os
 import stat
 from pathlib import Path
@@ -26,13 +26,3 @@ def open_file(path, mode="w"):
     except BaseException:
         os.close(fd)
         raise
-
-
-def replace(path, data):
-    """Put `data` (text or bytes) in the place of the file in one step: whoever reads sees the old file or the new one."""
-    path = Path(path)
-    folder(path.parent)
-    tmp = path.with_suffix(".tmp")
-    with open_file(tmp, "wb") as f:
-        f.write(data.encode("utf-8") if isinstance(data, str) else data)
-    os.replace(tmp, path)

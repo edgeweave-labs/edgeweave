@@ -163,7 +163,7 @@ def hub_listing(hub_file=None):
 
 
 def serve(hub_file=None, hub_addr=None, scan_seconds=30, write_mode="request", interval=LIST_INTERVAL_S, install=bb.install_stop_handlers, supervisor=None):
-    """`weave ble-bridge` without an address. Returns the exit code (128 + the signal that stopped it, as for a single device)."""
+    """`weave ble-bridge` without an address. Returns the exit code: 0 also when a signal asked it to stop, as for a single device."""
     latest = {}
 
     def read():
@@ -182,7 +182,7 @@ def serve(hub_file=None, hub_addr=None, scan_seconds=30, write_mode="request", i
     except bb.Terminated as t:
         sup.stop_all()
         print("收到訊號 %d：所有裝置都已斷開 BLE 連線並關閉 Hub 連線，結束。" % t.signum, flush=True)
-        return 128 + t.signum
+        return 0
     finally:
         for sig_, h in (old or {}).items():
             try:

@@ -87,6 +87,16 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 - `schedules.<device>/<screen>`: screen schedules (`weave deploy schedule`).
 - `device_apps.<device>`: the apps that live on the device itself (SD card or internal storage), written only from what the device reports (see below).
 
+The Hub never waits for the disk while it serves devices ([`hub/storage.py`](../../hub/storage.py)): every file above that it writes while it runs is handed over to one thread that writes in the
+order in which things happened (the trace has a thread of its own). A file is replaced as a whole and synced, so after a crash it is the old or the new version; several changes that wait
+together become one write of the newest. What that means for a caller:
+
+- An answer to a tool that changes something (install, rename, pair, schedule ...) is given when the change is on the disk. When the disk is slow only that answer is late; questions, devices and
+  other tools are served meanwhile. When the change cannot be stored the answer is an error that says so.
+- Evidence that a device keeps until the Hub has it (a crash, the log of a trial boot) is acknowledged only when it is on the disk.
+- A failed write is the trace event `storage_error` (also in the workbench) and a line in the log of the service. The state file and the settings of apps are tried again with the next write.
+- The settings of an app (`weave.store`), the operations record and the trace may lack the last moments after a power loss or a kill; nothing was promised for them. A Hub that is stopped writes everything first.
+
 A damaged state file is **not** silently rebuilt, because that would make everything that is live disappear: the Hub stops with an error.
 Back the file up, then fix it.
 
@@ -302,10 +312,39 @@ Notes:
 
 - Run it from a checkout that changes only when you update it on purpose, not from the working copy you develop in. Update by stopping the unit, pulling the
   new version, starting the unit again: installed apps come back from the state folder.
+- `systemctl --user stop` returns when the Hub has written what still waited for the disk: normally at once, on a busy disk after a minute or more. `TimeoutStopSec=120` is the limit;
+  after it systemd kills the Hub and changes that nobody was told "done" about are lost. Do not kill it earlier from an update script. The value follows from the longest single
+  wait for a disk that was measured, 28.9 s (two waits per file, two files). A unit that you installed earlier still says 15: change the line and run `systemctl --user daemon-reload`
+  **before** the next stop; the running Hub does not have to be restarted for it, and `systemctl --user show -p TimeoutStopUSec weave-hub.service` must answer `2min`.
 - `Restart=on-failure` restarts the Hub after a crash. It does not restart an app that was marked `faulted`; that stays a human decision.
 - Back up the state folder (`state.json`, `pairing.json`, `versions/`, `nodes/`). Keep the secrets file out of backups that others can read.
 - The unit does not open the LAN listener unless you add `--listen-lan <address>:<port>` to `ExecStart` (see "Listening rules").
 - A second Hub on the same state folder fails at start with a message naming the process that holds the lock.
+
+### Services that belong to the Hub
+
+A service that only makes sense with the Hub (the Bluetooth bridge, a node with host services) needs two lines that name the Hub's unit, because each works in one direction only:
+
+| Line | What it does |
+|---|---|
+| `[Unit] PartOf=weave-hub.service` | when the Hub is stopped or restarted, so is the service |
+| `[Install] WantedBy=weave-hub.service` | when the Hub is started, the enabled services start with it |
+
+With `PartOf` alone, `systemctl stop` followed by `systemctl start` of the Hub leaves the service down. After a change of the `[Install]` section run `systemctl --user reenable <unit>`:
+the links that `enable` made are not updated by `daemon-reload`.
+
+When you update the platform, let [`tools/service_check.py`](../../tools/service_check.py) compare what runs before and after; it fails when a service did not come back, came back and
+keeps ending, or was missing already:
+
+```
+tools/service_check.py before /var/tmp/services.json     # what runs now; warns about enabled services that do not
+systemctl --user stop weave-hub.service
+... update ...
+systemctl --user start weave-hub.service
+tools/service_check.py after /var/tmp/services.json      # exit code 1 and the names of what is missing
+```
+
+It looks at the user units `weave-*` and `edgeweave-*`; name other patterns with `--units`.
 
 ## The workbench "install on device"
 

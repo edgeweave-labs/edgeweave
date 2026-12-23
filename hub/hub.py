@@ -26,6 +26,7 @@ from hub.msg import NO_ANSWER, NOT_CONNECTED, WENT_AWAY, too_large
 from hub.opslog import TOOL_BOARDS
 from hub.perms import Policy
 from hub.refusals import Refusals
+from hub.storage import Storage, log_error
 from hub.trace import Trace
 from link import message as M
 from link import session, wire
@@ -185,7 +186,10 @@ class Hub:
         self.node_up_hooks = []            # 節點完成宣告時的 callback（ep, manifest）；韌體 OTA 用
         self.rpc_done = {}                 # node id of a caller (an app, a device, a tool) -> when it last got the answer of a call to a device (self.clock); hub/deployschedule.py asks whether an app is still at work
         self.rpc_last = {}                 # 節點 id → 最近一次對它轉送請求、或它回覆完成的時間（self.clock）；hub/settle.py 用它判斷「沒有更多東西要送」
+        self.storage = Storage(on_error=self._storage_error)      # every file the Hub writes while it runs (hub/storage.py): the event loop never waits for the disk
         self.night_wash = night_wash
+        if night_wash is not None:
+            night_wash.storage = self.storage
         self.rpc_gates = []                # RPC 檢查點：gate(ep, rec, decl, method, args) → None（照常）｜{"reply": 結果}（在 Hub 就回覆）｜{"forward": (能力 id, 方法, 參數)}（改送這個）；螢幕排程用
         self.deliver_filters = []          # app 收數據前的過濾：f(ep, source_id, topic) → True＝不送給這個 app；螢幕排程借走換頁鍵用
         self.control = None                # hub.control（管理介面）；由 hub/control.py 的 HubControl 掛上
@@ -259,7 +263,13 @@ class Hub:
         if self._lan_server:
             self._lan_server.close_clients()
             await self._lan_server.wait_closed()
+        await self.storage.settled()                 # what was handed over is on the disk before the Hub is gone
         self.trace.emit("hub_stop")
+
+    def _storage_error(self, what, error):
+        """Something could not be stored: on the trace (the workbench shows it), and in the log because the trace may lie on the same disk."""
+        log_error(what, error)
+        self.trace.emit("storage_error", file=what, error="%s: %s" % (type(error).__name__, str(error)[:200]))
 
     async def _handle_conn(self, reader, writer, mode="token"):
         task = asyncio.current_task()

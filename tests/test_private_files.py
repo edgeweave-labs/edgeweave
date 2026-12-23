@@ -1,14 +1,17 @@
 """What the Hub writes about devices and apps is for the person who runs it: every file 0600 and every folder 0700, whatever the umask and whatever the folder above allows."""
+import asyncio
 import json
 import os
 import stat
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
 from hub import debuglog, nodehealth, private, triallog
 from hub.firmware import FirmwareManager
 from hub.opslog import OpsLog
+from hub.storage import Storage
 from hub.trace import Trace
 
 
@@ -36,16 +39,21 @@ class PrivateFiles(unittest.TestCase):
         debuglog._store(self.dir, "n1", entry, "text", 5)
         triallog._store(self.dir, "n2", entry, "text", 5)
         health = object.__new__(nodehealth.NodeHealth)
-        health.dir, health.max_entries = self.dir, 5
-        health._append("n3", entry)
-        health._update("n3", "k1", more=1)
+        hub = types.SimpleNamespace(storage=Storage())
+        health.hub, health.dir, health.max_entries = hub, self.dir, 5
+
+        async def records():
+            await health._append("n3", entry)
+            await health._update("n3", "k1", more=1)
+        asyncio.run(records())
         ops = object.__new__(OpsLog)
         ops.dir, ops.max_bytes = self.dir, 200
         for _ in range(9):
             ops._append("n4", entry)
         fw = object.__new__(FirmwareManager)
-        fw.dir = private.folder(self.dir / "firmware")
+        fw.hub, fw.dir = hub, private.folder(self.dir / "firmware")
         fw._write_status("n5", entry)
+        hub.storage.append(self.dir / "more.log", "x")
         files = [p for p in self.dir.rglob("*") if p.is_file()]
         self.assertGreaterEqual(len(files), 7)
         self.assertEqual({str(p.relative_to(self.dir)): oct(stat.S_IMODE(p.stat().st_mode)) for p in files}, {str(p.relative_to(self.dir)): "0o600" for p in files})

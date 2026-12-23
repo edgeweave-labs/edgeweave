@@ -208,7 +208,7 @@ turns into sentences (`i18n/boardtext.py`). `link/ble_bridge.py` and `link/ble_b
 ```
 deps/edgeweave-sdk  the SDK (submodule): contract, link/, runtime/, scene/, firmware/node_core, shared ESP-IDF components, BorrowLink and Molt
 link/            only ble_bridge.py and ble_bridges.py: the BLE bridge needs the Hub's connection file (the package `link` itself is the SDK's)
-hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence, the Hub's network lent to devices (borrowhttp.py)
+hub/             broker, directory, RPC routing, bindings, permissions, app host, deploy, evidence, the one way files are written (storage.py), the Hub's network lent to devices (borrowhttp.py)
 hostnode/        the host services: a program on this computer that offers capabilities to the Hub (text pictures, photos, Home Assistant, the computer's state)
 boards/          the boards of the tests and the host's services; the real boards come from board packs (the `boards` setting)
 workbench/       the browser workbench

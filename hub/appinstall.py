@@ -569,7 +569,7 @@ class AppInstaller:
     async def _run(self, ep, req, args):
         h = self.hub
         try:
-            result = json.loads(json.dumps(await getattr(self, "m_" + req["method"])(args), ensure_ascii=False, default=str))
+            result = json.loads(json.dumps(await self.d.state.kept(getattr(self, "m_" + req["method"])(args), reads=req["method"] in READ_ONLY), ensure_ascii=False, default=str))
             h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise

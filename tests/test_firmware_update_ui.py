@@ -21,8 +21,15 @@ from tests.support_fw import EPD_BOARD, FwNode, fake_app_image, publish_latest
 NODE = "n"
 
 
+HUBS = []          # those of `setup`: they are never stopped, and a Hub that stops is what waits for its files
+
+
 def run(coro):
-    return asyncio.run(asyncio.wait_for(coro, 60))
+    try:
+        return asyncio.run(asyncio.wait_for(coro, 60))
+    finally:
+        for hub in HUBS:
+            hub.storage.drain()                        # else a file still comes into the folder that the test is taking away
 
 
 class Fake:
@@ -58,6 +65,7 @@ class Fake:
 
 def setup(td, fake, data, version="v2", published_at=None):
     hub = Hub(TOKEN)
+    HUBS.append(hub)
     mgr = FirmwareManager(hub, Path(td) / "fw", chunk=1000, max_retries=1, poll_s=0)
     mgr.caller = fake
     nid = ids.node_id_for(NODE)
@@ -71,8 +79,10 @@ def setup(td, fake, data, version="v2", published_at=None):
     return hub, mgr, nid
 
 
-def status(td):
-    return json.loads((Path(td) / "fw" / ("ota-status-%s.json" % NODE)).read_text())
+def status(td, hub=None):
+    """The status record; with `hub` also one that is still on its way to the disk."""
+    path = Path(td) / "fw" / ("ota-status-%s.json" % NODE)
+    return json.loads(hub.storage.read_text(path) if hub else path.read_text())
 
 
 class AskMeMode(unittest.TestCase):
@@ -95,12 +105,12 @@ class AskMeMode(unittest.TestCase):
 
             async def go():
                 await mgr.maybe_update(nid, NODE)
-                self.assertEqual(status(td)["state"], "waiting_user")
+                self.assertEqual(status(td, hub)["state"], "waiting_user")
                 r = await mgr.m_update({"node": NODE})
                 self.assertTrue(r["ok"], r)
                 for _ in range(200):
                     await asyncio.sleep(0.02)
-                    if status(td)["state"] == "rebooting":
+                    if status(td, hub)["state"] == "rebooting":
                         break
             run(go())
             self.assertTrue(fake.begins[-1].get("confirmed"), fake.begins)
@@ -118,7 +128,7 @@ class AskMeMode(unittest.TestCase):
                 r = await mgr.m_update({"node": NODE})
                 self.assertFalse(r["ok"], r)
                 self.assertEqual(r["code"], "deferred", r)
-                self.assertEqual(status(td)["state"], "waiting_battery")
+                self.assertEqual(status(td, hub)["state"], "waiting_battery")
                 await mgr.maybe_update(nid, NODE)                                          # the next sync window: the battery is enough, and he had said yes
             run(go())
             self.assertEqual(status(td)["state"], "rebooting")
@@ -201,9 +211,9 @@ class Cancel(unittest.TestCase):
                 self.assertTrue(r["ok"], r)
                 for _ in range(200):
                     await asyncio.sleep(0.02)
-                    if status(td)["state"] == "cancelled":
+                    if status(td, hub)["state"] == "cancelled":
                         break
-                self.assertEqual(status(td)["state"], "cancelled", status(td))
+                self.assertEqual(status(td, hub)["state"], "cancelled", status(td, hub))
                 self.assertNotIn(nid, mgr.busy)
                 self.assertLess(fake.received, len(data))
                 self.assertNotIn(nid, mgr._confirmed)                                       # the yes was for that push
@@ -219,7 +229,7 @@ class Cancel(unittest.TestCase):
                 self.assertTrue(r["ok"], r)
                 for _ in range(200):
                     await asyncio.sleep(0.02)
-                    if status(td)["state"] == "rebooting":
+                    if status(td, hub)["state"] == "rebooting":
                         break
             run(go())
             self.assertEqual(status(td)["state"], "rebooting")
@@ -300,7 +310,7 @@ class Rejected(unittest.TestCase):
                 self.assertTrue(r["ok"], r)
                 for _ in range(200):
                     await asyncio.sleep(0.02)
-                    if status(td)["state"] == "rebooting":
+                    if status(td, hub)["state"] == "rebooting":
                         break
                 self.assertEqual(len(fake.begins), 2)
                 self.assertTrue(fake.begins[1].get("confirmed"))

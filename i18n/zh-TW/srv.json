@@ -145,6 +145,7 @@
  "tl.sensor": "{node} 回報{what} {value}{unit}",
  "tl.show_ok": "{caller} 請 {target} 顯示新畫面 → 成功",
  "tl.show_rejected": "{target} 拒絕了 {caller} 的畫面：{why}",
+ "tl.storage_error": "主機存不了 {file}：{error}",
  "tl.sub.deliver": "{name} 收到數據 {source}{bad}",
  "tl.sub.subscribe": "{name} 訂閱 {source}{bad}",
  "tl.sub.unsubscribe": "{name} 取消訂閱 {source}{bad}",

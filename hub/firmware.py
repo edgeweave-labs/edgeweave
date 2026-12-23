@@ -146,6 +146,11 @@ def has_unscoped_latest(firmware_dir):
         return False
 
 
+def _read_image(path):
+    data = path.read_bytes()
+    return data, hashlib.sha256(data).hexdigest()
+
+
 class OtaDeferred(RuntimeError):
     """節點說「現在不要」（begin 的回覆以 ota_deferred 開頭）：不是失敗，不中止、不記錯誤，晚點再來。ask＝它在等使用者按「現在更新」（回覆的 defer 欄位）。"""
 
@@ -188,6 +193,7 @@ class FirmwareManager:
         self._retry_at = {}                             # node_id → 時間（time.monotonic）：被延後的節點什麼時候再推
         self._confirmed = {}                            # node_id → 版本：使用者在裝置上按了「現在更新」的那個版本（到推成、失敗、取消為止）
         self._started = {}                              # node_id → Future：hub.firmware.update 在等裝置收下（begin 的結果）
+        self._stored = None                             # the ticket of the status that was written last
         self._checked = {}                              # 節點名稱 → 最近一次比對版本的時間（time.time）
         hub.register_app(self.caller)
         hub.node_up_hooks.append(self._on_node_up)
@@ -291,10 +297,7 @@ class FirmwareManager:
             self.hub.trace.emit("ota_status", node=name, state=REJECTED, trial_keys=keys)
 
     def _write_status(self, name, d):
-        try:
-            private.replace(self.dir / ("ota-status-%s.json" % name), json.dumps(d, ensure_ascii=False, indent=1))
-        except OSError:
-            pass
+        self._stored = self.hub.storage.put(self.dir / ("ota-status-%s.json" % name), json.dumps(d, ensure_ascii=False, indent=1), keep=True)
 
     def _status(self, name, **kw):
         d = {"node": name, "at": self.clock()}
@@ -317,7 +320,7 @@ class FirmwareManager:
 
     def _status_of(self, name):
         try:
-            return json.loads((self.dir / ("ota-status-%s.json" % name)).read_text())
+            return json.loads(self.hub.storage.read_text(self.dir / ("ota-status-%s.json" % name)))
         except (OSError, ValueError):
             return {}
 
@@ -326,6 +329,8 @@ class FirmwareManager:
             await self._maybe_update(node_id, name)
         finally:
             self._signal(node_id, "ended")
+        if self._stored is not None:
+            await asyncio.gather(self._stored, return_exceptions=True)      # finished means: what came of it is in the file (a failure to store it was reported)
 
     async def _maybe_update(self, node_id, name):
         if node_id in self.busy:
@@ -364,8 +369,8 @@ class FirmwareManager:
                 self._status(name, board=rec.board, state="up_to_date", version=cur)
                 self._signal(node_id, "up_to_date")
                 return
-            data = (self.dir / latest["file"]).read_bytes()
-            if hashlib.sha256(data).hexdigest() != latest["sha256"]:
+            data, digest = await asyncio.to_thread(_read_image, self.dir / latest["file"])
+            if digest != latest["sha256"]:
                 self._status(name, board=rec.board, state="failed", error="公告映像的 sha256 與 latest.json 不符，沒有推送",
                              **{"from": cur, "to": latest["version"]})
                 self._signal(node_id, "failed")

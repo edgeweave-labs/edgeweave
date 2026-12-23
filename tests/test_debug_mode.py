@@ -17,6 +17,7 @@ from unittest import mock
 
 from hub import debuglog, nodehealth
 from hub.hub import Hub
+from hub.storage import Storage
 from tests.support import ROOT, build
 from tests.support_fw import FwNode
 from tests.test_trial_log import tmpdir, wait_for
@@ -34,7 +35,7 @@ class DebugLogStoreTests(unittest.TestCase):
         self.state = self.td / "hub"
 
     def fake_logs(self, hub=None):
-        logs = debuglog.DebugLogs(hub or mock.Mock(), self.state, None, None, clock=lambda: 1234.0)
+        logs = debuglog.DebugLogs(hub or mock.Mock(storage=Storage()), self.state, None, None, clock=lambda: 1234.0)
         return logs
 
     def test_capture_pages_stores_and_acks(self):

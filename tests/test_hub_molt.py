@@ -53,6 +53,7 @@ class VersionGateTests(unittest.TestCase):
                 await node.start()
                 try:
                     await wait_ota_status(hub, "ota9")           # Hub 有判斷且記錄
+                    await hub.storage.settled()
                     st = status_of(td)
                     self.assertEqual(st["state"], "up_to_date", st)
                     self.assertEqual(st["version"], running)

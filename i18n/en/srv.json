@@ -145,6 +145,7 @@
  "tl.sensor": "{node} reported {what} {value}{unit}",
  "tl.show_ok": "{caller} asked {target} to show a new picture: done",
  "tl.show_rejected": "{target} refused a picture from {caller}: {why}",
+ "tl.storage_error": "The Hub could not store {file}: {error}",
  "tl.sub.deliver": "{name} received data from {source}{bad}",
  "tl.sub.subscribe": "{name} subscribed to {source}{bad}",
  "tl.sub.unsubscribe": "{name} unsubscribed from {source}{bad}",

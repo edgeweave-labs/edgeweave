@@ -253,6 +253,8 @@
  "hub.src.too_big": "檔案太大（{size} bytes）：{name}",
  "hub.src.unreadable_toml": "（app.toml 讀不出來）",
  "hub.state.locked": "狀態資料夾 {path} 已經有一個線上 Hub 在用（行程 {who}）",
+ "hub.state.keys_not_stored": "裝置的金鑰存不進 {path}（{err}），所以什麼都沒有改。",
+ "hub.state.not_stored": "這次的改動存不進 {path}（{err}）。之後若一直寫不進去，Hub 重新啟動就會不見。",
  "hub.state.schema": "狀態檔 {path} 的格式版本是 {found}，這份程式只認得 {known}",
  "hub.state.unknown": "不明",
  "hub.state.unreadable": "狀態檔 {path} 讀不了（{err}）。不會自動重建；先備份它再處理。",

@@ -12,6 +12,7 @@ import time
 
 from hub import private
 from hub.settingsdecl import looks_secret
+from hub.storage import Storage
 
 HIDDEN = "[hidden]"
 TEXT_MAX = 4000
@@ -61,7 +62,10 @@ class Trace:
         self.max_events = max_events      # 長時間執行時只留最近這麼多筆（檔案照寫）；None＝全留
         self.wall0 = time.time()          # trace 開始的牆上時間（epoch 秒）；事件的 t 加上它就是當時的時間
         self.listeners = []               # 每筆新事件呼叫一次（工作台的長輪詢靠它被叫醒）
-        self._f = private.open_file(path) if path else None
+        self._path = path
+        self._files = Storage() if path else None      # its own thread: the trace goes on while a sync of another file takes long (hub/storage.py)
+        if path:
+            private.open_file(path).close()
         self._clock = clock
         self._t0 = clock()
         self._n = 0
@@ -79,9 +83,8 @@ class Trace:
             del self.events[:len(self.events) - self.max_events]
         for cb in list(self.listeners):
             cb(rec)
-        if self._f:
-            self._f.write(json.dumps(rec, ensure_ascii=False, sort_keys=False) + "\n")
-            self._f.flush()
+        if self._files:
+            self._files.append(self._path, json.dumps(rec, ensure_ascii=False, sort_keys=False) + "\n")
         return rec
 
     def now(self):
@@ -99,6 +102,7 @@ class Trace:
         return [e for e in self.events if e["ev"] == ev and all(e.get(k) == v for k, v in match.items())]
 
     def close(self):
-        if self._f:
-            self._f.close()
-            self._f = None
+        """Returns when every event is in the file."""
+        if self._files:
+            self._files.drain()
+            self._files = None

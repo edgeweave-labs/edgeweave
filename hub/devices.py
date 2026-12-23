@@ -27,13 +27,13 @@ English `message`; each surface (workbench, CLI) translates from the code.
 """
 import asyncio
 import json
-import os
 import re
 import secrets
 import shutil
 from pathlib import Path
 
 from hub import ids, msg, private
+from hub.deploystate import StateError
 from hub.nodehealth import node_dir
 from link import message as M
 from link.ble_bridge import norm_addr
@@ -64,13 +64,20 @@ def load_pairing(state_path):
     return out
 
 
-def _save_pairing(state_path, keys):
-    path = Path(state_path) / PAIRING_FILE
-    tmp = path.with_name(PAIRING_FILE + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({n: k.hex() for n, k in sorted(keys.items())}, f)
-    os.replace(tmp, path)
+def _stash_records(src, dst):
+    """The records of a removed device wait in `dst`. In the thread of hub/storage.py, in turn with the records that are being written."""
+    private.folder(dst.parent)
+    shutil.rmtree(dst, ignore_errors=True)
+    if src.is_dir():
+        shutil.move(str(src), str(dst))
+    else:
+        private.folder(dst)                            # a device without records yet: this removal is its first one (hub/opslog.py)
+
+
+def _bring_back_records(src, dst):
+    if not dst.exists():
+        private.folder(dst.parent)
+        shutil.move(str(src), str(dst))
 
 
 def ble_state(info):
@@ -98,6 +105,7 @@ class Devices:
         self.c = deployer.c
         self.ck = deployer.ck
         self._battery_saved = 0.0
+        self._pairing = asyncio.Lock()
         deployer.hub.trace.listeners.append(self._on_trace)
         deployer.hub.node_up_hooks.append(self._on_node_up)
 
@@ -143,7 +151,7 @@ class Devices:
         for name, rec in list(self.removed.items()):
             if rec.get("restorable_until", 0) <= now:
                 del self.removed[name]
-                shutil.rmtree(self._stash(name), ignore_errors=True)
+                self.d.state.storage.run(shutil.rmtree, self._stash(name), True)
                 gone.append(name)
         if gone:
             self.d.save()
@@ -345,16 +353,11 @@ class Devices:
         now = self.now()
         record = self.d.data["nodes"].pop(name, {})
         entry = {"record": record, "removed_at": now, "restorable_until": now + self.retention, "stash": True}
-        src, dst = node_dir(self.d.state.path, name), self._stash(name)
-        private.folder(dst.parent)
-        shutil.rmtree(dst, ignore_errors=True)
-        if src.is_dir():
-            shutil.move(str(src), str(dst))
-        else:
-            private.folder(dst)                               # a device without records yet: this removal is its first one (hub/opslog.py)
+        moved = self.d.state.storage.run(_stash_records, node_dir(self.d.state.path, name), self._stash(name))
         self.removed[name] = entry
         self.hub.refusals.clear(name)
         self.d.save()
+        await moved
         self.hub.trace.emit("device_removed", node=name)
         return _reply(True, None, "%s was removed; it can be restored for %d days" % (name, self.retention // 86400),
                       restorable_until=entry["restorable_until"])
@@ -372,13 +375,11 @@ class Devices:
         if was.get("ble") and not current.get("ble") and not current.get("ble_problem"):
             # the old address goes through the one writer: free -> put back (same source), held by another device -> not written, problem recorded
             self._set_ble(name, was["ble"], was.get("ble_source", "manual"), record_problem=True)
-        if entry.get("stash"):
-            dst = node_dir(self.d.state.path, name)
-            if not dst.exists():
-                private.folder(dst.parent)
-                shutil.move(str(self._stash(name)), str(dst))
+        moved = self.d.state.storage.run(_bring_back_records, self._stash(name), node_dir(self.d.state.path, name)) if entry.get("stash") else None
         del self.removed[name]
         self.d.save()
+        if moved is not None:
+            await moved
         self.hub.trace.emit("device_restored", node=name)
         return _reply(True, None, "%s is back" % name, device=self._one(name))
 
@@ -393,32 +394,40 @@ class Devices:
         name = (a["node"] or "").strip()
         if not NAME_RE.match(name):
             return _reply(False, "bad_node_name", "a device id is 1-32 letters, digits, dot, dash or underscore, starting with a letter or digit")
-        if self._exists(name) or name in self.removed or name in self.hub.keys.by_name:
-            return _reply(False, "name_taken", "a device with the id %s already exists or has been paired" % name)
         key = secrets.token_bytes(32)
-        keys = load_pairing(self.d.state.path)
-        keys[name] = key
-        _save_pairing(self.d.state.path, keys)
-        self.hub.keys.by_name[name] = key
-        self.hub.keys.by_id[ids.node_id_for(name)] = (name, key)
+        async with self._pairing:                     # one change of the file at a time: the next one starts from what is on the disk
+            if self._exists(name) or name in self.removed or name in self.hub.keys.by_name:
+                return _reply(False, "name_taken", "a device with the id %s already exists or has been paired" % name)
+            await self._save_pairing({**load_pairing(self.d.state.path), name: key})
+            self.hub.keys.by_name[name] = key
+            self.hub.keys.by_id[ids.node_id_for(name)] = (name, key)
         host, port = self._lan()
         self.hub.trace.emit("device_paired", node=name)
         return _reply(True, None, "%s is paired: put this key in the device's settings" % name, node=name, key=key.hex(),
                       node_id="0x%016x" % ids.node_id_for(name), listening=host is not None, hub_host=host, hub_port=port)
 
+    async def _save_pairing(self, keys):
+        """Returns when the key file is on the disk. A key counts only then: a device that got one that is lost with the next start could never connect again."""
+        path = Path(self.d.state.path) / PAIRING_FILE
+        try:
+            await self.d.state.storage.put(path, json.dumps({n: k.hex() for n, k in sorted(keys.items())}))
+        except OSError as e:
+            raise StateError(msg.M("state.keys_not_stored", path=path, err=e)) from e
+
     async def m_unpair(self, a):
         """Withdraw a key made by `pair` for a device that never connected."""
         name = a["node"]
-        keys = load_pairing(self.d.state.path)
-        if name not in keys:
-            return _reply(False, "not_paired", "%s has no pairing key made here" % name)
-        if name in self.d._online() or self._exists(name):
-            return _reply(False, "paired_in_use", "%s has connected already, so its key stays" % name)
-        del keys[name]
-        _save_pairing(self.d.state.path, keys)
+        async with self._pairing:
+            keys = load_pairing(self.d.state.path)
+            if name not in keys:
+                return _reply(False, "not_paired", "%s has no pairing key made here" % name)
+            if name in self.d._online() or self._exists(name):
+                return _reply(False, "paired_in_use", "%s has connected already, so its key stays" % name)
+            del keys[name]
+            await self._save_pairing(keys)
         self.hub.keys.by_name.pop(name, None)
         self.hub.keys.by_id.pop(ids.node_id_for(name), None)
-        shutil.rmtree(node_dir(self.d.state.path, name), ignore_errors=True)      # the record of making the key: the device never was
+        await self.d.state.storage.run(shutil.rmtree, node_dir(self.d.state.path, name), True)      # the record of making the key: the device never was
         return _reply(True, None, "the key of %s was withdrawn" % name)
 
     def _one(self, name):
@@ -457,7 +466,7 @@ class Devices:
     async def _run(self, ep, req, args):
         h = self.hub
         try:
-            result = json.loads(json.dumps(await self._method(req["method"])(args), ensure_ascii=False, default=str))
+            result = json.loads(json.dumps(await self.d.state.kept(self._method(req["method"])(args), reads=req["method"] in READ_ONLY), ensure_ascii=False, default=str))
             h._send_reply(ep, req["id"], h.hub_id, True, result=result)
         except asyncio.CancelledError:
             raise

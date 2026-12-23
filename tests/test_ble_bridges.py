@@ -218,7 +218,7 @@ class CleanStop(unittest.TestCase):
         self.assertFalse(t.is_alive())
         self.assertTrue(all(b.closed == 1 for b in r.bridges))
 
-    def test_a_signal_stops_all_and_the_exit_code_is_128_plus_it(self):
+    def test_a_signal_stops_all_and_that_is_not_a_failure(self):
         r = Rig()
         r.listing = {"a": A1, "b": A2}
         r.sup.poll()
@@ -227,7 +227,7 @@ class CleanStop(unittest.TestCase):
         sup.run.side_effect = bb.Terminated(15)
         with mock.patch("builtins.print"):
             rc = bs.serve(supervisor=sup, install=lambda: {})
-        self.assertEqual(rc, 128 + 15)
+        self.assertEqual(rc, 0)                              # else a service manager notes every ordinary stop as failed
         self.assertTrue(r.wait(lambda: all(b.closed == 1 for b in r.bridges)))
 
 

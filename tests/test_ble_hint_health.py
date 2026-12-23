@@ -29,7 +29,7 @@ class HealthBleHintTests(unittest.TestCase):
                 await env.add_node("c1", C6)
                 check_in(env, "e1", ble=A1)
                 check_in(env, "c1", ble=A1)
-                env.deployer.save()
+                await env.deployer.save()
                 shutil.copy(env.state_path / "state.json", self.fx.dir / "state.json")
         run(go())
 

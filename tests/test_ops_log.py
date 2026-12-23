@@ -30,6 +30,7 @@ class OpsEnv(DevEnv):
         self.ops = OpsLog(self.hub, self.state_path)
 
     def rows(self, name):
+        self.hub.storage.drain()                 # the tool has its answer before the line is on the disk (hub/storage.py)
         return opslog.read(self.state_path, name)
 
     async def device_with(self, handler, name="dev-1", caps=None):
@@ -43,6 +44,7 @@ class OpsEnv(DevEnv):
 
 
 def text_of(env, name):
+    env.hub.storage.drain()
     return opslog.path_of(env.state_path, name).read_text(encoding="utf-8")
 
 
@@ -208,6 +210,7 @@ class RecordTests(unittest.TestCase):
                 env.ops.max_bytes = 3000
                 for i in range(40):
                     await env.dev("rename", node="e1", name="n%d" % i)
+                env.hub.storage.drain()
                 self.assertLessEqual(opslog.path_of(env.state_path, "e1").stat().st_size, 3000)
                 rows = [e["args"]["shown"]["name"] for e in env.rows("e1")]
                 self.assertEqual(rows, ["n%d" % i for i in range(40 - len(rows), 40)])

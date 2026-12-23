@@ -50,6 +50,7 @@ class OtaHost(unittest.TestCase):
                     ev = await read_event(node)
                     self.assertEqual(ev["event"], "restart", ev)          # finish 驗過 sha256 後重開機
                     self.assertEqual((Path(node.state_dir) / "ota.bin").read_bytes(), data)
+                    await hub.storage.settled()
                     st = json.loads((Path(td) / "fw" / "ota-status-ota1.json").read_text())
                     self.assertEqual(st["state"], "rebooting", st)
                     self.assertEqual(st["from"], "v1")
@@ -76,6 +77,7 @@ class OtaHost(unittest.TestCase):
                     ev = await read_event(node)
                     self.assertEqual(ev["event"], "cycle", ev)            # 沒有重開機：照常睡回去
                     self.assertFalse((Path(node.state_dir) / "ota.bin").exists())
+                    await hub.storage.settled()
                     st = json.loads((Path(td) / "fw" / "ota-status-ota2.json").read_text())
                     self.assertEqual(st["state"], "failed", st)
                     self.assertIn("sha256", st["error"])
@@ -794,8 +796,10 @@ class PublishReachesConnectedNodes(unittest.TestCase):
         return [m for m, _ in fake.calls]
 
     async def settle(self):
-        for _ in range(50):
-            await asyncio.sleep(0)
+        """What was set going has ended (reading the image and storing the status are done in threads)."""
+        await asyncio.sleep(0)
+        while any(t.get_coro().__name__ == "maybe_update" for t in asyncio.all_tasks()):
+            await asyncio.sleep(0.005)
 
     def test_a_published_version_reaches_an_already_connected_node(self):
         data = fake_app_image(size=5000)
