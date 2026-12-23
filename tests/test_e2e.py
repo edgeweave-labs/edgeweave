@@ -19,7 +19,7 @@ from cli import hubfile, scaffold
 from tests.support import ROOT, build, with_vibe_agent
 from tests.paths import TEST_BOARDS  # noqa: E402
 
-WEAVE = [sys.executable if False else "/usr/bin/python3", str(ROOT / "bin" / "weave")]
+WEAVE = [sys.executable, str(ROOT / "bin" / "weave")]
 
 
 def descendants(pid):
@@ -135,7 +135,8 @@ class CliTests(unittest.TestCase):
     def test_usage_errors(self):
         r = self.sh("shot", "nobody", "--hub-file", "/var/tmp/definitely-not-here.json")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("No Hub is running", r.stderr)
+        # A named file is never replaced by another Hub: the error says so instead of "No Hub is running".
+        self.assertIn("never another Hub", r.stderr)
 
     def test_hub_devices_pool_and_shot_as_separate_processes(self):
         build("build/libweave_scene.so")

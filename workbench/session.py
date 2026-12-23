@@ -57,7 +57,9 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
         from vibe import agent as vibe_agent, config as vibe_config
         lost = [c for c, found in vibe_agent.preflight(vibe_config.load()) if not found]
         if lost:
-            raise RuntimeError(T("cli.ui.vibe_agent_missing", cmds=", ".join(lost)))
+            # No agent on this computer: "say one sentence" is simply off, the workbench still opens.
+            say(T("cli.ui.no_vibe_agent", cmds=", ".join(lost)))
+            vibe = False
     stop = stop_event or asyncio.Event()
     while True:                                     # one iteration per backend generation (own, then attached after adoption)
         stack = None
@@ -72,7 +74,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
             try:
                 info = hubfile.read(hub_file)
                 mode = "attached"
-                say(T("cli.ui.attached", host=info["host"], port=info["port"]))
+                say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
             except hubfile.NoHub:
                 claimed = hubfile.is_production(hubfile.read_raw(hub_file))
                 own_path = _own_hubfile_path(hub_file, claimed)
@@ -92,6 +94,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
             if mode == "attached":
                 wb.reload_info = lambda: hubfile.read(hub_file)      # after the Hub restarts it writes a new token (and maybe port) here
             await wb.start()
+            engine = None
             srv = server.build(wb, host, port, allow_hosts, front)
             if vibe:
                 from vibe import web as vibe_web
@@ -107,6 +110,7 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
                         engine.hub = HubLink(wb)                                    # drafts and trial devices are the live Hub's: the engine asks it
                         engine.physical_devices = wb.deploy.physical_devices       # a new app is first tried on copies of the devices you have
                     vibe_web.mount(srv, engine)
+            srv.vibe = engine is not None       # /vibe.json names vibe.js only when "say one sentence" is really mounted
             await srv.start()
             shown = host if ":" not in host else "[%s]" % host
             url = "http://%s:%d/" % (shown, srv.port)

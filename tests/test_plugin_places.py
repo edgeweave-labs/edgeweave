@@ -3,6 +3,7 @@ Without a plugin every one of them is empty and nothing hints at what could be t
 import asyncio
 import contextlib
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -169,15 +170,19 @@ class WithTheBench(Case):
         self.assertEqual(i18n.t("bench.on", "en"), "bench.on", "without the plugin its texts are gone")
 
     def test_vibe_runs_on_its_device_and_the_agent_gets_its_command(self):
-        app = self.tmp / "clock"
-        app.mkdir()
-        hub_json = self.tmp / "hub.json"
-        hub_json.write_text('{"host": "127.0.0.1", "port": 1, "token": "x", "pid": %d}' % os.getpid())
-        self.assertEqual(run(tryout.check_app("clock", app, self.tmp / "out", str(hub_json), True, 5))[1], ["ran on bench-1"])
-        t = tryout.trials(None)
-        guard.Guard(ROOT, "clock", commands=t.commands).check_bash("bin/weave bench")
-        with self.assertRaises(guard.Deny):
-            guard.Guard(ROOT, "clock").check_bash("bin/weave bench")
+        async def go():
+            async with DevEnv() as env:
+                app = self.tmp / "clock"
+                app.mkdir()
+                hub_json = self.tmp / "hub.json"
+                # A Hub file the Hub-file rules trust: this process is alive and this port answers (it is env's Hub).
+                hub_json.write_text(json.dumps({"host": "127.0.0.1", "port": env.hub.port, "token": TOKEN, "pid": os.getpid()}))
+                self.assertEqual((await tryout.check_app("clock", app, self.tmp / "out", str(hub_json), True, 5))[1], ["ran on bench-1"])
+                t = tryout.trials(None)
+                guard.Guard(ROOT, "clock", commands=t.commands).check_bash("bin/weave bench")
+                with self.assertRaises(guard.Deny):
+                    guard.Guard(ROOT, "clock").check_bash("bin/weave bench")
+        run(go())
 
 
 if __name__ == "__main__":

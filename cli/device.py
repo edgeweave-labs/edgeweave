@@ -743,27 +743,6 @@ def send_wake(port):
         os.close(fd)
 
 
-def hub_file_for(explicit=None):
-    from cli import hubfile
-    cands = [explicit, str(state_dir_for() / "hub.json"), str(hubfile.DEFAULT)]
-    for c in cands:
-        if c and Path(c).exists():
-            return Path(c)
-    raise DeviceError(T("cli.device.err.no_hub_file", paths=listed(x for x in cands if x)))
-
-
-def hub_file_of(a):
-    """The connection file for a verb that takes `--state-dir` and the global `--hub-file`: the file that was named, else the Live Hub of the state folder, else (no state folder named) the
-    foreground Hub's default file. A named place is never replaced by another one: a command that changes a device must not reach a different Hub than the one asked for."""
-    from cli import hubfile
-    named = getattr(a, "hub_file", None)
-    if named and named != str(hubfile.DEFAULT):
-        return Path(named)
-    live = state_dir_for(a.state_dir) / "hub.json"
-    chosen = a.state_dir or os.environ.get("EDGEWEAVE_STATE_DIR")
-    return live if chosen or live.exists() else Path(hubfile.DEFAULT)
-
-
 def node_name_for(key):
     try:
         bi = build_dir(key) / "build-info.json"
@@ -799,7 +778,7 @@ async def _wake_verify(hub_file, name, timeout_s, hold_s):
         await c.close()
 
 
-def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
+def wake(board, port_arg, wait_s, hold_s, a, say):
     """插著 USB 時主動喚醒：等序列埠出現（待命中會一直在；深睡中要等它先醒過一次進待命）→ 送魔術字 → Hub 驗證。"""
     key, info = board_info(board)
     deadline = time.monotonic() + max(0, wait_s)
@@ -823,7 +802,8 @@ def wake(board, port_arg, wait_s, hold_s, hub_file_arg, say):
     say(T("cli.device.wake.sending", port=port))
     send_wake(port)
     import asyncio
-    return asyncio.run(_wake_verify(hub_file_for(hub_file_arg), node_name_for(key), max(10, wait_s), hold_s))
+    from cli import hubfile
+    return asyncio.run(_wake_verify(hubfile.resolve(a), node_name_for(key), max(10, wait_s), hold_s))
 
 
 def state_dir_for(arg=None):
@@ -1421,7 +1401,7 @@ def run(a):
     rep = Report("device-" + a.dev_cmd, getattr(a, "json", False))
     try:
         if a.dev_cmd == "wake":
-            r = wake(a.board, a.port, a.wait, a.hold, a.hub_file, rep.say)
+            r = wake(a.board, a.port, a.wait, a.hold, a, rep.say)
             rep.data.update(r)
             rep.say(T("cli.device.wake.done", name=r["node"], id="0x%016x" % r["node_id"], boot=r["boot_id"]))
             return rep.finish()
@@ -1445,6 +1425,7 @@ def run(a):
         if a.dev_cmd == "log":
             import asyncio
             import sys as _sys
+            from cli import hubfile
 
             def out(t):
                 print(t, flush=True)
@@ -1452,7 +1433,7 @@ def run(a):
             def note(t):
                 print("# " + t, file=_sys.stderr, flush=True)
             try:
-                n = asyncio.run(read_log(hub_file_for(a.hub_file), a.node, a.follow, a.lines, a.all, a.interval, out, note,
+                n = asyncio.run(read_log(hubfile.resolve(a), a.node, a.follow, a.lines, a.all, a.interval, out, note,
                                       wait_s=a.wait))
             except KeyboardInterrupt:
                 return 0
@@ -1466,25 +1447,26 @@ def run(a):
         if a.dev_cmd == "debug":
             import asyncio
             import getpass
+            from cli import hubfile
             who = getpass.getuser()
             try:
                 if a.action == "on":
                     args = {"by": who, "from": "cli"}
                     if a.minutes is not None:
                         args["minutes"] = a.minutes
-                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "enable", args, wait_s=a.wait))
+                    r = asyncio.run(call_debug(hubfile.resolve(a), a.node, "enable", args, wait_s=a.wait))
                     if not r.get("ok"):
                         raise DeviceError(T("cli.device.err.debug_on", name=a.node, error=r.get("error", T("cli.device.no_reason"))))
                     rep.data.update(r)
                     rep.say(T("cli.device.dbg.turned_on", name=r["node"], n=r.get("budget_left_min") or 0, who=who))
                 elif a.action == "off":
-                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "disable", {"by": who, "from": "cli"}, wait_s=a.wait))
+                    r = asyncio.run(call_debug(hubfile.resolve(a), a.node, "disable", {"by": who, "from": "cli"}, wait_s=a.wait))
                     if not r.get("ok"):
                         raise DeviceError(T("cli.device.err.debug_off", name=a.node, error=r.get("error", T("cli.device.no_reason"))))
                     rep.data.update(r)
                     rep.say(T("cli.device.dbg.turned_off", name=r["node"], who=who))
                 else:
-                    r = asyncio.run(call_debug(hub_file_for(a.hub_file), a.node, "status", {}, wait_s=a.wait))
+                    r = asyncio.run(call_debug(hubfile.resolve(a), a.node, "status", {}, wait_s=a.wait))
                     rep.data.update(r)
                     rep.say(format_debug_status(r))
             except Exception as e:  # noqa: BLE001 NoHub 之類
@@ -1494,8 +1476,9 @@ def run(a):
             return rep.finish()
         if a.dev_cmd == "fw":
             import asyncio
+            from cli import hubfile
             try:
-                r = asyncio.run(read_firmware_identity(hub_file_for(a.hub_file), a.node, wait_s=a.wait))
+                r = asyncio.run(read_firmware_identity(hubfile.resolve(a), a.node, wait_s=a.wait))
             except Exception as e:  # noqa: BLE001 NoHub 之類
                 if isinstance(e, DeviceError):
                     raise
@@ -1505,8 +1488,9 @@ def run(a):
             return rep.finish()
         if a.dev_cmd == "rescue":
             import asyncio
+            from cli import hubfile
             try:
-                r = asyncio.run(request_rescue(hub_file_for(a.hub_file), a.node, wait_s=a.wait))
+                r = asyncio.run(request_rescue(hubfile.resolve(a), a.node, wait_s=a.wait))
             except Exception as e:  # noqa: BLE001 NoHub 之類
                 if isinstance(e, DeviceError):
                     raise

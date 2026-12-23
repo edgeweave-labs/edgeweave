@@ -162,7 +162,8 @@ class OnePlaceTests(unittest.TestCase):
     DOWNLOAD = "cli/fetch.py"
     SERVICES = {"hub/client.py": "the Hub", "link/ble_bridge.py": "the Hub", "hostnode/wsclient.py": "the owner's Home Assistant (WebSocket)", "hostnode/ha.py": "the owner's Home Assistant",
                 "hub/launcher.py": "a launcher device of the owner", "hub/borrowhttp.py": "requests of a device through the Hub, with rules of their own",
-                "hostnode/photoweb.py": "the picture service of Wikimedia, two hosts, with the pauses it asks for"}
+                "hostnode/photoweb.py": "the picture service of Wikimedia, two hosts, with the pauses it asks for",
+                "cli/hubfile.py": "this computer's Hub (a localhost liveness probe before trusting a Hub file, never a download)"}
 
     def test_only_one_file_opens_a_connection_to_download(self):
         found = set()

@@ -24,7 +24,7 @@ from cli.tool import ensure_built, find, run_node, with_tool  # noqa: E402
 def parser(argv=()):
     ap = argparse.ArgumentParser(prog="weave", description=T("cli.help.weave"))
     ap.add_argument("--json", action="store_true", help=T("cli.help.json"))
-    ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help=T("cli.help.hub_file_default"))
+    ap.add_argument("--hub-file", default=None, help=T("cli.help.hub_file_default"))   # None keeps "did the user name one" separate from the value (cli/hubfile.named)
     common = argparse.ArgumentParser(add_help=False)          # 讓 --json 放在子指令後面也行
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=T("cli.help.json"))
     common.add_argument("--hub-file", default=argparse.SUPPRESS, help=T("cli.help.hub_file"))
@@ -138,7 +138,8 @@ def parser(argv=()):
 def cmd_doctor(a):
     rep = Report("doctor", a.json)
     items = doctor.checks()
-    label = {"ok": T("cli.doctor.ok"), "warn": T("cli.doctor.warn"), "missing": T("cli.doctor.missing")}
+    label = {"ok": T("cli.doctor.ok"), "warn": T("cli.doctor.warn"), "missing": T("cli.doctor.missing"),
+             "optional": T("cli.doctor.optional")}
     for name, st, text, fix in items:
         line = "%s %s: %s" % (label[st], name, text)
         if st != "ok" and fix:
@@ -230,9 +231,9 @@ def cmd_app_device(a):
 
 def cmd_app_pack(a):
     """weave app pack <app> --to <storage root>: write the package of an app (its files and app.cbor) to <root>/apps/<id>/, the folder the device reads."""
-    from cli import app_test
+    from plugins import sources
     from hub import apppack
-    d = app_test.find(a.app)
+    d = sources.resolve_app(a.app)
     if d is None:
         return die(T("cli.apptest.not_found", app=a.app), a.json, 2)
     rev = a.rev
@@ -302,11 +303,13 @@ async def _hub_main(apps, trace_path, port, as_json):
                 host = AppHost(hub, d)
             except AppError as e:
                 print(T("cli.hub.app_fail", dir=d, err=e), flush=True)
-                continue
+                return 2
             host.start_when_ready()
             control.adopt(host.spec["id"], host)
             hosts.append(host)
             print(T("cli.hub.app_loaded", id=host.spec["id"]), flush=True)
+            for name, kind in missing_needs(hub, host.spec):
+                print(T("cli.hub.waiting_caps", id=host.spec["id"], list="%s (%s)" % (name, kind)), flush=True)
         await stop.wait()
     finally:
         await control.shutdown()
@@ -323,12 +326,40 @@ a_plugin_commands = {}
 a_lan = {"listen": None, "secrets": None}
 
 
+def missing_needs(hub, spec):
+    """[(need name, kind)] of the required needs with no capability in the pool right now (optional ones are skipped)."""
+    out = []
+    for name, n in spec.get("needs", {}).items():
+        if n.get("optional"):
+            continue
+        try:
+            found = hub.directory.query(n["kind"], n.get("where") or {})
+        except ValueError:
+            found = []
+        if not found:
+            out.append((name, n["kind"]))
+    return out
+
+
 def cmd_hub(a, apps=None, trace=None):
+    from hub.appspec import AppError, load_app
+    from plugins import sources
+    wanted = apps if apps is not None else a.app
+    dirs = []
+    for w in wanted:
+        d = sources.resolve_app(w)
+        if d is None:
+            return die(T("cli.apptest.not_found", app=w), a.json, 2)
+        try:
+            load_app(d)
+        except AppError as e:
+            return die(T("cli.hub.app_fail", dir=d, err=e), a.json, 2)
+        dirs.append(d)
+    apps = dirs
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     if getattr(a, "production", False):
         from cli import deploy as _deploy
         return _deploy.serve(a, die)
-    apps = apps if apps is not None else a.app
     a_lan.update(listen=getattr(a, "listen_lan", None), secrets=getattr(a, "secrets", None))
     try:
         return asyncio.run(_hub_main(apps, trace or a.trace, a.port if hasattr(a, "port") else 0, a.json))
@@ -404,7 +435,7 @@ def cmd_shot(a):
 def cmd_ui(a):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     from workbench import session
-    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, allow_hosts=a.allow_host, vibe=not a.no_vibe,
+    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=hubfile.resolve(a), allow_hosts=a.allow_host, vibe=not a.no_vibe,
                                    state_dir=a.state_dir, say=lambda m: print(m, flush=True)))
 
 
@@ -415,7 +446,7 @@ def cmd_ble_bridge(a):
         args += ["--hub-addr", a.hub_addr]
     args += ["--write-mode", a.write_mode]
     if getattr(a, "hub_file", None):
-        args += ["--hub-file", a.hub_file]
+        args += ["--hub-file", str(hubfile.resolve(a))]
     return ble_bridge.main(args)
 
 
@@ -451,7 +482,7 @@ def _main(argv):
         return cmd_version(a)
     if a.cmd is None:
         ap.error("the following arguments are required: cmd")
-    a_hubfile[0] = a.hub_file
+    a_hubfile[0] = str(hubfile.named(a) or hubfile.DEFAULT)   # a Hub that starts writes its own file: the named one, else the foreground default
     try:
         if a.cmd == "device":
             from cli import mydevices

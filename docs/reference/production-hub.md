@@ -224,8 +224,7 @@ A device app never gets `ask: ...` because of the Hub's mode: the device would o
 
 ## Apps on devices (`hub.apps`)
 
-`hub.apps` (`hub/appinstall.py`; the live Hub mounts it) is the Hub's side of the apps that live on a device such as the Metalio PDA. The design is in
-[apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the command line is `weave app install|remove|rollback|on`.
+`hub.apps` (`hub/appinstall.py`; the live Hub mounts it) is the Hub's side of the apps that live on a device that runs apps itself. The command line is `weave app install|remove|rollback|on`.
 
 - `catalog`: the apps of all the Hub's app sources (workspace, `examples/`, a plugin's source) that this device can take, each with its name, version,
   the permission classes it uses and `state` (`none`, `installed`, `update`). Apps whose needs no one can provide for this device are left out, and so are
@@ -250,8 +249,7 @@ A device app never gets `ask: ...` because of the Hub's mode: the device would o
 
 `hub.bind` (`hub/devbind.py`; every Hub that has the control interface mounts it) is for the system layer of a device: `bind` binds the needs of the app that starts on the device with the rule of
 `hub/binding.py` (the node's own providers first), refuses the launch (`unbound`) when the one rule of `hub/deployplan.py` (`verdict`) says the app does not fit this device, and records the app and the permissions the device reported; `release` forgets it. The Hub lends `hub.apps` to such apps (an extension marked `bindable`).
-The per-app permission check is `DeviceBinder.check`; the trace has `app_bound`, `app_released` and a `perm` event with the subject `app:<id>@<device>`. The design is in
-[apps that use the Hub](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-remote.md).
+The per-app permission check is `DeviceBinder.check`; the trace has `app_bound`, `app_released` and a `perm` event with the subject `app:<id>@<device>`.
 
 ## My devices (`hub.devices`)
 

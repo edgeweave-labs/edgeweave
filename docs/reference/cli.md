@@ -32,9 +32,10 @@ and scripts. It always has `"ok"` (true or false) and, for most commands, `"log"
 Two commands pass on the exit code of something else: `weave app test` returns the unit-test result, `weave vibe check` returns `0` only when
 every screen was read back and judged good.
 
-**Which Hub.** Commands that talk to a running Hub (`pool`, `press`, `set`, `shot`, `sim`, `ble-bridge`, `vibe`, `image --node`, `ui`) find it through a
+**Which Hub.** Commands that talk to a running Hub (`pool`, `press`, `set`, `shot`, `ble-bridge`, `vibe`, `image --node`, `ui`) find it through a
 connection file, `out/hub.json` by default. A Hub started in the foreground (`weave hub`, `weave app run`) writes it and removes it when it
-stops. Point at another Hub with `--hub-file PATH`, or set `WEAVE_HUB_FILE`. The **Live** Hub keeps its file in its state folder
+stops. Point at another Hub with `--hub-file PATH`, or set `WEAVE_HUB_FILE`: a named file is always used as-is and never replaced by another one.
+There is no `sim` command. The **Live** Hub keeps its file in its state folder
 (`<state-dir>/hub.json`); `weave deploy` and `weave device list|show|...` read it from there (`--state-dir`, or `EDGEWEAVE_STATE_DIR`), so for those
 you do not need `--hub-file`. Everything else about the Live Hub is in [production Hub](production-hub.md).
 
@@ -48,10 +49,10 @@ you do not need `--hub-file`. Everything else about the Live Hub is in [producti
 | `EDGEWEAVE_CONFIG` | every command | Path of the settings file (default `~/.config/edgeweave/edgeweave.toml`). See [configuration](configuration.md). |
 | `EDGEWEAVE_PLUGINS` | every command | Plugin folders, separated by `:`; replaces `plugins` in the settings file; empty means none. |
 | `EDGEWEAVE_WORKSPACE` | apps, ui, hub | Folder that holds your apps (default `~/.local/share/edgeweave/apps`). |
-| `EDGEWEAVE_BOARDS_DIR` | board, sim, ui | Folder of your own models (default `~/.local/share/edgeweave/boards`). |
+| `EDGEWEAVE_BOARDS_DIR` | board, ui | Folder of your own models (default `~/.local/share/edgeweave/boards`). |
 | `EDGEWEAVE_HA_ENV` | host services | Home Assistant credentials file (default `<secrets_dir>/ha.env`). |
 | `EDGEWEAVE_STATE_DIR` | hub `--production`, deploy, device | State folder of the Live Hub (default `~/.local/state/edgeweave`). `--state-dir` wins. |
-| `WEAVE_HUB_FILE` | every command that connects to a Hub | Default for `--hub-file`. |
+| `WEAVE_HUB_FILE` | every command that connects to a Hub | Names the Hub file, same as `--hub-file` (a named file is always used as-is). |
 | `EDGEWEAVE_HOST_ACTIONS_CONFIG` | host services | The host's action catalogue ([host actions](host-actions.md)). |
 | `EDGEWEAVE_HA_CONFIG` | host services | Home Assistant settings file (default `~/.config/edgeweave/ha.toml`). |
 | `EDGEWEAVE_HA_SANDBOX` | host services | The entities that a trial shows in place of Home Assistant (default `~/.config/edgeweave/ha-sandbox.toml`; without the file an invented set). Example: `config/ha-sandbox.example.toml`. |
@@ -161,18 +162,18 @@ bin/weave app test photo-frame -k web -v
 
 ### `weave app pack APP --to ROOT [--rev REV]`
 
-Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md)).
+Writes the package of an app to `ROOT/apps/<id>/`: its files and `app.cbor`, the compiled manifest the device reads (see [`app.toml`](app-api.md#apptoml)).
 `ROOT` is the SD card's folder (or any storage root); the device loads what it finds there at boot. `--rev` is the version id recorded in the manifest (default: the app repository's HEAD commit).
 An app id longer than 27 characters, more than 16 files or more than 1 MB is refused.
 
 ```
-bin/weave app pack examples/metalio-brief --to /run/media/me/SDCARD
+bin/weave app pack examples/comfort --to /run/media/me/SDCARD
 ```
 
 ### `weave app install|remove|rollback APP --device DEVICE`, `weave app on --device DEVICE`
 
-For a device that keeps apps itself (the Metalio PDA): the live Hub packs the app, pushes it to the device's SD card (or internal storage), and reads the list back
-([apps on the device](https://github.com/edgeweave-labs/edgeweave-metalio/blob/main/docs/design/metalio-apps.md); the Hub side is `hub.apps`). `install` is also the update; `--version` picks a commit, `--target sd|internal` the storage
+For a device that keeps apps itself: the live Hub packs the app, pushes it to the device's SD card (or internal storage), and reads the list back
+(the Hub side is `hub.apps`). `install` is also the update; `--version` picks a commit, `--target sd|internal` the storage
 (default `sd`; without the card the internal storage is used and the answer says so), `--perm net=auto` (also `notify`, `control`; `auto`, `ask` or `deny`) chooses a permission now,
 `--confirm net` leaves one at the default (the device asks on first use). An app that uses a permission class nobody has answered is not installed until it is chosen or confirmed.
 `rollback` goes back to the version the device kept (`.prev`); `remove` takes the app and its data off; `on` lists what the device reports. They need `weave hub --production`
@@ -287,7 +288,7 @@ shows one row for each kind of interaction: the count, then for each phase `p50/
 longest sample, so read it as "no more than"; the third number is the real maximum. A dash means the phase has no samples. Example:
 
 ```
-metalio-1: 11-20 10:00:00 to 11-20 12:59:59, 2 check-ins
+epaper-1: 11-20 10:00:00 to 11-20 12:59:59, 2 check-ins
 Interaction latency (ms; each cell is p50/p90/max; p50 and p90 are the upper edge of a histogram bucket, so read them as "no more than"):
   kind    count  input→drawn    drawn→refresh starts  refresh starts→ends
   tap        42  50/100/130     50/50/790             800/800/1100
@@ -318,7 +319,7 @@ The conclusion comes from fixed rules, not from a model. Exit `0` = the bundle w
 
 ### `weave device usb`
 
-`weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (Metalio: Settings, `除錯`, `打開除錯模式`; up to v0.3.4 it is on the page `省電`; the mark at the top of the screen
+`weave device usb [--port PORT] ACTION` uses a device **through its USB cable**, without a Hub or a network. A person opens Debug Mode **on the device** first (its Settings, `除錯`, `打開除錯模式`; in older versions on the page `省電`; the mark at the top of the screen
 then says that USB can control it); opened from the Hub it is the log only, and the cable does not answer. The device ends it by itself on battery, and `off` ends it at once. `--port` is needed only when several devices are connected.
 What a device allows, and that passwords, keys and tokens are never readable, is in the SDK's [usb-debug.md](../../deps/edgeweave-sdk/docs/design/usb-debug.md).
 

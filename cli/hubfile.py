@@ -2,6 +2,7 @@
 只聽 127.0.0.1；token 隨機產生，檔案權限 0600。"""
 import json
 import os
+import socket
 from pathlib import Path
 
 from cli.lang import T
@@ -13,6 +14,171 @@ DEFAULT = Path(os.environ["WEAVE_HUB_FILE"]) if os.environ.get("WEAVE_HUB_FILE")
 
 class NoHub(Exception):
     pass
+
+
+class HubPath(str):
+    """A resolved Hub file that remembers whether the user named it.
+
+    resolve() returns this (a plain string everywhere else): read() looks at
+    .named to say "only this file is ever used" when the user pointed at it
+    with --hub-file or WEAVE_HUB_FILE. Anything that wraps the value in
+    Path()/str() keeps the path but drops the flag, which is the same as
+    "not named".
+    """
+    def __new__(cls, path, named=False):
+        self = super().__new__(cls, str(path))
+        self.named = named
+        return self
+
+
+def named(a):
+    """The file the user named (--hub-file flag or WEAVE_HUB_FILE), or None.
+
+    Whether a file was named and which file it is are two different facts:
+    the flag and the variable count as naming even when they point at the
+    default location, and a named file is never replaced by another one.
+    """
+    flag = getattr(a, "hub_file", None)
+    if flag:
+        return Path(flag)
+    env = os.environ.get("WEAVE_HUB_FILE")
+    if env:
+        return Path(env)
+    return None
+
+
+def _live_hub_file(a):
+    from hub.deploystate import default_state_dir
+    arg = getattr(a, "state_dir", None)
+    if arg:
+        return Path(arg).expanduser() / "hub.json"
+    return default_state_dir() / "hub.json"
+
+
+def status_of(path):
+    """(status, info) of a Hub file: one of missing/empty/broken/stale/unreachable/live.
+
+    "live" means the process is still there AND its port answers: a file whose
+    number now belongs to another program, or whose Hub never finished
+    starting, is unreachable, not live. info is the parsed file when there is
+    one, else None.
+    """
+    p = Path(path)
+    if not p.exists():
+        return "missing", None
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return "unreadable", None
+    if not text.strip():
+        return "empty", None
+    try:
+        info = json.loads(text)
+    except ValueError:
+        return "broken", None
+    if not isinstance(info, dict) or not isinstance(info.get("pid"), int) or isinstance(info.get("pid"), bool):
+        return "broken", info
+    try:
+        os.kill(info["pid"], 0)
+    except ProcessLookupError:
+        return "stale", info
+    except PermissionError:
+        pass                                    # exists, just not ours to signal: the port decides
+    port = info.get("port")
+    host = info.get("host") or "127.0.0.1"
+    if not isinstance(port, int) or isinstance(port, bool):
+        return "broken", info
+    try:
+        socket.create_connection((host, port), timeout=2).close()
+    except OSError:
+        return "unreachable", info
+    return "live", info
+
+
+def is_live(path):
+    """This file names a Hub that is really there (process alive, port answering)."""
+    try:
+        return status_of(path)[0] == "live"
+    except OSError:
+        return False
+
+
+def _revive_hint(path):
+    """How to bring this file back: every Hub start rewrites its own file, so nobody deletes anything by hand."""
+    from hub.deploystate import default_state_dir
+    if Path(path) == default_state_dir() / "hub.json":
+        return T("cli.hubfile.revive_production", path=path)
+    if Path(path) == DEFAULT:
+        return T("cli.hubfile.revive_foreground", path=path)
+    return T("cli.hubfile.revive_named", path=path)
+
+
+def _message(path, status, info, is_named):
+    p = Path(path)
+    if status == "missing":
+        if is_named:
+            return T("cli.hubfile.named_missing", path=p)
+        return T("cli.hubfile.no_hub", path=p)
+    if status == "stale" and info is not None and info.get("mode") == "production":
+        msg = T("cli.hubfile.stale_production", path=p, pid=info.get("pid"))
+    elif status == "unreachable":
+        msg = T("cli.hubfile.unreachable", path=p, pid=info.get("pid") if info else "?",
+                host=(info.get("host") if info else None) or "127.0.0.1",
+                port=info.get("port") if info else "?")
+    else:
+        if status == "empty":
+            base = T("cli.hubfile.empty", path=p)
+        elif status == "stale":
+            base = T("cli.hubfile.stale", path=p, pid=info.get("pid") if info else "?")
+        else:                                   # broken, unreadable
+            base = T("cli.hubfile.broken", path=p)
+        msg = "%s %s" % (base, _revive_hint(p))
+    if is_named:
+        msg = "%s %s" % (msg, T("cli.hubfile.named_note", path=p))
+    return msg
+
+
+def resolve(a):
+    """The Hub connection file for these args: the one rule every command uses.
+
+    The file that was named on the command line or in the environment is
+    always used as-is and never replaced by another one. A --state-dir (flag
+    or environment) points at that state's Hub. Otherwise the Live Hub's file
+    when a live Hub has it, else the foreground Hub's default file; a leftover
+    file names itself, with how to revive it.
+    """
+    n = named(a)
+    if n is not None:
+        return HubPath(n, True)
+    if getattr(a, "state_dir", None) or os.environ.get("EDGEWEAVE_STATE_DIR"):
+        return HubPath(_live_hub_file(a), False)
+    live = _live_hub_file(a)
+    if is_live(live):
+        return HubPath(live, False)
+    if is_live(DEFAULT):
+        return HubPath(DEFAULT, False)
+    if Path(live).exists():
+        return HubPath(live, False)
+    return HubPath(DEFAULT, False)
+
+
+def choice_note(a):
+    """A sentence naming the Hub a command picked, when it picked one of two live ones; else None."""
+    if named(a) is not None:
+        return None
+    if getattr(a, "state_dir", None) or os.environ.get("EDGEWEAVE_STATE_DIR"):
+        return None
+    live = _live_hub_file(a)
+    if live == DEFAULT:
+        return None
+    if is_live(live) and is_live(DEFAULT):
+        return T("cli.hubfile.both_live", live=live, fore=DEFAULT)
+    return None
+
+
+def read_for(a):
+    """read() the connection file of these args (NoHub names the file that was tried)."""
+    return read(resolve(a))
 
 
 def write(info, path=DEFAULT):
@@ -34,7 +200,8 @@ def read_raw(path=DEFAULT):
     """Parse the file without the pid-alive check (None when missing or unparsable).
 
     Ownership decisions need the raw claim: a production Hub that is momentarily down still owns
-    its file, and a workbench's own Hub must never overwrite or delete it."""
+    its file, and a workbench's own Hub must never overwrite or delete it.
+    """
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -61,7 +228,8 @@ def remove_if(path, pid, port):
     """Unlink only when the file still describes exactly this (pid, port).
 
     A Hub restarting or a workbench exiting must not delete a file another owner
-    has since written (the production hubfile above all)."""
+    has since written (the production hubfile above all).
+    """
     info = read_raw(path)
     if info is not None and info.get("pid") == pid and info.get("port") == port and port is not None:
         remove(path)
@@ -71,14 +239,11 @@ def remove_if(path, pid, port):
 
 def read(path=DEFAULT):
     p = Path(path)
-    if not p.exists():
-        raise NoHub(T("cli.hubfile.no_hub", path=p))
-    info = json.loads(p.read_text())
-    try:
-        os.kill(info["pid"], 0)
-    except (ProcessLookupError, PermissionError):
-        raise NoHub(T("cli.hubfile.stale", path=p, pid=info.get("pid"))) from None
-    return info
+    is_named = getattr(path, "named", False)
+    status, info = status_of(p)
+    if status == "live":
+        return info
+    raise NoHub(_message(p, status, info, is_named))
 
 
 async def tool_client(info, name=None):
