@@ -300,6 +300,24 @@ class ConflictTests(Base):
                 self.assertEqual((await env.status("a"))["state"], "stopped")
         run(go())
 
+    def test_two_apps_may_use_the_same_service_of_the_computer(self):
+        both = SHOW_TOML + '[needs.actions]\nkind = "host.actions"\n'
+
+        async def go():
+            async with ProdEnv() as env:
+                for app, word in (("a", "AAA"), ("b", "BBB")):
+                    env.repo.show_app(app, word, toml=both % app)
+                await env.add_node("host", "host-services")
+                await env.add_node("e1")
+                await env.add_node("e2")
+                self.assertTrue((await env.deploy("a", ["e1"]))["ok"])
+                r = await env.deploy("b", ["e2"])                                 # its own screen; the service answers them both
+                self.assertEqual((r["ok"], r["check"]["conflicts"]), (True, []), r["message"])
+                self.assertEqual({(await env.status(x))["state"] for x in "ab"}, {"running"})
+                r = await env.deploy("b", ["e1"])                                 # the screen is still one app's
+                self.assertEqual([(c["node"], c["cap"]) for c in r["conflicts"]], [("e1", "screen")])
+        run(go())
+
     def test_redeploying_the_same_app_is_not_a_conflict_and_stopped_apps_release_their_devices(self):
         async def go():
             async with ProdEnv() as env:

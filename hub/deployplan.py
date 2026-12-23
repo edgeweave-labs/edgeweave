@@ -182,11 +182,12 @@ def plan(spec, targets, caps):
 
 
 def claims(pl):
-    """The capabilities this plan takes over: [(device name, capability id, kind)]. Only output ("control") capabilities are exclusive."""
+    """The capabilities this plan takes over: [(device name, capability id, kind)]. Only the output ("control") capabilities of a device are exclusive: a service of this computer
+    answers every app that calls it, so two apps may use the same one whatever its permission is."""
     seen, out = set(), []
     for item in pl:
         for c in item["bound"]:
-            if perm_of(c.kind) == "control" and (c.node_name, c.id) not in seen:
+            if perm_of(c.kind) == "control" and not library.is_service(c.board) and (c.node_name, c.id) not in seen:
                 seen.add((c.node_name, c.id))
                 out.append((c.node_name, c.id, c.kind))
     return out

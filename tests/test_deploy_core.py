@@ -267,6 +267,14 @@ class PlanTests(unittest.TestCase):
         got = P.claims(P.plan(self.photo_example, ["s1"], known(SPECTRA6, "s1") + known("host-services", "host")))
         self.assertEqual({(n, c) for n, c, _ in got}, {("s1", "screen"), ("s1", "sleep")})
 
+    def test_a_service_of_the_computer_is_shared_whatever_its_permission_is(self):
+        app = {"id": "x", "settings": {}, "summary": "", "tags": [], "needs": {
+            "screen": {"kind": "display.scene", "count": "all", "optional": False, "where": {}},
+            "actions": {"kind": "host.actions", "count": "one", "optional": False, "where": {}}}}
+        pl = P.plan(app, ["e1"], known(EPAPER, "e1") + known("host-services", "host"))
+        self.assertEqual({(c.node_name, c.id) for i in pl for c in i["bound"]}, {("e1", "screen"), ("host", "actions")})
+        self.assertEqual({(n, c) for n, c, _ in P.claims(pl)}, {("e1", "screen")})        # "control" as well, but not an output of a device
+
     def test_node_fit_says_why_a_device_does_not_fit(self):
         caps = known(EPAPER, "e1") + known("host-services", "host") + known(MONO, "m1") + known(SPECTRA6, "s1")
         ok, why = P.node_fit(self.photo_example, "s1", caps)                 # a screen that accepts images

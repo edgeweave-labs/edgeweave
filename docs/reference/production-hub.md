@@ -141,7 +141,7 @@ of traces, which broke checking 72 hours back. `TRACE_KEEP_S` replaced it.
    runs on the device, not as a process of the Hub, so this kind of install ends with `on_device` and names the command for it: `weave app install <app> --device <device>`.
 4. **Exclusive use.** The "control output" capabilities of a device (screen, LED, speaker, sleep control) belong to one app at a time. If another app uses
    one, the answer lists `conflicts` (who is using it); `--replace` takes it over (the other app loses this device, and is stopped when it has no
-   devices left). Reading capabilities are shared. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
+   devices left). Reading capabilities are shared, and so is every capability of a service of this computer, whatever its permission class is. A faulted app still holds its capabilities (its picture is still on the screen); a stopped app does not.
 5. **Permission classes** (`read`, `control`, `capture`, `network`, ...). The first install lists and records the classes used; a later version that uses one more
    gets `needs_confirm` and needs `--confirm <class>`. A class whose mode is `ask` (the `permissions` setting, see [configuration](configuration.md#permission-classes)) is in `needs_confirm` on the first install too,
    until it is in the app's `approved_permissions`.
