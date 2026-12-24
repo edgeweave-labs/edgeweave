@@ -2,8 +2,9 @@
 
 結束時只收掉自己起的東西。
 
-連線檔是 Hub 的財產：自建 Hub 的連線資訊寫到給定的連線檔；該檔若已被正式 Hub 宣告
-（mode=production，死活都不論），自建 Hub 改寫到旁邊的自用檔，永不覆寫、不刪除正式檔。
+連線檔是 Hub 的財產（cli/hubowner.py）：自建 Hub 的連線資訊寫到給定的連線檔；
+該檔若已被正式 Hub 宣告（mode=production，死活都不論），自建 Hub 改寫到旁邊的
+自用檔，永不覆寫、不刪除正式檔。
 
 不改接：啟動時連上哪一個 Hub，結束前就一直用哪一個，之後出現的 Hub 不會自己跟過去。
 要接正式 Hub，先把它開起來再開工作台（或用 --hub-file 指名）；順序反了就重開工作台。
@@ -15,7 +16,7 @@ import os
 import signal
 from pathlib import Path
 
-from cli import hubfile
+from cli import hubfile, hubowner
 from cli.lang import T
 from hub.stack import Interrupted, Stack
 import plugins
@@ -24,12 +25,6 @@ from workbench import server
 from workbench.core import Workbench
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _own_hubfile_path(hub_file, production_claimed):
-    """Where our own Hub may write: the given path normally, but next to it when that path is
-    claimed by a production Hub (alive or momentarily down) — that file is not ours to overwrite."""
-    return str(hub_file) + ".ui" if production_claimed else str(hub_file)
 
 
 def is_loopback(host):
@@ -98,8 +93,6 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
             mode = "attached"
             say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
         except hubfile.NoHub:
-            claimed = hubfile.is_production(hubfile.read_raw(hub_file))
-            own_path = _own_hubfile_path(hub_file, claimed)
             try:
                 plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
             except (OSError, plugins.PluginError):
@@ -109,9 +102,8 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
                 stack = await starting.start()
             except Interrupted:
                 return 0           # stopped while starting: nothing is up, the finally below has nothing to tear down
-            info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the live Hub's (above)
-            hubfile.write(info, own_path)
-            wrote_hubfile, own_info = own_path, info
+            info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the live Hub's (cli/hubowner.py)
+            wrote_hubfile, own_info = hubowner.claim(info, hub_file, stack.state.path, beside=True), info
             mode = "own"
             say(T("cli.ui.own_hub", port=stack.hub.port))
 
@@ -156,5 +148,5 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
         if stack is not None:
             await stack.stop()
         if wrote_hubfile is not None and own_info is not None:
-            hubfile.remove_if(wrote_hubfile, own_info["pid"], own_info["port"])   # only ever our own file
+            hubowner.withdraw(own_info, wrote_hubfile)   # only ever our own file
     return 0

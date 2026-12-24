@@ -162,37 +162,59 @@ class LiveTests(unittest.TestCase):
                 self.assertFalse(f.exists())
         go(run())
 
-    def test_the_live_hub_and_a_workbench_started_together(self):
-        """At a boot both start in the same second, in either order. In the end hub.json names the Live Hub, and no moment later somebody else."""
-        async def once(first, gap):
+    def test_the_workbench_attaches_when_the_live_hub_is_already_up(self):
+        """The supported order: the Live Hub first, then the workbench. It attaches; hub.json only ever names the Live Hub."""
+        async def run():
             async with LiveHub() as hub:
                 f, ui = hub.state / "hub.json", [sys.executable, str(ROOT / "bin" / "weave"), "--hub-file", str(hub.state / "hub.json"), "ui", "--no-vibe"]
-                await hub.start()                             # a folder in which a Live Hub ran before
-                await hub.stop(limit=10)
+                await hub.start()
                 p = None
                 try:
-                    if first == "workbench":
-                        p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
-                        await asyncio.sleep(gap)
                     seen = asyncio.ensure_future(self._watch(f))
-                    start = asyncio.ensure_future(hub.start())
-                    if p is None:
-                        await asyncio.sleep(gap)
-                        p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
-                    await start
+                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
                     await asyncio.sleep(2.5)
                     seen.cancel()
                     self.assertEqual({(i["pid"], i["mode"]) for i in self.seen[f]}, {(hub.proc.pid, "production")})
                     self.assertIsNone(p.returncode)
-                    self.assertNotIn("written again", hub.output())
                 finally:
                     if p is not None and p.returncode is None:
                         p.send_signal(signal.SIGTERM)
                         await asyncio.wait_for(p.wait(), 20)
         self.seen = {}
+        go(run())
 
+    def test_the_workbench_started_first_keeps_its_own_hub(self):
+        """The other order is user error, not a crash: the workbench keeps its own Hub and never follows the Live Hub.
+        Restarting the workbench afterwards attaches it. Nobody removes the Live Hub's file on the way out."""
         async def run():
-            await asyncio.gather(*(once(*c) for c in (("workbench", 0.0), ("workbench", 0.15), ("hub", 0.05))))
+            async with LiveHub() as hub:
+                f, ui = hub.state / "hub.json", [sys.executable, str(ROOT / "bin" / "weave"), "--hub-file", str(hub.state / "hub.json"), "ui", "--no-vibe"]
+                p = None
+                try:
+                    seen = asyncio.ensure_future(self._watch(f))
+                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
+                    await until(lambda: (hubfile.read_raw(f) or {}).get("mode") == "ui",
+                                what="the workbench's own Hub")                        # its own Hub is up before the Live Hub exists
+                    await hub.start()
+                    await asyncio.sleep(2.5)                                          # long after it would have followed before
+                    seen.cancel()
+                    self.assertTrue(any(i["mode"] != "production" for i in self.seen[f]))  # it wrote, not just waited
+                    self.assertEqual(hubfile.read_raw(f)["mode"], "production")       # in the end the file names the Live Hub
+                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)
+                    self.assertIsNone(p.returncode)                                   # the workbench is still up, on its own Hub
+                    p.send_signal(signal.SIGTERM)
+                    await asyncio.wait_for(p.wait(), 20)
+                    p = None
+                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)        # quitting removes nothing of the Live Hub's
+                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
+                    await asyncio.sleep(1.5)                                          # restarted, it attaches
+                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)
+                    self.assertIsNone(p.returncode)
+                finally:
+                    if p is not None and p.returncode is None:
+                        p.send_signal(signal.SIGTERM)
+                        await asyncio.wait_for(p.wait(), 20)
+        self.seen = {}
         go(run())
 
     async def _watch(self, f):
