@@ -55,6 +55,19 @@ def _live_hub_file(a):
     return default_state_dir() / "hub.json"
 
 
+def ui_beside(path):
+    """The workbench's own Hub file next to a Live Hub's file, if it runs one.
+
+    A workbench without a Live Hub starts its own and writes it beside the
+    Live file (hub.json.ui, cli/hubowner.py) instead of taking the Live file.
+    The finder never picks it by itself: it belongs to that workbench, and a
+    command that wants it names it. Recognizing it means saying so, not
+    connecting to it.
+    """
+    p = Path(path)
+    return p.with_name(p.name + ".ui")
+
+
 def status_of(path):
     """(status, info) of a Hub file: one of missing/empty/broken/stale/unreachable/live.
 
@@ -163,7 +176,7 @@ def resolve(a):
 
 
 def choice_note(a):
-    """A sentence naming the Hub a command picked, when it picked one of two live ones; else None."""
+    """A sentence naming the Hub a command picked, when it picked one of several live ones; else None."""
     if named(a) is not None:
         return None
     if getattr(a, "state_dir", None) or os.environ.get("EDGEWEAVE_STATE_DIR"):
@@ -171,9 +184,16 @@ def choice_note(a):
     live = _live_hub_file(a)
     if live == DEFAULT:
         return None
-    if is_live(live) and is_live(DEFAULT):
-        return T("cli.hubfile.both_live", live=live, fore=DEFAULT)
-    return None
+    if not is_live(live):
+        return None
+    note = None
+    if is_live(DEFAULT):
+        note = T("cli.hubfile.both_live", live=live, fore=DEFAULT)
+    ui = ui_beside(live)
+    if is_live(ui):
+        ui_note = T("cli.hubfile.ui_also_live", live=live, ui=ui)
+        note = ui_note if note is None else "%s %s" % (note, ui_note)
+    return note
 
 
 def read_for(a):
@@ -245,7 +265,12 @@ def read(path=DEFAULT):
     status, info = status_of(p)
     if status == "live":
         return info
-    raise NoHub(_message(p, status, info, is_named))
+    msg = _message(p, status, info, is_named)
+    if not is_named and is_live(ui_beside(p)):
+        # The Live Hub is gone but the workbench's own Hub runs: name it as
+        # an explicit choice, never connect to it quietly.
+        msg = "%s %s" % (msg, T("cli.hubfile.ui_instead", ui=ui_beside(p)))
+    raise NoHub(msg)
 
 
 async def tool_client(info, name=None):

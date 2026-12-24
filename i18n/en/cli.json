@@ -771,6 +771,8 @@
  "cli.hubfile.revive_named": "Start the Hub that writes this file again: it rewrites the file when it starts, so there is nothing to delete by hand.",
  "cli.hubfile.named_note": "You named this file (--hub-file or WEAVE_HUB_FILE): this command uses only it and never another Hub.",
  "cli.hubfile.both_live": "Using the Live Hub ({live}); the foreground Hub ({fore}) is also running: add --hub-file {fore} to use it instead.",
+ "cli.hubfile.ui_also_live": "Using the Live Hub ({live}); the workbench's own Hub ({ui}) is also running: add --hub-file {ui} to use it instead.",
+ "cli.hubfile.ui_instead": "The workbench's own Hub ({ui}) is still running: add --hub-file {ui} to use it.",
  "cli.icon.err.arc_flag": "Cannot read an arc flag in the path",
  "cli.icon.err.command": "The path has an unknown command {cmd}",
  "cli.icon.err.empty": "The SVG has nothing to draw (path / rect / circle / polygon)",

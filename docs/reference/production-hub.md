@@ -364,7 +364,8 @@ To go back, stop the Hub, put back the version that was noted, start. The unit m
 
 `hub.json` in the state folder belongs to the Live Hub of that folder: while it runs, while it starts, and also while it is stopped and the file is not there (`hub.lock` marks the folder). A workbench that
 finds no Live Hub starts a Hub of its own and writes beside it, to `hub.json.ui`; when the Live Hub is up, the workbench ends its own and attaches. So the two may be started in any order, also in the
-same second. `weave hub` in the foreground with `--hub-file` on that place is refused.
+same second. `weave hub` in the foreground with `--hub-file` on that place is refused. Which file the commands use is in [cli.md](cli.md) ("Which Hub"):
+the Live file wins whenever it is really running; the workbench file is only ever used when it is named (`--hub-file`).
 
 When the file is changed all the same (an older workbench, somebody deletes it), the Live Hub notices it within about 2 seconds, writes it again and says so in the journal. A program that read the
 wrong file in between is connected to another Hub: restart it.

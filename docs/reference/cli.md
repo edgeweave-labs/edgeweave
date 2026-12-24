@@ -36,7 +36,7 @@ every screen was read back and judged good.
 rule for finding it. Name a file with `--hub-file PATH`, or set `WEAVE_HUB_FILE`, and only that file is ever used: when it cannot be used the
 command says so and names that file, and never falls back to another Hub. Without a name, the **Live** Hub in its state folder
 (`<state-dir>/hub.json`) wins when it is really running; otherwise the foreground default `out/hub.json` is used, written by a Hub started in the
-foreground (`weave hub`, `weave app run`) and removed when it stops. When both run, the commands say which one they picked. A leftover, empty or
+foreground (`weave hub`, `weave app run`) and removed when it stops. When both run, the commands say which one they picked. A workbench without a Live Hub runs a Hub of its own and writes `hub.json.ui` next to the Live file: commands never pick that file by themselves (only `--hub-file` uses it), and when it runs beside a Live Hub they say so. A leftover, empty or
 broken file is never a Python error: the message names the file and tells how to revive it (start the Hub that writes it again; nothing to delete
 by hand). There is no `sim` command. `weave deploy` and `weave device list|show|...` read the Live Hub from the state folder (`--state-dir`, or
 `EDGEWEAVE_STATE_DIR`), so for those you do not need `--hub-file`. Everything else about the Live Hub is in [production Hub](production-hub.md).

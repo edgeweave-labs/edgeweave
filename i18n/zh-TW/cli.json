@@ -771,6 +771,8 @@
  "cli.hubfile.revive_named": "重開寫這個檔的 Hub：它啟動時會重寫這個檔，不用手動刪檔。",
  "cli.hubfile.named_note": "你指名了這個檔（--hub-file 或 WEAVE_HUB_FILE）：這個指令只會用它，不會改連別的 Hub。",
  "cli.hubfile.both_live": "連到正式 Hub（{live}）；前景 Hub（{fore}）也有在跑：要用它就加 --hub-file {fore}。",
+ "cli.hubfile.ui_also_live": "連到正式 Hub（{live}）；工作台自己的 Hub（{ui}）也有在跑：要用它就加 --hub-file {ui}。",
+ "cli.hubfile.ui_instead": "工作台自己的 Hub（{ui}）還在跑：要用它就加 --hub-file {ui}。",
  "cli.icon.err.arc_flag": "path 的弧線旗標讀不懂",
  "cli.icon.err.command": "path 有不認得的指令 {cmd}",
  "cli.icon.err.empty": "SVG 裡沒有可畫的 path／rect／circle／polygon",

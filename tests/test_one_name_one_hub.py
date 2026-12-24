@@ -186,12 +186,13 @@ def isolated_state_dir():
 
 
 class HubFileMatrixTests(unittest.TestCase):
-    """指名方式 × 正式 Hub × 前景 Hub：選哪一個、連不連得上、錯誤訊息說什麼。
+    """指名方式 × 正式 Hub × 前景 Hub × 工作台自己的 Hub：選哪一個、連不連得上、錯誤訊息說什麼。
 
-    正式和前景都是真的 Hub（in-process，活著就在聽）。每一格都斷言三件事：
+    正式、前景、工作台自己的都是真的 Hub（in-process，活著就在聽）。每一格都斷言三件事：
     resolve 回哪一個檔、read 過不過、錯誤訊息裡有沒有該有的白話（路徑、
-    該下的指令、只用這一個檔的保證）。訊息斷言只用中英都有的記號（路徑、
-    WEAVE_HUB_FILE、--production、bin/weave hub、ps -p）。
+    該下的指令、只用這一個檔的保證）。工作台自己的 Hub（hub.json.ui）永遠不會被自動選中：
+    正式活著就連正式並說一聲，正式倒了就報正式的檔（旁邊的工作台 Hub 只在訊息裡指名，不連）。
+    訊息斷言只用中英都有的記號（路徑、WEAVE_HUB_FILE、--production、bin/weave hub、ps -p）。
     """
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="edgeweave-1n1h-matrix-", dir="/var/tmp"))
@@ -199,6 +200,7 @@ class HubFileMatrixTests(unittest.TestCase):
         self.state_d = self.tmp / "state"
         self.state_d.mkdir()
         self.prod_file = self.state_d / "hub.json"
+        self.ui_file = self.state_d / "hub.json.ui"
         self.fore_file = self.tmp / "fore.json"
         self.named_file = self.tmp / "named.json"
 
@@ -215,7 +217,7 @@ class HubFileMatrixTests(unittest.TestCase):
 
         async def started():
             hubs = []
-            for name in ("prod", "fore"):
+            for name in ("prod", "fore", "ui"):
                 trace = Trace(str(self.tmp / ("%s-trace.jsonl" % name)))
                 hub = Hub(secrets.token_hex(16), trace=trace)
                 await hub.start()
@@ -229,25 +231,27 @@ class HubFileMatrixTests(unittest.TestCase):
 
         hubs = asyncio.run(started())
         try:
-            (prod_hub, _), (fore_hub, _) = hubs
-            self._run_matrix(prod_hub, fore_hub)
+            (prod_hub, _), (fore_hub, _), (ui_hub, _) = hubs
+            self._run_matrix(prod_hub, fore_hub, ui_hub)
         finally:
             asyncio.run(stopped(hubs))
 
-    def _run_matrix(self, prod_hub, fore_hub):
-        prod_port, fore_port = prod_hub.port, fore_hub.port
+    def _run_matrix(self, prod_hub, fore_hub, ui_hub):
+        prod_port, fore_port, ui_port = prod_hub.port, fore_hub.port, ui_hub.port
         with isolated_state_dir(), \
                 mock.patch("hub.deploystate.default_state_dir", return_value=self.state_d), \
                 mock.patch.object(hubfile, "DEFAULT", self.fore_file):
             for specified in ("flag", "env", "none"):
                 for pstate in ("live", "dead", "missing"):
                     for fstate in ("live", "dead", "missing"):
-                        with self.subTest(specified=specified, prod=pstate, fore=fstate):
-                            self._one_cell(specified, pstate, fstate, prod_port, fore_port)
+                        for ustate in ("live", "dead", "missing"):
+                            with self.subTest(specified=specified, prod=pstate, fore=fstate, ui=ustate):
+                                self._one_cell(specified, pstate, fstate, ustate, prod_port, fore_port, ui_port)
 
-    def _one_cell(self, specified, pstate, fstate, prod_port, fore_port):
+    def _one_cell(self, specified, pstate, fstate, ustate, prod_port, fore_port, ui_port):
         for path, port, mode, state in ((self.prod_file, prod_port, "production", pstate),
-                                        (self.fore_file, fore_port, None, fstate)):
+                                        (self.fore_file, fore_port, None, fstate),
+                                        (self.ui_file, ui_port, "ui", ustate)):
             if state == "missing":
                 path.unlink(missing_ok=True)
             else:
@@ -266,12 +270,18 @@ class HubFileMatrixTests(unittest.TestCase):
                 if pstate == "live":
                     self.assertEqual(got, str(self.prod_file))
                     self.assertEqual(hubfile.read(got)["port"], prod_port)
+                    note = hubfile.choice_note(a)
+                    if ustate == "live":
+                        # 工作台自己的 Hub 也有在跑：說清楚連的是正式，不是它
+                        self.assertIsNotNone(note)
+                        self.assertIn(str(self.prod_file), note)
+                        self.assertIn(str(self.ui_file), note)
                     if fstate == "live":
-                        note = hubfile.choice_note(a)        # 兩個都活著：說清楚連哪一個
+                        self.assertIsNotNone(note)
                         self.assertIn(str(self.prod_file), note)
                         self.assertIn(str(self.fore_file), note)
-                    else:
-                        self.assertIsNone(hubfile.choice_note(a))
+                    if fstate != "live" and ustate != "live":
+                        self.assertIsNone(note)
                 elif fstate == "live":
                     self.assertEqual(got, str(self.fore_file))
                     self.assertEqual(hubfile.read(got)["port"], fore_port)
@@ -283,7 +293,8 @@ class HubFileMatrixTests(unittest.TestCase):
                         hubfile.read(got)
                     self.assertIn(str(self.fore_file), str(cm.exception))
                 else:
-                    # 正式檔留著但不是活的：報那個檔，說怎麼救回來，不報前景的
+                    # 正式檔留著但不是活的：報那個檔，說怎麼救回來，不報前景的；
+                    # 旁邊的工作台 Hub 還活著就指名它（不連過去）
                     self.assertEqual(got, str(self.prod_file))
                     with self.assertRaises(hubfile.NoHub) as cm:
                         hubfile.read(got)
@@ -291,6 +302,10 @@ class HubFileMatrixTests(unittest.TestCase):
                     self.assertIn(str(self.prod_file), msg)
                     if pstate == "dead":
                         self.assertIn("--production", msg)
+                    if ustate == "live":
+                        self.assertIn(str(self.ui_file), msg)
+                    else:
+                        self.assertNotIn("hub.json.ui", msg)
             else:
                 self.assertEqual(got, str(self.named_file))
                 self.assertTrue(getattr(got, "named", False))
