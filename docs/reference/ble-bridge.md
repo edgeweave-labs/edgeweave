@@ -161,7 +161,7 @@ PROTOCOL.md section 6 makes writes from the host to the device **Write With Resp
 The forwarding logic has unit tests that need no Bluetooth hardware:
 
 ```
-/usr/bin/python3 -m unittest tests.test_ble_bridge
+python3 -m unittest tests.test_ble_bridge
 ```
 
 They cover frames arriving in pieces, round trips in both directions, reading the `node_id` from HELLO / ACCEPT, the MTU limit, the bond
