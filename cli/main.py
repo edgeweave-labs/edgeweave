@@ -313,12 +313,14 @@ async def _hub_main(apps, trace_path, port, as_json):
                 print(T("cli.hub.waiting_caps", id=host.spec["id"], list="%s (%s)" % (name, kind)), flush=True)
         await stop.wait()
     finally:
-        await control.shutdown()
-        for h in hosts:
-            await h.stop()
-        await hub.stop()
-        trace.close()
-        hubowner.withdraw(info, a_hubfile[0])   # never delete a file another owner has since written
+        from hub import service as hub_service
+        with hub_service.still_writing(lambda: hub_service.in_words([hub.storage.waiting(), trace.waiting()])):
+            await control.shutdown()
+            for h in hosts:
+                await h.stop()
+            await hub.stop()
+            trace.close()
+            hubowner.withdraw(info, a_hubfile[0])   # never delete a file another owner has since written
     return 0
 
 

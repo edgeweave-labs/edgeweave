@@ -442,5 +442,29 @@ class SayingSoTests(unittest.TestCase):
         go(run())
 
 
+class TerminalNoteTests(unittest.TestCase):
+    """Ctrl-C while the stop waits for the disk: one line on the terminal, silence otherwise."""
+
+    def _terminal(self, unwritten, hold=0.2, grace=0.01):
+        from hub import service as hub_service
+        said = []
+        with mock.patch.object(sys.stderr, "isatty", return_value=True), \
+                mock.patch("builtins.print", lambda *a, **k: said.append(" ".join(str(x) for x in a))):
+            with hub_service.still_writing(unwritten, terminal_grace=grace):
+                time.sleep(hold)
+        return said
+
+    def test_a_stop_that_waits_says_so_on_a_terminal(self):
+        said = self._terminal(lambda: "2 to write, state.json for 3 s")
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("2 to write", said[0])
+
+    def test_a_stop_that_waits_for_nothing_stays_silent(self):
+        self.assertEqual(self._terminal(lambda: None), [])
+
+    def test_a_stop_that_ends_inside_the_grace_stays_silent(self):
+        self.assertEqual(self._terminal(lambda: "1 to write", hold=0, grace=30), [])
+
+
 if __name__ == "__main__":
     unittest.main()
