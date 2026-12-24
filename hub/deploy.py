@@ -147,10 +147,11 @@ class Run:
 class Deployer:
     def __init__(self, hub, state_dir=None, sources=None, clock=time.time, rt_path=RT_PATH, virtual_clock=False,
                  fault_threshold=FAULT_THRESHOLD, keep_versions=KEEP_VERSIONS, hold_seconds=HOLD_SECONDS, sim_check=True,
-                 wake_read_seconds=WAKE_READ_SECONDS, sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None):
+                 wake_read_seconds=WAKE_READ_SECONDS, sim_timeout=40.0, debounce=DEBOUNCE, prune_min_age=600, tz_offset_minutes=None, schedule_kw=None, asked_to_end=lambda: False):
         """sim_check = False is for unit tests that do not care about the simulation check (the result says "skipped"). virtual_clock is for tests: apps use a virtual clock.
         tz_offset_minutes: the local-time offset of screen schedules (minutes; default: this machine's local time, tests give a fixed value).
-        sources: where apps come from (plugins.sources.app_sources(): the workspace and the examples; each app is taken from its own repository's commit); default: the configured ones."""
+        sources: where apps come from (plugins.sources.app_sources(): the workspace and the examples; each app is taken from its own repository's commit); default: the configured ones.
+        asked_to_end(): the Hub was told to end, also when nothing here knows of it yet (`shutdown` comes later)."""
         self.hub = hub
         self.state = state_dir if isinstance(state_dir, StateDir) else StateDir(state_dir)
         self.state.storage = hub.storage
@@ -169,7 +170,8 @@ class Deployer:
         self._mut = asyncio.Lock()
         self._specs = {}
         self._tasks = set()
-        self._started = False
+        self._started = self._over = False
+        self._asked_to_end = asked_to_end
         self.sched = Scheduler(self, tz_offset_minutes=tz_offset_minutes, **(schedule_kw or {}))
         self.tryout = tryout.attach(self)       # devices a plugin adds to try apps on (plugins/tryout.py); the platform has none
         hub.scope_of_device = self._scope_of_device
@@ -208,9 +210,13 @@ class Deployer:
                                            sorted(set(rec["targets"]) & set(self._online())) or sorted(rec["targets"]))
         await self.tryout.start_apps()
 
+    def ending(self):
+        """The Hub ends. What stops now (an app, a git that fetches its files) was stopped and did not fail: the record of an app stays as it is, and the next start brings the app back."""
+        return self._over or self._asked_to_end()
+
     async def shutdown(self):
         """Hub 要結束：停掉所有小專案的行程，但狀態不動（下次啟動會接回來）。"""
-        self._started = False
+        self._started, self._over = False, True
         self.sched.stop()
         if self._on_trace in self.hub.trace.listeners:
             self.hub.trace.listeners.remove(self._on_trace)
@@ -597,7 +603,7 @@ class Deployer:
                 if run.host is None or run.host.spoke:
                     self.starts.over(run.app, run.host is not None)
                 return
-            self.starts.begin(run.app)
+            self.starts.go_on(run.app)               # not a new start: a device that wakes does not give an app that says nothing another START_LIMIT
             if run.host is None:
                 try:
                     host = run.newest = self._make_host(rec, run)
@@ -648,7 +654,7 @@ class Deployer:
         """部署明說「未運行」：原因（訊息碼，可翻譯）寫進部署紀錄、trace 一筆 deploy_not_running。
         同理由＋同目標重複發生只記一次（目錄變化會反覆叫 _reconcile）。真的起來時 _clear_not_running 清掉。"""
         rec = self.data["deployments"].get(app)
-        if rec is None or rec["state"] != "active":
+        if rec is None or rec["state"] != "active" or self.ending():
             return
         entry = {"reason": msg.say(reason, "en"), "reason_tr": msg.dump(reason), "at": self.clock(), "targets": sorted(targets)}
         cur = rec.get("not_running")
@@ -708,7 +714,7 @@ class Deployer:
     async def _fault_locked(self, run, reason):
         """連續出錯或行程掛掉：停掉這個小專案、標為故障、不自動重啟。裝置保留最後一張正確的畫面，其他小專案完全不受影響。"""
         rec = self.data["deployments"].get(run.app)
-        if run.stopping or rec is None or self.runs.get(run.app) is not run:
+        if run.stopping or rec is None or self.runs.get(run.app) is not run or self.ending():
             return
         run.stopping = True
         try:
@@ -721,6 +727,8 @@ class Deployer:
                     await host.stop()
                 except Exception:  # noqa: BLE001
                     pass
+            if self.ending():                          # the process went first, the word that the Hub is to end came right after it
+                return
             rec["state"] = "faulted"
             rec.pop("not_running", None)               # 故障已是更強的狀態，未運行說明不再重複
             # the state keeps the reason as a message code (put into words when somebody asks), plus its English text for people who read the file

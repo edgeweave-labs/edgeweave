@@ -58,7 +58,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/hub.lock              single-instance lock (holds the process id)
 <state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir,
                               platform (which commit, SDK and contract version it runs, as they were when it started: `weave --version`)
-                              (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
+                              (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit; only the Hub of this folder writes it (see "Who writes hub.json")
 <state>/pairing.json          keys made by network pairing (mode 0600)
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
                               (shots, design, fixtures, tests and .vibe are left out)
@@ -339,23 +339,38 @@ Notes:
 | work for a question that nobody asks any more (git, an address that does not answer) | not at all |
 
 - `NotifyAccess=main` in the unit makes systemd listen to the Hub. Without it the Hub is killed after the usual limit of systemd (`systemctl --user show -p DefaultTimeoutStopUSec`), also while
-  it writes. No `TimeoutStopSec` is needed: that limit is for a Hub that hangs, and such a Hub says nothing.
+  it writes.
+- `TimeoutStopSec=120` is not how long a stop may take. It is how long there may be no word of progress: the Hub moves the limit on as long as files wait for the disk, and one that says nothing for two
+  minutes counts as hanging and is killed. An app or a connection that does not end is not such a case, the Hub ends those itself (the table above).
 - `systemctl --user show -p Result weave-hub.service` answers `success` after a stop that finished. `timeout` means that the Hub hung and was killed: look into the journal before the next start.
+  Look there after a `success` too when the disk was full or failed: what could not be written stands there as `could not store ...`, and the files are as they were before.
   On Fedora such a kill leaves a core dump (a drop-in of the distribution sets `TimeoutStopFailureMode=abort`, and it wins over a line in the unit); the dump holds the keys of your devices.
 - A Hub that is killed at any moment leaves every file as it was before a change or as it is after it, never a part. What it had reported as done is there. What was still in line, and nobody was told
   "done" about, is lost. When the computer shuts down, systemd gives everything of a user one limit (`systemctl show -p TimeoutStopUSec user@$(id -u).service`), which the Hub cannot extend.
 - A disk that never answers again keeps the stop waiting. `systemctl --user kill -s KILL weave-hub.service` ends it then; the files are whole.
 - A Hub that systemd does not listen to says so at its start, in the journal.
 
-A unit from before this (it has a line `TimeoutStopSec=`) and a Hub from before this belong together, because only the newer Hub says that it is still writing. **Change both while the Hub is
-stopped**, in this order:
+A Hub from before this does not say that it is still writing. It needs the line `TimeoutStopSec=120`, which every unit keeps. To update from such a version:
 
-1. `systemctl --user stop weave-hub.service` with the old unit in place: its long limit is what the old Hub needs for its last stop.
-2. Update the checkout. In the unit, delete the line `TimeoutStopSec=` and add `NotifyAccess=main`; then `systemctl --user daemon-reload`.
-3. `systemctl --user start weave-hub.service`, and check: `systemctl --user show -p NotifyAccess weave-hub.service` answers `main`.
+1. `systemctl --user show -p TimeoutStopUSec weave-hub.service` must answer `2min` before the last stop of the old Hub. If it does not, change the line in the unit and run `daemon-reload` first; the
+   running Hub does not have to be restarted for that.
+2. Note what runs, for the way back: `tools/running_version.py weave-hub.service` (not `git rev-parse`: the checkout may have been changed since the Hub was started).
+3. `systemctl --user stop weave-hub.service`. Update the checkout, add `NotifyAccess=main` to the unit, `systemctl --user daemon-reload`, start.
+4. `systemctl --user show -p NotifyAccess -p TimeoutStopUSec weave-hub.service` answers `main` and `2min`.
 
-To go back, stop the Hub first (the new unit is still in place), then put back the old checkout **and** the old unit, run `daemon-reload`, and start. An old Hub under the new unit is the one
-combination that loses data: it is silent, and it is killed after the usual limit.
+To go back, stop the Hub, put back the version that was noted, start. The unit may stay as it is: an older Hub has its two minutes under it, as before.
+
+### Who writes `hub.json`
+
+`hub.json` in the state folder belongs to the Live Hub of that folder: while it runs, while it starts, and also while it is stopped and the file is not there (`hub.lock` marks the folder). A workbench that
+finds no Live Hub starts a Hub of its own and writes beside it, to `hub.json.ui`; when the Live Hub is up, the workbench ends its own and attaches. So the two may be started in any order, also in the
+same second. `weave hub` in the foreground with `--hub-file` on that place is refused.
+
+When the file is changed all the same (an older workbench, somebody deletes it), the Live Hub notices it within about 2 seconds, writes it again and says so in the journal. A program that read the
+wrong file in between is connected to another Hub: restart it.
+
+Start the Live Hub first all the same when you update, and check it before the rest follows: `tools/running_version.py weave-hub.service --wait 60` prints the version when the Hub is up and the file is
+its own.
 
 ### Services that belong to the Hub
 

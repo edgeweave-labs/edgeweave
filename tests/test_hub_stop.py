@@ -17,11 +17,12 @@ from unittest import mock
 from hub import service
 from hub.client import Client
 from hub.hub import Hub
-from hub.stack import Stack
+from hub.stack import Interrupted, Stack
 from hub.storage import Storage
 from tests.support import ROOT, build
 from tests.support_stop import LiveHub
 from tests.test_attached_services import REF, unit
+from workbench import session
 
 ENDS_IN = 7.0            # a stop that waits for nobody: an app has 4 seconds at the most, a connection 2
 
@@ -154,6 +155,126 @@ class DiskTests(unittest.TestCase):
         go(run())
 
 
+# `weave hub --production` whose token the test knows, and in which the app "two" takes long to be made ready: devices come back while the Hub is still starting, the app "one" runs already.
+SLOW_START = '''
+import secrets, sys, time
+sys.path.insert(0, %r)
+import sdk_path
+secrets.token_hex = lambda n=16: "known" * 4
+from hub import deploysrc
+real = deploysrc.extract
+def extract(repo, sha, dest):
+    if "/two/" in str(dest):
+        time.sleep(600)
+    return real(repo, sha, dest)
+deploysrc.extract = extract
+from cli.main import main
+sys.exit(main(sys.argv[1:]))
+''' % str(ROOT)
+
+
+class StartingHub(LiveHub):
+    slow_start = False
+
+    @property
+    def argv(self):
+        return [sys.executable, "-c", SLOW_START, *super().argv[2:]] if self.slow_start else super().argv
+
+    async def start_slowly(self, port):
+        """Returns when "one" runs and "two" is being made ready."""
+        self.slow_start = True
+        with open(self.tmp / "out", "ab") as out:
+            self.proc = await asyncio.create_subprocess_exec(*self.argv, "--port", str(port), env={**self.env, "NOTIFY_SOCKET": str(self.tmp / "notify")}, stdout=out, stderr=out, start_new_session=True)
+        self.slow_start = False
+        self.info = {"host": "127.0.0.1", "port": port, "token": "known" * 4}
+        device, end = None, time.monotonic() + 30
+        while True:
+            try:
+                device = device or await self.device("dev-one")
+                pids = [e["pid"] for e in self.trace() if e["ev"] == "app_start"]
+                resumed = [e["app"] for e in self.trace() if e["ev"] == "deploy_resume"]
+                if pids and "two" in resumed:
+                    return pids
+            except (OSError, ValueError):
+                pass
+            assert time.monotonic() < end and self.proc.returncode is None, self.output()
+            await asyncio.sleep(0.05)
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return s.getsockname()[1]
+
+
+class StopDuringStartTests(unittest.TestCase):
+    """The signal comes before the Hub is up (an update that is taken back at once, a computer that shuts down again)."""
+
+    @classmethod
+    def setUpClass(cls):
+        build("build/weave-rt")
+        build("build/libweave_scene.so")
+
+    def test_it_ends_at_once_and_no_app_is_faulted(self):
+        async def run():
+            async with StartingHub() as hub:
+                await hub.start()
+                await hub.store_apps("one", "two")
+                self.assertEqual((await hub.stop(limit=ENDS_IN))[0], "success")
+                pids = await hub.start_slowly(free_port())
+                self.assertFalse((hub.state / "hub.json").exists())                 # it is not up
+                asyncio.get_running_loop().call_soon(lambda: [os.kill(p, signal.SIGTERM) for p in pids])        # systemd signals the Hub and everything that belongs to it
+                result, took = await hub.stop(limit=ENDS_IN)
+                self.assertEqual(result, "success", (took, hub.output()))
+                self.assertNotIn("Traceback", hub.output())
+                self.assertFalse((hub.state / "hub.json").exists())
+                self.assertEqual({a: d["state"] for a, d in hub.json("state.json")["deployments"].items()}, {"one": "active", "two": "active"})
+                await hub.start()                                                    # and both come back
+                for n in ("one", "two"):
+                    await hub.device("dev-" + n)
+                end = time.monotonic() + 20
+                while {e["app"] for e in hub.trace() if e["ev"] == "app_start"} != {"one", "two"}:
+                    self.assertLess(time.monotonic(), end, hub.output())
+                    await asyncio.sleep(0.05)
+        go(run())
+
+    def test_what_a_start_had_begun_is_ended(self):
+        """Also in a program that goes on (a workbench): the folder is free again, and the next start is a whole one."""
+        async def run():
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+                stop, there = asyncio.Event(), asyncio.Event()
+
+                async def forever(deployer):
+                    there.set()
+                    await asyncio.Event().wait()
+                stack = Stack(d, sources=[], stop=stop)
+                with mock.patch("hub.deploy.Deployer.start", forever):
+                    starting = asyncio.ensure_future(stack.start())
+                    await there.wait()
+                    stop.set()
+                    with self.assertRaises(Interrupted):
+                        await asyncio.wait_for(starting, ENDS_IN)
+                with self.assertRaises(OSError):
+                    await asyncio.open_connection("127.0.0.1", stack.hub.port)
+                await (await Stack(d, sources=[]).start()).stop()
+        go(run())
+
+    def test_a_workbench_that_is_told_to_end_while_its_own_hub_starts(self):
+        async def run():
+            with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+                stop, there = asyncio.Event(), asyncio.Event()
+
+                async def forever(deployer):
+                    there.set()
+                    await asyncio.Event().wait()
+                with mock.patch("hub.deploy.Deployer.start", forever):
+                    t = asyncio.ensure_future(session.run(hub_file=d + "/hub.json", vibe=False, say=lambda m: None, stop_event=stop))
+                    await there.wait()
+                    stop.set()
+                    self.assertEqual(await asyncio.wait_for(t, ENDS_IN), 0)
+                self.assertFalse(os.path.exists(d + "/hub.json"))
+        go(run())
+
+
 class NobodyHoldsItUpTests(unittest.TestCase):
     """The disk is quick; somebody does not end."""
 
@@ -222,7 +343,7 @@ class NobodyHoldsItUpTests(unittest.TestCase):
 # `weave ui` without a Live Hub has a Hub of its own. argv: a folder. The signal comes at the moment in which it says that it is up, and again while its Hub ends.
 OWN_HUB = '''
 import asyncio, os, signal, sys
-from hub.stack import Stack
+from hub.stack import Interrupted, Stack
 from workbench import session
 real = Stack.stop
 async def stop(self):

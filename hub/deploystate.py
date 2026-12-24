@@ -2,8 +2,8 @@
 It lives outside the repository and everything survives a restart.
 
     <state>/state.json        the one state file (written as a whole through hub/storage.py: the event loop never waits for the disk)
-    <state>/hub.lock          one Live Hub per state folder (flock)
-    <state>/hub.json          connection info of this run (127.0.0.1, port, token, pid; 0600), read by weave deploy
+    <state>/hub.lock          one Live Hub per state folder (flock); taken before anything else at a start, and the file stays: it marks the folder as one of a Live Hub
+    <state>/hub.json          connection info of this run (127.0.0.1, port, token, pid; 0600), read by weave deploy; only the holder of the lock writes it (cli/hubowner.py)
     <state>/versions/<app>/<sha>/   installed versions: the app folder taken out of a git commit (used read-only)
     <state>/evidence/<app>/   pictures read back from devices (PNG)
     <state>/checks/           results of simulation checks (the same version and specification is not run again)
@@ -22,6 +22,7 @@ from hub import msg
 from hub.storage import Storage, sweep
 
 SCHEMA = 1
+LOCK, HUB_FILE = "hub.lock", "hub.json"
 TRACE_KEEP_S = 7 * 24 * 3600
 _answering = contextvars.ContextVar("state_saves", default=None)       # the call that is being worked on: {"saved": whether it changed the state}
 
@@ -40,6 +41,12 @@ def default_state_dir():
         return offers.folder() / "state"
     env = os.environ.get("EDGEWEAVE_STATE_DIR")
     return Path(env).expanduser() if env else Path.home() / ".local" / "state" / "edgeweave"
+
+
+def is_hub_file(path):
+    """Is this the place of the connection file of a Live Hub, whether that Hub runs, starts or is stopped?"""
+    path = Path(path)
+    return path.name == HUB_FILE and (path.parent / LOCK).exists()
 
 
 def empty_state():
@@ -64,7 +71,7 @@ class StateDir:
 
     @property
     def hub_file(self):
-        return self.path / "hub.json"
+        return self.path / HUB_FILE
 
     def version_dir(self, app, sha):
         return self.path / "versions" / app / sha
@@ -91,7 +98,7 @@ class StateDir:
 
     def lock(self):
         """One Hub per state folder. When the lock is taken, say who holds it."""
-        fd = os.open(self.path / "hub.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(self.path / LOCK, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

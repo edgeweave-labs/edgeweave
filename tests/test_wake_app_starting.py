@@ -201,6 +201,29 @@ class NeverStartsTests(Base):
         S.run(go())
 
 
+    def test_a_silent_app_on_two_devices_does_not_get_a_new_limit_from_each_of_them(self):
+        """A device that comes makes the app start again (it has to know the device). That is no reason to wait another START_LIMIT for an app that said nothing the last time."""
+        async def go():
+            async with self.env() as env:
+                clock = FakeWall(0.0)
+                env.deployer.starts.clock = clock
+                await env.add_node("e2", S.BOARD, deep=True)
+                await env.cycle("e2", "first_boot", wait=0.3)
+                await self.scheduled(env)
+                r = await env.deploy("pa", ["e1", "e2"], wait=0, replace=True)
+                self.assertTrue(r["ok"], r)
+                w = self.wake(env)
+                await env.wait_for(lambda: "pa" in env.deployer.starts)
+                clock.advance(starting.START_LIMIT)
+                await asyncio.wait_for(w, 15)
+                for device in ("e2", "e1", "e2"):
+                    at = self.mark(env)
+                    await asyncio.wait_for(env.cycle(device, "timer", wait=OWN_WINDOW), 15)          # not held any more
+                    self.assertNotIn("pa", env.deployer.starts, device)
+                    self.assertEqual([e for e in env.hub.trace.events if e["n"] > at and e["ev"] == "schedule_wake_waiting"], [], device)
+        S.run(go())
+
+
 class AroundAStartTests(Base):
     def test_the_hub_has_just_been_restarted(self):
         async def go():

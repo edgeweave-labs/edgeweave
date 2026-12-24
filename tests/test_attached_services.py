@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hub import service
 from tests.support import ROOT
 from tools import service_check
 
@@ -43,7 +44,10 @@ class UnitTests(unittest.TestCase):
         """How long a stop takes is for the Hub to say (hub/service.py; tests/test_hub_stop.py runs this unit)."""
         for name in ("weave-hub", "weave-ui"):                  # a workbench without a Live Hub has a Hub of its own
             self.assertEqual(unit(REF / (name + ".service.example")).get(("Service", "NotifyAccess")), ["main"], name)
-        self.assertNotIn(("Service", "TimeoutStopSec"), unit(REF / "weave-hub.service.example"))
+
+    def test_a_hub_that_says_nothing_has_two_minutes(self):
+        """The limit of the unit is for silence: for a Hub that hangs, and for one from before it could speak, which had just this limit. What the Hub asks for at a time is the same."""
+        self.assertEqual(unit(REF / "weave-hub.service.example").get(("Service", "TimeoutStopSec")), ["%d" % service.MORE])
 
 
 class StopTests(unittest.TestCase):

@@ -63,7 +63,7 @@ declares it. It uses neither while an app is **starting**; it uses them for an a
 | failed, crashed, was stopped or removed, or needs another device that is not there | at once: the next page of the slot, its last picture, or a `hint` |
 
 So the wait ends with what became of the start, not with a clock. Only a start that neither succeeds nor fails (a disk that hangs, an app that never subscribes, calls or logs anything) needs
-one: after `START_LIMIT` (60 s, counted from the start and not from the wake) the app counts as one that does not answer. The device is held for such an app once, not at every wake.
+one: after `START_LIMIT` (60 s, counted from the start and not from the wake) the app counts as one that does not answer. The device is held for such an app once, not at every wake, also when the app has several devices that wake in turn.
 
 Only the page whose turn it is is waited for. A firmware without `hold` waits its own 20 s, as before. Without a schedule the Hub does not answer for an app, so the device waits its own 20 s
 there too, however long the start takes.

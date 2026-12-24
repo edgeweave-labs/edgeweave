@@ -1,11 +1,8 @@
 """weave ui 的工作階段：有執行中的 Hub 就接上去；沒有就在行程內起同一套 live Hub（hub/stack.py，自己的狀態資料夾）。
 結束時只收掉自己起的東西。
 
-hubfile 所有權（2026-12-12 開機競速事故的根因修法）：正式 Hub 的連線檔是它的財產——
-工作台自建的 Hub 在正式檔被 claiming（mode=production，死活都不論）時改寫到旁邊的
-自用檔，永遠不覆寫、不刪除正式檔；正式 Hub 就緒（檔案變成活的 production 宣告）時，
-工作台收掉自建 Hub 改接正式的。規則不靠啟動先後或等待秒數：先後的任何組合都收斂到
-「接上活著的正式 Hub」或「自己獨立跑」，不會互相覆寫。
+The connection file: who may write where is decided in cli/hubowner.py (our own Hub never writes the file of a Live Hub, also not while that one is starting or stopped). When a Live Hub has written
+its file, the workbench ends its own Hub and attaches to the Live one, whichever of the two was started first.
 """
 import asyncio
 import contextlib
@@ -13,9 +10,9 @@ import os
 import signal
 from pathlib import Path
 
-from cli import hubfile
+from cli import hubfile, hubowner
 from cli.lang import T
-from hub.stack import Stack
+from hub.stack import Interrupted, Stack
 import plugins
 from plugins import offers, sources as plugin_sources
 from workbench import server
@@ -23,12 +20,6 @@ from workbench.core import Workbench
 
 ROOT = Path(__file__).resolve().parent.parent
 ADOPT_POLL = 0.5                 # how often an own-Hub workbench re-checks whether the production Hub has claimed its file (state check, not a startup delay: correctness never depends on it)
-
-
-def _own_hubfile_path(hub_file, production_claimed):
-    """Where our own Hub may write: the given path normally, but next to it when that path is
-    claimed by a production Hub (alive or momentarily down) — that file is not ours to overwrite."""
-    return str(hub_file) + ".ui" if production_claimed else str(hub_file)
 
 
 async def _watch_production(hub_file, own_info, adopted):
@@ -98,17 +89,17 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
                 mode = "attached"
                 say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
             except hubfile.NoHub:
-                claimed = hubfile.is_production(hubfile.read_raw(hub_file))
-                own_path = _own_hubfile_path(hub_file, claimed)
                 try:
                     plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
                 except (OSError, plugins.PluginError):
                     pass                                  # no usable workspace: the examples are still listed
-                stack = Stack(state_dir or Path(hub_file).with_name("ui-state"))
-                await stack.start()
-                info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the live Hub's (above)
-                hubfile.write(info, own_path)
-                wrote_hubfile, own_info = own_path, info
+                starting = Stack(state_dir or Path(hub_file).with_name("ui-state"), stop=stop)
+                try:
+                    stack = await starting.start()
+                except Interrupted:
+                    break
+                info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the Live Hub's (cli/hubowner.py)
+                wrote_hubfile, own_info = hubowner.claim(info, hub_file, stack.state.path, beside=True), info
                 mode = "own"
                 say(T("cli.ui.own_hub", port=stack.hub.port))
 
@@ -161,7 +152,7 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
             if stack is not None:
                 await stack.stop()
             if wrote_hubfile is not None and own_info is not None:
-                hubfile.remove_if(wrote_hubfile, own_info["pid"], own_info["port"])   # only ever our own file
+                hubowner.withdraw(own_info, wrote_hubfile)   # only ever our own file
         if not adopted.is_set() or stop.is_set():
             break
     return 0

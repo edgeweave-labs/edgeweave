@@ -2,7 +2,7 @@
 
 At a stop systemd sends SIGTERM, waits for a fixed time (`TimeoutStopSec`) and kills. How long a disk takes to confirm a file has no upper limit, so no number in a unit is right: a short one
 cuts off a Hub that is still writing, a long one waits as long for a Hub that hangs. So the program says it itself: as long as something waits for the disk it asks for more time, again and again
-(`EXTEND_TIMEOUT_USEC`, sd_notify(3)). When nothing waits it is silent, and a Hub that hangs for another reason is ended after the normal limit.
+(`EXTEND_TIMEOUT_USEC`, sd_notify(3)). When nothing waits it is silent. So `TimeoutStopSec` of the unit is how long there may be no word of progress, and a Hub that hangs for another reason is ended after it.
 
 The unit needs `NotifyAccess=main` (docs/reference/weave-hub.service.example). Without a service manager (a terminal, the tests) nothing is said.
 """
@@ -14,7 +14,7 @@ import sys
 import threading
 
 EVERY = 0.5         # seconds between two looks at what waits; the first message must come before the limit of the unit is over
-MORE = 90.0         # how long the program may be silent afterwards: a disk that stands still can also hold up a program that has to be read back into memory
+MORE = 120.0        # how long the program may be silent afterwards, the same as TimeoutStopSec of the unit: a disk that stands still can also hold up a program that has to be read back into memory
 
 
 def _tell(address, text):

@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
-from cli import command, describe, doctor, hubfile, scaffold, shot  # noqa: E402
+from cli import command, describe, doctor, hubfile, hubowner, scaffold, shot  # noqa: E402
 from i18n import cli_lang  # noqa: E402
 from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
@@ -270,6 +270,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     from hub.apphost import AppError, AppHost
     from hub.hub import Hub
     from hub.trace import Trace
+    hubowner.check(a_hubfile[0])
     token = secrets.token_hex(16)
     trace = Trace(trace_path)
     lan_kw = {}
@@ -293,7 +294,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform, "plugins": plugins.loaded_ids()}
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
-    hubfile.write(info, a_hubfile[0])
+    hubowner.claim(info, a_hubfile[0])
     hosts = []
     try:
         print(T("cli.hub.running", port=hub.port, hubfile=a_hubfile[0], trace=trace_path), flush=True)
@@ -317,7 +318,7 @@ async def _hub_main(apps, trace_path, port, as_json):
             await h.stop()
         await hub.stop()
         trace.close()
-        hubfile.remove_if(a_hubfile[0], os.getpid(), hub.port)   # never delete a file another owner has since written
+        hubowner.withdraw(info, a_hubfile[0])   # never delete a file another owner has since written
     return 0
 
 

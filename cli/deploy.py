@@ -96,11 +96,12 @@ def serve(a, die):
     from hub import service
     from hub.deploystate import StateError, StateLocked
     from hub.stack import Stack
+    stop = asyncio.Event()
     stack = Stack(state_dir_of(a), workspace=getattr(a, "workspace", None), port=a.port,
-                  listen_lan=getattr(a, "listen_lan", None), secrets_file=getattr(a, "secrets", None))
+                  listen_lan=getattr(a, "listen_lan", None), secrets_file=getattr(a, "secrets", None), stop=stop)
     with asyncio.Runner() as runner:
         try:
-            code = runner.run(_serve(stack))
+            code = runner.run(_serve(stack, stop))
         except StateLocked as e:
             return die(str(e), a.json, 1)
         except StateError as e:
@@ -110,21 +111,27 @@ def serve(a, die):
         service.leave(code)
 
 
-async def _serve(stack):
-    from cli import hubfile
+async def _serve(stack, stop):
+    from cli import hubowner
     from hub import service
-    stop = asyncio.Event()
+    from hub.stack import Interrupted
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)          # before anything is written, and until the process is gone: a signal that comes again changes nothing
-    await stack.start()
     try:
-        info = {**stack.info, "pid": os.getpid()}
-        hubfile.write(info, stack.state.hub_file)
+        await stack.start()
+    except Interrupted:
+        return 0
+    say = lambda text: print(text, file=sys.stderr, flush=True)      # noqa: E731
+    info, path = {**stack.info, "pid": os.getpid()}, stack.state.hub_file
+    keeper = None
+    try:
+        hubowner.publish(info, path)
+        keeper = asyncio.ensure_future(hubowner.keep(info, path, stack.hub.storage, say))
         if service.nobody_listens():
-            print(T("cli.deploy.unit_old"), file=sys.stderr, flush=True)
+            say(T("cli.deploy.unit_old"))
         for problem in plugins.setting_problems():
-            print(T("cli.config.problem", problem=problem, path=plugins.config_path()), file=sys.stderr, flush=True)
+            say(T("cli.config.problem", problem=problem, path=plugins.config_path()))
         print(T("cli.deploy.serving", port=stack.hub.port, state=stack.state.path, trace=stack.trace_path), flush=True)
         if stack.hub.lan_port:
             print(T("cli.hub.lan", host=stack.hub.lan[0], port=stack.hub.lan_port), flush=True)
@@ -132,7 +139,9 @@ async def _serve(stack):
         print(T("cli.deploy.serving_apps", n=n), flush=True)
         await stop.wait()
     finally:
-        stack.hub.storage.run(hubfile.remove_if, stack.state.hub_file, os.getpid(), stack.info["port"])      # never delete a file another owner has since written
+        if keeper is not None:
+            keeper.cancel()
+        stack.hub.storage.run(hubowner.withdraw, info, path)
         await stack.stop()                              # says that it is still writing before anything here waits for the disk
     return 0
 
