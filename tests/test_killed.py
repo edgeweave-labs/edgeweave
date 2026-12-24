@@ -78,6 +78,14 @@ class PiecesTests(unittest.TestCase):
         sweep([self.dir, self.dir / "nothing"])
         self.assertEqual(list(self.dir.iterdir()), [])
 
+    def test_a_folder_whose_parent_cannot_be_written_is_left_quietly(self):
+        # 上層不可寫:改名做不到,就安靜略過(公開版 rmtree 的 ignore_errors 也是這樣),不丟錯。
+        (self.dir / "a").mkdir()
+        self.dir.chmod(0o500)
+        self.addCleanup(self.dir.chmod, 0o700)
+        remove_folder(self.dir / "a")   # 不丟 PermissionError
+        self.assertTrue((self.dir / "a").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

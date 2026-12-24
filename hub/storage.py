@@ -100,8 +100,8 @@ def remove_folder(path):
             break
     try:
         os.rename(path, going)
-    except FileNotFoundError:
-        return
+    except OSError:
+        return   # no folder, or the parent folder cannot be written: no error (the public release's rmtree ignored errors the same way)
     shutil.rmtree(going, ignore_errors=True)
 
 
