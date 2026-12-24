@@ -28,6 +28,7 @@ Without a running event loop (the command line, a worker thread) every call does
 """
 import asyncio
 import concurrent.futures
+import itertools
 import logging
 import os
 import shutil
@@ -92,8 +93,11 @@ GOING = ".gone-"                 # no app and no device has a name that begins w
 def remove_folder(path):
     """A folder goes away as a whole: first its name, then what is in it. So one that is there is complete, also after a kill (`sweep` takes the rest away). No folder is no error."""
     path = Path(path)
-    going = path.with_name(GOING + path.name)
-    shutil.rmtree(going, ignore_errors=True)
+    for n in itertools.count():
+        going = path.with_name("%s%s%s" % (GOING, path.name, "~%d" % n if n else ""))
+        shutil.rmtree(going, ignore_errors=True)
+        if not os.path.lexists(going):                  # an earlier one that cannot be taken away (a file of somebody else in it) does not keep this one
+            break
     try:
         os.rename(path, going)
     except FileNotFoundError:

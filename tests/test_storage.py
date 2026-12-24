@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from hub import storage as storage_mod
-from hub.storage import Storage
+from hub.storage import Storage, remove_folder, sweep
 from tests.support import ROOT
 
 
@@ -188,6 +188,20 @@ class StorageTests(unittest.TestCase):
         with mock.patch.object(os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
             self.st.put(self.path("a"), "2")
         self.assertEqual((self.path("a").read_text(), self.errors), ("1", []))
+
+    def test_a_folder_goes_away_also_when_the_rest_of_an_earlier_one_cannot(self):
+        """`.gone-app` is still there with a file that may not be removed: the next folder of that name goes away all the same, and what can be cleared later is cleared."""
+        for n in ("first", "second", "third"):
+            (self.dir / "app" / n).mkdir(parents=True)
+            (self.dir / "app" / n / "f").write_text("x")
+            if n == "first":
+                (self.dir / "app" / n).chmod(0o500)                    # its file cannot be taken out
+            remove_folder(self.dir / "app")
+            self.assertFalse((self.dir / "app").exists(), n)
+        self.assertEqual([p.name for p in self.dir.iterdir()], [".gone-app"])
+        (self.dir / ".gone-app" / "first").chmod(0o700)
+        sweep([self.dir])
+        self.assertEqual(list(self.dir.iterdir()), [])
 
     def test_work_of_the_thread_cannot_wait_for_the_thread(self):
         with self.assertRaisesRegex(RuntimeError, "waits for the storage thread"):
