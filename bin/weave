@@ -6,8 +6,13 @@ import sys
 # without any activation step, so bin/weave and make always run the same
 # interpreter. The system python3 is never touched and never used.
 _HERE = os.path.realpath(__file__)
-_VENV = os.path.join(os.path.dirname(os.path.dirname(_HERE)), ".venv", "bin", "python")
-if os.path.exists(_VENV) and os.path.realpath(sys.executable) != os.path.realpath(_VENV):
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
+_VENV_DIR = os.path.join(_ROOT, ".venv")
+_VENV = os.path.join(_VENV_DIR, "bin", "python")
+# Compare the active environment (sys.prefix), not the binary path: a venv's
+# python is a symlink to the system one, so realpath(sys.executable) is equal
+# either way and would never switch.
+if os.path.exists(_VENV) and os.path.realpath(sys.prefix) != os.path.realpath(_VENV_DIR):
     os.execv(_VENV, [_VENV, _HERE] + sys.argv[1:])
 
 if sys.version_info < (3, 13):
