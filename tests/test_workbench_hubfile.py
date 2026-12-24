@@ -1,5 +1,7 @@
-"""hubfile 所有權：工作台自建的 Hub 不得覆寫或清掉正式（production）Hub 的連線檔，
-正式 Hub 就緒後工作台要接回，獨立使用模式維持不變。
+"""hubfile 所有權：工作台自建的 Hub 不得覆寫或清掉正式（production）Hub 的連線檔。
+
+不改接：工作台啟動時連上誰就一直用誰，之後才起來的正式 Hub 不會自己跟過去
+（要接正式 Hub 就重開工作台）；退場時也不清掉別人的連線檔。
 
 重現的線上事故（2026-12-12 開機競速）：三個 unit 同秒啟動時，工作台讀到過期正式檔後
 自起 Hub 並覆寫同路徑，正式提供者跟著連錯 Hub，生產目錄永遠缺提供者。
@@ -73,7 +75,9 @@ class HubfileOwnershipTests(unittest.TestCase):
             self.assertFalse(await self._port_open(infos[-1]["port"]))  # 自建 Hub 已收掉
         asyncio.run(asyncio.wait_for(go(), 60))
 
-    def test_own_session_adopts_the_production_hub_when_it_appears(self):
+    def test_a_production_hub_that_appears_later_is_not_followed(self):
+        """之後才起來的正式 Hub，工作台不自己跟過去：啟動時連上自建 Hub 就一直用它；
+        退場時正式 Hub 的連線檔還在（不是工作台寫的，不清）。"""
         async def go():
             infos = []
             task, stop = self._run_session(infos)
@@ -87,11 +91,12 @@ class HubfileOwnershipTests(unittest.TestCase):
                 await hub.start()
                 prod_info = {"host": "127.0.0.1", "port": hub.port, "token": token,
                              "pid": os.getpid(), "mode": "production", "state_dir": str(self.tmp)}
-                hubfile.write(prod_info, str(self.hub_file))           # 正式 Hub 就緒：寫入正式檔
-                await until(lambda: len(infos) >= 2 and infos[-1]["port"] == hub.port,
-                            what="workbench adopting the production Hub")
-                self.assertFalse(await self._port_open(own_port))      # 自建 Hub 已收掉
-                self.assertTrue(await self._port_open(hub.port))       # 正式 Hub 不被工作台收掉
+                hubfile.write(prod_info, str(self.hub_file))           # 正式 Hub 就緒：寫入同一個正式檔
+                await asyncio.sleep(1.5)                               # 以前這裡會改接：給足夠的時間
+                self.assertEqual(len(infos), 1)                        # 沒有第二代
+                self.assertEqual(infos[-1]["port"], own_port)          # 還在自建 Hub 上
+                self.assertTrue(await self._port_open(own_port))       # 自建 Hub 還活著
+                self.assertTrue(await self._port_open(hub.port))       # 正式 Hub 也不被收掉
             finally:
                 stop.set()
                 await asyncio.wait_for(task, 20)
@@ -100,6 +105,31 @@ class HubfileOwnershipTests(unittest.TestCase):
                 if trace is not None:
                     trace.close()
             self.assertEqual(json.loads(self.hub_file.read_text(encoding="utf-8"))["port"], prod_info["port"])
+        asyncio.run(asyncio.wait_for(go(), 60))
+
+    def test_a_running_production_hub_is_attached_at_startup(self):
+        """先開正式 Hub 再開工作台：直接接上，不自建第二個 Hub。"""
+        async def go():
+            token = secrets.token_hex(16)
+            trace = Trace(str(self.tmp / "prod-trace.jsonl"))
+            hub = Hub(token, trace=trace)
+            await hub.start()
+            try:
+                hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token,
+                               "pid": os.getpid(), "mode": "production",
+                               "state_dir": str(self.tmp)}, str(self.hub_file))
+                infos = []
+                task, stop = self._run_session(infos)
+                try:
+                    await until(lambda: infos, what="attached ready")
+                    self.assertEqual(infos[-1]["port"], hub.port)      # 接上的就是正式 Hub
+                    self.assertFalse((self.tmp / "ui-state").exists())  # 沒自建狀態
+                finally:
+                    stop.set()
+                    await asyncio.wait_for(task, 20)
+            finally:
+                await hub.stop()
+                trace.close()
         asyncio.run(asyncio.wait_for(go(), 60))
 
     def test_a_provider_reading_the_production_hubfile_binds_to_the_production_hub(self):

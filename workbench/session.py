@@ -2,11 +2,12 @@
 
 結束時只收掉自己起的東西。
 
-hubfile 所有權（2026-12-12 開機競速事故的根因修法）：正式 Hub 的連線檔是它的財產——
-工作台自建的 Hub 在正式檔被 claiming（mode=production，死活都不論）時改寫到旁邊的
-自用檔，永不覆寫、不刪除正式檔；正式 Hub 就緒（檔案變成活的 production 宣告）時，
-工作台收掉自建 Hub 改接正式的。規則不靠啟動先後或等待秒數：先後的任何組合都收斂到
-「接上活著的正式 Hub」或「自己獨立跑」，不會互相覆寫。
+連線檔是 Hub 的財產：自建 Hub 的連線資訊寫到給定的連線檔；該檔若已被正式 Hub 宣告
+（mode=production，死活都不論），自建 Hub 改寫到旁邊的自用檔，永不覆寫、不刪除正式檔。
+
+不改接：啟動時連上哪一個 Hub，結束前就一直用哪一個，之後出現的 Hub 不會自己跟過去。
+要接正式 Hub，先把它開起來再開工作台（或用 --hub-file 指名）；順序反了就重開工作台。
+自動改接是已知限制。正式 Hub 自己的狀態資料夾不能拿來當 --state-dir，會直接拒絕。
 """
 import asyncio
 import contextlib
@@ -23,24 +24,12 @@ from workbench import server
 from workbench.core import Workbench
 
 ROOT = Path(__file__).resolve().parent.parent
-ADOPT_POLL = 0.5                 # how often an own-Hub workbench re-checks whether the production Hub has claimed its file (state check, not a startup delay: correctness never depends on it)
 
 
 def _own_hubfile_path(hub_file, production_claimed):
     """Where our own Hub may write: the given path normally, but next to it when that path is
     claimed by a production Hub (alive or momentarily down) — that file is not ours to overwrite."""
     return str(hub_file) + ".ui" if production_claimed else str(hub_file)
-
-
-async def _watch_production(hub_file, own_info, adopted):
-    """Set `adopted` once the file at hub_file describes a live production Hub that is not ours."""
-    while True:
-        await asyncio.sleep(ADOPT_POLL)
-        raw = hubfile.read_raw(hub_file)
-        if hubfile.is_production(raw) and hubfile.alive(raw) \
-                and (raw.get("pid"), raw.get("port")) != (own_info["pid"], own_info["port"]):
-            adopted.set()
-            return
 
 
 def is_loopback(host):
@@ -97,86 +86,75 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
 
 
 async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_engine, front, state_dir):
-    while True:                                     # one iteration per backend generation (own, then attached after adoption)
-        stack = None
-        wrote_hubfile = None
-        own_info = None
-        wb = srv = engine = None
-        watcher = None
-        adopted = asyncio.Event()
+    # Single pass: the Hub attached at startup stays for the whole run; a Hub that appears later
+    # is not followed (restart the workbench to attach to it).
+    stack = None
+    wrote_hubfile = None
+    own_info = None
+    wb = srv = engine = None
+    try:
         try:
+            info = hubfile.read(hub_file)
+            mode = "attached"
+            say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
+        except hubfile.NoHub:
+            claimed = hubfile.is_production(hubfile.read_raw(hub_file))
+            own_path = _own_hubfile_path(hub_file, claimed)
             try:
-                info = hubfile.read(hub_file)
-                mode = "attached"
-                say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
-            except hubfile.NoHub:
-                claimed = hubfile.is_production(hubfile.read_raw(hub_file))
-                own_path = _own_hubfile_path(hub_file, claimed)
-                try:
-                    plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
-                except (OSError, plugins.PluginError):
-                    pass                                  # no usable workspace: the examples are still listed
-                starting = Stack(state_dir or Path(str(hub_file)).with_name("ui-state"), stop=stop)
-                try:
-                    stack = await starting.start()
-                except Interrupted:
-                    break
-                info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the live Hub's (above)
-                hubfile.write(info, own_path)
-                wrote_hubfile, own_info = own_path, info
-                mode = "own"
-                say(T("cli.ui.own_hub", port=stack.hub.port))
+                plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
+            except (OSError, plugins.PluginError):
+                pass                                  # no usable workspace: the examples are still listed
+            starting = Stack(state_dir or Path(str(hub_file)).with_name("ui-state"), stop=stop)
+            try:
+                stack = await starting.start()
+            except Interrupted:
+                return 0           # stopped while starting: nothing is up, the finally below has nothing to tear down
+            info = {**stack.info, "pid": os.getpid(), "mode": "ui"}      # not "production": that claim is the live Hub's (above)
+            hubfile.write(info, own_path)
+            wrote_hubfile, own_info = own_path, info
+            mode = "own"
+            say(T("cli.ui.own_hub", port=stack.hub.port))
 
-            wb = Workbench(info, plugin_sources.board_dirs(), mode)
-            if mode == "attached":
-                wb.reload_info = lambda: hubfile.read(hub_file)      # after the Hub restarts it writes a new token (and maybe port) here
-            await wb.start()
-            engine = None
-            srv = server.build(wb, host, port, allow_hosts, front)
-            if vibe:
-                from vibe import web as vibe_web
-                from vibe.engine import Engine
-                try:
-                    engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
-                except (OSError, plugins.PluginError) as e:      # no usable workspace: the workbench still runs, only "say one sentence" is off
-                    say(T("cli.ui.no_workspace", err=e))
-                    engine = None
-                if engine is not None:
-                    if vibe_engine is None:
-                        from vibe.engine import HubLink
-                        engine.hub = HubLink(wb)                                    # drafts and trial devices are the live Hub's: the engine asks it
-                        engine.physical_devices = wb.deploy.physical_devices       # a new app is first tried on copies of the devices you have
-                    vibe_web.mount(srv, engine)
-            srv.vibe = engine is not None       # /vibe.json names vibe.js only when "say one sentence" is really mounted
-            await srv.start()
-            shown = host if ":" not in host else "[%s]" % host
-            url = "http://%s:%d/" % (shown, srv.port)
-            say(T("cli.ui.url") + url)
-            if not is_loopback(host):
-                say(T("cli.ui.no_login"))
-            say(T("cli.ui.bye"))
-            if ready:
-                ready(url, info)
-            waiters = {asyncio.create_task(stop.wait())}
-            if mode == "own":
-                watcher = asyncio.create_task(_watch_production(hub_file, own_info, adopted))
-                waiters.add(asyncio.create_task(adopted.wait()))
-            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-            for w in waiters:
-                w.cancel()
-        finally:
-            if watcher is not None:
-                watcher.cancel()
+        wb = Workbench(info, plugin_sources.board_dirs(), mode)
+        if mode == "attached":
+            wb.reload_info = lambda: hubfile.read(hub_file)      # after the Hub restarts it writes a new token (and maybe port) here
+        await wb.start()
+        engine = None
+        srv = server.build(wb, host, port, allow_hosts, front)
+        if vibe:
+            from vibe import web as vibe_web
+            from vibe.engine import Engine
+            try:
+                engine = vibe_engine or Engine(plugins.ensure_workspace(), code_root=ROOT)
+            except (OSError, plugins.PluginError) as e:      # no usable workspace: the workbench still runs, only "say one sentence" is off
+                say(T("cli.ui.no_workspace", err=e))
+                engine = None
             if engine is not None:
-                await engine.close()
-            if srv is not None:
-                await srv.stop()
-            if wb is not None:
-                await wb.stop()
-            if stack is not None:
-                await stack.stop()
-            if wrote_hubfile is not None and own_info is not None:
-                hubfile.remove_if(wrote_hubfile, own_info["pid"], own_info["port"])   # only ever our own file
-        if not adopted.is_set() or stop.is_set():
-            break
+                if vibe_engine is None:
+                    from vibe.engine import HubLink
+                    engine.hub = HubLink(wb)                                    # drafts and trial devices are the live Hub's: the engine asks it
+                    engine.physical_devices = wb.deploy.physical_devices       # a new app is first tried on copies of the devices you have
+                vibe_web.mount(srv, engine)
+        srv.vibe = engine is not None       # /vibe.json names vibe.js only when "say one sentence" is really mounted
+        await srv.start()
+        shown = host if ":" not in host else "[%s]" % host
+        url = "http://%s:%d/" % (shown, srv.port)
+        say(T("cli.ui.url") + url)
+        if not is_loopback(host):
+            say(T("cli.ui.no_login"))
+        say(T("cli.ui.bye"))
+        if ready:
+            ready(url, info)
+        await stop.wait()
+    finally:
+        if engine is not None:
+            await engine.close()
+        if srv is not None:
+            await srv.stop()
+        if wb is not None:
+            await wb.stop()
+        if stack is not None:
+            await stack.stop()
+        if wrote_hubfile is not None and own_info is not None:
+            hubfile.remove_if(wrote_hubfile, own_info["pid"], own_info["port"])   # only ever our own file
     return 0
