@@ -38,13 +38,24 @@ class HubfileOwnershipTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="edgeweave-hubfile-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.hub_file = self.tmp / "hub.json"
+        # The Live Hub's folder of interest is ours and dead here, so the run never depends on the machine's real Live Hub.
+        self.env_state = self.tmp / "env-state"
+        self.env_state.mkdir()
 
-    def _run_session(self, infos):
+    def _run_session(self, infos, hub_file=None, **kw):
         stop = asyncio.Event()
+        kw.setdefault("state_dir", str(self.env_state))
+        hf = hub_file if isinstance(hub_file, hubfile.HubPath) else str(hub_file or self.hub_file)
         task = asyncio.create_task(session.run(
-            host="127.0.0.1", port=0, hub_file=str(self.hub_file), vibe=False, say=lambda *a: None,
-            ready=lambda url, info: infos.append(dict(info)), stop_event=stop))
+            host="127.0.0.1", port=0, hub_file=hf, vibe=False, say=lambda *a: None,
+            ready=lambda url, info: infos.append(dict(info)), stop_event=stop, **kw))
         return task, stop
+
+    def _publish_live(self, folder, hub, token):
+        """Publish a Live Hub's file backed by a real listening Hub."""
+        hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token,
+                       "pid": os.getpid(), "mode": "production", "state_dir": str(folder)},
+                      str(Path(folder) / "hub.json"))
 
     async def _port_open(self, port):
         try:
@@ -85,13 +96,14 @@ class HubfileOwnershipTests(unittest.TestCase):
                 trace = Trace(str(self.tmp / "prod-trace.jsonl"))
                 hub = Hub(token, trace=trace)
                 await hub.start()
-                prod_info = {"host": "127.0.0.1", "port": hub.port, "token": token,
-                             "pid": os.getpid(), "mode": "production", "state_dir": str(self.tmp)}
-                hubfile.write(prod_info, str(self.hub_file))           # 正式 Hub 就緒：寫入正式檔
+                self._publish_live(self.env_state, hub, token)
                 await until(lambda: len(infos) >= 2 and infos[-1]["port"] == hub.port,
                             what="workbench adopting the production Hub")
                 self.assertFalse(await self._port_open(own_port))      # 自建 Hub 已收掉
                 self.assertTrue(await self._port_open(hub.port))       # 正式 Hub 不被工作台收掉
+                live = self.env_state / "hub.json"
+                self.assertEqual(json.loads(live.read_text(encoding="utf-8"))["port"], hub.port)
+                self.assertFalse(self.hub_file.exists())              # 自建檔已在改接時撤下
             finally:
                 stop.set()
                 await asyncio.wait_for(task, 20)
@@ -99,7 +111,6 @@ class HubfileOwnershipTests(unittest.TestCase):
                     await hub.stop()
                 if trace is not None:
                     trace.close()
-            self.assertEqual(json.loads(self.hub_file.read_text(encoding="utf-8"))["port"], prod_info["port"])
         asyncio.run(asyncio.wait_for(go(), 60))
 
     def test_a_provider_reading_the_production_hubfile_binds_to_the_production_hub(self):
@@ -158,6 +169,102 @@ class HubfileOwnershipTests(unittest.TestCase):
                 await asyncio.wait_for(task, 20)
             self.assertFalse(self.hub_file.exists())                   # 還是自己的檔時，退場照清
         asyncio.run(asyncio.wait_for(go(), 60))
+
+    def test_workbench_started_first_adopts_the_live_hub_that_starts_later(self):
+        """全新電腦：先開工作台（自建 Hub），後開正式 Hub，工作台改接過去。"""
+        live_dir = self.tmp / "live"
+        live_dir.mkdir()
+        async def go():
+            infos = []
+            task, stop = self._run_session(infos, hub_file=self.tmp / "fore.json", state_dir=live_dir)
+            hub = trace = None
+            try:
+                await until(lambda: infos, what="own hub ready")
+                own_port = infos[-1]["port"]
+                token = secrets.token_hex(16)
+                trace = Trace(str(self.tmp / "live-trace.jsonl"))
+                hub = Hub(token, trace=trace)
+                await hub.start()
+                self._publish_live(live_dir, hub, token)
+                await until(lambda: len(infos) >= 2 and infos[-1]["port"] == hub.port,
+                            what="workbench adopting the later Live Hub")
+                self.assertFalse(await self._port_open(own_port))      # 自建 Hub 已收掉
+            finally:
+                stop.set()
+                await asyncio.wait_for(task, 20)
+                if hub is not None:
+                    await hub.stop()
+                if trace is not None:
+                    trace.close()
+        asyncio.run(asyncio.wait_for(go(), 120))
+
+    def test_own_hub_never_uses_the_live_state_folder(self):
+        """weave ui --state-dir DIR（正式 Hub 沒開）：自建 Hub 用 DIR 旁邊的
+        ui-state；DIR 的鎖還能被正式 Hub 拿走；正式 Hub 出現後照規則改接。"""
+        from hub.deploystate import StateDir
+        live_dir = self.tmp / "live"
+        live_dir.mkdir()
+        async def go():
+            infos = []
+            task, stop = self._run_session(
+                infos, hub_file=live_dir / "hub.json", state_dir=live_dir)
+            hub = trace = None
+            try:
+                await until(lambda: infos, what="own hub ready")
+                self.assertFalse((live_dir / "hub.lock").exists())     # 沒佔正式資料夾的鎖
+                self.assertTrue((live_dir / "ui-state" / "hub.lock").exists())
+                sd = StateDir(live_dir)                                # 正式 Hub 現在還拿得到
+                sd.lock()
+                try:
+                    pass
+                finally:
+                    sd.unlock()
+                token = secrets.token_hex(16)
+                trace = Trace(str(self.tmp / "live-trace.jsonl"))
+                hub = Hub(token, trace=trace)
+                await hub.start()
+                self._publish_live(live_dir, hub, token)
+                await until(lambda: len(infos) >= 2 and infos[-1]["port"] == hub.port,
+                            what="workbench adopting the later Live Hub")
+            finally:
+                stop.set()
+                await asyncio.wait_for(task, 20)
+                if hub is not None:
+                    await hub.stop()
+                if trace is not None:
+                    trace.close()
+        asyncio.run(asyncio.wait_for(go(), 120))
+
+    def test_a_named_hub_file_is_never_switched(self):
+        """已指名的 Hub 不改接：正式檔出現也不跟過去。"""
+        live_dir = self.tmp / "live"
+        live_dir.mkdir()
+        named = hubfile.HubPath(str(self.tmp / "named.json"), True)
+        async def go():
+            infos = []
+            task, stop = self._run_session(infos, hub_file=named, state_dir=live_dir)
+            hub = trace = None
+            try:
+                await until(lambda: infos, what="own hub ready")
+                own_port = infos[-1]["port"]
+                token = secrets.token_hex(16)
+                trace = Trace(str(self.tmp / "live-trace.jsonl"))
+                hub = Hub(token, trace=trace)
+                await hub.start()
+                hubfile.write({"host": "127.0.0.1", "port": hub.port, "token": token,
+                               "pid": os.getpid(), "mode": "production",
+                               "state_dir": str(live_dir)}, str(live_dir / "hub.json"))
+                await asyncio.sleep(2.0)                             # 幾個改接週期都過去了
+                self.assertEqual(len(infos), 1)                        # 還在自己的 Hub 上
+                self.assertTrue(await self._port_open(own_port))
+            finally:
+                stop.set()
+                await asyncio.wait_for(task, 20)
+                if hub is not None:
+                    await hub.stop()
+                if trace is not None:
+                    trace.close()
+        asyncio.run(asyncio.wait_for(go(), 120))
 
 
 if __name__ == "__main__":

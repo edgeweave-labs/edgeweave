@@ -1,8 +1,9 @@
-"""weave ui 的工作階段：有執行中的 Hub 就接上去；沒有就在行程內起同一套 live Hub（hub/stack.py，自己的狀態資料夾）。
+"""weave ui 的工作階段：有執行中的 Hub 就接上去；沒有就在行程內起同一套 live Hub（hub/stack.py，自己的狀態資料夾在連線檔旁邊的 ui-state，絕不用正式 Hub 的狀態資料夾）。
 結束時只收掉自己起的東西。
 
-The connection file: who may write where is decided in cli/hubowner.py (our own Hub never writes the file of a Live Hub, also not while that one is starting or stopped). When a Live Hub has written
-its file, the workbench ends its own Hub and attaches to the Live one, whichever of the two was started first.
+The connection file: who may write where is decided in cli/hubowner.py (our own Hub never writes the file of a Live Hub, also not while that one is starting or stopped). The search follows the same
+rule as every command (cli/hubfile.py): the Live Hub's file first, then the file that was passed in. When a Live Hub has written its file, the workbench ends its own Hub and attaches to the Live one,
+whichever of the two was started first. A Hub file that was explicitly named (--hub-file or WEAVE_HUB_FILE) is never switched away from.
 """
 import asyncio
 import contextlib
@@ -19,14 +20,24 @@ from workbench import server
 from workbench.core import Workbench
 
 ROOT = Path(__file__).resolve().parent.parent
-ADOPT_POLL = 0.5                 # how often an own-Hub workbench re-checks whether the production Hub has claimed its file (state check, not a startup delay: correctness never depends on it)
+ADOPT_POLL = 0.5                 # how often an own-Hub workbench re-checks whether the Live Hub has claimed its file (state check, not a startup delay: correctness never depends on it)
 
 
-async def _watch_production(hub_file, own_info, adopted):
-    """Set `adopted` once the file at hub_file describes a live production Hub that is not ours."""
+def _live_file(state_dir):
+    """The Live Hub's connection file for this workbench: the explicit folder's, else the default one.
+
+    The same place cli/hubfile.py points an unnamed command at (a --state-dir flag, else EDGEWEAVE_STATE_DIR, else the default state folder).
+    """
+    from hub.deploystate import default_state_dir
+    sd = state_dir or os.environ.get("EDGEWEAVE_STATE_DIR")
+    return Path(sd).expanduser() / "hub.json" if sd else default_state_dir() / "hub.json"
+
+
+async def _watch_live(live, own_info, adopted):
+    """Set `adopted` once the Live Hub's file describes a live production Hub that is not ours."""
     while True:
         await asyncio.sleep(ADOPT_POLL)
-        raw = hubfile.read_raw(hub_file)
+        raw = hubfile.read_raw(live)
         if hubfile.is_production(raw) and hubfile.alive(raw) \
                 and (raw.get("pid"), raw.get("port")) != (own_info["pid"], own_info["port"]):
             adopted.set()
@@ -58,7 +69,7 @@ def _signals(stop):
 async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None,
               front=None, state_dir=None):
     """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
-    state_dir：自己起 Hub 時的狀態資料夾（預設是連線資訊檔旁邊的 ui-state）。
+    state_dir：要接上的正式 Hub 的狀態資料夾（預設是預設狀態資料夾）。自己起的 Hub 一律用連線資訊檔旁邊的 ui-state，絕不用這個資料夾。
     vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。
     front: see workbench/httpd.py; for a program that embeds the workbench. What such a program offers is set in plugins/offers.py before this is called."""
     if vibe:
@@ -76,6 +87,8 @@ async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=()
 
 
 async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_engine, front, state_dir):
+    is_named = bool(getattr(hub_file, "named", False))
+    live = _live_file(state_dir)      # an unnamed workbench follows the same search as every command: the Live Hub's file first
     while True:                                     # one iteration per backend generation (own, then attached after adoption)
         stack = None
         wrote_hubfile = None
@@ -85,15 +98,17 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
         adopted = asyncio.Event()
         try:
             try:
-                info = hubfile.read(hub_file)
+                attached = hub_file if is_named or not hubfile.is_live(live) else live
+                info = hubfile.read(attached)
                 mode = "attached"
-                say(T("cli.ui.attached", host=info["host"], port=info["port"], path=hub_file))
+                say(T("cli.ui.attached", host=info["host"], port=info["port"], path=attached))
             except hubfile.NoHub:
                 try:
                     plugins.ensure_workspace()            # the workspace exists before the app list is read, so apps vibe makes later are found
                 except (OSError, plugins.PluginError):
                     pass                                  # no usable workspace: the examples are still listed
-                starting = Stack(state_dir or Path(hub_file).with_name("ui-state"), stop=stop)
+                # Our own Hub keeps its state beside the file it claims (ui-state), never in a Live Hub's state folder.
+                starting = Stack(Path(hub_file).with_name("ui-state"), stop=stop)
                 try:
                     stack = await starting.start()
                 except Interrupted:
@@ -105,7 +120,7 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
 
             wb = Workbench(info, plugin_sources.board_dirs(), mode)
             if mode == "attached":
-                wb.reload_info = lambda: hubfile.read(hub_file)      # after the Hub restarts it writes a new token (and maybe port) here
+                wb.reload_info = lambda: hubfile.read(attached)      # after the Hub restarts it writes a new token (and maybe port) here
             await wb.start()
             engine = None
             srv = server.build(wb, host, port, allow_hosts, front)
@@ -134,8 +149,8 @@ async def _run(stop, host, port, hub_file, allow_hosts, say, ready, vibe, vibe_e
             if ready:
                 ready(url, info)
             waiters = {asyncio.create_task(stop.wait())}
-            if mode == "own":
-                watcher = asyncio.create_task(_watch_production(hub_file, own_info, adopted))
+            if mode == "own" and not is_named:
+                watcher = asyncio.create_task(_watch_live(live, own_info, adopted))
                 waiters.add(asyncio.create_task(adopted.wait()))
             await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
             for w in waiters:
