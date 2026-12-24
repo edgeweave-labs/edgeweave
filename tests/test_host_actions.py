@@ -41,8 +41,8 @@ def is_dead(pid):
     try:
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
-        return True
+    except (FileNotFoundError, ProcessLookupError):
+        return True          # 在 open 和 read 之間被收走：已經不在了
 
 
 class TestsNeverTouchTheLiveHostTests(unittest.TestCase):

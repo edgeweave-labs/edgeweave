@@ -29,7 +29,7 @@ weave deploy <app> --to <device>                                         # insta
 | `--secrets FILE` | Secrets file for the network keys. Default `~/.config/edgeweave/secrets.env`. |
 
 `weave deploy`, `weave device ...` and the other commands find the live Hub through `<state folder>/hub.json`; pass `--state-dir` (or set
-`EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave ui --state-dir <state folder>`. Attached to a
+`EDGEWEAVE_STATE_DIR`) when you do not use the default. To look at the Live Hub with the workbench, start the Live Hub first and run plain `weave ui` (it attaches by itself), or name the Live file: `weave --hub-file <state folder>/hub.json ui`. Attached to a
 Hub for trying things out instead, the workbench disables "install on device" and says why.
 
 ### Where apps come from
@@ -363,8 +363,9 @@ To go back, stop the Hub, put back the version that was noted, start. The unit m
 ### Who writes `hub.json`
 
 `hub.json` in the state folder belongs to the Live Hub of that folder: while it runs, while it starts, and also while it is stopped and the file is not there (`hub.lock` marks the folder). A workbench that
-finds no Live Hub starts a Hub of its own and writes beside it, to `hub.json.ui`; when the Live Hub is up, the workbench ends its own and attaches. So the two may be started in any order, also in the
-same second. `weave hub` in the foreground with `--hub-file` on that place is refused. Which file the commands use is in [cli.md](cli.md) ("Which Hub"):
+finds no running Hub starts one of its own and writes the connection file it was given (that file plus `.ui` when the Live file is claimed). Start the
+Live Hub first all the same: a workbench started before it keeps its own Hub and does not switch to it (restart the workbench). `weave hub` in the foreground with `--hub-file` on that place is refused, and so is
+`weave ui --state-dir` pointing at the Live Hub's state folder. Which file the commands use is in [cli.md](cli.md) ("Which Hub"):
 the Live file wins whenever it is really running; the workbench file is only ever used when it is named (`--hub-file`).
 
 When the file is changed all the same (an older workbench, somebody deletes it), the Live Hub notices it within about 2 seconds, writes it again and says so in the journal. A program that read the
@@ -400,7 +401,7 @@ It looks at the user units `weave-*` and `edgeweave-*`; name other patterns with
 
 ## The workbench "install on device"
 
-`weave ui --state-dir <state folder>` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
+A workbench attached to the live Hub (start the Hub first, then plain `weave ui`, or name its file) only calls `hub.deploy` for this. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);

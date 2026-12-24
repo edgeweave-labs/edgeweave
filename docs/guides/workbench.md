@@ -16,7 +16,7 @@ It prints an address such as `http://127.0.0.1:41873/`; open it in a browser. Pr
 | --- | --- |
 | `weave ui` with no Hub running | It starts a Hub of its own. Devices can connect to it, and its state is kept in its own folder. |
 | `weave ui` while a Hub is running | It attaches to it. Attached to the **Live** Hub (`weave hub --production`) it also shows physical devices and can install apps on them. |
-| `weave ui --state-dir <state-dir>` | Attaches to the Live Hub whose state folder is `<state-dir>` ([../reference/production-hub.md](../reference/production-hub.md)). |
+| `weave ui --state-dir <state-dir>` | Its own Hub keeps its state in `<state-dir>` (default: `ui-state` next to the connection file). Pointing it at the Live Hub's state folder is refused (see below). |
 
 Options (`weave ui --help`):
 
@@ -24,8 +24,10 @@ Options (`weave ui --help`):
 | --- | --- |
 | `--host ADDRESS`, `--port N` | Where to listen. Default `127.0.0.1` and a free port. **There is no login**, so do not listen on a public network. Use a private network (for example a VPN) when you want to open it from a phone. |
 | `--allow-host NAME` | Besides IP addresses, accept this host name in the address bar (the workbench checks the `Host` header). |
-| `--state-dir DIR` | Where the Hub the workbench starts itself keeps its state (default: `ui-state` next to the connection file). With a Hub already running it attaches to that one and starts nothing. |
+| `--state-dir DIR` | Where the Hub the workbench starts itself keeps its state (default: `ui-state` next to the connection file). With a Hub already running it attaches to that one and starts nothing. `--state-dir` pointing at the Live Hub's state folder is refused: to look at the Live Hub, start it first and run the workbench without `--state-dir`, or name its file with `--hub-file`. |
 | `--no-vibe` | Leave out "say one sentence to build an app" ([vibe-mode.md](vibe-mode.md)). |
+
+Order matters: a workbench started before the Live Hub keeps its own Hub and does not switch to the Live one (known limitation). When that happens, stop the workbench (Ctrl-C) and start it again: with the Live Hub running it attaches to it. To use the Live Hub from the start, name its file: `weave --hub-file <state folder>/hub.json ui`.
 
 The language of the interface follows the browser's choice in the switch at the bottom of the sidebar; the command line follows `EDGEWEAVE_LANG`
 (English by default, `zh-TW` for Traditional Chinese). Words follow [../reference/glossary.md](../reference/glossary.md).

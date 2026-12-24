@@ -271,16 +271,42 @@ class CommitTests(TmpCase):
         return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
                 "GIT_COMMITTER_NAME": cname, "GIT_COMMITTER_EMAIL": cemail or email}
 
-    def test_a_personal_account_as_committer_is_rejected(self):
-        """反例：作者正確，提交者是個人的 no-reply 帳號 → 工具必須有問題（舊規則只看信箱格式，會放行）。"""
+    def test_a_personal_account_as_committer_passes_unless_the_maintainer_is_required(self):
+        """反例：作者正確，提交者是個人的 no-reply 帳號 → 平時不紅（外人、合併按鈕、fork 都長這樣），
+        只有維護者推送前檢查（require_maintainer）才紅。"""
         self.git("init", "-q", "-b", "main")
         (self.tree / "f").write_text("1\n")
         self.git("add", "f")
         self.git("commit", "-q", "-m", "work", env=self.who(
             "EdgeWeave Labs", "319481507+edgeweave-labs@users.noreply.github.com",
             cname="someone", cemail="1234567+someone@users.noreply.github.com"))
-        got = C.check_commits(self.tree)
+        self.assertEqual(C.check_commits(self.tree), [])
+        got = C.check_commits(self.tree, require_maintainer=True)
+        self.assertEqual(len(got), 1, got)
         self.assertTrue(any("committer" in g for g in got), got)
+
+    def test_a_merge_button_commit_passes_unless_the_maintainer_is_required(self):
+        """真的合併提交：作者是按按鈕的人，提交者是 GitHub → 平時不紅，維護者推送前檢查才紅。"""
+        me = self.who("EdgeWeave Labs", "319481507+edgeweave-labs@users.noreply.github.com")
+        self.git("init", "-q", "-b", "main")
+        (self.tree / "f").write_text("1\n")
+        self.git("add", "f")
+        self.git("commit", "-q", "-m", "start", env=me)
+        self.git("checkout", "-q", "-b", "outsider")
+        (self.tree / "f").write_text("2\n")
+        self.git("commit", "-q", "-am", "from a fork", env=self.who(
+            "someone", "1234567+someone@users.noreply.github.com",
+            cname="someone", cemail="1234567+someone@users.noreply.github.com"))
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "-q", "-m", "merge the fork", "outsider", env={
+            **GIT_ENV, "GIT_AUTHOR_NAME": "EdgeWeave Labs",
+            "GIT_AUTHOR_EMAIL": "319481507+edgeweave-labs@users.noreply.github.com",
+            "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"})
+        got = C.check_commits(self.tree)
+        self.assertEqual(got, [], got)
+        got = C.check_commits(self.tree, require_maintainer=True)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("committer", got[0])
 
     def test_commit_authors_are_checked(self):
         self.git("init", "-q", "-b", "main")
@@ -289,16 +315,16 @@ class CommitTests(TmpCase):
         bad = self.who("x", "someone@gmail.com")
         good = self.who("x", "1+x@users.noreply.example")
         self.git("commit", "-q", "-m", "old", env=bad)
-        self.assertEqual(len(C.check_commits(self.tree)), 2)                     # on main: the newest commit is checked (author and committer)
+        self.assertEqual(len(C.check_commits(self.tree)), 1)                     # on main: the newest commit is checked (the committer is only judged with require_maintainer)
         self.assertEqual(C.check_commits(self.tree, allowed_emails=["someone@gmail.com"]), [])   # an allowed address passes (an outside contributor)
         self.git("checkout", "-q", "-b", "work")
         (self.tree / "f").write_text("2\n")
         self.git("commit", "-q", "-am", "new", env=good)
         self.assertEqual(C.check_commits(self.tree), [])                          # on a branch: only commits that are not on main (older history is not judged)
-        self.assertEqual(len(C.check_commits(self.tree, "all")), 2)               # --history all judges every commit
+        self.assertEqual(len(C.check_commits(self.tree, "all")), 1)               # --history all judges every commit
         (self.tree / "f").write_text("3\n")
         self.git("commit", "-q", "-am", "new bad", env=bad)
-        self.assertEqual(len(C.check_commits(self.tree)), 2)
+        self.assertEqual(len(C.check_commits(self.tree)), 1)
 
     def test_names_and_messages_of_new_commits_are_checked_against_the_lists(self):
         deny = C.load_deny_file(self.deny)
@@ -466,9 +492,39 @@ class RepositoryTests(unittest.TestCase):
         problems = C.scan_tree(ROOT, deny, C.load_policy()["allowed_address"])
         self.assertEqual(problems, [], "\n".join(problems[:20]))
 
-    def test_new_commits_have_a_no_reply_author(self):
-        problems = C.check_commits(ROOT, allowed_emails=C.load_policy()["allowed_emails"])
-        self.assertEqual(problems, [], "\n".join(problems))
+    def test_identity_rules_on_a_fixture_history_with_a_real_merge(self):
+        """The suite never judges the current history: a fixture repository with a genuine merge commit
+        (committer GitHub, the way the hosting page's button makes it) is green without --require-maintainer
+        and names the committer with it."""
+        tmp = Path(tempfile.mkdtemp(prefix="edgeweave-clean-merge-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+
+        def git(*a, env=None):
+            r = subprocess.run(["git", "-C", str(tmp)] + list(a), capture_output=True, text=True,
+                               env={**GIT_ENV, **(env or {})})
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+        me = {"GIT_AUTHOR_NAME": "EdgeWeave Labs",
+              "GIT_AUTHOR_EMAIL": "319481507+edgeweave-labs@users.noreply.github.com",
+              "GIT_COMMITTER_NAME": "EdgeWeave Labs",
+              "GIT_COMMITTER_EMAIL": "319481507+edgeweave-labs@users.noreply.github.com"}
+        git("init", "-q", "-b", "main")
+        (tmp / "f").write_text("1\n")
+        git("add", "f")
+        git("commit", "-q", "-m", "start", env=me)
+        git("checkout", "-q", "-b", "outsider")
+        (tmp / "f").write_text("2\n")
+        git("commit", "-q", "-am", "from a fork", env={
+            "GIT_AUTHOR_NAME": "someone", "GIT_AUTHOR_EMAIL": "1234567+someone@users.noreply.github.com",
+            "GIT_COMMITTER_NAME": "someone", "GIT_COMMITTER_EMAIL": "1234567+someone@users.noreply.github.com"})
+        git("checkout", "-q", "main")
+        git("merge", "--no-ff", "-q", "-m", "merge the fork", "outsider", env={
+            "GIT_AUTHOR_NAME": me["GIT_AUTHOR_NAME"], "GIT_AUTHOR_EMAIL": me["GIT_AUTHOR_EMAIL"],
+            "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"})
+        self.assertEqual(C.check_commits(tmp), [])
+        got = C.check_commits(tmp, require_maintainer=True)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("committer", got[0])
 
     def test_the_tool_and_its_policy_hold_no_private_word(self):
         """The tool is public: it names no word of any deny list (a list in the repository would be the leak). A regression guard for the

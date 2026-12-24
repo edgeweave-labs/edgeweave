@@ -86,6 +86,25 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(disk.landed, [("first", "x"), ("a", "v99")])
         go(run())
 
+    def test_run_names_plain_words_for_the_stop_note(self):
+        """storage.run(fn, what=...): the stop note names the words, not the function (no internal word like `withdraw`)."""
+        started, release = threading.Event(), threading.Event()
+
+        def slow():
+            started.set()
+            self.assertTrue(release.wait(10))
+
+        async def run():
+            t = self.st.run(slow, what="hub.json")
+            while not started.is_set():
+                await asyncio.sleep(0.005)
+            n, what, _ = self.st.waiting()
+            self.assertEqual(what, "hub.json")
+            release.set()
+            await asyncio.wait_for(t, 10)
+
+        go(run())
+
     def test_the_order_across_files_is_kept(self):
         """A state that names a picture never reaches the disk before the picture, although an older version of the state was waiting in front of it."""
         async def run():
@@ -191,17 +210,47 @@ class StorageTests(unittest.TestCase):
 
     def test_a_folder_goes_away_also_when_the_rest_of_an_earlier_one_cannot(self):
         """`.gone-app` is still there with a file that may not be removed: the next folder of that name goes away all the same, and what can be cleared later is cleared."""
+        if os.geteuid() == 0:
+            self._folder_goes_away_as_nobody()   # root is stopped by no permission: the scenario runs in a child without any privilege
+        else:
+            self._folder_goes_away(self.dir)
+
+    def _folder_goes_away(self, base):
         for n in ("first", "second", "third"):
-            (self.dir / "app" / n).mkdir(parents=True)
-            (self.dir / "app" / n / "f").write_text("x")
+            (base / "app" / n).mkdir(parents=True)
+            (base / "app" / n / "f").write_text("x")
             if n == "first":
-                (self.dir / "app" / n).chmod(0o500)                    # its file cannot be taken out
-            remove_folder(self.dir / "app")
-            self.assertFalse((self.dir / "app").exists(), n)
-        self.assertEqual([p.name for p in self.dir.iterdir()], [".gone-app"])
-        (self.dir / ".gone-app" / "first").chmod(0o700)
-        sweep([self.dir])
-        self.assertEqual(list(self.dir.iterdir()), [])
+                (base / "app" / n).chmod(0o500)                    # its file cannot be taken out
+            remove_folder(base / "app")
+            self.assertFalse((base / "app").exists(), n)
+        self.assertEqual([p.name for p in base.iterdir()], [".gone-app"])
+        (base / ".gone-app" / "first").chmod(0o700)
+        sweep([base])
+        self.assertEqual(list(base.iterdir()), [])
+
+    def _folder_goes_away_as_nobody(self):
+        import pwd
+        try:
+            nobody = pwd.getpwnam("nobody")
+        except KeyError:
+            self.skipTest("no nobody user: cannot take the privileges away")
+        box = self.dir / "nobody-box"
+        box.mkdir()
+        box.chmod(0o777)
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setgid(nobody.pw_gid)
+                os.setuid(nobody.pw_uid)
+                self._folder_goes_away(box)
+            except BaseException:  # noqa: BLE001 - the child reports through its exit code
+                import traceback
+                traceback.print_exc()
+                os._exit(1)
+            else:
+                os._exit(0)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(status, 0, "the scenario as nobody failed (see the traceback above)")
 
     def test_work_of_the_thread_cannot_wait_for_the_thread(self):
         with self.assertRaisesRegex(RuntimeError, "waits for the storage thread"):

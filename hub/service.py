@@ -58,7 +58,8 @@ def still_writing(unwritten, every=EVERY, more=MORE, terminal_grace=TERMINAL_GRA
         threading.Thread(target=lambda: _notify(address, unwritten, over, every, more),
                          name="edgeweave-still-writing", daemon=True).start()
     if sys.stderr.isatty():
-        threading.Thread(target=lambda: _terminal_note(unwritten, over, terminal_grace),
+        lang = msg.current()          # a thread starts in the default language: carry this one's over
+        threading.Thread(target=lambda: _terminal_note(unwritten, over, terminal_grace, lang),
                          name="edgeweave-stopping-note", daemon=True).start()
     try:
         yield
@@ -74,13 +75,14 @@ def _notify(address, unwritten, over, every, more):
         over.wait(every)
 
 
-def _terminal_note(unwritten, over, grace):
+def _terminal_note(unwritten, over, grace, lang=None):
     """One line on the terminal when the stop is still waiting for the disk past the grace."""
     if over.wait(grace):
         return
     what = unwritten()
     if what is not None:
-        print(msg.M("service.stopping_note", waiting=what), flush=True)
+        with msg.using(lang or msg.current()):
+            print(msg.M("service.stopping_note", waiting=what), flush=True)
 
 
 def leave(code):

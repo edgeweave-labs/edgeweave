@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cli.lang import T
 from hub.client import Client
+from link import wire
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = Path(os.environ["WEAVE_HUB_FILE"]) if os.environ.get("WEAVE_HUB_FILE") else ROOT / "out" / "hub.json"
@@ -286,11 +287,30 @@ async def tool_client(info, name=None):
     c = Client(name or "cli-%d" % os.getpid(), "cli", [], info["token"])
     try:
         await c.connect(info["host"], info["port"])
-    except (OSError, ValueError, asyncio.TimeoutError, link_session.LinkClosed, link_session.LinkReset):
-        # The port answers but the Hub handshake fails: another program owns it (a reused pid+port of a
-        # leftover file). The token goes out only inside the handshake's manifest, so it was never sent.
+    except ConnectionError as e:
+        # `connect` raises the bare ConnectionError only when the far end speaks the protocol but does not
+        # accept the announcement (a stale token: the Hub restarted with a new one after the file was written).
+        # Transport failures are subclasses (refused, reset, ...): the port is dead or foreign, and fall through
+        # to the message below. The token goes out inside the announcement, so only in the first case was it sent.
         await c.close()
-        raise NoHub(T("cli.hubfile.not_a_hub", host=info.get("host") or "127.0.0.1", port=info.get("port"),
-                        path=info.get("_path") or DEFAULT, pid=info.get("pid"))) from None
-    await c.watch_directory()
-    return c
+        if type(e) is ConnectionError:
+            raise NoHub(T("cli.hubfile.token_refused", host=info.get("host") or "127.0.0.1", port=info.get("port"),
+                            path=info.get("_path") or DEFAULT, why=e)) from None
+    except link_session.LinkReset as e:
+        # The far end read the announcement and answered with a reset: a token the Hub does not know
+        # (SECURITY_ERROR) or an announcement that breaks the contract (REJECTED). Either way the token
+        # already went out: this is a Hub refusing, not another program on the port.
+        await c.close()
+        if not e.local and e.reason in (wire.RESET_SECURITY_ERROR, wire.RESET_REJECTED):
+            raise NoHub(T("cli.hubfile.token_refused", host=info.get("host") or "127.0.0.1", port=info.get("port"),
+                            path=info.get("_path") or DEFAULT,
+                            why=wire.RESET_NAMES.get(e.reason, hex(e.reason)))) from None
+    except (OSError, ValueError, asyncio.TimeoutError, link_session.LinkClosed):
+        await c.close()
+    else:
+        await c.watch_directory()
+        return c
+    # The port answers but it is not this Hub: another program owns it (a reused pid+port of a leftover
+    # file). The token goes out only inside the handshake's manifest, so it was never sent.
+    raise NoHub(T("cli.hubfile.not_a_hub", host=info.get("host") or "127.0.0.1", port=info.get("port"),
+                    path=info.get("_path") or DEFAULT, pid=info.get("pid"))) from None

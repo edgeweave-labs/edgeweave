@@ -193,9 +193,10 @@ class Storage:
                     return last.ticket
         return self._hand_over(op)
 
-    def run(self, fn, *args):
-        """fn(*args) in its turn, in the thread; awaiting the ticket gives its result. `fn` writes with write_file: it cannot hand over work to the Storage that it holds up."""
-        return self._hand_over(_Op(getattr(fn, "__name__", str(fn)), lambda: fn(*args)))
+    def run(self, fn, *args, what=None):
+        """fn(*args) in its turn, in the thread; awaiting the ticket gives its result. `fn` writes with write_file: it cannot hand over work to the Storage that it holds up.
+        `what`: the words a stop-in-progress shows for this work (default: the function name, which is an internal word)."""
+        return self._hand_over(_Op(what or getattr(fn, "__name__", str(fn)), lambda: fn(*args)))
 
     def _hand_over(self, op):
         ticket = self._enqueue(op)

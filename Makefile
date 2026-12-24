@@ -71,7 +71,8 @@ test: all $(TEST_NODES)
 	  if [ $$rc -ne 0 ]; then grep -E "^(ERROR|FAIL):" build/test.log | head -20; fi; tail -n 4 build/test.log; exit $$rc
 
 # Cleanliness check: the platform repository must carry nothing of a personal setup (private addresses, secrets, words of the deny lists `clean_deny`, non-no-reply authors, non-public submodule urls, apps in examples/ that are not examples); the rules are in tools/check_clean.py
-# A maintainer's machine adds `CHECK_CLEAN_ARGS=--require-private` (fail when no deny list is configured)
+# A maintainer's machine adds `CHECK_CLEAN_ARGS=--require-private` (fail when no deny list is configured); before a push the maintainer also adds
+# `--require-maintainer` (the committer must be the maintainer identity: outsiders, the hosting page's merge button and forks are never judged by it)
 check-clean:
 	@$(PY) tools/check_clean.py $(CHECK_CLEAN_ARGS)
 

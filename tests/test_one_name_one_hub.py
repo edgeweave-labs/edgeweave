@@ -464,6 +464,34 @@ class HubFileMatrixTests(unittest.TestCase):
         self.assertIn(str(port), r.stderr)
         self.assertIn(str(occupied), r.stderr)
 
+    def test_a_hub_that_refuses_the_token_says_it_refused(self):
+        """真的 Hub 拒絕舊權杖（重開換了新權杖）：結束碼 1，說「不接受這個權杖、權杖已送出」，不說「不是 Hub、沒送出」。"""
+        from hub.hub import Hub
+        from hub.trace import Trace
+
+        async def go():
+            trace = Trace(str(self.tmp / "ref-trace.jsonl"))
+            hub = Hub("real-token", trace=trace)
+            await hub.start()
+            try:
+                stale = self.tmp / "stale.json"
+                stale.write_text(json.dumps({"host": "127.0.0.1", "port": hub.port, "token": "old-token",
+                                             "pid": os.getpid()}), encoding="utf-8")
+                # 子行程放 executor 跑：Hub 才能在它連線時回應（主執行緒阻塞的話 Hub 餓死，測到的是逾時不是拒絕）
+                return await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: sh("pool", "--hub-file", str(stale)))
+            finally:
+                await hub.stop()
+                trace.close()
+
+        r = asyncio.run(go())
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("did not accept this token", r.stderr)
+        self.assertIn("already sent", r.stderr)
+        self.assertNotIn("not a Hub", r.stderr)
+        self.assertIn(str(self.tmp / "stale.json"), r.stderr)
+
     def test_two_live_hubs_says_which_one(self):
         """兩個都活著：連正式那一個，而且說清楚。"""
         from hub.hub import Hub

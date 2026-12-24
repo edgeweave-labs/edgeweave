@@ -19,11 +19,13 @@ What it checks
      phase notes and status reports belong elsewhere (an issue, a pull request, a notes repository); the
      documentation is under docs/.
   4. The author and committer of the newest commit, and of every commit that is not yet on `main` (the new work of
-     a branch), must use a no-reply address or one listed in `allowed_emails` of tools/check_clean.toml; the
-     committer must be this repository's maintainer identity (a personal account as committer links it to the
-     public history on the hosting page, and a no-reply address alone does not stop that). Their messages and
-     names are checked against the deny lists, the messages against the rules of 1 too. `--history all` checks
-     every commit of the repository instead (for a repository whose history has been cleaned).
+     a branch), must use a no-reply address or one listed in `allowed_emails` of tools/check_clean.toml.
+     Their messages and names are checked against the deny lists, the messages against the rules of 1 too.
+     `--history all` checks every commit of the repository instead (for a repository whose history has been cleaned).
+     Only with `--require-maintainer` (the maintainer's check before a push) must the committer also be this
+     repository's maintainer identity: a personal account as committer links it to the public history on the
+     hosting page, and a no-reply address alone does not stop that. Commits made by outsiders, by the hosting
+     page's merge button (committer GitHub) or on a fork never trip this rule unless it was asked for.
   5. No part of a login (accounts, passwords, an outside login, their pages and words) is in the tree: the workbench of this repository
      has none. Whoever needs one embeds the workbench with a program of their own (`front`, workbench/httpd.py). check_publish.py also
      looks for it, and for what the rules of 1 find (private network addresses apart), in the lines that unpublished commits add: what was added and removed again is published as history.
@@ -463,9 +465,13 @@ def check_submodules(root, policy):
     return out
 
 
-def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None):
-    """Author and committer of the commits in scope: a no-reply or allowed address, the committer name exactly
-    EXPECTED_COMMITTER_NAME, no deny-list word in names, emails or messages, and nothing in a message that a file may not hold.
+def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None, require_maintainer=False):
+    """Author and committer of the commits in scope: a no-reply or allowed address, no deny-list word in names,
+    emails or messages, and nothing in a message that a file may not hold.
+
+    Only with `require_maintainer` must the committer name also be exactly EXPECTED_COMMITTER_NAME: the
+    maintainer asks for it before a push; everywhere else (outsiders, the hosting page's merge button, forks)
+    a committer that is not the maintainer is not a problem.
 
     `rev_list` (git log arguments such as ["REV", "--not", "--remotes=origin"]) replaces the history scope: exactly those commits are checked."""
     r = _git("rev-parse", "--verify", "-q", "HEAD", cwd=root)
@@ -489,7 +495,7 @@ def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None
         if not email_ok(ae, allowed_emails):
             out.append("commit %s: author <%s> is not a no-reply address; use the repository's no-reply address (or list it in allowed_emails of tools/check_clean.toml)"
                        % (sha[:10], ae))
-        if cn != EXPECTED_COMMITTER_NAME or not email_ok(ce, allowed_emails):
+        if require_maintainer and (cn != EXPECTED_COMMITTER_NAME or not email_ok(ce, allowed_emails)):
             out.append("commit %s: committer %s <%s> must be %s with the repository's no-reply address; a personal account as committer links it to the public history"
                        % (sha[:10], cn, ce, EXPECTED_COMMITTER_NAME))
         who = "%s <%s> %s <%s>" % (an, ae, cn, ce)
@@ -529,6 +535,7 @@ def main(argv=None):
     ap.add_argument("--no-history", action="store_true", help="skip the commit check (for a tree that is not a git checkout)")
     ap.add_argument("--deny", action="append", default=[], metavar="FILE", help="one more deny list (besides clean_deny / EDGEWEAVE_CLEAN_DENY)")
     ap.add_argument("--require-private", action="store_true", help="fail when no deny list was loaded (use on a maintainer's machine)")
+    ap.add_argument("--require-maintainer", action="store_true", help="the committer must be the maintainer identity (the maintainer's check before a push)")
     ap.add_argument("--policy", default=str(POLICY_FILE), help="public settings of this repository (default: tools/check_clean.toml)")
     a = ap.parse_args(argv)
     root = Path(a.root)
@@ -542,7 +549,7 @@ def main(argv=None):
         return 1
     problems = scan_tree(root, deny, policy["allowed_address"]) + check_examples(root) + check_root_docs(root) + check_submodules(root, policy)
     if not a.no_history:
-        problems += check_commits(root, a.history, deny, policy["allowed_emails"])
+        problems += check_commits(root, a.history, deny, policy["allowed_emails"], require_maintainer=a.require_maintainer)
     for p in problems:
         print(p)
     if nlists == 0:

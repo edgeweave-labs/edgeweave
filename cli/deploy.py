@@ -141,7 +141,8 @@ async def _serve(stack, stop):
     finally:
         if keeper is not None:
             keeper.cancel()
-        stack.hub.storage.run(hubowner.withdraw, info, path)
+        stack.hub.storage.run(hubowner.withdraw, info, path,
+                              what=os.path.basename(os.fspath(path)))   # the stop note names the file, not the function
         await stack.stop()                              # says that it is still writing before anything here waits for the disk
     return 0
 

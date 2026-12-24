@@ -465,6 +465,15 @@ class TerminalNoteTests(unittest.TestCase):
     def test_a_stop_that_ends_inside_the_grace_stays_silent(self):
         self.assertEqual(self._terminal(lambda: "1 to write", hold=0, grace=30), [])
 
+    def test_the_note_speaks_the_caller_language(self):
+        """The note thread carries the caller's language: under zh-TW the line is Chinese, not English."""
+        from hub import msg as hub_msg
+        with hub_msg.using("zh-TW"):
+            said = self._terminal(lambda: "2 to write, hub.json for 3 s")
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("收尾", said[0])
+        self.assertNotIn("Still stopping", said[0])
+
 
 if __name__ == "__main__":
     unittest.main()
