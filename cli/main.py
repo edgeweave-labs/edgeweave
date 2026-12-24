@@ -349,7 +349,7 @@ def cmd_hub(a, apps=None, trace=None):
     wanted = apps if apps is not None else a.app
     dirs = []
     for w in wanted:
-        d = sources.resolve_app(w)
+        d = sources.resolve_cli_folder(w)   # --app / app run 的參數是資料夾:不帶斜線的現有資料夾就是它本身,不查名稱
         if d is None:
             return die(T("cli.apptest.not_found", app=w), a.json, 2)
         try:

@@ -41,6 +41,19 @@ def find_app(name):
     return None, None
 
 
+def resolve_cli_folder(name):
+    """The folder for a CLI folder argument (`weave hub --app DIR`, `weave app run DIR`), or None.
+
+    The argument is a folder: a folder with an app.toml in it is used as it is, whatever form the path
+    takes — `good`, `./good` and `examples/good` all name that folder itself, as the public release did
+    (a bare name is a folder in the current directory there, never a same-named app elsewhere). Only when
+    no such folder is there is the name looked up in the app sources, as `resolve_app` does."""
+    p = Path(name).expanduser()
+    if (p / "app.toml").is_file():
+        return p.resolve()
+    return resolve_app(name)
+
+
 def resolve_app(name):
     """The app folder for a name or an explicit folder path, or None when there is none.
 

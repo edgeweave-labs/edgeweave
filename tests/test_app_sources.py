@@ -244,5 +244,58 @@ class ShelfDeployTests(Case):
         run(go())
 
 
+class CliFolderArgumentTests(Case):
+    """`weave hub --app DIR`、`weave app run DIR` 的參數是資料夾（docs/reference/cli.md）：不帶斜線的
+    現有資料夾照公開版直接用，不可因為同名而改跑 workspace/examples 的 App。
+    `weave app test`、`weave app pack` 的參數是名稱：公開版的查法（resolve_app）不變，釘在這裡。"""
+
+    def setUp(self):
+        super().setUp()
+        plugins.configure(workspace=self.tmp / "ws")
+        self.here = os.getcwd()
+        self.addCleanup(os.chdir, self.here)
+        os.chdir(self.tmp)
+        self.make_app("good", "good-one")
+        self.make_app("comfort", "my-own-app")   # 與 examples/comfort 同名、id 不同
+
+    def make_app(self, folder, app_id):
+        d = self.tmp / folder
+        d.mkdir()
+        (d / "app.toml").write_text('id = "%s"\n' % app_id)
+        (d / "main.lua").write_text("-- nothing yet\n")
+
+    def test_a_bare_folder_name_is_the_folder_itself(self):
+        self.assertEqual(plugin_sources.resolve_cli_folder("good"), (self.tmp / "good").resolve())
+        self.assertEqual(plugin_sources.resolve_cli_folder("./good"), (self.tmp / "good").resolve())
+
+    def test_a_bare_folder_wins_over_an_examples_app_of_the_same_name(self):
+        self.assertEqual(plugin_sources.resolve_cli_folder("comfort"), (self.tmp / "comfort").resolve())
+
+    def test_a_name_without_a_local_folder_still_comes_from_the_sources(self):
+        self.assertEqual(plugin_sources.resolve_cli_folder("comfort"), (self.tmp / "comfort").resolve())   # 資料夾在，先用資料夾
+        (self.tmp / "comfort" / "app.toml").unlink()
+        self.assertEqual(plugin_sources.resolve_cli_folder("comfort"), ROOT / "examples" / "comfort")     # 沒有資料夾了，才查名稱
+
+    def test_app_run_validates_and_starts_the_bare_folder(self):
+        seen = {}
+
+        async def fake_hub_main(apps, trace, port, as_json):
+            seen["apps"] = list(apps)
+            return 0
+
+        with mock.patch.object(cli_main, "ensure_built", lambda *t: None), \
+                mock.patch.object(cli_main, "_hub_main", fake_hub_main):
+            a = type("A", (), {"dir": "comfort", "trace": "t", "json": False})()
+            self.assertEqual(cli_main.cmd_app_run(a), 0)
+        self.assertEqual(seen["apps"], [(self.tmp / "comfort").resolve()])   # 本地資料夾，不是 examples/comfort
+
+    def test_app_test_and_pack_keep_the_public_name_lookup(self):
+        # 公開版 find()：不帶斜線的名字只查來源（workspace → examples），現在資料夾不在來源裡就不選它；
+        # 帶 `./` 的明確路徑才用資料夾本身。app test / app pack 共用 resolve_app，行為不動。
+        self.assertEqual(plugin_sources.resolve_app("comfort"), ROOT / "examples" / "comfort")
+        self.assertEqual(plugin_sources.resolve_app("./comfort"), (self.tmp / "comfort").resolve())
+        self.assertIsNone(plugin_sources.resolve_app("good"))
+
+
 if __name__ == "__main__":
     unittest.main()
