@@ -51,7 +51,7 @@ you do not need `--hub-file`. Everything else about the Live Hub is in [producti
 | `EDGEWEAVE_BOARDS_DIR` | board, ui | Folder of your own models (default `~/.local/share/edgeweave/boards`). |
 | `EDGEWEAVE_HA_ENV` | host services | Home Assistant credentials file (default `<secrets_dir>/ha.env`). |
 | `EDGEWEAVE_STATE_DIR` | hub `--production`, deploy, device | State folder of the Live Hub (default `~/.local/state/edgeweave`). `--state-dir` wins. |
-| `WEAVE_HUB_FILE` | every command that connects to a Hub | Names the Hub file, same as `--hub-file` (a named file is always used as-is). |
+| `WEAVE_HUB_FILE` | every command that connects to a Hub | Default for `--hub-file`. |
 | `EDGEWEAVE_HOST_ACTIONS_CONFIG` | host services | The host's action catalogue ([host actions](host-actions.md)). |
 | `EDGEWEAVE_HA_CONFIG` | host services | Home Assistant settings file (default `~/.config/edgeweave/ha.toml`). |
 | `EDGEWEAVE_HA_SANDBOX` | host services | The entities that a trial shows in place of Home Assistant (default `~/.config/edgeweave/ha-sandbox.toml`; without the file an invented set). Example: `config/ha-sandbox.example.toml`. |

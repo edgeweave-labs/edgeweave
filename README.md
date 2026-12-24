@@ -37,7 +37,7 @@ bin/weave hub --production        # starts the Hub (Ctrl-C stops it)
 In a second terminal, open the workbench on that Hub:
 
 ```sh
-bin/weave ui
+bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui
 ```
 
 The "say one sentence" box of the workbench needs the `claude` command; without it the workbench opens without that box (`--no-vibe` turns it off even when `claude` is there).

@@ -38,7 +38,7 @@ bin/weave hub --production        # 啟動 Hub（Ctrl-C 結束）
 另開一個終端機，把工作台接上這個 Hub：
 
 ```sh
-bin/weave ui
+bin/weave --hub-file ~/.local/state/edgeweave/hub.json ui
 ```
 
 工作台「說一句話做出功能」那一格要用 `claude` 指令；沒裝的話工作台照開，只是沒有那一格（有裝想關掉才加 `--no-vibe`）。
