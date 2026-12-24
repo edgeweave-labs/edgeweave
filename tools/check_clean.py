@@ -19,9 +19,11 @@ What it checks
      phase notes and status reports belong elsewhere (an issue, a pull request, a notes repository); the
      documentation is under docs/.
   4. The author and committer of the newest commit, and of every commit that is not yet on `main` (the new work of
-     a branch), must use a no-reply address or one listed in `allowed_emails` of tools/check_clean.toml; their
-     messages and names are checked against the deny lists, the messages against the rules of 1 too. `--history all` checks every commit of the repository
-     instead (for a repository whose history has been cleaned).
+     a branch), must use a no-reply address or one listed in `allowed_emails` of tools/check_clean.toml; the
+     committer must be this repository's maintainer identity (a personal account as committer links it to the
+     public history on the hosting page, and a no-reply address alone does not stop that). Their messages and
+     names are checked against the deny lists, the messages against the rules of 1 too. `--history all` checks
+     every commit of the repository instead (for a repository whose history has been cleaned).
   5. No part of a login (accounts, passwords, an outside login, their pages and words) is in the tree: the workbench of this repository
      has none. Whoever needs one embeds the workbench with a program of their own (`front`, workbench/httpd.py). check_publish.py also
      looks for it, and for what the rules of 1 find (private network addresses apart), in the lines that unpublished commits add: what was added and removed again is published as history.
@@ -53,6 +55,10 @@ CONFIG_ENV = "EDGEWEAVE_CONFIG"
 DEFAULT_CONFIG = "~/.config/edgeweave/edgeweave.toml"
 MAX_BYTES = 8 * 1024 * 1024
 SKIP_PREFIXES = ("deps/", "build/", "out/")
+# The only identity that may commit to this repository: the maintainer. A personal no-reply address passes
+# `email_ok`, so the name is checked too; a contributor's own commits arrive with their own author name and address
+# (listed in `allowed_emails` when it is personal) and are committed by the maintainer.
+EXPECTED_COMMITTER_NAME = "EdgeWeave Labs"
 # The only Markdown files the root of the repository may hold.
 ROOT_DOCS = {"README.md", "README.zh-TW.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md"}
 # Temporary exception: the spec of a feature that is still being built on its own branches. Remove it (and move the file) when that work is merged.
@@ -458,7 +464,8 @@ def check_submodules(root, policy):
 
 
 def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None):
-    """Author and committer of the commits in scope: a no-reply or allowed address, no deny-list word in names, emails or messages, and nothing in a message that a file may not hold.
+    """Author and committer of the commits in scope: a no-reply or allowed address, the committer name exactly
+    EXPECTED_COMMITTER_NAME, no deny-list word in names, emails or messages, and nothing in a message that a file may not hold.
 
     `rev_list` (git log arguments such as ["REV", "--not", "--remotes=origin"]) replaces the history scope: exactly those commits are checked."""
     r = _git("rev-parse", "--verify", "-q", "HEAD", cwd=root)
@@ -479,10 +486,12 @@ def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None
     out = []
     for rec in recs:
         sha, an, ae, cn, ce, body = rec.split("\x1f", 5)
-        for who, email in (("author", ae), ("committer", ce)):
-            if not email_ok(email, allowed_emails):
-                out.append("commit %s: %s <%s> is not a no-reply address; use the repository's no-reply address (or list it in allowed_emails of tools/check_clean.toml)"
-                           % (sha[:10], who, email))
+        if not email_ok(ae, allowed_emails):
+            out.append("commit %s: author <%s> is not a no-reply address; use the repository's no-reply address (or list it in allowed_emails of tools/check_clean.toml)"
+                       % (sha[:10], ae))
+        if cn != EXPECTED_COMMITTER_NAME or not email_ok(ce, allowed_emails):
+            out.append("commit %s: committer %s <%s> must be %s with the repository's no-reply address; a personal account as committer links it to the public history"
+                       % (sha[:10], cn, ce, EXPECTED_COMMITTER_NAME))
         who = "%s <%s> %s <%s>" % (an, ae, cn, ce)
         found = [(name, "author/committer", advice) for name, rx, advice in deny if rx.search(who)]
         found += dict.fromkeys((name, "message", advice) for _, name, advice, _ in scan_text("", body, deny))

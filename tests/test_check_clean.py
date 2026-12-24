@@ -267,8 +267,20 @@ class CommitTests(TmpCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @staticmethod
-    def who(name, email):
-        return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
+    def who(name, email, cname="EdgeWeave Labs", cemail=None):
+        return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+                "GIT_COMMITTER_NAME": cname, "GIT_COMMITTER_EMAIL": cemail or email}
+
+    def test_a_personal_account_as_committer_is_rejected(self):
+        """反例：作者正確，提交者是個人的 no-reply 帳號 → 工具必須有問題（舊規則只看信箱格式，會放行）。"""
+        self.git("init", "-q", "-b", "main")
+        (self.tree / "f").write_text("1\n")
+        self.git("add", "f")
+        self.git("commit", "-q", "-m", "work", env=self.who(
+            "EdgeWeave Labs", "319481507+edgeweave-labs@users.noreply.github.com",
+            cname="someone", cemail="1234567+someone@users.noreply.github.com"))
+        got = C.check_commits(self.tree)
+        self.assertTrue(any("committer" in g for g in got), got)
 
     def test_commit_authors_are_checked(self):
         self.git("init", "-q", "-b", "main")
