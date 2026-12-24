@@ -18,6 +18,9 @@ from pathlib import Path
 
 from tests.support import ROOT
 
+sys.path.insert(0, str(ROOT / "tools"))
+import check_clean as _check_clean  # noqa: E402  the maintainer identity the tool demands
+
 TOOL = ROOT / "tools" / "check_publish.py"
 SDK_URL = "git@github.com:edgeweave-labs/edgeweave-sdk.git"
 OK_EMAIL = "dev@users.noreply.github.com"
@@ -37,7 +40,10 @@ class PublishCase(unittest.TestCase):
         self.env.update({
             "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.tmp),
             "EDGEWEAVE_CLEAN_DENY": str(self.deny),
-            "GIT_AUTHOR_NAME": "dev", "GIT_AUTHOR_EMAIL": OK_EMAIL, "GIT_COMMITTER_NAME": "dev", "GIT_COMMITTER_EMAIL": OK_EMAIL,
+            # the throwaway repos' maintainer is the identity the tool demands; the
+            # unpublished-commit cases below vary the address, never the name
+            "GIT_AUTHOR_NAME": _check_clean.EXPECTED_COMMITTER_NAME, "GIT_AUTHOR_EMAIL": OK_EMAIL,
+            "GIT_COMMITTER_NAME": _check_clean.EXPECTED_COMMITTER_NAME, "GIT_COMMITTER_EMAIL": OK_EMAIL,
         })
         # the public SDK remote, reached through the real public url
         self.sdk_pub = self.tmp / "sdk.git"
