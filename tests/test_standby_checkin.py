@@ -114,24 +114,43 @@ class StandbyCheckin(unittest.TestCase):
                         return
                     err_lines.append(line.decode(errors="replace"))
             drainer = asyncio.ensure_future(drain())
+            # 每一行 stdout 一到就蓋印（專門的 drain 工作，不等主工作讀完再量）：印的時間和節點的
+            # h_now 是同一個系統單調時鐘（CLOCK_MONOTONIC），所以第一格量到的是節點實際等了多久，
+            # 不是讀取端什麼時候被排班叫醒。第一格的下限因此照量，門檻不放寬。
+            stamps = []
+
+            async def drain_out():
+                while True:
+                    line = await node.proc.stdout.readline()
+                    if not line:
+                        return
+                    at = time.monotonic()
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") == "standby":
+                        stamps.append(at)
+            drainer_out = asyncio.ensure_future(drain_out())
             try:
-                stamps = []
-                for _ in range(5):
-                    ev = await read_event(node, 15)
-                    self.assertEqual(ev["event"], "standby", ev)
-                    stamps.append(time.monotonic())
+                end = time.monotonic() + 30
+                while len(stamps) < 5:
+                    self.assertLess(time.monotonic(), end, "standby 事件只有 %d 筆" % len(stamps))
+                    await asyncio.sleep(0.05)
                 gaps = [round(b - a, 1) for a, b in zip(stamps, stamps[1:])]
                 # 失敗 1 次後等 1 秒、2 次後等 2 秒、之後 4 秒（被 standby_checkin_s 封頂）
+                self.assertGreaterEqual(gaps[0], 0.8, gaps)   # 第一次實際醒來不早於預期（節點端同一單調時鐘）
                 self.assertLess(gaps[0], 2.0, gaps)
                 self.assertGreaterEqual(gaps[1], 1.8, gaps)
                 self.assertLess(gaps[1], 3.5, gaps)
                 self.assertGreaterEqual(gaps[2], 3.8, gaps)
                 self.assertGreaterEqual(gaps[3], 3.8, gaps)
-                self.assertTrue(all(g >= 0.8 for g in gaps[1:]), gaps)
+                self.assertTrue(all(g >= 0.8 for g in gaps), gaps)
             finally:
                 await node.close()
                 await drainer
-            # 第一格看節點自己報的時間（讀端量的會含排班延遲，曾經量到 0.80）：節點每輪報它等了幾秒
+                await drainer_out
+            # 排程值看節點自己報的（每輪報預定等幾秒）：實際第一格由上面的蓋印量，兩邊都要對
             import re
             dues = [int(m.group(1)) for line in err_lines for m in [re.search(r"check-in due after (\d+) s", line)] if m]
             self.assertEqual(dues[:4], [1, 2, 4, 4], err_lines[-8:])
