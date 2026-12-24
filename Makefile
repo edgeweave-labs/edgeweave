@@ -11,6 +11,7 @@ PY ?= /usr/bin/python3
 else
 PY ?= $(CURDIR)/.venv/bin/python
 endif
+export PY
 SDKDIR = deps/edgeweave-sdk
 .DEFAULT_GOAL := all
 BUILD := $(CURDIR)/build
@@ -18,7 +19,7 @@ export EDGEWEAVE_BUILD := $(BUILD)
 export PYTHONPATH := $(CURDIR):$(CURDIR)/$(SDKDIR)
 export PYTHONDONTWRITEBYTECODE := 1
 include $(SDKDIR)/mk/fw.mk
-SDKMAKE = $(MAKE) -s -C $(SDKDIR) BUILD=$(BUILD)
+SDKMAKE = $(MAKE) -s -C $(SDKDIR) BUILD=$(BUILD) PY=$(PY)
 
 .PHONY: all sdk gen test clean firmware check-clean check-publish check-docs check-outsider-route check-deadcode-cross-repo FORCE
 
