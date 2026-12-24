@@ -25,6 +25,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -137,13 +138,36 @@ async def _serve(stack, stop):
         print(T("cli.deploy.serving_apps", n=n), flush=True)
         await stop.wait()
     finally:
-        try:
-            # Through the Hub's storage, in its turn: a slow disk holds the stop here (inside the telling of
-            # `stack.stop()`), not silently ahead of it. remove_if still only ever removes our own file.
-            stack.hub.storage.run(hubfile.remove_if, stack.state.hub_file, os.getpid(), stack.info["port"], what="hub.json")
-        except (OSError, RuntimeError):
-            pass
-        await stack.stop()                              # says that it is still writing before anything here waits for the disk
+        # The connection file goes first, in a thread of its own, as the public release removed it before
+        # the stop: whoever comes next then finds no file, not a port nobody listens on. Through the
+        # storage queue it would wait behind every write still queued while the port is already going away,
+        # and on a slow disk the stale file would outlive the stop by far. remove_if still only ever
+        # removes our own file. The telling wraps the whole stop (stack.stop tells about its own writes
+        # too), so a slow removal is said, not silent, and never slower than the public release's.
+        gone = threading.Event()
+
+        def _withdraw():
+            try:
+                hubfile.remove_if(stack.state.hub_file, os.getpid(), stack.info["port"])
+            except OSError:
+                pass
+            finally:
+                gone.set()
+
+        started = time.monotonic()
+        threading.Thread(target=_withdraw, name="edgeweave-hubfile-withdraw", daemon=True).start()
+
+        def _unwritten():
+            words = stack.unwritten()
+            if words:
+                return words
+            if not gone.is_set():
+                return service.in_words([(1, "hub.json", time.monotonic() - started)])
+            return None
+
+        with service.still_writing(_unwritten):
+            await stack.stop()                          # says that it is still writing before anything here waits for the disk
+            await asyncio.to_thread(gone.wait)
     return 0
 
 
