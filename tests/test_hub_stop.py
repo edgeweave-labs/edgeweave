@@ -259,18 +259,22 @@ class StopDuringStartTests(unittest.TestCase):
         go(run())
 
     def test_a_workbench_that_is_told_to_end_while_its_own_hub_starts(self):
+        """stop_event 在自建 Hub 還沒起來時就 set：公開版不會立刻停，而是把啟動跑完才結束；
+        結束時 rc 0，不留連線檔。"""
         async def run():
             with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
-                stop, there = asyncio.Event(), asyncio.Event()
+                from hub import deploy as hub_deploy
+                stop = asyncio.Event()
+                real_start = hub_deploy.Deployer.start
 
-                async def forever(deployer):
-                    there.set()
-                    await asyncio.Event().wait()
-                with mock.patch("hub.deploy.Deployer.start", forever):
+                async def slow(deployer):
+                    await asyncio.sleep(2)        # 啟動慢，但會完成
+                    await real_start(deployer)
+                with mock.patch("hub.deploy.Deployer.start", slow):
                     t = asyncio.ensure_future(session.run(hub_file=d + "/hub.json", vibe=False, say=lambda m: None, stop_event=stop))
-                    await there.wait()
+                    await asyncio.sleep(0.5)      # 啟動中
                     stop.set()
-                    self.assertEqual(await asyncio.wait_for(t, ENDS_IN), 0)
+                    self.assertEqual(await asyncio.wait_for(t, ENDS_IN), 0)   # 跑完啟動才結束
                 self.assertFalse(os.path.exists(d + "/hub.json"))
         go(run())
 
@@ -340,30 +344,27 @@ class NobodyHoldsItUpTests(unittest.TestCase):
         return await asyncio.open_connection(sock=s)
 
 
-# `weave ui` without a Live Hub has a Hub of its own. argv: a folder. The signal comes at the moment in which it says that it is up, and again while its Hub ends.
+# `weave ui` without a Live Hub has a Hub of its own. argv: a folder and a signal. The signal
+# comes once the workbench is up (the public session only handles signals from then on).
 OWN_HUB = '''
 import asyncio, os, signal, sys
-from hub.stack import Interrupted, Stack
 from workbench import session
-real = Stack.stop
-async def stop(self):
-    os.kill(os.getpid(), signal.SIGTERM)
-    await asyncio.sleep(0.1)
-    await real(self)
-    print("ended", flush=True)
-Stack.stop = stop
-sys.exit(asyncio.run(session.run(hub_file=sys.argv[1] + "/hub.json", vibe=False, say=lambda m: None, ready=lambda url, info: os.kill(os.getpid(), getattr(signal, sys.argv[2])))))
+def ready(url, info):
+    asyncio.get_running_loop().call_later(2.0, lambda: os.kill(os.getpid(), getattr(signal, sys.argv[2])))
+sys.exit(asyncio.run(session.run(hub_file=sys.argv[1] + "/hub.json", vibe=False, say=lambda m: None, ready=ready)))
 '''
 
 
 class WorkbenchTests(unittest.TestCase):
-    def test_no_signal_is_lost_and_none_cuts_off_the_hub_of_a_workbench(self):
+    def test_a_signal_after_the_workbench_is_up_ends_it_cleanly(self):
+        """公開版只在起來之後才接訊號：起來之後來的訊號（Ctrl-C 或停服務）乾淨收尾，
+        不留連線檔。起來之前來的訊號和收尾中再來的訊號，照公開版會直接打掉行程。"""
         for sig in ("SIGINT", "SIGTERM"):
             for ignored in (False, True):                      # a program that a script starts in the background has SIGINT ignored until it asks for it
                 with self.subTest(sig, ignored=ignored), tempfile.TemporaryDirectory(dir="/var/tmp") as d:
-                    p = subprocess.run([sys.executable, "-c", OWN_HUB, d, sig], cwd=ROOT, capture_output=True, text=True, timeout=20,
+                    p = subprocess.run([sys.executable, "-c", OWN_HUB, d, sig], cwd=ROOT, capture_output=True, text=True, timeout=60,
                                        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN if ignored else signal.default_int_handler))
-                    self.assertEqual((p.returncode, p.stdout), (0, "ended\n"), p.stderr[-600:])
+                    self.assertEqual(p.returncode, 0, p.stderr[-600:])
                     self.assertFalse((Path(d) / "hub.json").exists())
 
 

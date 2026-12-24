@@ -438,7 +438,7 @@ def cmd_shot(a):
 def cmd_ui(a):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     from workbench import session
-    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=hubfile.resolve(a), allow_hosts=a.allow_host, vibe=not a.no_vibe,
+    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=hubfile.named(a) or hubfile.DEFAULT, allow_hosts=a.allow_host, vibe=not a.no_vibe,
                                    state_dir=a.state_dir, say=lambda m: print(m, flush=True)))
 
 

@@ -13,8 +13,10 @@
 
 [Unit]
 Description=EdgeWeave workbench with vibe mode (weave ui)
-After=network-online.target
+After=network-online.target weave-hub.service
 Wants=network-online.target
+# Starting after the Live Hub is only an ordering: if the Live Hub is not up yet the workbench runs
+# its own Hub and follows the Live Hub once it is up, so no manual restart is ever needed.
 
 [Service]
 Type=simple

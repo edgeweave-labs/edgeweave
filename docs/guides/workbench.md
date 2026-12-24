@@ -27,7 +27,9 @@ Options (`weave ui --help`):
 | `--state-dir DIR` | Where the Hub the workbench starts itself keeps its state (default: `ui-state` next to the connection file). With a Hub already running it attaches to that one and starts nothing. `--state-dir` pointing at the Live Hub's state folder is refused: to look at the Live Hub, start it first and run the workbench without `--state-dir`, or name its file with `--hub-file`. |
 | `--no-vibe` | Leave out "say one sentence to build an app" ([vibe-mode.md](vibe-mode.md)). |
 
-Order matters: a workbench started before the Live Hub keeps its own Hub and does not switch to the Live one (known limitation). When that happens, stop the workbench (Ctrl-C) and start it again: with the Live Hub running it attaches to it. To use the Live Hub from the start, name its file: `weave --hub-file <state folder>/hub.json ui`.
+Starting the Live Hub first is still the supported order: the workbench then attaches to it right away. A workbench that is already running on its own Hub when the Live Hub comes up drops its own Hub and follows it; no restart is needed. To tie a workbench to one particular Hub, name its file: `weave --hub-file <state folder>/hub.json ui`; it runs its own Hub there until the Live Hub is up, then follows it.
+
+Known limitations of following the public design: if the Live Hub writes its file while the workbench's own Hub is still starting, the workbench's file briefly overwrites it; the Live Hub writes it back and the workbench follows, so it converges instead of looping, but the file flaps once. A signal that arrives before the workbench is up, or a second signal while it is shutting down, kills the process outright (the Live Hub keeps its own signal handling and is not affected); start the workbench again afterwards.
 
 The language of the interface follows the browser's choice in the switch at the bottom of the sidebar; the command line follows `EDGEWEAVE_LANG`
 (English by default, `zh-TW` for Traditional Chinese). Words follow [../reference/glossary.md](../reference/glossary.md).

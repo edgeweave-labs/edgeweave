@@ -21,7 +21,7 @@ without the workbench; never the folder you are editing.
 
 See [../reference/production-hub.md](../reference/production-hub.md) for the state folder, the options (`--state-dir`,
 `--workspace`, `--listen-lan`) and what a restart keeps. The **Install on device** button works in the workbench attached to this Hub
-(`weave ui --state-dir <state-dir>`).
+(`weave --hub-file <state-dir>/hub.json ui`).
 
 ## Install on a device
 

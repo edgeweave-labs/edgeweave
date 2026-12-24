@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,6 @@ from unittest import mock
 
 from cli import hubfile, hubowner
 from hub.deploystate import StateDir
-from hub.stack import Stack
 from tests.support import ROOT, build
 from tests.support_stop import LiveHub
 from workbench import session
@@ -25,6 +25,14 @@ OWN = {"host": "127.0.0.1", "port": 1002, "token": "own", "pid": os.getpid(), "m
 
 def go(coro):
     return asyncio.run(asyncio.wait_for(coro, 90))
+
+
+def _port_open(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        return True
+    except OSError:
+        return False
 
 
 async def until(fn, timeout=30.0, what="it"):
@@ -116,24 +124,28 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(hubfile.read_raw(self.file)["port"], 399)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["hub.json"])
 
-    def test_a_workbench_that_starts_while_the_live_hub_starts(self):
-        """The Live Hub takes its folder while the Hub of the workbench is coming up: when that one is ready, the place is not free any more, although no file is there."""
-        real, stop, up = Stack._start, asyncio.Event(), []
-
-        async def start(stack):
-            r = await real(stack)
-            StateDir(self.dir).lock()
-            return r
-
+    def test_a_live_hub_starting_mid_run_is_still_followed(self):
+        """工作台起自建 Hub 的同時正式 Hub 啟動並寫入同一個檔：收掉自建 Hub 改接正式的；
+        結束時正式檔是正式 Hub 的，誰都沒被誤關。"""
         async def run():
-            with mock.patch.object(Stack, "_start", start):
-                t = asyncio.create_task(session.run(hub_file=str(self.file), vibe=False, say=lambda m: None, ready=lambda url, info: up.append(info), stop_event=stop))
-                await until(lambda: up or t.done(), what="the workbench")
-                self.assertFalse(self.file.exists())
-                self.assertEqual(hubfile.read_raw(self.dir / "hub.json.ui")["port"], up[0]["port"])
-                stop.set()
-                self.assertEqual(await t, 0)
-                self.assertFalse((self.dir / "hub.json.ui").exists())
+            async with LiveHub() as hub:
+                f = hub.state / "hub.json"
+                infos = []
+                stop = asyncio.Event()
+                t = asyncio.create_task(session.run(
+                    hub_file=str(f), vibe=False, say=lambda m: None,
+                    ready=lambda url, info: infos.append(dict(info)), stop_event=stop))
+                try:
+                    await until(lambda: infos, what="the workbench's own Hub")
+                    await hub.start()          # 正式 Hub 啟動，把正式宣告寫進同一個檔
+                    await until(lambda: len(infos) >= 2, what="the adopted generation")
+                    formal = hubfile.read_raw(f)
+                    self.assertEqual(formal["mode"], "production")
+                    self.assertEqual(formal["pid"], hub.proc.pid)
+                    self.assertEqual(infos[-1]["port"], formal["port"])   # 接上的就是正式 Hub
+                finally:
+                    stop.set()
+                    self.assertEqual(await asyncio.wait_for(t, 30), 0)
         go(run())
 
 
@@ -183,38 +195,35 @@ class LiveTests(unittest.TestCase):
         self.seen = {}
         go(run())
 
-    def test_the_workbench_started_first_keeps_its_own_hub(self):
-        """The other order is user error, not a crash: the workbench keeps its own Hub and never follows the Live Hub.
-        Restarting the workbench afterwards attaches it. Nobody removes the Live Hub's file on the way out."""
+    def test_the_workbench_started_first_follows_the_live_hub(self):
+        """The other order still converges: the workbench drops its own Hub and attaches to the Live Hub
+        (no restart needed). Nobody removes the Live Hub's file on the way out."""
         async def run():
             async with LiveHub() as hub:
                 f, ui = hub.state / "hub.json", [sys.executable, str(ROOT / "bin" / "weave"), "--hub-file", str(hub.state / "hub.json"), "ui", "--no-vibe"]
                 p = None
                 try:
-                    seen = asyncio.ensure_future(self._watch(f))
-                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
+                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.PIPE,
+                                                             stderr=subprocess.STDOUT, start_new_session=True)
                     await until(lambda: (hubfile.read_raw(f) or {}).get("mode") == "ui",
                                 what="the workbench's own Hub")                        # its own Hub is up before the Live Hub exists
+                    own_port = hubfile.read_raw(f)["port"]
                     await hub.start()
-                    await asyncio.sleep(2.5)                                          # long after it would have followed before
-                    seen.cancel()
-                    self.assertTrue(any(i["mode"] != "production" for i in self.seen[f]))  # it wrote, not just waited
-                    self.assertEqual(hubfile.read_raw(f)["mode"], "production")       # in the end the file names the Live Hub
-                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)
-                    self.assertIsNone(p.returncode)                                   # the workbench is still up, on its own Hub
+                    await until(lambda: (hubfile.read_raw(f) or {}).get("mode") == "production"
+                                and (hubfile.read_raw(f) or {}).get("pid") == hub.proc.pid,
+                                what="the Live Hub's claim")
+                    await until(lambda: not _port_open(own_port), what="the workbench's own Hub going down")
+                    await asyncio.sleep(2)              # the attached generation comes up before the stop
+                    self.assertIsNone(p.returncode)     # the workbench is still up, on the Live Hub now
                     p.send_signal(signal.SIGTERM)
-                    await asyncio.wait_for(p.wait(), 20)
-                    p = None
-                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)        # quitting removes nothing of the Live Hub's
-                    p = await asyncio.create_subprocess_exec(*ui, env=hub.env, stdout=subprocess.DEVNULL)
-                    await asyncio.sleep(1.5)                                          # restarted, it attaches
-                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)
-                    self.assertIsNone(p.returncode)
+                    out = (await asyncio.wait_for(p.communicate(), 30))[0].decode()
+                    self.assertEqual(p.returncode, 0)
+                    self.assertIn("Attached to the Hub", out)           # it followed, it did not just wait
+                    self.assertEqual(hubfile.read_raw(f)["pid"], hub.proc.pid)  # quitting removes nothing of the Live Hub's
                 finally:
                     if p is not None and p.returncode is None:
-                        p.send_signal(signal.SIGTERM)
-                        await asyncio.wait_for(p.wait(), 20)
-        self.seen = {}
+                        p.kill()
+                        await p.wait()
         go(run())
 
     async def _watch(self, f):
