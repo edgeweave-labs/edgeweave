@@ -285,6 +285,20 @@ class CommitTests(TmpCase):
         self.assertEqual(len(got), 1, got)
         self.assertTrue(any("committer" in g for g in got), got)
 
+    def test_the_maintainers_name_with_a_personal_address_as_committer_fails_only_when_required(self):
+        """提交者名稱是維護者、信箱卻是個人的 no-reply：平時不紅（外人、合併按鈕、fork 都長這樣），
+        只有維護者推送前檢查（require_maintainer，信箱精確比對）才紅。"""
+        self.git("init", "-q", "-b", "main")
+        (self.tree / "f").write_text("1\n")
+        self.git("add", "f")
+        self.git("commit", "-q", "-m", "work", env=self.who(
+            "EdgeWeave Labs", "319481507+edgeweave-labs@users.noreply.github.com",
+            cname="EdgeWeave Labs", cemail="1234567+someone@users.noreply.github.com"))
+        self.assertEqual(C.check_commits(self.tree), [])
+        got = C.check_commits(self.tree, require_maintainer=True)
+        self.assertEqual(len(got), 1, got)
+        self.assertTrue(any("committer" in g for g in got), got)
+
     def test_a_merge_button_commit_passes_unless_the_maintainer_is_required(self):
         """真的合併提交：作者是按按鈕的人，提交者是 GitHub → 平時不紅，維護者推送前檢查才紅。"""
         me = self.who("EdgeWeave Labs", "319481507+edgeweave-labs@users.noreply.github.com")

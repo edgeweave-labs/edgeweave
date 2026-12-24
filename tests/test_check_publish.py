@@ -23,7 +23,7 @@ import check_clean as _check_clean  # noqa: E402  the maintainer identity the to
 
 TOOL = ROOT / "tools" / "check_publish.py"
 SDK_URL = "git@github.com:edgeweave-labs/edgeweave-sdk.git"
-OK_EMAIL = "dev@users.noreply.github.com"
+OK_EMAIL = _check_clean.EXPECTED_COMMITTER_EMAIL    # the maintainer identity the tool demands, address included
 
 
 class PublishCase(unittest.TestCase):
@@ -136,6 +136,14 @@ class UnpublishedCommitTests(PublishCase):
         # button) must still block the publish.
         bad = self.commit(self.repo, "b.txt", "b\n", "work",
                           committer=("someone", "1234567+someone@users.noreply.github.com"))
+        self.commit(self.repo, "c.txt", "c\n", "more work")
+        self.assertFails(self.run_tool(), bad[:10], "committer")
+
+    def test_a_committer_with_the_maintainers_name_but_a_personal_address_below_the_tip_fails(self):
+        # the tip is the maintainer's own commit; under it, a commit whose committer kept the
+        # maintainer's name but used a personal no-reply address must still block the publish.
+        bad = self.commit(self.repo, "b.txt", "b\n", "work",
+                          committer=(_check_clean.EXPECTED_COMMITTER_NAME, "1234567+someone@users.noreply.github.com"))
         self.commit(self.repo, "c.txt", "c\n", "more work")
         self.assertFails(self.run_tool(), bad[:10], "committer")
 

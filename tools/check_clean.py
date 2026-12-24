@@ -58,9 +58,11 @@ DEFAULT_CONFIG = "~/.config/edgeweave/edgeweave.toml"
 MAX_BYTES = 8 * 1024 * 1024
 SKIP_PREFIXES = ("deps/", "build/", "out/")
 # The only identity that may commit to this repository: the maintainer. A personal no-reply address passes
-# `email_ok`, so the name is checked too; a contributor's own commits arrive with their own author name and address
-# (listed in `allowed_emails` when it is personal) and are committed by the maintainer.
+# `email_ok`, so when the maintainer is required both halves are compared exactly: the name and the address.
+# A contributor's own commits arrive with their own author name and address (listed in `allowed_emails` when
+# it is personal) and are committed by the maintainer.
 EXPECTED_COMMITTER_NAME = "EdgeWeave Labs"
+EXPECTED_COMMITTER_EMAIL = "319481507+edgeweave-labs@users.noreply.github.com"
 # The only Markdown files the root of the repository may hold.
 ROOT_DOCS = {"README.md", "README.zh-TW.md", "CONTRIBUTING.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md"}
 # Temporary exception: the spec of a feature that is still being built on its own branches. Remove it (and move the file) when that work is merged.
@@ -469,9 +471,9 @@ def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None
     """Author and committer of the commits in scope: a no-reply or allowed address, no deny-list word in names,
     emails or messages, and nothing in a message that a file may not hold.
 
-    Only with `require_maintainer` must the committer name also be exactly EXPECTED_COMMITTER_NAME: the
-    maintainer asks for it before a push; everywhere else (outsiders, the hosting page's merge button, forks)
-    a committer that is not the maintainer is not a problem.
+    Only with `require_maintainer` must the committer be exactly EXPECTED_COMMITTER_NAME with exactly
+    EXPECTED_COMMITTER_EMAIL: the maintainer asks for it before a push; everywhere else (outsiders, the
+    hosting page's merge button, forks) a committer that is not the maintainer is not a problem.
 
     `rev_list` (git log arguments such as ["REV", "--not", "--remotes=origin"]) replaces the history scope: exactly those commits are checked."""
     r = _git("rev-parse", "--verify", "-q", "HEAD", cwd=root)
@@ -495,9 +497,9 @@ def check_commits(root, history="new", deny=(), allowed_emails=(), rev_list=None
         if not email_ok(ae, allowed_emails):
             out.append("commit %s: author <%s> is not a no-reply address; use the repository's no-reply address (or list it in allowed_emails of tools/check_clean.toml)"
                        % (sha[:10], ae))
-        if require_maintainer and (cn != EXPECTED_COMMITTER_NAME or not email_ok(ce, allowed_emails)):
-            out.append("commit %s: committer %s <%s> must be %s with the repository's no-reply address; a personal account as committer links it to the public history"
-                       % (sha[:10], cn, ce, EXPECTED_COMMITTER_NAME))
+        if require_maintainer and (cn != EXPECTED_COMMITTER_NAME or ce.strip().lower() != EXPECTED_COMMITTER_EMAIL):
+            out.append("commit %s: committer %s <%s> must be %s <%s> (the maintainer identity); a personal account as committer links it to the public history"
+                       % (sha[:10], cn, ce, EXPECTED_COMMITTER_NAME, EXPECTED_COMMITTER_EMAIL))
         who = "%s <%s> %s <%s>" % (an, ae, cn, ce)
         found = [(name, "author/committer", advice) for name, rx, advice in deny if rx.search(who)]
         found += dict.fromkeys((name, "message", advice) for _, name, advice, _ in scan_text("", body, deny))
