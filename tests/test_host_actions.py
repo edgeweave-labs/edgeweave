@@ -36,13 +36,30 @@ def act(aid="a", label="A", **kw):
     return {"id": aid, "label": label, **kw}
 
 
-def is_dead(pid):
-    """行程不存在，或已經是殭屍（被砍了、只是還沒被 init 收走）。"""
+def _stat_after_comm(pid):
+    """The fields of /proc/<pid>/stat after the comm name, or None when the process is gone (also when it goes away between open and read)."""
     try:
         with open("/proc/%d/stat" % pid) as f:
-            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+            return f.read().rsplit(")", 1)[1].split()
     except (FileNotFoundError, ProcessLookupError):
-        return True          # 在 open 和 read 之間被收走：已經不在了
+        return None
+
+
+def proc_start(pid):
+    """The start time of the process, or None when it is already gone: two processes never share one."""
+    fields = _stat_after_comm(pid)
+    return fields[19] if fields is not None and len(fields) > 19 else None
+
+
+def is_dead(pid, start=None):
+    """行程不存在，或已經是殭屍（被砍了、只是還沒被 init 收走）。A pid that now names another process
+    (its start time differs from *start*) counts as dead: the one watched is gone and the number was reused."""
+    fields = _stat_after_comm(pid)
+    if fields is None:
+        return True
+    if start is not None and len(fields) > 19 and fields[19] != start:
+        return True
+    return fields[0] == "Z"
 
 
 class TestsNeverTouchTheLiveHostTests(unittest.TestCase):
@@ -198,11 +215,12 @@ class ExecutionTests(TmpDir):
             self.assertLess(time.monotonic() - t0, 3)
             self.assertEqual((r["ok"], r["error"], r["message"]), (False, "timeout", "逾時 0.6 秒"))
             pid = int(pidfile.read_text())
+            born = proc_start(pid)     # 之後這個編號若指到別的行程（啟動時間不同），算已經死了
             for _ in range(40):
-                if is_dead(pid):
+                if is_dead(pid, born):
                     break
                 await asyncio.sleep(0.05)
-            self.assertTrue(is_dead(pid), "逾時之後子行程還活著")
+            self.assertTrue(is_dead(pid, born), "逾時之後子行程還活著")
             self.assertNotIn("slow", c.running)                          # 鎖放掉了，可以再按
         run(go())
 
@@ -293,11 +311,12 @@ class RunnerOutputTests(TmpDir):
                 await H.subprocess_runner(["/bin/sh", "-c", script], timeout, consumer)
             self.assertLess(time.monotonic() - t0, 5)
             pid = int(pidfile.read_text())
+            born = proc_start(pid)     # 之後這個編號若指到別的行程（啟動時間不同），算已經死了
             for _ in range(40):
-                if is_dead(pid):
+                if is_dead(pid, born):
                     break
                 await asyncio.sleep(0.05)
-            self.assertTrue(is_dead(pid), "the child is still alive")
+            self.assertTrue(is_dead(pid, born), "the child is still alive")
         run(go())
 
     def test_timeout_with_a_consumer_kills_the_group(self):
