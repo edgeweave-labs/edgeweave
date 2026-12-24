@@ -234,15 +234,17 @@ class StorageTests(unittest.TestCase):
             nobody = pwd.getpwnam("nobody")
         except KeyError:
             self.skipTest("no nobody user: cannot take the privileges away")
-        box = self.dir / "nobody-box"
-        box.mkdir()
-        box.chmod(0o777)
+        # Self.dir is 0o700: a child without privileges cannot even walk into
+        # it. The scenario runs in a sibling directory that anyone may enter.
+        base = Path(tempfile.mkdtemp(prefix="edgeweave-nobody-", dir="/var/tmp"))
+        base.chmod(0o777)
+        self.addCleanup(shutil.rmtree, base, True)
         pid = os.fork()
         if pid == 0:
             try:
                 os.setgid(nobody.pw_gid)
                 os.setuid(nobody.pw_uid)
-                self._folder_goes_away(box)
+                self._folder_goes_away(base)
             except BaseException:  # noqa: BLE001 - the child reports through its exit code
                 import traceback
                 traceback.print_exc()
