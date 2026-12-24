@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cli import hubfile
 from hub import service
 from hub.client import Client
 from hub.hub import Hub
@@ -97,6 +98,56 @@ class DiskTests(unittest.TestCase):
                 result, took = await hub.stop(limit=1.0)
                 self.assertEqual((result, took > 1.5), ("success", True), (took, hub.said, hub.output()))
                 self.assertFalse((hub.state / "hub.json").exists())
+        go(run())
+
+    def test_the_next_hub_keeps_its_connection_file_when_the_old_removal_is_slow(self):
+        """舊 Hub 停止時刪連線檔卡在磁碟上,同時起的新 Hub(同資料夾)寫好自己的檔後,
+        舊的那一下刪檔不得刪到新檔:資料夾鎖要握到檔刪完之後(先等刪檔、再停 Stack)。"""
+        async def run():
+            async with LiveHub() as hub:
+                await hub.start()
+                await asyncio.sleep(0.3)
+                hub.slow(1.0)       # 之後每次等磁碟 1 秒:刪連線檔的那一下(unlink)也在裡面
+                first = hub.proc
+                first.send_signal(signal.SIGTERM)
+                disk2 = hub.tmp / "disk2"
+                disk2.write_text("0")       # 新 Hub 的磁碟正常
+                second = None
+                try:
+                    # 鎖被舊 Hub 握著時新 Hub 直接退出(資料夾使用中),要等舊的放掉鎖才能起來:
+                    # 反覆起一次,直到寫好自己的檔的那一次為止(修前那次會在交棒途中把檔寫好)。
+                    end = time.monotonic() + 30
+                    while second is None:
+                        with open(hub.tmp / "out2", "ab") as out:
+                            proc = await asyncio.create_subprocess_exec(
+                                *hub.argv, env={**hub.env, "EDGEWEAVE_TEST_DISK": str(disk2)},
+                                stdout=out, stderr=out, start_new_session=True)
+                        while proc.returncode is None:
+                            info = hubfile.read_raw(hub.state / "hub.json")
+                            if info and info.get("pid") == proc.pid:
+                                second = proc
+                                break
+                            self.assertLess(time.monotonic(), end, "新 Hub 的檔沒出現:%s" % (hub.tmp / "out2").read_text(errors="replace"))
+                            await asyncio.sleep(0.05)
+                        if second is None:
+                            await proc.wait()
+                    # 等舊 Hub 結束,再多等一下:舊的那一下若還會落下,這段時間會落
+                    end = time.monotonic() + 30
+                    while first.returncode is None:
+                        self.assertLess(time.monotonic(), end, hub.output())
+                        await asyncio.sleep(0.05)
+                    await asyncio.sleep(2)
+                    info = hubfile.read_raw(hub.state / "hub.json")
+                    self.assertIsNotNone(info, "新 Hub 的 hub.json 被舊 Hub 刪掉了")
+                    self.assertEqual(info.get("pid"), second.pid)
+                    self.assertIsNone(second.returncode)
+                finally:
+                    if second is not None:
+                        try:
+                            os.killpg(second.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        await second.wait()
         go(run())
 
     def test_signals_that_come_again_change_nothing(self):

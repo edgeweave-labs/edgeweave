@@ -166,8 +166,12 @@ async def _serve(stack, stop):
             return None
 
         with service.still_writing(_unwritten):
-            await stack.stop()                          # says that it is still writing before anything here waits for the disk
+            # The file first, then the stop: stack.stop() is what lets go of the state folder's lock, and
+            # the lock must be held until the removal has landed. The other way round the next Hub (same
+            # folder, started right away) takes the lock, writes its own hub.json, and the old removal —
+            # stuck in its unlink on a slow disk — then deletes the new Hub's file.
             await asyncio.to_thread(gone.wait)
+            await stack.stop()                          # says that it is still writing before anything here waits for the disk
     return 0
 
 
