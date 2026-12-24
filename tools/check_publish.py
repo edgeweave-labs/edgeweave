@@ -5,7 +5,8 @@
      (.gitmodules of that revision); otherwise a clone of the published repository cannot check it out.
   2. Every commit the publish remote does not hold yet passes the identity and message rules of check_clean, and no
      line it adds is part of a login, a secret, a deny-list word or something that identifies one person's devices or
-     pages, even when a later commit takes it out again.
+     pages, even when a later commit takes it out again. The committer must be the maintainer (an outsider's commit
+     or the hosting page's merge button must never be pushed as-is).
 
 Usage: tools/check_publish.py [--root DIR] [--rev REV] [--remote NAME] [--require-private]
 Exit 1 when there is any problem, 0 otherwise.
@@ -91,7 +92,8 @@ def main(argv=None):
         return 1
     problems = check_pins(root, a.rev)
     problems += check_clean.check_commits(root, deny=deny, allowed_emails=policy["allowed_emails"],
-                                          rev_list=[a.rev, "--not", "--remotes=%s" % a.remote])
+                                          rev_list=[a.rev, "--not", "--remotes=%s" % a.remote],
+                                          require_maintainer=True)
     problems += check_clean.check_added_lines(root, [a.rev, "--not", "--remotes=%s" % a.remote], deny)
     for p in problems:
         print(p)

@@ -73,10 +73,12 @@ class PublishCase(unittest.TestCase):
         self.assertEqual(r.returncode, 0, "git %s: %s" % (" ".join(args), r.stderr))
         return r.stdout.strip()
 
-    def commit(self, repo, name, text, msg, email=OK_EMAIL):
+    def commit(self, repo, name, text, msg, email=OK_EMAIL, committer=None):
         (repo / name).write_text(text, encoding="utf-8")
         self.git(repo, "add", name)
         env = dict(self.env, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_EMAIL=email)
+        if committer is not None:
+            env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = committer
         self.git(repo, "commit", "-q", "-m", msg, env=env)
         return self.git(repo, "rev-parse", "HEAD")
 
@@ -128,6 +130,15 @@ class PinTests(PublishCase):
 
 
 class UnpublishedCommitTests(PublishCase):
+    def test_a_personal_committer_below_the_tip_fails(self):
+        # the tip is the maintainer's own commit: the commit under it with a personal
+        # no-reply committer (an outsider's commit, a fork, the hosting page's merge
+        # button) must still block the publish.
+        bad = self.commit(self.repo, "b.txt", "b\n", "work",
+                          committer=("someone", "1234567+someone@users.noreply.github.com"))
+        self.commit(self.repo, "c.txt", "c\n", "more work")
+        self.assertFails(self.run_tool(), bad[:10], "committer")
+
     def test_a_personal_address_below_the_tip_of_main_fails(self):
         # HEAD is main and the newest commit is fine: check-clean's "new" scope would look at HEAD only
         bad = self.commit(self.repo, "b.txt", "b\n", "work", email="someone@example.com")
