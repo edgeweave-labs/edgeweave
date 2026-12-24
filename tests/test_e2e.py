@@ -135,8 +135,7 @@ class CliTests(unittest.TestCase):
     def test_usage_errors(self):
         r = self.sh("shot", "nobody", "--hub-file", "/var/tmp/definitely-not-here.json")
         self.assertEqual(r.returncode, 1)
-        # A named file is never replaced by another Hub: the error says so instead of "No Hub is running".
-        self.assertIn("never another Hub", r.stderr)
+        self.assertIn("No Hub is running", r.stderr)
 
     def test_hub_devices_pool_and_shot_as_separate_processes(self):
         build("build/libweave_scene.so")

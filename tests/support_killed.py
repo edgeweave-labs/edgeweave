@@ -18,7 +18,6 @@ from types import SimpleNamespace
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tests  # noqa: E402,F401
-from cli import hubfile  # noqa: E402
 from hub import debuglog, nodehealth, opslog, triallog  # noqa: E402
 from hub.deploysrc import extract  # noqa: E402
 from hub.deploystate import StateDir, empty_state  # noqa: E402
@@ -238,22 +237,6 @@ class Owner:
         return rows(o.known, {"a": "k1"}, {"a": "k1", "b": "k2"})
 
 
-class Connection:
-    """hub.json, which the tools read."""
-
-    def before(self, d):
-        hubfile.write({"port": 1, "pid": 1, "token": "x" * 200}, Path(d) / "hub.json")
-
-    def change(self, d, arm):
-        arm()
-        hubfile.write({"port": 2, "pid": 2, "token": "y" * 200}, Path(d) / "hub.json")
-
-    def whole(self, d):
-        got = hubfile.read_raw(Path(d) / "hub.json")
-        assert got is not None and got["token"] in ("x" * 200, "y" * 200)
-        return "old" if got["port"] == 1 else "new"
-
-
 class Device:
     """A device is removed (and restored): the state file and the folder with its records say the same after the next start."""
 
@@ -296,8 +279,10 @@ class Device:
         return self._run(d, work)
 
 
+# No "connection file" kind: cli/hubfile.py is the public release's own direct write again, so a kill
+# can leave hub.json torn. Whether the file should be atomic is part of the Hub-finding redesign.
 KINDS = {"state": State(), "operations": Operations(), "resets": Resets(), "debug logs": Logs(debuglog, debuglog.read_sessions), "trial logs": Logs(triallog, triallog.read_trials),
-         "picture": Picture(), "version": Version(), "owner devices": Owner(), "connection file": Connection(), "remove a device": Device("remove"), "restore a device": Device("restore")}
+         "picture": Picture(), "version": Version(), "owner devices": Owner(), "remove a device": Device("remove"), "restore a device": Device("restore")}
 
 
 def child(fn):

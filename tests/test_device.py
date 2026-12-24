@@ -742,9 +742,9 @@ class PortSymlink(unittest.TestCase):
                 mock.patch.object(device, "send_wake") as sw, \
                 mock.patch.object(device, "_wake_verify", new=verify), \
                 mock.patch("asyncio.run", return_value={"ok": True}):
-            device.wake("metalio", self.link, 0, 1, types.SimpleNamespace(hub_file=None, state_dir=None), lambda m: None)
+            device.wake("metalio", self.link, 0, 1, None, lambda m: None)
         sw.assert_called_once_with(self.link)
-        self.assertEqual(str(verify.call_args.args[0]), str(hub))                            # EDGEWEAVE_STATE_DIR says which Hub, as for every other verb
+        self.assertEqual(verify.call_args.args[0], hub)                                        # EDGEWEAVE_STATE_DIR says which Hub, as for every other verb
 
 
 class EspIdf(Tmp):

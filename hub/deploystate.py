@@ -22,6 +22,7 @@ from hub import msg
 from hub.storage import Storage, sweep
 
 SCHEMA = 1
+LOCK, HUB_FILE = "hub.lock", "hub.json"
 TRACE_KEEP_S = 7 * 24 * 3600
 _answering = contextvars.ContextVar("state_saves", default=None)       # the call that is being worked on: {"saved": whether it changed the state}
 
@@ -64,7 +65,7 @@ class StateDir:
 
     @property
     def hub_file(self):
-        return self.path / "hub.json"
+        return self.path / HUB_FILE
 
     def version_dir(self, app, sha):
         return self.path / "versions" / app / sha
@@ -91,7 +92,7 @@ class StateDir:
 
     def lock(self):
         """One Hub per state folder. When the lock is taken, say who holds it."""
-        fd = os.open(self.path / "hub.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(self.path / LOCK, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
