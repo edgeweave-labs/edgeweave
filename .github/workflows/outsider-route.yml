@@ -31,12 +31,19 @@ jobs:
     container:
       image: docker.io/library/${{ matrix.image }}
     steps:
-      - name: Let git trust only this checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # actions/checkout v4 (2026-09-03).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
+      # The checkout may belong to a different user (a container checkout is
+      # root-owned) and git refuses such folders. Trust only this checkout:
+      # the top folder first, then every submodule inside it, one by one.
+      # `foreach` only reads the top repository, so it runs before the nested
+      # folders are trusted; a bare `*` would trust the whole machine instead.
+      - name: Let git trust only this checkout
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$path"'
       # The same file the README tells a newcomer to run: the installed list
       # can never drift apart.
       - name: Install what the README lists
