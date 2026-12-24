@@ -1,5 +1,6 @@
 """out/hub.json：前景執行的 Hub 把連線資訊寫在這裡，其他指令（pool、press、shot…）讀它。
 只聽 127.0.0.1；token 隨機產生，檔案權限 0600。"""
+import asyncio
 import json
 import os
 import socket
@@ -154,16 +155,21 @@ def _message(path, status, info, is_named):
 def resolve(a):
     """The Hub connection file for these args: the one rule every command uses.
 
-    The file that was named on the command line or in the environment is
-    always used as-is and never replaced by another one. A --state-dir (flag
-    or environment) points at that state's Hub. Otherwise the Live Hub's file
-    when a live Hub has it, else the foreground Hub's default file; a leftover
-    file names itself, with how to revive it.
+    Precedence: a --hub-file flag, then an explicit --state-dir flag, then a
+    WEAVE_HUB_FILE from the environment, then an EDGEWEAVE_STATE_DIR from the
+    environment. A named file (flag or environment) is always used as-is and
+    never replaced by another one. Otherwise the Live Hub's file when a live
+    Hub has it, else the foreground Hub's default file; a leftover file names
+    itself, with how to revive it.
     """
+    if getattr(a, "hub_file", None):
+        return HubPath(Path(getattr(a, "hub_file")), True)
+    if getattr(a, "state_dir", None):
+        return HubPath(_live_hub_file(a), False)
     n = named(a)
     if n is not None:
         return HubPath(n, True)
-    if getattr(a, "state_dir", None) or os.environ.get("EDGEWEAVE_STATE_DIR"):
+    if os.environ.get("EDGEWEAVE_STATE_DIR"):
         return HubPath(_live_hub_file(a), False)
     live = _live_hub_file(a)
     if is_live(live):
@@ -264,6 +270,7 @@ def read(path=DEFAULT):
     is_named = getattr(path, "named", False)
     status, info = status_of(p)
     if status == "live":
+        info["_path"] = str(p)               # where a later handshake failure points the plain message
         return info
     msg = _message(p, status, info, is_named)
     if not is_named and is_live(ui_beside(p)):
@@ -275,7 +282,15 @@ def read(path=DEFAULT):
 
 async def tool_client(info, name=None):
     """以「工具節點」身分連上 Hub（沒有能力、不進能力池），並訂閱目錄。"""
+    from link import session as link_session
     c = Client(name or "cli-%d" % os.getpid(), "cli", [], info["token"])
-    await c.connect(info["host"], info["port"])
+    try:
+        await c.connect(info["host"], info["port"])
+    except (OSError, ValueError, asyncio.TimeoutError, link_session.LinkClosed, link_session.LinkReset):
+        # The port answers but the Hub handshake fails: another program owns it (a reused pid+port of a
+        # leftover file). The token goes out only inside the handshake's manifest, so it was never sent.
+        await c.close()
+        raise NoHub(T("cli.hubfile.not_a_hub", host=info.get("host") or "127.0.0.1", port=info.get("port"),
+                        path=info.get("_path") or DEFAULT, pid=info.get("pid"))) from None
     await c.watch_directory()
     return c

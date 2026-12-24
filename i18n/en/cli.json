@@ -766,6 +766,7 @@
  "cli.hubfile.empty": "{path} is empty (no Hub finished writing it).",
  "cli.hubfile.broken": "{path} cannot be used (it is not a Hub connection file).",
  "cli.hubfile.unreachable": "{path} names process {pid}, which is still there, but {host}:{port} does not answer (a leftover file, or the number now belongs to another program). If {pid} is not your Hub (`ps -p {pid}` tells), stop it; then start the Hub that writes this file again.",
+ "cli.hubfile.not_a_hub": "{host}:{port} answers, but it is not a Hub (another program is using the port; {path} names process {pid}). If {pid} is not your Hub (`ps -p {pid}` tells), stop it or start the Hub on another port; the token was not sent.",
  "cli.hubfile.revive_production": "Run `bin/weave hub --production` again: it rewrites this file when it starts, so there is nothing to delete by hand.",
  "cli.hubfile.revive_foreground": "Run `bin/weave hub` in another terminal: it rewrites this file when it starts, so there is nothing to delete by hand.",
  "cli.hubfile.revive_named": "Start the Hub that writes this file again: it rewrites the file when it starts, so there is nothing to delete by hand.",

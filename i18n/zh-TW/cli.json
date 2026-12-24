@@ -766,6 +766,7 @@
  "cli.hubfile.empty": "{path} 是空的（沒有 Hub 把它寫完）。",
  "cli.hubfile.broken": "{path} 不能用（它不是 Hub 的連線檔）。",
  "cli.hubfile.unreachable": "{path} 寫著行程 {pid}，它還在，但 {host}:{port} 連不上（舊檔，或行程編號被別的程式用掉）。如果 {pid} 不是你的 Hub（`ps -p {pid}` 看看），把它結束掉，再重開寫這個檔的 Hub。",
+ "cli.hubfile.not_a_hub": "{host}:{port} 有回應，但它不是 Hub（埠被別的程式佔用；{path} 寫著行程 {pid}）。如果 {pid} 不是你的 Hub（用 `ps -p {pid}` 看看），把它結束掉或換個埠再開 Hub；權杖沒有送出去。",
  "cli.hubfile.revive_production": "重新執行 `bin/weave hub --production`：它啟動時會重寫這個檔，不用手動刪檔。",
  "cli.hubfile.revive_foreground": "在另一個終端機執行 `bin/weave hub`：它啟動時會重寫這個檔，不用手動刪檔。",
  "cli.hubfile.revive_named": "重開寫這個檔的 Hub：它啟動時會重寫這個檔，不用手動刪檔。",

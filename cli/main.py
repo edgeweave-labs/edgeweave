@@ -446,8 +446,8 @@ def cmd_ble_bridge(a):
     if a.hub_addr:
         args += ["--hub-addr", a.hub_addr]
     args += ["--write-mode", a.write_mode]
-    if getattr(a, "hub_file", None):
-        args += ["--hub-file", str(hubfile.resolve(a))]
+    # Every command uses the one rule (cli/hubfile.resolve): an unnamed bridge follows the Live Hub too.
+    args += ["--hub-file", str(hubfile.resolve(a))]
     return ble_bridge.main(args)
 
 

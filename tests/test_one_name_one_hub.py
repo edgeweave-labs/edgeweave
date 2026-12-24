@@ -106,6 +106,13 @@ class HubFileTests(unittest.TestCase):
         d = self.tmp / "sd"
         self.assertEqual(hubfile.resolve(self.ns(state_dir=str(d))), str(d / "hub.json"))
 
+    def test_an_explicit_state_dir_wins_over_the_environment_named_hub(self):
+        d = self.tmp / "explicit-sd"
+        with mock.patch.dict(os.environ, {"WEAVE_HUB_FILE": "/y/hub.json"}):
+            got = hubfile.resolve(self.ns(state_dir=str(d)))
+            self.assertEqual(got, str(d / "hub.json"))
+            self.assertFalse(got.named)         # 明寫的狀態資料夾：跟著找，不是被指名
+
     def test_live_hub_wins_when_it_is_there(self):
         d = self.tmp / "env-state"
         (d / "hub.json").parent.mkdir(parents=True)
@@ -125,6 +132,32 @@ class HubFileTests(unittest.TestCase):
         (d / "hub.json").write_text("{}")
         with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": str(d)}):
             self.assertEqual(hubfile.resolve(types.SimpleNamespace(hub_file=None, state_dir=None)), str(d / "hub.json"))
+
+    def test_ble_bridge_without_a_hub_file_uses_the_same_rule(self):
+        """ble-bridge 不指名：跟大家走同一套找法（正式 Hub 的檔），而不是只找預設位置。"""
+        from cli import main as cli_main
+        from link import ble_bridge
+        d = self.tmp / "ble-state"
+        (d / "hub.json").parent.mkdir(parents=True)
+        (d / "hub.json").write_text("{}")
+        seen = {}
+
+        def fake_main(argv):
+            seen["argv"] = argv
+            return 0
+
+        def ns(**kw):
+            return types.SimpleNamespace(**{"device": "AA:BB:CC:DD:EE:01", "scan_seconds": 1, "forever": False,
+                                            "hub_addr": None, "write_mode": "request",
+                                            "hub_file": None, "state_dir": None, **kw})
+        with mock.patch.dict(os.environ, {"EDGEWEAVE_STATE_DIR": str(d)}), \
+                mock.patch.object(ble_bridge, "main", fake_main):
+            self.assertEqual(cli_main.cmd_ble_bridge(ns()), 0)
+            i = seen["argv"].index("--hub-file")
+            self.assertEqual(seen["argv"][i + 1], str(d / "hub.json"))
+            self.assertEqual(cli_main.cmd_ble_bridge(ns(hub_file="/z/hub.json")), 0)
+            i = seen["argv"].index("--hub-file")
+            self.assertEqual(seen["argv"][i + 1], "/z/hub.json")
 
 
 class AppRunFailsFastTests(unittest.TestCase):
@@ -389,6 +422,47 @@ class HubFileMatrixTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 1)
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertIn(str(path), r.stderr)
+
+    def test_pool_with_a_port_used_by_another_program_says_it_plainly(self):
+        """舊檔的行程編號和埠被別的程式佔用（會回應但不是 Hub）：結束碼 1、白話，不噴 Python 錯誤。"""
+        import socket as _socket
+        import threading
+        srv = _socket.socket()
+        srv.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(5)
+        port = srv.getsockname()[1]
+        stop = threading.Event()
+        srv.settimeout(0.5)
+
+        def serve():
+            while not stop.is_set():
+                try:
+                    c, _ = srv.accept()
+                except _socket.timeout:
+                    continue
+                try:
+                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                except OSError:
+                    pass
+                finally:
+                    c.close()
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        occupied = self.tmp / "occupied-pool.json"
+        occupied.write_text(json.dumps({"host": "127.0.0.1", "port": port, "token": "t", "pid": os.getpid()}),
+                            encoding="utf-8")
+        try:
+            r = sh("pool", "--hub-file", str(occupied))
+        finally:
+            stop.set()
+            t.join()
+            srv.close()
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(str(port), r.stderr)
+        self.assertIn(str(occupied), r.stderr)
 
     def test_two_live_hubs_says_which_one(self):
         """兩個都活著：連正式那一個，而且說清楚。"""
