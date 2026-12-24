@@ -32,15 +32,11 @@ and scripts. It always has `"ok"` (true or false) and, for most commands, `"log"
 Two commands pass on the exit code of something else: `weave app test` returns the unit-test result, `weave vibe check` returns `0` only when
 every screen was read back and judged good.
 
-**Which Hub.** Commands that talk to a running Hub (`pool`, `press`, `set`, `shot`, `ble-bridge`, `vibe`, `image --node`, `ui`) share one
-rule for finding it. Name a file with `--hub-file PATH`, or set `WEAVE_HUB_FILE`, and only that file is ever used: when it cannot be used the
-command says so and names that file, and never falls back to another Hub. Without a name, the **Live** Hub in its state folder
-(`<state-dir>/hub.json`) wins when it is really running; otherwise the foreground default `out/hub.json` is used, written by a Hub started in the
-foreground (`weave hub`, `weave app run`) and removed when it stops. When both run, the commands say which one they picked. A workbench without a running Hub starts one of its own and writes the connection file it was given (that file plus `.ui` when a production Hub has claimed it): commands never pick a `.ui` file by themselves (only `--hub-file` uses it). Known limitation: a workbench started before the Live Hub does not switch to it; restart the workbench. When a workbench file runs beside a Live Hub the commands say so. A leftover, empty or
-broken file is never a Python error: the message names the file and tells how to revive it (start the Hub that writes it again; nothing to delete
-by hand). Known limitation: two foreground Hubs share `out/hub.json`, so starting a second one while the first runs takes the file over, and when
-the second stops the first is left without one (start it again). There is no `sim` command. `weave deploy` and `weave device list|show|...` read the Live Hub from the state folder (`--state-dir`, or
-`EDGEWEAVE_STATE_DIR`), so for those you do not need `--hub-file`. Everything else about the Live Hub is in [production Hub](production-hub.md).
+**Which Hub.** Commands that talk to a running Hub (`pool`, `press`, `set`, `shot`, `ble-bridge`, `vibe`, `image --node`, `ui`) find it through a
+connection file, `out/hub.json` by default. A Hub started in the foreground (`weave hub`, `weave app run`) writes it and removes it when it
+stops. Point at another Hub with `--hub-file PATH`, or set `WEAVE_HUB_FILE`. The **Live** Hub keeps its file in its state folder
+(`<state-dir>/hub.json`); `weave deploy` and `weave device list|show|...` read it from there (`--state-dir`, or `EDGEWEAVE_STATE_DIR`), so for those
+you do not need `--hub-file`. Everything else about the Live Hub is in [production Hub](production-hub.md).
 
 **Language.** Output is English unless `EDGEWEAVE_LANG` (or `LC_ALL`, `LC_MESSAGES`, `LANG`) says `zh-TW`.
 

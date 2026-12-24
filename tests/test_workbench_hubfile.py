@@ -196,18 +196,6 @@ class HubfileOwnershipTests(unittest.TestCase):
         asyncio.run(asyncio.wait_for(go(), 60))
 
 
-    def test_state_dir_pointing_at_the_live_folder_is_refused(self):
-        """--state-dir 指到正式 Hub 的資料夾：直接拒絕並說明，不默默換地方。"""
-        from hub.deploystate import default_state_dir
-        live = default_state_dir()
-        said = []
-        rc = asyncio.run(session.run(
-            host="127.0.0.1", port=0, hub_file=str(self.tmp / "other.json"), vibe=False,
-            say=said.append, state_dir=str(live)))
-        self.assertEqual(rc, 2)
-        self.assertTrue(any(str(live) in m for m in said))   # 說了是哪個資料夾（中英文都含路徑）
-        self.assertFalse((live / "ui-state").exists())       # 什麼都沒建
-
     def test_state_dir_is_used_as_given(self):
         """--state-dir X：自建 Hub 的狀態就是 X 本身，不是旁邊的 ui-state；連線檔照寫 hub_file。"""
         async def go():

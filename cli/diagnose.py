@@ -428,11 +428,12 @@ def add_arguments(q):
 
 
 def run(a, state_dir):
+    from cli.device import hub_file_of
     from cli.report import die
     as_json = getattr(a, "json", False)
     now = time.time()
     try:
-        r = collect(state_dir, hubfile.resolve(a), a.node, timeline.parse_time(a.since, now), a.out, now)
+        r = collect(state_dir, hub_file_of(a), a.node, timeline.parse_time(a.since, now), a.out, now)
     except (DiagnoseError, timeline.TimelineError) as e:
         return die(str(e), as_json, 2)
     except OSError as e:

@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import plugins  # noqa: E402
 from plugins import sources as plugin_sources  # noqa: E402
-from cli import command, describe, doctor, hubfile, hubowner, scaffold, shot  # noqa: E402
+from cli import command, describe, doctor, hubfile, scaffold, shot  # noqa: E402
 from i18n import cli_lang  # noqa: E402
 from cli.lang import T  # noqa: E402
 from cli.report import Report, die  # noqa: E402
@@ -24,7 +24,7 @@ from cli.tool import ensure_built, find, run_node, with_tool  # noqa: E402
 def parser(argv=()):
     ap = argparse.ArgumentParser(prog="weave", description=T("cli.help.weave"))
     ap.add_argument("--json", action="store_true", help=T("cli.help.json"))
-    ap.add_argument("--hub-file", default=None, help=T("cli.help.hub_file_default"))   # None keeps "did the user name one" separate from the value (cli/hubfile.named)
+    ap.add_argument("--hub-file", default=str(hubfile.DEFAULT), help=T("cli.help.hub_file_default"))
     common = argparse.ArgumentParser(add_help=False)          # 讓 --json 放在子指令後面也行
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=T("cli.help.json"))
     common.add_argument("--hub-file", default=argparse.SUPPRESS, help=T("cli.help.hub_file"))
@@ -270,7 +270,6 @@ async def _hub_main(apps, trace_path, port, as_json):
     from hub.apphost import AppError, AppHost
     from hub.hub import Hub
     from hub.trace import Trace
-    hubowner.check(a_hubfile[0])
     token = secrets.token_hex(16)
     trace = Trace(trace_path)
     lan_kw = {}
@@ -294,7 +293,7 @@ async def _hub_main(apps, trace_path, port, as_json):
     info = {"host": "127.0.0.1", "port": hub.port, "token": token, "pid": os.getpid(), "platform": hub.platform, "plugins": plugins.loaded_ids()}
     if hub.lan_port:
         info.update(lan_host=hub.lan[0], lan_port=hub.lan_port)   # ble-bridge 要接這個（實體節點走 HMAC，不收 token）
-    hubowner.claim(info, a_hubfile[0])
+    hubfile.write(info, a_hubfile[0])
     hosts = []
     try:
         print(T("cli.hub.running", port=hub.port, hubfile=a_hubfile[0], trace=trace_path), flush=True)
@@ -320,7 +319,7 @@ async def _hub_main(apps, trace_path, port, as_json):
                 await h.stop()
             await hub.stop()
             trace.close()
-            hubowner.withdraw(info, a_hubfile[0])   # never delete a file another owner has since written
+            hubfile.remove_if(a_hubfile[0], os.getpid(), hub.port)   # never delete a file another owner has since written
     return 0
 
 
@@ -438,7 +437,7 @@ def cmd_shot(a):
 def cmd_ui(a):
     ensure_built("build/libweave_scene.so", "build/weave-rt")
     from workbench import session
-    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=hubfile.named(a) or hubfile.DEFAULT, allow_hosts=a.allow_host, vibe=not a.no_vibe,
+    return asyncio.run(session.run(host=a.host, port=a.port, hub_file=a.hub_file, allow_hosts=a.allow_host, vibe=not a.no_vibe,
                                    state_dir=a.state_dir, say=lambda m: print(m, flush=True)))
 
 
@@ -448,8 +447,8 @@ def cmd_ble_bridge(a):
     if a.hub_addr:
         args += ["--hub-addr", a.hub_addr]
     args += ["--write-mode", a.write_mode]
-    # Every command uses the one rule (cli/hubfile.resolve): an unnamed bridge follows the Live Hub too.
-    args += ["--hub-file", str(hubfile.resolve(a))]
+    if getattr(a, "hub_file", None):
+        args += ["--hub-file", a.hub_file]
     return ble_bridge.main(args)
 
 
@@ -485,7 +484,7 @@ def _main(argv):
         return cmd_version(a)
     if a.cmd is None:
         ap.error("the following arguments are required: cmd")
-    a_hubfile[0] = str(hubfile.named(a) or hubfile.DEFAULT)   # a Hub that starts writes its own file: the named one, else the foreground default
+    a_hubfile[0] = a.hub_file
     try:
         if a.cmd == "device":
             from cli import mydevices

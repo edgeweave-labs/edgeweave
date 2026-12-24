@@ -126,7 +126,7 @@ def cmd_check(a, app, out):
     out_dir = Path(out) if out else WORK / "out" / "vibe" / app
     rep = Report("vibe-check", a.json)
     try:
-        res, lines = asyncio.run(tryout.check_app(app, WORK / app, out_dir / "shots", hubfile.resolve(a), not a.no_restart, a.timeout))
+        res, lines = asyncio.run(tryout.check_app(app, WORK / app, out_dir / "shots", a.hub_file, not a.no_restart, a.timeout))
     except (CheckError, hubfile.NoHub) as e:
         return die(str(e), a.json, 1)
     for line in lines:

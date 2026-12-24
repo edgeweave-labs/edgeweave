@@ -45,23 +45,12 @@ def is_loopback(host):
     return host in ("127.0.0.1", "localhost", "::1")
 
 
-def _live_state_dir():
-    """The folder a Live Hub keeps its state in (the default state folder, honoring the environment)."""
-    from hub.deploystate import default_state_dir
-    return default_state_dir()
-
-
 async def run(host="127.0.0.1", port=0, hub_file=hubfile.DEFAULT, allow_hosts=(), say=print, ready=None, stop_event=None, vibe=True, vibe_engine=None,
               front=None, state_dir=None):
     """ready(url, info)：伺服器起來後呼叫（測試用）。stop_event：外面可以叫它結束。
     state_dir：自己起 Hub 時的狀態資料夾（預設是連線資訊檔旁邊的 ui-state）。
     vibe：掛上「說一句話做出功能」（vibe/）；vibe_engine：測試可以放自己的引擎（假 agent）。
     front: see workbench/httpd.py; for a program that embeds the workbench. What such a program offers is set in plugins/offers.py before this is called."""
-    if state_dir is not None and Path(state_dir).expanduser().resolve() == _live_state_dir().resolve():
-        # The Live Hub's own state folder: our own Hub must not live in it. Say so instead of
-        # quietly using another folder (to use the Live Hub, start it first and connect with --hub-file).
-        say(T("cli.ui.state_dir_is_live", path=state_dir))
-        return 2
     if vibe:
         offers.need("agent")
     if vibe and vibe_engine is None:

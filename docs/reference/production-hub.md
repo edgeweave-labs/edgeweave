@@ -29,7 +29,7 @@ weave deploy <app> --to <device>                                         # insta
 | `--secrets FILE` | Secrets file for the network keys. Default `~/.config/edgeweave/secrets.env`. |
 
 `weave deploy`, `weave device ...` and the other commands find the live Hub through `<state folder>/hub.json`; pass `--state-dir` (or set
-`EDGEWEAVE_STATE_DIR`) when you do not use the default. To look at the Live Hub with the workbench, start the Live Hub first and run plain `weave ui` (it attaches by itself), or name the Live file: `weave --hub-file <state folder>/hub.json ui`. Attached to a
+`EDGEWEAVE_STATE_DIR`) when you do not use the default. The workbench attaches with `weave --hub-file <state folder>/hub.json ui`. Attached to a
 Hub for trying things out instead, the workbench disables "install on device" and says why.
 
 ### Where apps come from
@@ -58,7 +58,7 @@ The **version of an app** is whatever its source calls one: a commit of its own 
 <state>/hub.lock              single-instance lock (holds the process id)
 <state>/hub.json              connection info of the running Hub: host, port, token, pid, mode, state_dir,
                               platform (which commit, SDK and contract version it runs, as they were when it started: `weave --version`)
-                              (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit; only the Hub of this folder writes it (see "Who writes hub.json")
+                              (+ lan_host, lan_port when --listen-lan is on); mode 0600; removed on exit
 <state>/pairing.json          keys made by network pairing (mode 0600)
 <state>/versions/<app>/<sha>/ installed versions: the app taken out of its git commit
                               (shots, design, fixtures, tests and .vibe are left out)
@@ -360,20 +360,6 @@ A Hub from before this does not say that it is still writing. It needs the line 
 
 To go back, stop the Hub, put back the version that was noted, start. The unit may stay as it is: an older Hub has its two minutes under it, as before.
 
-### Who writes `hub.json`
-
-`hub.json` in the state folder belongs to the Live Hub of that folder: while it runs, while it starts, and also while it is stopped and the file is not there (`hub.lock` marks the folder). A workbench that
-finds no running Hub starts one of its own and writes the connection file it was given (that file plus `.ui` when the Live file is claimed). Start the
-Live Hub first all the same: a workbench started before it keeps its own Hub and does not switch to it (restart the workbench). `weave hub` in the foreground with `--hub-file` on that place is refused, and so is
-`weave ui --state-dir` pointing at the Live Hub's state folder. Which file the commands use is in [cli.md](cli.md) ("Which Hub"):
-the Live file wins whenever it is really running; the workbench file is only ever used when it is named (`--hub-file`).
-
-When the file is changed all the same (an older workbench, somebody deletes it), the Live Hub notices it within about 2 seconds, writes it again and says so in the journal. A program that read the
-wrong file in between is connected to another Hub: restart it.
-
-Start the Live Hub first all the same when you update, and check it before the rest follows: `tools/running_version.py weave-hub.service --wait 60` prints the version when the Hub is up and the file is
-its own.
-
 ### Services that belong to the Hub
 
 A service that only makes sense with the Hub (the Bluetooth bridge, a node with host services) needs two lines that name the Hub's unit, because each works in one direction only:
@@ -401,7 +387,7 @@ It looks at the user units `weave-*` and `edgeweave-*`; name other patterns with
 
 ## The workbench "install on device"
 
-A workbench attached to the live Hub (start the Hub first, then plain `weave ui`, or name its file) only calls `hub.deploy` for this. It offers:
+`weave --hub-file <state folder>/hub.json ui` attaches the workbench to the live Hub. For this the workbench only calls `hub.deploy`. It offers:
 
 - on the app page and the vibe page: "install on device" (choose a version, choose devices, why a device does not fit or is in use, replace and permission
   confirmation, progress, the read-back picture);

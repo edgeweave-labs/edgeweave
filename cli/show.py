@@ -41,7 +41,7 @@ def run(a, die, Report):
     rep = Report("show", a.json)
 
     async def go():
-        c = await hubfile.tool_client(hubfile.read_for(a))
+        c = await hubfile.tool_client(hubfile.read(a.hub_file))
         try:
             n, cap = _screen(c, a.node, a.cap)
             cdef = contract.load()["capabilities"]["display.scene"]

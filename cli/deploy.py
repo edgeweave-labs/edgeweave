@@ -112,7 +112,7 @@ def serve(a, die):
 
 
 async def _serve(stack, stop):
-    from cli import hubowner
+    from cli import hubfile
     from hub import service
     from hub.stack import Interrupted
     loop = asyncio.get_running_loop()
@@ -124,10 +124,8 @@ async def _serve(stack, stop):
         return 0
     say = lambda text: print(text, file=sys.stderr, flush=True)      # noqa: E731
     info, path = {**stack.info, "pid": os.getpid()}, stack.state.hub_file
-    keeper = None
     try:
-        hubowner.publish(info, path)
-        keeper = asyncio.ensure_future(hubowner.keep(info, path, stack.hub.storage, say))
+        hubfile.write(info, stack.state.hub_file)
         if service.nobody_listens():
             say(T("cli.deploy.unit_old"))
         for problem in plugins.setting_problems():
@@ -139,10 +137,12 @@ async def _serve(stack, stop):
         print(T("cli.deploy.serving_apps", n=n), flush=True)
         await stop.wait()
     finally:
-        if keeper is not None:
-            keeper.cancel()
-        stack.hub.storage.run(hubowner.withdraw, info, path,
-                              what=os.path.basename(os.fspath(path)))   # the stop note names the file, not the function
+        try:
+            # Through the Hub's storage, in its turn: a slow disk holds the stop here (inside the telling of
+            # `stack.stop()`), not silently ahead of it. remove_if still only ever removes our own file.
+            stack.hub.storage.run(hubfile.remove_if, stack.state.hub_file, os.getpid(), stack.info["port"], what="hub.json")
+        except (OSError, RuntimeError):
+            pass
         await stack.stop()                              # says that it is still writing before anything here waits for the disk
     return 0
 
@@ -153,7 +153,8 @@ async def rpc(a, method, args, timeout=180.0):
     from cli import hubfile
     args = {"lang": cli_lang(), **args}          # the Hub puts its sentences into our language
     from hub.client import RpcError
-    info = hubfile.read_for(a)
+    path = a.hub_file if a.hub_file != str(hubfile.DEFAULT) else str(state_dir_of(a) / "hub.json")
+    info = hubfile.read(path)
     c = await hubfile.tool_client(info)
     try:
         try:

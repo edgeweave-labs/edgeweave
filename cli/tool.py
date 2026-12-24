@@ -2,7 +2,6 @@
 import asyncio
 import signal
 import subprocess
-import sys
 from pathlib import Path
 
 from cli import hubfile
@@ -20,20 +19,12 @@ def ensure_built(*targets):
             raise SystemExit(T("cli.build_failed") + r.stdout + r.stderr)
 
 
-def say_choice(a):
-    """Name the Hub a command picked when it picked one of two live ones (stderr: --json stdout stays clean)."""
-    note = hubfile.choice_note(a)
-    if note:
-        print(note, file=sys.stderr, flush=True)
-
-
 def run_node(a, cls_of_node):
     """Connect a node of this class (its arguments: board, name, fixture, sandbox) and keep it until Ctrl-C or until the Hub goes away."""
     try:
-        info = hubfile.read_for(a)
+        info = hubfile.read(a.hub_file)
     except hubfile.NoHub as e:
         return die(str(e), a.json, 1)
-    say_choice(a)
 
     async def go():
         from plugins import registry
@@ -66,9 +57,8 @@ def run_node(a, cls_of_node):
 
 
 async def with_tool(a, fn):
-    """await fn(client) with a tool connection to the Hub (cli/hubfile.resolve: the one rule for every command)."""
-    say_choice(a)
-    info = hubfile.read_for(a)
+    """await fn(client) with a tool connection to the Hub of --hub-file."""
+    info = hubfile.read(a.hub_file)
     c = await hubfile.tool_client(info)
     try:
         return await fn(c)
