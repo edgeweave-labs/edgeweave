@@ -53,7 +53,7 @@ class UnitTests(unittest.TestCase):
 class StopTests(unittest.TestCase):
     def test_a_bridge_that_is_told_to_stop_ends_with_0(self):
         """What systemd sees: the real process, SIGTERM, the exit code."""
-        code = ("import threading\nfrom link import ble_bridge as bb, ble_bridges as bs\nclass S:\n    def run(self):\n        print('up', flush=True); threading.Event().wait()\n"
+        code = ("import threading\nfrom link import ble_bridge as bb, ble_bridges as bs\nclass S:\n    def run(self):\n        print('up', flush=True)\n        ev = threading.Event()\n        while not ev.wait(0.05): pass       # 有時限的等：訊號來了一定會在下一個時限醒來處理\n"
                 "    def stop_all(self): print('stopped', flush=True)\nclass B:\n    run_forever = S.run\n    def shutdown(self): print('stopped', flush=True)\nimport sys\n"
                 "sys.exit(bs.serve(supervisor=S()) if sys.argv[1] == 'all' else bb.run_bridge(B(), True))\n")
         for which in ("all", "one"):

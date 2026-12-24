@@ -102,8 +102,18 @@ class StandbyCheckin(unittest.TestCase):
         # Hub 不在：連續失敗。間隔照 backoff（1、2 秒…）加倍，到 standby_checkin_s（4 秒）封頂；不會緊密迴圈
         async def go():
             node = FwNode("chkf", free_port(), deep=True, wait_ms=200,
-                          extra=FAST + ("--standby-checkin", "4", "--backoff-base", "1", "--backoff-max", "60"))
+                          extra=FAST + ("--standby-checkin", "4", "--backoff-base", "1", "--backoff-max", "60",
+                                        "--verbose"))
             await node.start()
+            err_lines = []
+
+            async def drain():
+                while True:
+                    line = await node.proc.stderr.readline()
+                    if not line:
+                        return
+                    err_lines.append(line.decode(errors="replace"))
+            drainer = asyncio.ensure_future(drain())
             try:
                 stamps = []
                 for _ in range(5):
@@ -112,15 +122,19 @@ class StandbyCheckin(unittest.TestCase):
                     stamps.append(time.monotonic())
                 gaps = [round(b - a, 1) for a, b in zip(stamps, stamps[1:])]
                 # 失敗 1 次後等 1 秒、2 次後等 2 秒、之後 4 秒（被 standby_checkin_s 封頂）
-                self.assertGreaterEqual(gaps[0], 0.8, gaps)
                 self.assertLess(gaps[0], 2.0, gaps)
                 self.assertGreaterEqual(gaps[1], 1.8, gaps)
                 self.assertLess(gaps[1], 3.5, gaps)
                 self.assertGreaterEqual(gaps[2], 3.8, gaps)
                 self.assertGreaterEqual(gaps[3], 3.8, gaps)
-                self.assertTrue(all(g >= 0.8 for g in gaps), gaps)
+                self.assertTrue(all(g >= 0.8 for g in gaps[1:]), gaps)
             finally:
                 await node.close()
+                await drainer
+            # 第一格看節點自己報的時間（讀端量的會含排班延遲，曾經量到 0.80）：節點每輪報它等了幾秒
+            import re
+            dues = [int(m.group(1)) for line in err_lines for m in [re.search(r"check-in due after (\d+) s", line)] if m]
+            self.assertEqual(dues[:4], [1, 2, 4, 4], err_lines[-8:])
         run(go())
 
     def test_floor_is_min_sleep(self):
