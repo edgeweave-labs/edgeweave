@@ -79,12 +79,12 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(list(self.dir.iterdir()), [])
 
     def test_a_folder_whose_parent_cannot_be_written_is_left_quietly(self):
-        # 上層不可寫:改名做不到,就安靜略過(公開版 rmtree 的 ignore_errors 也是這樣),不丟錯。
-        (self.dir / "a").mkdir()
-        self.dir.chmod(0o500)
-        self.addCleanup(self.dir.chmod, 0o700)
-        remove_folder(self.dir / "a")   # 不丟 PermissionError
-        self.assertTrue((self.dir / "a").is_dir())
+        # 上層改名做不到,就安靜略過(公開版 rmtree 的 ignore_errors 也是這樣),不丟錯。
+        # 不用 chmod 0500:GitHub 的容器檢查以 root 跑,權限擋不住 root。用「上層是檔案」觸發同一個
+        # OSError 分支(NotADirectoryError,不是 FileNotFoundError),root 和一般使用者下都成立。
+        (self.dir / "a-file").write_text("x")
+        remove_folder(self.dir / "a-file" / "sub")   # 不丟 OSError
+        self.assertTrue((self.dir / "a-file").is_file())
 
 
 if __name__ == "__main__":
