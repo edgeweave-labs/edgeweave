@@ -57,3 +57,13 @@ Say plainly what you did not verify; never present a test result as a hardware r
 - Run `make test` before you open a pull request.
 - Do not add generated attribution lines to commit messages.
 - Security problems go to the private channel in [SECURITY.md](SECURITY.md), not into a public issue.
+
+## The terms of what you send
+
+The platform is available for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). That works only when EdgeWeave Labs may do both with every part. So, when you send code, text or anything else for this project (a pull request, a patch in an issue), you agree that:
+
+1. you made it yourself, or have the right to send it under these terms, and you say so when a part comes from somebody else;
+2. EdgeWeave Labs may use, change and pass it on without limit in time or place and free of charge, **also commercially**, and may license it to others under other terms, together with the project or apart from it;
+3. the same holds for patents of yours that your contribution would otherwise infringe.
+
+You keep the copyright of what you made, and may use it elsewhere as you like. If you do not agree, please open an issue that describes the problem instead of sending a change.
